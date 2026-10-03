@@ -1,2 +1,28 @@
+# Binaries and build artifacts
 cloudvault
-storage
+cloudvault.exe
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Storage and runtime uploads
+storage/
+./storage/
+test_storage/
+test_storage*/
+test_thumb/
+
+# Trashed items and cached thumbnails
+.trash/
+*.trash/
+.cache/
+*.meta.json
+
+# Logs and temporary files
+*.log
+/tmp/
+*.tmp
+*.swp
+*~
+.DS_Store

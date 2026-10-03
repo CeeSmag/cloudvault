@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+set -e
+
+PORT=8765
+PASSWORD="test-password"
+TEST_DIR="./test_storage"
+COOKIE_JAR="/tmp/cv_cookie.txt"
+
+# Clean up previous test storage if exists
+rm -rf "$TEST_DIR" "$COOKIE_JAR"
+
+# Start CloudVault server in background
+./cloudvault --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --max-upload 5000 &
+SERVER_PID=$!
+
+cleanup() {
+    echo "Stopping test server (PID $SERVER_PID)..."
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    rm -rf "$TEST_DIR" "$COOKIE_JAR"
+}
+trap cleanup EXIT
+
+# Wait for server to bind
+sleep 1
+
+BASE_URL="http://127.0.0.1:$PORT"
+
+echo "=== 1. Test Static UI Delivery ==="
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/")
+if [ "$HTTP_CODE" -ne 200 ]; then
+    echo "FAIL: UI not served with 200, got $HTTP_CODE"
+    exit 1
+fi
+echo "PASS: Static UI root served with 200 OK"
+
+echo "=== 2. Test Unauthenticated API Access (Should be 401) ==="
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/fs/list?path=/")
+if [ "$HTTP_CODE" -ne 401 ]; then
+    echo "FAIL: Expected 401, got $HTTP_CODE"
+    exit 1
+fi
+echo "PASS: Protected API correctly denied with 401"
+
+echo "=== 3. Test Invalid Password Login ==="
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d '{"password":"wrong"}' "$BASE_URL/api/login")
+if [ "$HTTP_CODE" -ne 401 ]; then
+    echo "FAIL: Expected 401 for wrong password, got $HTTP_CODE"
+    exit 1
+fi
+echo "PASS: Incorrect password correctly denied with 401"
+
+echo "=== 4. Test Valid Login and Session Cookie ==="
+LOGIN_RES=$(curl -s -c "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d "{\"password\":\"$PASSWORD\"}" "$BASE_URL/api/login")
+echo "Login Response: $LOGIN_RES"
+if ! grep -q "cv_session" "$COOKIE_JAR"; then
+    echo "FAIL: cv_session cookie not set"
+    exit 1
+fi
+echo "PASS: Session cookie cv_session successfully issued"
+
+echo "=== 5. Test Authenticated Directory Listing ==="
+LIST_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/")
+echo "Initial Root Listing: $LIST_RES"
+if [ "$LIST_RES" != "[]" ]; then
+    echo "FAIL: Expected empty initial listing, got $LIST_RES"
+    exit 1
+fi
+echo "PASS: Directory listing works"
+
+echo "=== 6. Test New Folder Creation (/api/fs/new) ==="
+NEW_DIR_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d '{"path":"/Documents","type":"directory"}' "$BASE_URL/api/fs/new")
+echo "New Folder Response: $NEW_DIR_RES"
+if ! [ -d "$TEST_DIR/Documents" ]; then
+    echo "FAIL: Directory Documents was not created on disk"
+    exit 1
+fi
+echo "PASS: New folder created successfully"
+
+echo "=== 7. Test New Text File Creation and Content Save ==="
+NEW_FILE_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d '{"path":"/Documents/sample.txt","type":"file","content":"Hello CloudVault!"}' "$BASE_URL/api/fs/new")
+echo "New File Response: $NEW_FILE_RES"
+CONTENT=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/content?path=/Documents/sample.txt")
+if [ "$CONTENT" != "Hello CloudVault!" ]; then
+    echo "FAIL: Content mismatch, got: $CONTENT"
+    exit 1
+fi
+echo "PASS: Text file content verified: $CONTENT"
+
+echo "=== 8. Test Multipart File Upload with Timestamp Preservation ==="
+TEMP_UPLOAD="/tmp/upload_test.txt"
+echo "Uploaded via multipart with mtime" > "$TEMP_UPLOAD"
+CLIENT_MTIME="1600000000000" # Wed Sep 13 2020
+UPLOAD_RES=$(curl -s -b "$COOKIE_JAR" -X POST \
+    -F "path=/Documents" \
+    -F "files=@$TEMP_UPLOAD;filename=uploaded.txt" \
+    -F "mtimes=$CLIENT_MTIME" \
+    "$BASE_URL/api/fs/upload")
+echo "Upload Response: $UPLOAD_RES"
+rm -f "$TEMP_UPLOAD"
+
+UPLOADED_MTIME=$(stat -c %Y "$TEST_DIR/Documents/uploaded.txt")
+if [ "$UPLOADED_MTIME" -ne 1600000000 ]; then
+    echo "FAIL: Uploaded mtime $UPLOADED_MTIME != 1600000000"
+    exit 1
+fi
+echo "PASS: Multipart upload with mtime preservation verified ($UPLOADED_MTIME)"
+
+echo "=== 9. Test Copy Item (/api/fs/copy) ==="
+COPY_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d '{"src":"/Documents/uploaded.txt","dest":"/Documents/uploaded_copy.txt"}' "$BASE_URL/api/fs/copy")
+echo "Copy Response: $COPY_RES"
+if ! [ -f "$TEST_DIR/Documents/uploaded_copy.txt" ]; then
+    echo "FAIL: Copied file not found"
+    exit 1
+fi
+echo "PASS: Copy file verified"
+
+echo "=== 10. Test Move/Cut Item (/api/fs/cut) ==="
+CUT_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d '{"src":"/Documents/uploaded_copy.txt","dest":"/Documents/uploaded_moved.txt"}' "$BASE_URL/api/fs/cut")
+echo "Cut Response: $CUT_RES"
+if [ -f "$TEST_DIR/Documents/uploaded_copy.txt" ] || ! [ -f "$TEST_DIR/Documents/uploaded_moved.txt" ]; then
+    echo "FAIL: Move/cut operation failed"
+    exit 1
+fi
+echo "PASS: Move/cut file verified"
+
+echo "=== 11. Test Raw File Streaming with HTTP Range ==="
+RANGE_HEADER=$(curl -s -I -b "$COOKIE_JAR" -H "Range: bytes=0-4" "$BASE_URL/api/fs/raw?path=/Documents/sample.txt" | tr -d '\r')
+if ! echo "$RANGE_HEADER" | grep -q "206 Partial Content"; then
+    echo "FAIL: Range request did not return 206 Partial Content"
+    echo "$RANGE_HEADER"
+    exit 1
+fi
+PARTIAL_BODY=$(curl -s -b "$COOKIE_JAR" -H "Range: bytes=0-4" "$BASE_URL/api/fs/raw?path=/Documents/sample.txt")
+if [ "$PARTIAL_BODY" != "Hello" ]; then
+    echo "FAIL: Expected 'Hello', got '$PARTIAL_BODY'"
+    exit 1
+fi
+echo "PASS: HTTP Range streaming returned 206 with correct byte slice ('Hello')"
+
+echo "=== 12. Test Move to Trash with 30-Day TTL Manifest (/api/fs/trash) ==="
+TRASH_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d '{"path":"/Documents/uploaded_moved.txt"}' "$BASE_URL/api/fs/trash")
+echo "Trash Response: $TRASH_RES"
+if [ -f "$TEST_DIR/Documents/uploaded_moved.txt" ]; then
+    echo "FAIL: File still exists in original location after trash"
+    exit 1
+fi
+TRASH_ITEMS=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/trash")
+echo "Trash Items: $TRASH_ITEMS"
+TRASH_ID=$(echo "$TRASH_ITEMS" | grep -o '"id":"[^"]*' | head -1 | cut -d'"' -f4)
+if [ -z "$TRASH_ID" ]; then
+    echo "FAIL: No trash item ID found"
+    exit 1
+fi
+echo "PASS: File moved to trash with ID $TRASH_ID"
+
+echo "=== 13. Test Trash Restore (/api/fs/trash/restore) ==="
+RESTORE_RES=$(curl -s -b "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d "{\"id\":\"$TRASH_ID\"}" "$BASE_URL/api/fs/trash/restore")
+echo "Restore Response: $RESTORE_RES"
+if ! [ -f "$TEST_DIR/Documents/uploaded_moved.txt" ]; then
+    echo "FAIL: Restored file not found in original location"
+    exit 1
+fi
+echo "PASS: File restored from trash successfully"
+
+echo "=== 14. Test Search (/api/fs/search) ==="
+SEARCH_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/search?query=sample&mode=file&recursive=true")
+echo "Search Result: $SEARCH_RES"
+if ! echo "$SEARCH_RES" | grep -q "sample.txt"; then
+    echo "FAIL: Search did not return sample.txt"
+    exit 1
+fi
+echo "PASS: Recursive search returned matching item"
+
+echo "=== 15. Test Properties (/api/fs/properties) ==="
+PROPS_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/properties?path=/Documents/sample.txt")
+echo "Properties: $PROPS_RES"
+if ! echo "$PROPS_RES" | grep -q "text/plain"; then
+    echo "FAIL: Properties did not include text/plain"
+    exit 1
+fi
+echo "PASS: File properties verified"
+
+echo "=== 16. Test Permanent Deletion (/api/fs/permanent) ==="
+DEL_RES=$(curl -s -b "$COOKIE_JAR" -X DELETE "$BASE_URL/api/fs/permanent?path=/Documents/uploaded_moved.txt")
+echo "Delete Response: $DEL_RES"
+if [ -f "$TEST_DIR/Documents/uploaded_moved.txt" ]; then
+    echo "FAIL: File was not permanently deleted"
+    exit 1
+fi
+echo "PASS: Permanent deletion verified"
+
+echo "=== 17. Test Logout ==="
+LOGOUT_RES=$(curl -s -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/logout")
+echo "Logout Response: $LOGOUT_RES"
+HTTP_AFTER_LOGOUT=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/")
+if [ "$HTTP_AFTER_LOGOUT" -ne 401 ]; then
+    echo "FAIL: Expected 401 after logout, got $HTTP_AFTER_LOGOUT"
+    exit 1
+fi
+echo "PASS: Session cleared and access denied with 401 after logout"
+
+echo ""
+echo "========================================="
+echo "ALL TESTS PASSED WITH 100% SUCCESS!"
+echo "========================================="
