@@ -66,13 +66,11 @@ func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 		modifiedAt = time.Unix(stat.Mtim.Sec, stat.Mtim.Nsec).UnixMilli()
 	}
 
-	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(info.Name())))
-	if mimeType == "" {
-		if info.IsDir() {
-			mimeType = "inode/directory"
-		} else {
-			mimeType = "application/octet-stream"
-		}
+	var mimeType string
+	if info.IsDir() {
+		mimeType = "inode/directory"
+	} else {
+		mimeType = resolveMimeType(info.Name())
 	}
 
 	itemCount := 0
@@ -512,14 +510,73 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ext := strings.ToLower(filepath.Ext(info.Name()))
-	mimeType := mime.TypeByExtension(ext)
-	if mimeType != "" {
-		w.Header().Set("Content-Type", mimeType)
-	}
+	mimeType := resolveMimeType(info.Name())
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("Accept-Ranges", "bytes")
 
 	// http.ServeContent handles HTTP Range requests natively for streaming!
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func resolveMimeType(filename string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".mov":
+		return "video/quicktime"
+	case ".ogv", ".ogg":
+		return "video/ogg"
+	case ".oga":
+		return "audio/ogg"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	case ".m4a":
+		return "audio/mp4"
+	case ".pdf":
+		return "application/pdf"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".svg":
+		return "image/svg+xml"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".md":
+		return "text/markdown; charset=utf-8"
+	case ".json":
+		return "application/json"
+	case ".csv":
+		return "text/csv; charset=utf-8"
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "application/javascript; charset=utf-8"
+	}
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
 }
 
 // GET /api/fs/properties?path=<ITEM>

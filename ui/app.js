@@ -37,12 +37,17 @@ const btnSearchClear = document.getElementById('btn-search-clear');
 
 const btnBack = document.getElementById('btn-back');
 const btnForward = document.getElementById('btn-forward');
+const btnRefresh = document.getElementById('btn-refresh');
 const btnViewList = document.getElementById('btn-view-list');
 const btnViewGrid = document.getElementById('btn-view-grid');
 const sortSelect = document.getElementById('sort-select');
 const btnSortDir = document.getElementById('btn-sort-dir');
 const sortDirIcon = document.getElementById('sort-dir-icon');
 const itemsCountLabel = document.getElementById('items-count-label');
+
+// Thumbnail In-Memory Caches (keyed by `${item.path}:${modTime}`)
+const pdfThumbnailCache = new Map();
+const videoThumbnailCache = new Map();
 
 const btnNewMenu = document.getElementById('btn-new-menu');
 const newDropdown = document.getElementById('new-dropdown');
@@ -254,6 +259,26 @@ btnForward.addEventListener('click', () => {
     }
 });
 
+async function refreshCurrentDirectory() {
+    const icon = document.getElementById('refresh-icon') || (btnRefresh ? btnRefresh.querySelector('i') : null);
+    if (icon) icon.classList.add('is-refreshing', 'animate-spin');
+    try {
+        await loadPath(currentPath, false);
+        updateStorageStats();
+        showToast('Directory refreshed', 'info');
+    } catch (err) {
+        showToast('Failed to refresh: ' + err.message, 'error');
+    } finally {
+        setTimeout(() => {
+            if (icon) icon.classList.remove('is-refreshing', 'animate-spin');
+        }, 500);
+    }
+}
+
+if (btnRefresh) {
+    btnRefresh.addEventListener('click', refreshCurrentDirectory);
+}
+
 function updateBreadcrumbs() {
     const parts = currentPath.split('/').filter(p => p.length > 0);
     let html = `
@@ -413,6 +438,133 @@ function renderListView(items) {
     });
 }
 
+// PDF Thumbnail Renderer & In-Memory Cache
+async function loadPdfThumbnail(item, imgElement, placeholderElement) {
+    const cacheKey = `${item.path}:${item.modified_at || item.modTime || 0}`;
+    if (pdfThumbnailCache.has(cacheKey)) {
+        imgElement.src = pdfThumbnailCache.get(cacheKey);
+        imgElement.classList.remove('hidden');
+        if (placeholderElement) placeholderElement.classList.add('hidden');
+        return;
+    }
+
+    try {
+        if (!window.pdfjsLib) return;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        const rawUrl = `${API_BASE}/fs/raw?path=${encodeURIComponent(item.path)}`;
+        const loadingTask = pdfjsLib.getDocument(rawUrl);
+        const pdf = await loadingTask.promise;
+        const page = await pdf.getPage(1);
+
+        const unscaledViewport = page.getViewport({ scale: 1.0 });
+        const targetDim = 160;
+        const scale = Math.min(targetDim / unscaledViewport.width, targetDim / unscaledViewport.height) || 0.3;
+        const viewport = page.getViewport({ scale: Math.max(scale, 0.1) });
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = Math.round(viewport.width);
+        offCanvas.height = Math.round(viewport.height);
+        const ctx = offCanvas.getContext('2d');
+
+        await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+        let dataUrl;
+        try {
+            dataUrl = offCanvas.toDataURL('image/webp', 0.7);
+        } catch (_) {
+            dataUrl = offCanvas.toDataURL('image/jpeg', 0.7);
+        }
+
+        pdfThumbnailCache.set(cacheKey, dataUrl);
+        imgElement.src = dataUrl;
+        imgElement.classList.remove('hidden');
+        if (placeholderElement) placeholderElement.classList.add('hidden');
+    } catch (err) {
+        // Graceful fallback: keep stylized icon visible
+        imgElement.classList.add('hidden');
+        if (placeholderElement) placeholderElement.classList.remove('hidden');
+    }
+}
+
+// Video Thumbnail Renderer & In-Memory Cache
+function loadVideoThumbnail(item, imgElement, placeholderElement, playBadgeElement) {
+    const cacheKey = `${item.path}:${item.modified_at || item.modTime || 0}`;
+    if (videoThumbnailCache.has(cacheKey)) {
+        imgElement.src = videoThumbnailCache.get(cacheKey);
+        imgElement.classList.remove('hidden');
+        if (placeholderElement) placeholderElement.classList.add('hidden');
+        if (playBadgeElement) playBadgeElement.classList.remove('hidden');
+        return;
+    }
+
+    const rawUrl = `${API_BASE}/fs/raw?path=${encodeURIComponent(item.path)}`;
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.src = rawUrl;
+    video.muted = true;
+    video.playsInline = true;
+
+    let timeoutId = setTimeout(() => {
+        cleanup();
+    }, 8000);
+
+    function cleanup() {
+        clearTimeout(timeoutId);
+        video.onloadeddata = null;
+        video.onseeked = null;
+        video.onerror = null;
+        video.src = '';
+    }
+
+    video.onloadeddata = () => {
+        try {
+            const seekTime = (video.duration && video.duration < 1.0) ? (video.duration / 2) : 1.0;
+            video.currentTime = seekTime;
+        } catch (_) {
+            cleanup();
+        }
+    };
+
+    video.onseeked = () => {
+        try {
+            if (!video.videoWidth || !video.videoHeight) {
+                cleanup();
+                return;
+            }
+            const offCanvas = document.createElement('canvas');
+            const targetW = 200;
+            const targetH = Math.round((targetW / video.videoWidth) * video.videoHeight);
+            offCanvas.width = targetW;
+            offCanvas.height = targetH;
+            const ctx = offCanvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, targetW, targetH);
+
+            let dataUrl;
+            try {
+                dataUrl = offCanvas.toDataURL('image/webp', 0.7);
+            } catch (_) {
+                dataUrl = offCanvas.toDataURL('image/jpeg', 0.7);
+            }
+
+            videoThumbnailCache.set(cacheKey, dataUrl);
+            imgElement.src = dataUrl;
+            imgElement.classList.remove('hidden');
+            if (placeholderElement) placeholderElement.classList.add('hidden');
+            if (playBadgeElement) playBadgeElement.classList.remove('hidden');
+            lucide.createIcons();
+        } catch (err) {
+            console.warn('Video thumbnail capture failed:', item.name, err);
+        } finally {
+            cleanup();
+        }
+    };
+
+    video.onerror = () => {
+        cleanup();
+    };
+}
+
 function renderGridView(items) {
     fileGridView.innerHTML = '';
 
@@ -431,14 +583,42 @@ function renderGridView(items) {
         let previewHTML = '';
         if (isImageExtension(item.name) && !item.is_dir) {
             previewHTML = `
-                <div class="w-full h-24 mb-2 rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center">
+                <div class="w-full h-24 mb-2 rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center relative">
                     <img src="${API_BASE}/fs/thumbnail?path=${encodeURIComponent(item.path)}" alt="${escapeHTML(item.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" loading="lazy">
                 </div>
             `;
-        } else {
+        } else if (isVideoExtension(item.name) && !item.is_dir) {
+            const extUpper = item.name.split('.').pop().toUpperCase();
             previewHTML = `
-                <div class="w-full h-24 mb-2 rounded-xl bg-slate-50 flex items-center justify-center group-hover:bg-blue-50 transition">
-                    <i data-lucide="${iconName}" class="w-10 h-10 ${iconColor}"></i>
+                <div class="w-full h-24 mb-2 rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center relative video-thumb-container">
+                    <div class="video-placeholder flex flex-col items-center justify-center w-full h-full bg-slate-50 group-hover:bg-rose-50 transition">
+                        <i data-lucide="film" class="w-8 h-8 text-rose-500 mb-1"></i>
+                        <span class="text-[9px] font-bold text-rose-600 uppercase tracking-wider">${escapeHTML(extUpper)}</span>
+                    </div>
+                    <img class="video-thumb-img w-full h-full object-cover hidden group-hover:scale-105 transition duration-300" alt="${escapeHTML(item.name)}">
+                    <div class="video-play-badge hidden absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div class="w-8 h-8 rounded-full bg-slate-900/60 backdrop-blur-xs text-white flex items-center justify-center shadow-md">
+                            <i data-lucide="play" class="w-4 h-4 fill-white translate-x-0.5"></i>
+                        </div>
+                    </div>
+                </div>
+            `;
+        } else if (item.name.toLowerCase().endsWith('.pdf') && !item.is_dir) {
+            previewHTML = `
+                <div class="w-full h-24 mb-2 rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center relative pdf-thumb-container">
+                    <div class="pdf-placeholder flex flex-col items-center justify-center w-full h-full bg-slate-50 group-hover:bg-red-50 transition">
+                        <i data-lucide="file-text" class="w-8 h-8 text-red-500 mb-1"></i>
+                        <span class="text-[9px] font-bold text-red-600 uppercase tracking-wider">PDF</span>
+                    </div>
+                    <img class="pdf-thumb-img w-full h-full object-cover hidden group-hover:scale-105 transition duration-300" alt="${escapeHTML(item.name)}">
+                </div>
+            `;
+        } else {
+            const extLabel = !item.is_dir ? item.name.split('.').pop().toUpperCase() : '';
+            previewHTML = `
+                <div class="w-full h-24 mb-2 rounded-xl bg-slate-50 flex flex-col items-center justify-center group-hover:bg-blue-50 transition relative">
+                    <i data-lucide="${iconName}" class="w-8 h-8 ${iconColor} mb-1"></i>
+                    ${extLabel ? `<span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">${escapeHTML(extLabel)}</span>` : ''}
                 </div>
             `;
         }
@@ -449,6 +629,23 @@ function renderGridView(items) {
             <div class="text-[11px] text-slate-400 font-mono">${sizeStr}</div>
         `;
 
+        // Asynchronously load Video and PDF thumbnails
+        if (isVideoExtension(item.name) && !item.is_dir) {
+            const videoImg = card.querySelector('.video-thumb-img');
+            const videoPlaceholder = card.querySelector('.video-placeholder');
+            const videoPlayBadge = card.querySelector('.video-play-badge');
+            if (videoImg) {
+                loadVideoThumbnail(item, videoImg, videoPlaceholder, videoPlayBadge);
+            }
+        } else if (item.name.toLowerCase().endsWith('.pdf') && !item.is_dir) {
+            const pdfImg = card.querySelector('.pdf-thumb-img');
+            const pdfPlaceholder = card.querySelector('.pdf-placeholder');
+            if (pdfImg) {
+                loadPdfThumbnail(item, pdfImg, pdfPlaceholder);
+            }
+        }
+
+        // Desktop Click / Double Click interaction
         card.addEventListener('click', (e) => {
             if (e.detail === 1) {
                 highlightSelected(card);
@@ -486,17 +683,29 @@ function attachContextEvents(element, item) {
         openItemContextMenu(e.pageX, e.pageY, item);
     });
 
-    // Mobile Long-Press (Hold for > 500ms)
+    // Mobile Touch Gesture Engine:
+    // - Long-press (>= 500ms) -> opens mobile bottom-sheet menu
+    // - Single tap -> highlights / selects item
+    // - Double tap (< 300ms) -> opens folder / viewer modal
     let touchHoldTimer = null;
     let touchStartX = 0;
     let touchStartY = 0;
+    let isLongPressTriggered = false;
+    let movedFar = false;
 
     element.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 1) {
+            clearTimeout(touchHoldTimer);
+            return;
+        }
         const touch = e.touches[0];
         touchStartX = touch.clientX;
         touchStartY = touch.clientY;
+        isLongPressTriggered = false;
+        movedFar = false;
 
         touchHoldTimer = setTimeout(() => {
+            isLongPressTriggered = true;
             if (navigator.vibrate) navigator.vibrate(40);
             openMobileBottomSheet(item);
         }, 500);
@@ -505,12 +714,39 @@ function attachContextEvents(element, item) {
     element.addEventListener('touchmove', (e) => {
         const touch = e.touches[0];
         if (Math.abs(touch.clientX - touchStartX) > 10 || Math.abs(touch.clientY - touchStartY) > 10) {
+            movedFar = true;
             clearTimeout(touchHoldTimer);
         }
     }, { passive: true });
 
-    element.addEventListener('touchend', () => clearTimeout(touchHoldTimer));
-    element.addEventListener('touchcancel', () => clearTimeout(touchHoldTimer));
+    element.addEventListener('touchend', (e) => {
+        clearTimeout(touchHoldTimer);
+        if (isLongPressTriggered || movedFar) {
+            return;
+        }
+
+        const now = Date.now();
+        const lastTap = element._lastTapTime || 0;
+        const timeDiff = now - lastTap;
+
+        if (timeDiff < 300 && timeDiff > 30) {
+            // Double-tap detected (< 300ms threshold)
+            element._lastTapTime = 0;
+            if (item.is_dir) {
+                loadPath(item.path);
+            } else {
+                openItemViewer(item);
+            }
+        } else {
+            // Single-tap: select / highlight item
+            element._lastTapTime = now;
+            highlightSelected(element);
+        }
+    });
+
+    element.addEventListener('touchcancel', () => {
+        clearTimeout(touchHoldTimer);
+    });
 }
 
 // Canvas Empty Space Context Menu
@@ -601,10 +837,14 @@ function openMobileBottomSheet(item) {
     sheetItemIcon.innerHTML = `<i data-lucide="${getIconForFile(item)}" class="w-5 h-5 ${getIconColorForFile(item.name)}"></i>`;
 
     const isEditable = isTextExtension(item.name) && !item.is_dir;
+    const isVideo = isVideoExtension(item.name) && !item.is_dir;
+    const openTitle = item.is_dir ? 'Open Folder' : (isVideo ? 'Play Video' : 'Open / Preview');
+    const openIcon = item.is_dir ? 'folder-open' : (isVideo ? 'play-circle' : 'external-link');
 
     let actions = `
-        <button onclick="handleContextAction('open')" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-50 flex items-center gap-3 active:bg-slate-100">
-            <i data-lucide="external-link" class="w-5 h-5 text-blue-600"></i> ${item.is_dir ? 'Open Folder' : 'Open / Preview'}
+        <button onclick="handleContextAction('open')" class="w-full text-left px-4 py-3 rounded-xl hover:bg-blue-50 flex items-center gap-3 active:bg-blue-100 font-semibold text-blue-700 bg-blue-50/70 border border-blue-100 mb-2">
+            <i data-lucide="${openIcon}" class="w-5 h-5 text-blue-600"></i>
+            <span>${openTitle}</span>
         </button>
     `;
 
@@ -1243,15 +1483,37 @@ document.getElementById('lb-download').addEventListener('click', () => {
 // Video Player Modal
 function openVideoPlayer(item, streamUrl) {
     mediaModalTitle.innerText = item.name;
+    const mimeType = getVideoMimeType(item.name);
     mediaPlayerContainer.innerHTML = `
-        <video controls autoplay class="w-full max-h-[75vh] rounded-b-2xl bg-black focus:outline-none">
-            <source src="${streamUrl}" type="video/mp4">
-            <source src="${streamUrl}" type="video/webm">
+        <video controls autoplay playsinline preload="metadata" src="${streamUrl}" class="w-full max-h-[75vh] rounded-b-2xl bg-black focus:outline-none">
+            <source src="${streamUrl}" type="${mimeType}">
             Your browser does not support HTML5 video streaming.
         </video>
     `;
     mediaModal.classList.remove('hidden');
     mediaModal.classList.add('flex');
+}
+
+function getVideoMimeType(name) {
+    const ext = name.split('.').pop().toLowerCase();
+    switch (ext) {
+        case 'mp4':
+        case 'm4v':
+            return 'video/mp4';
+        case 'webm':
+            return 'video/webm';
+        case 'mkv':
+            return 'video/x-matroska';
+        case 'mov':
+            return 'video/quicktime';
+        case 'ogg':
+        case 'ogv':
+            return 'video/ogg';
+        case 'avi':
+            return 'video/x-msvideo';
+        default:
+            return 'video/mp4';
+    }
 }
 
 function openAudioPlayer(item, streamUrl) {
@@ -1275,6 +1537,18 @@ document.querySelectorAll('.close-media').forEach(btn => {
     btn.addEventListener('click', () => {
         mediaModal.classList.remove('flex');
         mediaModal.classList.add('hidden');
+        const video = mediaPlayerContainer.querySelector('video');
+        if (video) {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+        }
+        const audio = mediaPlayerContainer.querySelector('audio');
+        if (audio) {
+            audio.pause();
+            audio.removeAttribute('src');
+            audio.load();
+        }
         mediaPlayerContainer.innerHTML = '';
     });
 });
@@ -1735,12 +2009,12 @@ function isImageExtension(name) {
 
 function isVideoExtension(name) {
     const ext = name.split('.').pop().toLowerCase();
-    return ['mp4', 'webm', 'mkv'].includes(ext);
+    return ['mp4', 'webm', 'mkv', 'mov', 'ogg', 'ogv', 'm4v', 'avi'].includes(ext);
 }
 
 function isAudioExtension(name) {
     const ext = name.split('.').pop().toLowerCase();
-    return ['mp3', 'wav', 'ogg', 'aac', 'flac'].includes(ext);
+    return ['mp3', 'wav', 'ogg', 'aac', 'flac', 'm4a'].includes(ext);
 }
 
 function isTextExtension(name) {
@@ -1782,6 +2056,14 @@ function initEventListeners() {
             if (!mediaModal.classList.contains('hidden')) document.querySelector('.close-media').click();
             if (!pdfModal.classList.contains('hidden')) closePdfViewer();
             if (!editorModal.classList.contains('hidden')) document.querySelector('.close-editor').click();
+        }
+
+        // F5 or Ctrl+R / Cmd+R to soft-refresh current directory when inside app
+        if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) {
+            if (!appLayout.classList.contains('hidden') && loginOverlay.classList.contains('hidden')) {
+                e.preventDefault();
+                refreshCurrentDirectory();
+            }
         }
     });
 }
