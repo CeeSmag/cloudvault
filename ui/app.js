@@ -443,6 +443,7 @@ async function handleUpload(fileList) {
     const formData = new FormData();
     for (let i = 0; i < fileList.length; i++) {
         formData.append('files', fileList[i]);
+        formData.append('mtimes', fileList[i].lastModified); // pass mtime for each file
     }
     formData.append('path', currentPath);
     

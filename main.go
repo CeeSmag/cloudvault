@@ -267,7 +267,9 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	files := r.MultipartForm.File["files"]
-	for _, fileHeader := range files {
+	mtimes := r.MultipartForm.Value["mtimes"]
+	
+	for i, fileHeader := range files {
 		file, err := fileHeader.Open()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -281,11 +283,20 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		defer out.Close()
 
 		if _, err := io.Copy(out, file); err != nil {
+			out.Close()
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		out.Close()
+
+		if i < len(mtimes) {
+			var ts int64
+			if _, err := fmt.Sscanf(mtimes[i], "%d", &ts); err == nil {
+				mtime := time.UnixMilli(ts)
+				os.Chtimes(destFile, mtime, mtime)
+			}
 		}
 	}
 	w.WriteHeader(http.StatusOK)
