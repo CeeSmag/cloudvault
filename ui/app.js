@@ -260,23 +260,53 @@ btnForward.addEventListener('click', () => {
 });
 
 async function refreshCurrentDirectory() {
-    const icon = document.getElementById('refresh-icon') || (btnRefresh ? btnRefresh.querySelector('i') : null);
-    if (icon) icon.classList.add('is-refreshing', 'animate-spin');
+    if (!btnRefresh || btnRefresh.disabled) return;
+
+    // Debounce & state setup: disable button and trigger rotation animation
+    btnRefresh.disabled = true;
+    btnRefresh.classList.add('is-refreshing', 'animate-spin');
+
+    const icon = btnRefresh.querySelector('svg') || btnRefresh.querySelector('i') || document.getElementById('refresh-icon');
+    if (icon) {
+        icon.classList.add('is-refreshing', 'animate-spin');
+    }
+
     try {
-        await loadPath(currentPath, false);
+        // Enforce minimum animation duration of ~400ms for smooth UX
+        await Promise.all([
+            loadPath(currentPath, false),
+            new Promise(resolve => setTimeout(resolve, 400))
+        ]);
         updateStorageStats();
         showToast('Directory refreshed', 'info');
     } catch (err) {
-        showToast('Failed to refresh: ' + err.message, 'error');
+        showToast('Failed to refresh: ' + (err.message || 'Error'), 'error');
     } finally {
-        setTimeout(() => {
-            if (icon) icon.classList.remove('is-refreshing', 'animate-spin');
-        }, 500);
+        // Guaranteed state reset: re-enable button and clear animation classes and transforms
+        btnRefresh.disabled = false;
+        btnRefresh.classList.remove('is-refreshing', 'animate-spin');
+        btnRefresh.style.transform = '';
+
+        // Unconditionally remove animation classes and transforms from all child elements
+        const allChildElements = btnRefresh.querySelectorAll('*');
+        allChildElements.forEach(el => {
+            el.classList.remove('is-refreshing', 'animate-spin');
+            el.style.transform = '';
+        });
+
+        const standaloneIcon = document.getElementById('refresh-icon');
+        if (standaloneIcon) {
+            standaloneIcon.classList.remove('is-refreshing', 'animate-spin');
+            standaloneIcon.style.transform = '';
+        }
     }
 }
 
 if (btnRefresh) {
-    btnRefresh.addEventListener('click', refreshCurrentDirectory);
+    btnRefresh.addEventListener('click', (e) => {
+        e.preventDefault();
+        refreshCurrentDirectory();
+    });
 }
 
 function updateBreadcrumbs() {

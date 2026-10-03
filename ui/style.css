@@ -132,13 +132,26 @@
 .nav-btn {
     transition: all 0.15s ease-in-out;
 }
-.nav-btn:active {
+.nav-btn:active:not(:disabled) {
     transform: scale(0.92);
+}
+.nav-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
 }
 
 /* Refresh spin animation */
-.is-refreshing {
+.is-refreshing,
+#btn-refresh.is-refreshing svg,
+#btn-refresh.is-refreshing i {
     animation: spin 0.75s linear infinite !important;
+}
+
+#btn-refresh:not(.is-refreshing) svg,
+#btn-refresh:not(.is-refreshing) i,
+#btn-refresh:not(.is-refreshing) {
+    animation: none;
+    transform: none !important;
 }
 
 @keyframes spin {
