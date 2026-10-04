@@ -885,6 +885,7 @@ func renderDashboard(cfg *Config) {
 		fmt.Sprintf("[8] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
 		fmt.Sprintf("[9] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
 		tsInstallLine,
+		fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
 		fmt.Sprintf("[0] Apply Settings & Launch Web Application (or press Enter)"),
 	}
 
@@ -892,7 +893,7 @@ func renderDashboard(cfg *Config) {
 	if !isSideBySide {
 		menuBoxWidth = headerWidth
 	}
-	h3 := boxTop("3 CONFIGURATION & QUICK ACTIONS", colGreen+"10 Items Configured"+ansiReset, menuBoxWidth)
+	h3 := boxTop("3 CONFIGURATION & QUICK ACTIONS", colGreen+"11 Items Configured"+ansiReset, menuBoxWidth)
 	fmt.Println(h3)
 
 	for _, m := range menuLines {
@@ -903,12 +904,13 @@ func renderDashboard(cfg *Config) {
 	fmt.Println(boxBottom(menuBoxWidth))
 
 	// 8. Keybind Footer Bar
-	keyBar := fmt.Sprintf(" %s[1-9]%s Setup  %s[t]%s Pacman Tailscale  %s[m]%s Live Monitor HUD  %s[o]%s Open Web  %s[r]%s Restart  %s[q]%s Quit ",
+	keyBar := fmt.Sprintf(" %s[1-9]%s Setup  %s[t]%s Tailscale  %s[m]%s Live Monitor  %s[o]%s Web  %s[r]%s Restart  %s[99]%s Uninstall  %s[q]%s Quit ",
 		ansiBold+colCyan, ansiReset,
 		ansiBold+colCyan, ansiReset,
 		ansiBold+colNeonGreen, ansiReset,
 		ansiBold+colYellow, ansiReset,
 		ansiBold+colOrange, ansiReset,
+		ansiBold+colRed, ansiReset,
 		ansiBold+colRed, ansiReset,
 	)
 	fmt.Printf("\n%s\n", keyBar)
@@ -923,7 +925,7 @@ func runInteractiveDashboard(cfg *Config) {
 		fmt.Print("\033[H\033[2J")
 		renderDashboard(cfg)
 
-		fmt.Printf("\n%sCloudVault-Setup%s %s❯%s Enter selection [1-9, t, 0] or press [Enter] to start: ", ansiBrightCyan, ansiReset, ansiBrightGreen, ansiReset)
+		fmt.Printf("\n%sCloudVault-Setup%s %s❯%s Enter selection [1-9, t, 99, 0] or press [Enter] to start: ", ansiBrightCyan, ansiReset, ansiBrightGreen, ansiReset)
 		input, err := reader.ReadString('\n')
 		if err != nil {
 			break
@@ -1111,12 +1113,15 @@ func runInteractiveDashboard(cfg *Config) {
 			cmd.Stdin = os.Stdin
 			_ = cmd.Run()
 
+		case "99", "uninstall", "remove":
+			handleFullUninstall(cfg, reader)
+
 		case "q", "exit":
 			fmt.Println("\nExiting CloudVault setup.")
 			return
 
 		default:
-			fmt.Printf("\nInvalid option: %s. Enter [1-9], [t], [0], [m], [o], [r], or [q].\n", input)
+			fmt.Printf("\nInvalid option: %s. Enter [1-9], [t], [99], [0], [m], [o], [r], or [q].\n", input)
 			time.Sleep(1 * time.Second)
 		}
 	}
