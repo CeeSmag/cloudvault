@@ -37,7 +37,15 @@ func main() {
 	flag.Int64Var(&maxUploadMB, "max-upload", 0, "Maximum upload size in megabytes")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
+	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
+	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.Parse()
+
+	// Handle explicit install flag
+	if forceInstall {
+		checkAndPromptSelfInstall()
+		return
+	}
 
 	// Apply CLI overrides if specified
 	flagPasswordProvided := masterPassword != ""
@@ -59,6 +67,7 @@ func main() {
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
 	if forceDashboard || (!forceServer && !flagPasswordProvided) {
+		checkAndPromptSelfInstall()
 		runInteractiveDashboard(cfg)
 		return
 	}
