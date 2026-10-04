@@ -291,4 +291,25 @@
     }
 }
 
+/* ================= DEEP SEARCH TOGGLE STYLING ================= */
+
+#search-recursive-label {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#search-recursive-label.is-active,
+#search-recursive-label:has(#search-recursive:checked) {
+    color: #2563eb;
+    background-color: #eff6ff;
+}
+
+#search-recursive:checked + #search-recursive-text,
+#search-recursive:checked + span {
+    color: #2563eb;
+    font-weight: 600;
+}
+
+
 

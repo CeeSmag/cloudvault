@@ -31,6 +31,7 @@ const searchModeToggle = document.getElementById('search-mode-toggle');
 const searchModeLabel = document.getElementById('search-mode-label');
 const searchModeIcon = document.getElementById('search-mode-icon');
 const searchRecursiveCheckbox = document.getElementById('search-recursive');
+const searchRecursiveLabel = document.getElementById('search-recursive-label');
 const btnSearchClear = document.getElementById('btn-search-clear');
 
 const btnBack = document.getElementById('btn-back');
@@ -1852,8 +1853,21 @@ btnSearchClear.addEventListener('click', () => {
     triggerSearch();
 });
 
-searchRecursiveCheckbox.addEventListener('change', (e) => {
+function updateSearchRecursiveUI() {
+    if (!searchRecursiveLabel) return;
+    if (isSearchRecursive) {
+        searchRecursiveLabel.classList.add('is-active');
+    } else {
+        searchRecursiveLabel.classList.remove('is-active');
+    }
+}
+
+searchRecursiveCheckbox.addEventListener('change', async (e) => {
     isSearchRecursive = e.target.checked;
+    updateSearchRecursiveUI();
+    if (!isSearchRecursive && searchInput.value.trim()) {
+        await loadPath(currentPath);
+    }
     triggerSearch();
 });
 
