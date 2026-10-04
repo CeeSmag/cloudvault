@@ -40,7 +40,7 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		"  • Stop & disable Tailscale system daemon (tailscaled.service)",
 		"  • Uninstall Tailscale package via pacman (Arch Linux / CachyOS)",
 		"  • Remove global command PATH symlinks (/usr/local/bin, ~/.local/bin)",
-		"  • Delete configuration and runtime manifests (config.json)",
+		"  • Delete configuration and runtime manifests (~/.config/couldvault-config.json)",
 		"",
 		fmt.Sprintf("  • Storage Directory: %s", displayPath),
 	}
@@ -161,6 +161,11 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		_ = os.Remove(cfgFile)
 		fmt.Printf("  %s✓ Configuration file removed: %s%s\n", colNeonGreen, cfgFile, ansiReset)
 	}
+	if homeDir != "" {
+		_ = os.Remove(filepath.Join(homeDir, ".config", "couldvault-config.json"))
+		_ = os.Remove(filepath.Join(homeDir, ".config", "cloudvault-config.json"))
+	}
+	_ = os.Remove("config.json")
 
 	if deleteStorage {
 		if absPath, err := filepath.Abs(cfg.StorageDir); err == nil {

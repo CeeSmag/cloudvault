@@ -68,7 +68,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)                                              │
 │ [3]  Set Master Access Password [●●●●●●●●] (Configured) ✓                                                          │
 │ [4]  Download & Setup Tailscale (Pacman) [Installed: YES] ✓                                                        │
-│ [5]  Configure Root Storage Directory [./storage] (Set) ✓                                                          │
+│ [5]  Configure Root Storage Directory [~/cloudvault] (Set) ✓                                                       │
 │ [6]  Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                             │
 │ [7]  Enable CloudVault Run on Startup [systemd: YES] ✓                                                             │
 │ [8]  Enable Tailscale Run on Startup [systemd: YES] ✓                                                              │
@@ -146,8 +146,8 @@ To completely remove CloudVault and all associated components, select Option `[9
 5. **Tailscale Package**: Uninstalls Tailscale via `pacman -Rns --noconfirm tailscale` and cleans `/var/lib/tailscale`.
 6. **Command PATH Symlinks**: Removes binaries from `/usr/local/bin/cloudvault` and `~/.local/bin/cloudvault`.
 7. **Configuration & Storage Cleanup**:
-   - Removes `config.json`.
-   - **Storage Safety Guarantee**: The user's storage directory is **strictly preserved by default**. To prevent accidental data loss, the user must explicitly type `delete-storage` when prompted; otherwise, all files remain untouched.
+   - Removes configuration file (`~/.config/couldvault-config.json`).
+   - **Storage Safety Guarantee**: The user's storage directory (`~/cloudvault`) is **strictly preserved by default**. To prevent accidental data loss, the user must explicitly type `delete-storage` when prompted; otherwise, all files remain untouched.
 
 ---
 
@@ -193,16 +193,16 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 7. Persistent Configuration (`config.json`)
+## 7. Persistent Configuration (`~/.config/couldvault-config.json`)
 
-All configuration is stored locally in `config.json` and auto-reloaded:
+All configuration is stored dynamically in `/home/[user]/.config/couldvault-config.json` and auto-reloaded:
 
 ```json
 {
   "master_password": "your-secure-password",
   "listen_addr": "127.0.0.1:8080",
-  "storage_dir": "/path/to/cloudvault/storage",
-  "trash_dir": "/path/to/cloudvault/storage/.trash",
+  "storage_dir": "/home/user/cloudvault",
+  "trash_dir": "/home/user/cloudvault/.trash",
   "max_upload_mb": 5000,
   "trash_ttl_days": 30,
   "tray_enabled": true
@@ -213,7 +213,7 @@ All configuration is stored locally in `config.json` and auto-reloaded:
 |---|---|---|
 | `master_password` | String | Master password for web authentication. |
 | `listen_addr` | String | Network address and listening port (e.g. `127.0.0.1:8080` or `:8080`). |
-| `storage_dir` | String | Root directory for file storage. |
+| `storage_dir` | String | Root directory for file storage (defaults to `~/cloudvault`). |
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
@@ -226,7 +226,7 @@ All configuration is stored locally in `config.json` and auto-reloaded:
 While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, Docker containers, and CI/CD pipelines:
 
 ```bash
-cloudvault --password "your-password" --addr ":8080" --dir "./storage"
+cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 ```
 
 | Flag | Default | Description |
@@ -235,9 +235,9 @@ cloudvault --password "your-password" --addr ":8080" --dir "./storage"
 | `--server` | `false` | Run directly in headless web server mode (bypasses dashboard). |
 | `--install` | `false` | Force execute the PATH self-installation wizard. |
 | `--no-install` | `false` | Skip self-installation checks. |
-| `--password` | `config.json` | Master password override for single-gate web access. |
+| `--password` | `~/.config/couldvault-config.json` | Master password override for single-gate web access. |
 | `--addr` | `:8080` | Network address and listening port. |
-| `--dir` | `./storage` | Host OS directory where files are stored. |
+| `--dir` | `~/cloudvault` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
 | `--max-upload` | `5000` | Maximum upload size threshold in megabytes (MB). |
 

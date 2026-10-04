@@ -23,6 +23,9 @@ test_thumb/
 *.log
 /tmp/
 *.tmp
+config.json
+couldvault-config.json
+cloudvault-config.json
 *.swp
 *~
 .DS_Store

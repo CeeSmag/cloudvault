@@ -1342,15 +1342,13 @@ func runInteractiveDashboard(cfg *Config) {
 			dir, _ := reader.ReadString('\n')
 			dir = strings.TrimSpace(dir)
 			if dir != "" {
-				absDir, err := filepath.Abs(dir)
-				if err == nil {
-					_ = os.MkdirAll(absDir, 0755)
-					cfg.StorageDir = absDir
-					cfg.TrashDir = filepath.Join(absDir, ".trash")
-					_ = os.MkdirAll(cfg.TrashDir, 0755)
-					_ = saveConfig(cfg)
-					fmt.Printf("%s✓ Storage directory updated to %s%s\n", ansiBrightGreen, absDir, ansiReset)
-				}
+				absDir := resolveStorageDir(dir)
+				_ = os.MkdirAll(absDir, 0755)
+				cfg.StorageDir = absDir
+				cfg.TrashDir = filepath.Join(absDir, ".trash")
+				_ = os.MkdirAll(cfg.TrashDir, 0755)
+				_ = saveConfig(cfg)
+				fmt.Printf("%s✓ Storage directory updated to %s%s\n", ansiBrightGreen, absDir, ansiReset)
 			}
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
@@ -1633,7 +1631,10 @@ func installOrEnableSystemdService(cfg *Config) {
 	if err != nil {
 		realExe = exe
 	}
-	workDir := filepath.Dir(realExe)
+	workDir := currentUser.HomeDir
+	if workDir == "" {
+		workDir = filepath.Dir(realExe)
+	}
 	groupName := currentUser.Username
 	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
 		groupName = g.Name
@@ -1643,6 +1644,9 @@ func installOrEnableSystemdService(cfg *Config) {
 	if desktopEnv == "" {
 		desktopEnv = "KDE"
 	}
+
+	// Ensure config file exists in user's ~/.config before service starts
+	_ = saveConfig(cfg)
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
@@ -1654,6 +1658,7 @@ Type=simple
 User=%s
 Group=%s
 WorkingDirectory=%s
+Environment=HOME=%s
 Environment=XDG_CURRENT_DESKTOP=%s
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
 ExecStart=%s --server
@@ -1663,7 +1668,7 @@ LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
-`, currentUser.Username, groupName, workDir, desktopEnv, currentUser.Uid, realExe)
+`, currentUser.Username, groupName, workDir, currentUser.HomeDir, desktopEnv, currentUser.Uid, realExe)
 
 	tmpFile := filepath.Join(os.TempDir(), "cloudvault.service")
 	if err := os.WriteFile(tmpFile, []byte(serviceContent), 0644); err != nil {
