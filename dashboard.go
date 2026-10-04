@@ -1068,35 +1068,35 @@ func renderDashboard(cfg *Config) {
 
 	var tsInstallLine string
 	if _, err := exec.LookPath("tailscale"); err == nil {
-		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		tsInstallLine = fmt.Sprintf("[12] Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
 	} else {
-		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
+		tsInstallLine = fmt.Sprintf("[12] Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
 	}
 
 	var startLine, stopLine string
 	if cvOnline || sysStatus.Active {
-		startLine = fmt.Sprintf("[start] Start CloudVault Service %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[stop]  Stop CloudVault Service (Close Port & Sever Outside Access)%s", colRed, ansiReset)
+		startLine = fmt.Sprintf("[1]  Start CloudVault Service %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault Service (Close Port & Sever Outside Access)%s", colRed, ansiReset)
 	} else {
-		startLine = fmt.Sprintf("%s[start] Start CloudVault Service (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[stop]  Stop CloudVault Service %s[Stopped: ● OFFLINE]%s %s✗%s", ansiDim, ansiReset, colRed, ansiReset, colRed, ansiReset)
+		startLine = fmt.Sprintf("%s[1]  Start CloudVault Service (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
+		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault Service %s[Stopped: ● OFFLINE]%s %s✗%s", ansiDim, ansiReset, colRed, ansiReset, colRed, ansiReset)
 	}
 
 	menuLines := []string{
 		startLine,
 		stopLine,
-		fmt.Sprintf("[1] Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("[2] Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("[3] Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[4] Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
-		fmt.Sprintf("[5] Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
-		fmt.Sprintf("[6] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
-		fmt.Sprintf("[7] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[8] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
-		fmt.Sprintf("[9] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
+		fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
+		fmt.Sprintf("[4]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
+		fmt.Sprintf("[5]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
+		fmt.Sprintf("[6]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
+		fmt.Sprintf("[7]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
+		fmt.Sprintf("[8]  Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
+		fmt.Sprintf("[9]  Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
+		fmt.Sprintf("[10] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
+		fmt.Sprintf("[11] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
 		tsInstallLine,
+		fmt.Sprintf("[13] Apply Settings & Launch Web Application (or press Enter)"),
 		fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
-		fmt.Sprintf("[0] Apply Settings & Launch Web Application (or press Enter)"),
 	}
 
 	menuBoxWidth := totalWidth
@@ -1114,12 +1114,11 @@ func renderDashboard(cfg *Config) {
 	fmt.Println(boxBottom(menuBoxWidth))
 
 	// 8. Keybind Footer Bar
-	keyBar := fmt.Sprintf(" %s[start]%s Start  %s[stop]%s Stop  %s[r]%s Restart  %s[1-9]%s Settings  %s[t]%s Tailscale  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
+	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[3-13]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
 		ansiBold+colNeonGreen, ansiReset,
 		ansiBold+colRed, ansiReset,
+		ansiBold+colCyan, ansiReset,
 		ansiBold+colOrange, ansiReset,
-		ansiBold+colCyan, ansiReset,
-		ansiBold+colCyan, ansiReset,
 		ansiBold+colYellow, ansiReset,
 		ansiBold+colRed, ansiReset,
 		ansiBold+colRed, ansiReset,
@@ -1279,7 +1278,7 @@ func runInteractiveDashboard(cfg *Config) {
 		fmt.Print("\033[H")
 		renderDashboard(cfg)
 
-		fmt.Printf("\n%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [start, stop, 1-9, r, o, 99, q] or [Enter]: \033[K",
+		fmt.Printf("\n%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [1-13, r, o, 99, q] or [Enter]: \033[K",
 			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset)
 		spinnerIdx++
 
@@ -1295,20 +1294,20 @@ func runInteractiveDashboard(cfg *Config) {
 		input = strings.TrimSpace(input)
 
 		switch strings.ToLower(input) {
-		case "":
+		case "", "13", "0":
 			handleLaunchOrMonitor(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
-		case "start", "s", "start cloudvault":
+		case "1", "start", "s", "start cloudvault":
 			handleStartCloudVault(cfg)
 			fmt.Print("\033[H\033[2J")
 
-		case "stop", "x", "stop cloudvault", "halt":
+		case "2", "stop", "x", "stop cloudvault", "halt":
 			handleStopCloudVault(cfg)
 			fmt.Print("\033[H\033[2J")
 
-		case "1":
-			fmt.Printf("\n%s[1] Set Master Access Password%s\n", ansiBrightCyan, ansiReset)
+		case "3":
+			fmt.Printf("\n%s[3] Set Master Access Password%s\n", ansiBrightCyan, ansiReset)
 			fmt.Print("Enter new master password (leave blank to keep current): ")
 			pass, _ := reader.ReadString('\n')
 			pass = strings.TrimSpace(pass)
@@ -1320,8 +1319,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "2":
-			fmt.Printf("\n%s[2] Configure Root Storage Directory%s\n", ansiBrightCyan, ansiReset)
+		case "4":
+			fmt.Printf("\n%s[4] Configure Root Storage Directory%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %s\n", cfg.StorageDir)
 			fmt.Print("Enter new storage path (leave blank to keep current): ")
 			dir, _ := reader.ReadString('\n')
@@ -1340,8 +1339,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "3":
-			fmt.Printf("\n%s[3] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
+		case "5":
+			fmt.Printf("\n%s[5] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
 			fmt.Print("Enter new listen address/port [default: 127.0.0.1:8080]: ")
 			port, _ := reader.ReadString('\n')
@@ -1354,7 +1353,7 @@ func runInteractiveDashboard(cfg *Config) {
 			confirm, _ := reader.ReadString('\n')
 			if strings.ToLower(strings.TrimSpace(confirm)) == "y" {
 				if _, err := exec.LookPath("tailscale"); err != nil {
-					fmt.Printf("%sTailscale is not installed. Run option [t] to install.%s\n", ansiRed, ansiReset)
+					fmt.Printf("%sTailscale is not installed. Run option [12] to install.%s\n", ansiRed, ansiReset)
 					time.Sleep(2 * time.Second)
 					break
 				}
@@ -1373,15 +1372,15 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "4":
+		case "6":
 			installOrEnableSystemdService(cfg)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "5":
-			fmt.Printf("\n%s[5] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+		case "7":
+			fmt.Printf("\n%s[7] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [t] first.%s\n", ansiRed, ansiReset)
+				fmt.Printf("%sTailscale is not installed. Run option [12] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
 				break
 			}
@@ -1394,8 +1393,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(2 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "6":
-			fmt.Printf("\n%s[6] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
+		case "8":
+			fmt.Printf("\n%s[8] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d MB\n", cfg.MaxUploadMB)
 			fmt.Print("Enter max upload limit in MB: ")
 			val, _ := reader.ReadString('\n')
@@ -1408,8 +1407,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "7":
-			fmt.Printf("\n%s[7] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
+		case "9":
+			fmt.Printf("\n%s[9] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d Days\n", cfg.TrashTTLDays)
 			fmt.Print("Enter retention days: ")
 			val, _ := reader.ReadString('\n')
@@ -1422,14 +1421,14 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "8":
+		case "10":
 			cfg.TrayEnabled = !cfg.TrayEnabled
 			_ = saveConfig(cfg)
 			state := colRed + "OFF (Disabled)" + ansiReset
 			if cfg.TrayEnabled {
 				state = colNeonGreen + "ON (Enabled)" + ansiReset
 			}
-			fmt.Printf("\n%s[8] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("\n%s[10] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Updating system tray status to: %s\n", state)
 
 			resultMsg := syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
@@ -1439,10 +1438,10 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "9":
-			fmt.Printf("\n%s[9] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
+		case "11":
+			fmt.Printf("\n%s[11] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [t] first.%s\n", ansiRed, ansiReset)
+				fmt.Printf("%sTailscale is not installed. Run option [12] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
 				break
 			}
@@ -1460,7 +1459,7 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(2 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "t", "tailscale":
+		case "12", "t", "tailscale":
 			handleTailscaleInstallAndSetup(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
@@ -1505,7 +1504,7 @@ func runInteractiveDashboard(cfg *Config) {
 			return
 
 		default:
-			fmt.Printf("\nInvalid option: %s. Enter [1-9], [t], [r], [o], [99], or [q].\n", input)
+			fmt.Printf("\nInvalid option: %s. Enter [1-13], [r], [o], [99], or [q].\n", input)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 		}
