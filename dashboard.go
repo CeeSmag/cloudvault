@@ -1076,10 +1076,10 @@ func renderDashboard(cfg *Config) {
 	var startLine, stopLine string
 	if cvOnline || sysStatus.Active {
 		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)%s", colRed, ansiReset)
+		stopLine = "[2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)"
 	} else {
-		startLine = fmt.Sprintf("%s[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s %s✗%s", ansiDim, ansiReset, colRed, ansiReset, colRed, ansiReset)
+		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
+		stopLine = fmt.Sprintf("[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s", colMuted, ansiReset)
 	}
 
 	menuLines := []string{
@@ -1116,7 +1116,7 @@ func renderDashboard(cfg *Config) {
 	// 8. Keybind Footer Bar
 	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[3-13]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
 		ansiBold+colNeonGreen, ansiReset,
-		ansiBold+colRed, ansiReset,
+		ansiBold+colWhite, ansiReset,
 		ansiBold+colCyan, ansiReset,
 		ansiBold+colOrange, ansiReset,
 		ansiBold+colYellow, ansiReset,
