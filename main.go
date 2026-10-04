@@ -21,22 +21,69 @@ var (
 	rootDir        string
 	trashDirPath   string
 	maxUploadMB    int64
+	forceDashboard bool
+	forceServer    bool
 )
 
 func main() {
-	flag.StringVar(&masterPassword, "password", "", "Master password for web access (required)")
-	flag.StringVar(&listenAddr, "addr", ":8080", "Network address and listening port")
-	flag.StringVar(&rootDir, "dir", "./storage", "Root directory path where files are hosted")
+	cfg := loadConfig()
+
+	flag.StringVar(&masterPassword, "password", "", "Master password for web access")
+	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
+	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
 	flag.StringVar(&trashDirPath, "trash-dir", "", "Trash directory path (default: <dir>/.trash)")
-	flag.Int64Var(&maxUploadMB, "max-upload", 5000, "Maximum upload size in megabytes")
+	flag.Int64Var(&maxUploadMB, "max-upload", 0, "Maximum upload size in megabytes")
+	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
+	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.Parse()
 
+	// Apply CLI overrides if specified
+	flagPasswordProvided := masterPassword != ""
+	if masterPassword != "" {
+		cfg.MasterPassword = masterPassword
+	}
+	if listenAddr != "" {
+		cfg.ListenAddr = listenAddr
+	}
+	if rootDir != "" {
+		cfg.StorageDir = rootDir
+	}
+	if trashDirPath != "" {
+		cfg.TrashDir = trashDirPath
+	}
+	if maxUploadMB > 0 {
+		cfg.MaxUploadMB = maxUploadMB
+	}
+
+	// Determine if running in interactive terminal
+	isTTY := false
+	if fileInfo, err := os.Stdin.Stat(); err == nil {
+		isTTY = (fileInfo.Mode() & os.ModeCharDevice) != 0
+	}
+
+	// Launch interactive dashboard if requested, or if in a TTY without explicit password flag and not forced server
+	if forceDashboard || (isTTY && !forceServer && !flagPasswordProvided) {
+		runInteractiveDashboard(cfg)
+		return
+	}
+
+	// Server mode
+	masterPassword = cfg.MasterPassword
+	listenAddr = cfg.ListenAddr
+	rootDir = cfg.StorageDir
+	trashDirPath = cfg.TrashDir
+	maxUploadMB = cfg.MaxUploadMB
+
 	if masterPassword == "" {
-		fmt.Fprintln(os.Stderr, "Error: --password flag is required.")
-		fmt.Fprintln(os.Stderr, "Usage: ./cloudvault --password <PASSWORD> [--addr :8080] [--dir ./storage] [--trash-dir <PATH>] [--max-upload 5000]")
+		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
+		fmt.Fprintln(os.Stderr, "Run './cloudvault' in an interactive terminal to configure it, or pass --password <PASSWORD>.")
 		os.Exit(1)
 	}
 
+	runServer()
+}
+
+func runServer() {
 	// Resolve absolute paths
 	var err error
 	rootDir, err = filepath.Abs(rootDir)

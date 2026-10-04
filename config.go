@@ -1,0 +1,69 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// Config represents persistent application settings.
+type Config struct {
+	MasterPassword string `json:"master_password"`
+	ListenAddr     string `json:"listen_addr"`
+	StorageDir     string `json:"storage_dir"`
+	TrashDir       string `json:"trash_dir"`
+	MaxUploadMB    int64  `json:"max_upload_mb"`
+	TrashTTLDays   int    `json:"trash_ttl_days"`
+	TrayEnabled    bool   `json:"tray_enabled"`
+}
+
+// defaultConfig returns sensible default configuration values.
+func defaultConfig() *Config {
+	pwd, _ := os.Getwd()
+	if pwd == "" {
+		pwd = "."
+	}
+	storagePath := filepath.Join(pwd, "storage")
+	return &Config{
+		MasterPassword: "change-me",
+		ListenAddr:     "127.0.0.1:8080",
+		StorageDir:     storagePath,
+		TrashDir:       filepath.Join(storagePath, ".trash"),
+		MaxUploadMB:    5000,
+		TrashTTLDays:   30,
+		TrayEnabled:    true,
+	}
+}
+
+// configFilePath locates or defaults to config.json.
+func configFilePath() string {
+	if _, err := os.Stat("config.json"); err == nil {
+		return "config.json"
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "config.json")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return "config.json"
+}
+
+// loadConfig reads config.json or returns defaults.
+func loadConfig() *Config {
+	cfg := defaultConfig()
+	data, err := os.ReadFile(configFilePath())
+	if err == nil {
+		_ = json.Unmarshal(data, cfg)
+	}
+	return cfg
+}
+
+// saveConfig saves the configuration to config.json.
+func saveConfig(cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(configFilePath(), data, 0644)
+}
