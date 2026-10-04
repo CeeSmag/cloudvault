@@ -6,20 +6,33 @@ CloudVault is a lightweight, zero-dependency, self-hosted personal cloud storage
 
 ## 1. Quick Start & Execution
 
-### Build from Source
+### Run Anywhere
+Simply run the binary:
 ```bash
-go build -o cloudvault .
+cloudvault
 ```
 
-### Launch Server
+On first run from any folder, CloudVault automatically:
+1. **Self-Installs to PATH**: Installs itself system-wide to `/usr/local/bin/cloudvault` (or `~/.local/bin/cloudvault`) so you can type `cloudvault` in any terminal (Bash, Zsh, Fish).
+2. **Interactive Setup Dashboard**: Opens a `btop`-style terminal UI to set your master password, storage directory, ports, autostart service, and Tailscale HTTPS mesh.
+3. **Persistent Settings**: Saves all configurations to `config.json`.
+4. **Systemd Service**: Runs in the background as a systemd service (`cloudvault.service`) and auto-starts on system boot.
+
+---
+
+### Optional CLI Overrides (Headless & Automation)
+While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, docker, and CI/CD pipelines:
 ```bash
-./cloudvault --password "your-secure-password" --addr ":8080" --dir "./storage"
+cloudvault --password "your-password" --addr ":8080" --dir "./storage"
 ```
 
-### CLI Arguments & Options
 | Flag | Default | Description |
 |---|---|---|
-| `--password` | *(Required)* | Master password for single-gate web access |
+| `--dashboard` | `false` | Force open the interactive terminal dashboard |
+| `--server` | `false` | Run directly in headless web server mode |
+| `--install` | `false` | Force execute the PATH self-installation wizard |
+| `--no-install` | `false` | Skip self-installation checks |
+| `--password` | `config.json` | Master password override for single-gate web access |
 | `--addr` | `:8080` | Network address and listening port |
 | `--dir` | `./storage` | Host OS directory where files are stored |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention |
