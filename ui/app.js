@@ -5,8 +5,6 @@ const FILES_BASE = '/files';
 
 // Application State
 let currentPath = '/';
-let historyStack = ['/'];
-let historyIndex = 0;
 let fileItems = [];
 let clipboard = { path: null, operation: null }; // 'copy' or 'cut'
 let currentSort = { field: 'name', asc: true };
@@ -36,7 +34,6 @@ const searchRecursiveCheckbox = document.getElementById('search-recursive');
 const btnSearchClear = document.getElementById('btn-search-clear');
 
 const btnBack = document.getElementById('btn-back');
-const btnForward = document.getElementById('btn-forward');
 const btnRefresh = document.getElementById('btn-refresh');
 const btnViewList = document.getElementById('btn-view-list');
 const btnViewGrid = document.getElementById('btn-view-grid');
@@ -211,7 +208,7 @@ btnLogout.addEventListener('click', async () => {
 
 // ================= FILE NAVIGATION & LISTING =================
 
-async function loadPath(path, addToHistory = true) {
+async function loadPath(path) {
     try {
         itemsCountLabel.innerText = 'Loading...';
         const res = await fetch(`${API_BASE}/fs/list?path=${encodeURIComponent(path)}`);
@@ -225,12 +222,6 @@ async function loadPath(path, addToHistory = true) {
         currentPath = path.startsWith('/') ? path : '/' + path;
         fileItems = data || [];
 
-        if (addToHistory) {
-            historyStack = historyStack.slice(0, historyIndex + 1);
-            historyStack.push(currentPath);
-            historyIndex = historyStack.length - 1;
-        }
-
         updateNavControls();
         updateBreadcrumbs();
         renderView();
@@ -240,24 +231,27 @@ async function loadPath(path, addToHistory = true) {
     }
 }
 
-function updateNavControls() {
-    btnBack.disabled = historyIndex <= 0;
-    btnForward.disabled = historyIndex >= historyStack.length - 1;
+function isAtRoot() {
+    if (!currentPath) return true;
+    const parts = currentPath.split('/').filter(p => p.trim().length > 0);
+    return parts.length === 0;
 }
 
-btnBack.addEventListener('click', () => {
-    if (historyIndex > 0) {
-        historyIndex--;
-        loadPath(historyStack[historyIndex], false);
+function updateNavControls() {
+    if (btnBack) {
+        btnBack.disabled = isAtRoot();
     }
-});
+}
 
-btnForward.addEventListener('click', () => {
-    if (historyIndex < historyStack.length - 1) {
-        historyIndex++;
-        loadPath(historyStack[historyIndex], false);
-    }
-});
+// Parent directory (cd ..) action
+if (btnBack) {
+    btnBack.addEventListener('click', () => {
+        if (!isAtRoot()) {
+            const parent = getParentPath(currentPath);
+            loadPath(parent);
+        }
+    });
+}
 
 async function refreshCurrentDirectory() {
     if (!btnRefresh || btnRefresh.disabled) return;
@@ -2093,6 +2087,19 @@ function initEventListeners() {
             if (!appLayout.classList.contains('hidden') && loginOverlay.classList.contains('hidden')) {
                 e.preventDefault();
                 refreshCurrentDirectory();
+            }
+        }
+
+        // Alt + ArrowUp to cd .. (Parent directory)
+        if (e.altKey && e.key === 'ArrowUp') {
+            if (!appLayout.classList.contains('hidden') && loginOverlay.classList.contains('hidden')) {
+                const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+                if (activeTag !== 'input' && activeTag !== 'textarea') {
+                    e.preventDefault();
+                    if (btnBack && !btnBack.disabled) {
+                        btnBack.click();
+                    }
+                }
             }
         }
     });
