@@ -64,6 +64,8 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ CloudVault Uptime: 00d:15m:22s                         │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
 ╰────────────────────────────────────────────────────────╯  ╰────────────────────────────────────────────────────────╯
 ╭── Configuration & Quick Actions ───────────────────────────────────────────────────────────────────────────────────╮
+│ [start] Start CloudVault Service [Running: ● ONLINE] ✓                                                             │
+│ [stop]  Stop CloudVault Service (Close Port & Sever Outside Access)                                                │
 │ [1] Set Master Access Password [●●●●●●●●] (Configured) ✓                                                           │
 │ [2] Configure Root Storage Directory [./storage] (Set) ✓                                                           │
 │ [3] Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                              │
@@ -78,23 +80,29 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [0] Apply Settings & Launch Web Application (or press Enter)                                                       │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- [1-9] Settings  [t] Tailscale  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
+ [start] Start  [stop] Stop  [r] Restart  [1-9] Settings  [t] Tailscale  [o] Web  [99] Uninstall  [q] Quit 
 
-[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [1-9, t, r, o, 99, q] or [Enter] for actions:
+[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [start, stop, 1-9, r, o, 99, q] or [Enter]:
 ```
 
 ### Dashboard Menu Options
 
 | Key | Action | Description |
 |---|---|---|
-| `[1]` | **Start / Restart Server** | Launches or restarts the background `cloudvault.service` via systemd. |
-| `[2]` | **Stop Server** | Safely stops the background web server and background workers. |
-| `[3]` | **Configure Master Password** | Prompts securely to update the web login authentication password. |
-| `[4]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
-| `[5]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
-| `[6]` | **Tailscale Remote Access** | Detects Tailscale, installs via `pacman` if missing, and manages HTTPS serve. |
-| `[7]` | **Autostart at Boot** | Toggles `systemctl enable/disable cloudvault.service`. |
+| `[start]` / `[s]` | **Start Service** | Launches `cloudvault.service` via systemd, opens listening port, restores Tailscale HTTPS serve proxy, and updates desktop tray. |
+| `[stop]` / `[x]` | **Stop Service** | Halts the background service, terminates lingering processes, resets Tailscale HTTPS serve proxy to completely sever outside remote access, and closes the listening port. |
+| `[1]` | **Configure Master Password** | Prompts securely to update the web login authentication password. |
+| `[2]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
+| `[3]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
+| `[4]` | **CloudVault Autostart** | Toggles `systemctl enable/disable cloudvault.service`. |
+| `[5]` | **Tailscale Autostart** | Toggles `systemctl enable/disable tailscaled.service`. |
+| `[6]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
+| `[7]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
 | `[8]` | **Desktop System Tray** | Toggles KDE Plasma D-Bus StatusNotifierItem integration dynamically. |
+| `[9]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
+| `[t]` | **Tailscale Remote Access** | Detects Tailscale, installs via `pacman` if missing, and manages HTTPS serve. |
+| `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
+| `[o]` | **Open Web UI** | Opens the CloudVault web client in your default web browser (`xdg-open`). |
 | `[99]` | **Complete Uninstaller** | Complete cleanup tool to remove CloudVault, Tailscale, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 
