@@ -55,14 +55,8 @@ func main() {
 		cfg.MaxUploadMB = maxUploadMB
 	}
 
-	// Determine if running in interactive terminal
-	isTTY := false
-	if fileInfo, err := os.Stdin.Stat(); err == nil {
-		isTTY = (fileInfo.Mode() & os.ModeCharDevice) != 0
-	}
-
-	// Launch interactive dashboard if requested, or if in a TTY without explicit password flag and not forced server
-	if forceDashboard || (isTTY && !forceServer && !flagPasswordProvided) {
+	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
+	if forceDashboard || (!forceServer && !flagPasswordProvided) {
 		runInteractiveDashboard(cfg)
 		return
 	}

@@ -41,10 +41,20 @@ func configFilePath() string {
 		return "config.json"
 	}
 	if exe, err := os.Executable(); err == nil {
+		if realExe, err := filepath.EvalSymlinks(exe); err == nil {
+			candidate := filepath.Join(filepath.Dir(realExe), "config.json")
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+		}
 		candidate := filepath.Join(filepath.Dir(exe), "config.json")
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
+	}
+	projectPath := "/path/to/cloudvault/config.json"
+	if _, err := os.Stat(projectPath); err == nil {
+		return projectPath
 	}
 	return "config.json"
 }
