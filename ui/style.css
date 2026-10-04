@@ -209,3 +209,86 @@
     letter-spacing: -0.01em;
 }
 
+/* ================= RESPONSIVE MOBILE PHONE HEADER ================= */
+
+@media (max-width: 767px) {
+    #main-header {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        grid-template-areas:
+            "search search search"
+            "brand  .      actions"
+            "crumbs crumbs crumbs";
+        row-gap: 0.5rem;
+        column-gap: 0.5rem;
+        padding: 0.5rem 0.75rem;
+    }
+
+    #header-search {
+        grid-area: search;
+        width: 100%;
+        max-width: 100%;
+    }
+
+    #header-brand-nav {
+        grid-area: brand;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+
+    #header-actions {
+        grid-area: actions;
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
+        margin-left: auto;
+    }
+
+    #breadcrumbs {
+        grid-area: crumbs;
+        width: 100%;
+        padding-top: 0.25rem;
+        border-top: 1px solid #f1f5f9;
+        font-size: 0.8125rem;
+    }
+}
+
+@media (min-width: 768px) {
+    #main-header {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.625rem 1rem;
+    }
+
+    #header-brand-nav {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        flex-shrink: 0;
+    }
+
+    #breadcrumbs {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    #header-search {
+        flex: 0 1 24rem;
+        max-width: 24rem;
+        min-width: 13rem;
+    }
+
+    #header-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
+        flex-shrink: 0;
+    }
+}
+
+
