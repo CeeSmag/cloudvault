@@ -1386,7 +1386,11 @@ async function updateStorageStats() {
         const res = await fetch(`${API_BASE}/fs/stats`);
         if (res.ok) {
             const data = await res.json();
-            storageStatsLabel.innerText = `${formatBytes(data.total_bytes)} Used`;
+            const formatted = formatBytes(data.total_bytes);
+            storageStatsLabel.innerText = `${formatted} Used`;
+            if (btnStorageStats) {
+                btnStorageStats.title = `Storage Used: ${formatted} (${data.total_bytes.toLocaleString()} bytes) — Click to view statistics`;
+            }
             if (data.trash_count > 0) {
                 trashBadge.classList.remove('hidden');
             } else {
