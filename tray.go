@@ -54,6 +54,7 @@ type TrayItem struct {
 	conn       *dbus.Conn
 	props      *prop.Properties
 	listenAddr string
+	busName    string
 
 	mu        sync.RWMutex
 	cvOnline  bool
@@ -619,6 +620,7 @@ func (tm *TrayManager) attemptRegister(listenAddr string) bool {
 	tray := &TrayItem{
 		conn:       conn,
 		listenAddr: listenAddr,
+		busName:    busName,
 	}
 
 	path := dbus.ObjectPath("/StatusNotifierItem")
@@ -715,13 +717,32 @@ func (tm *TrayManager) attemptRegister(listenAddr string) bool {
 	}
 	_ = conn.Export(introspect.NewIntrospectable(node), path, "org.freedesktop.DBus.Introspectable")
 
-	// Call RegisterStatusNotifierItem on StatusNotifierWatcher
+	// Call RegisterStatusNotifierItem on StatusNotifierWatcher using the full bus name
 	watcher := conn.Object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
-	call := watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, "/StatusNotifierItem")
+	call := watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, tray.busName)
 	if call.Err != nil {
 		_ = conn.Close()
 		return false
 	}
+
+	// Subscribe to StatusNotifierWatcher signals so when a host (KDE Plasma system tray)
+	// appears after boot, login, or shell restart, we re-register immediately.
+	sigChan := make(chan *dbus.Signal, 20)
+	conn.Signal(sigChan)
+
+	_ = conn.AddMatchSignal(
+		dbus.WithMatchInterface("org.kde.StatusNotifierWatcher"),
+		dbus.WithMatchMember("StatusNotifierHostRegistered"),
+	)
+	_ = conn.AddMatchSignal(
+		dbus.WithMatchInterface("org.kde.StatusNotifierWatcher"),
+		dbus.WithMatchMember("StatusNotifierHostUnregistered"),
+	)
+	_ = conn.AddMatchSignal(
+		dbus.WithMatchInterface("org.freedesktop.DBus"),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, "org.kde.StatusNotifierWatcher"),
+	)
 
 	stopChan := make(chan struct{})
 
@@ -739,18 +760,28 @@ func (tm *TrayManager) attemptRegister(listenAddr string) bool {
 	tm.running = true
 	tm.mu.Unlock()
 
-	// Launch status polling worker
-	go tm.runStatusPoller(tray, conn, stopChan)
+	// Launch status polling and host watcher worker
+	go tm.runStatusPoller(tray, conn, stopChan, sigChan)
 
 	return true
 }
 
-// runStatusPoller updates tray icon colors and tooltip every 5 seconds.
-func (tm *TrayManager) runStatusPoller(tray *TrayItem, conn *dbus.Conn, stopChan chan struct{}) {
+// runStatusPoller updates tray icon colors, tooltip, listens for StatusNotifierHost signals,
+// and ensures the tray icon stays attached across KDE Plasma logins, logouts, and restarts.
+func (tm *TrayManager) runStatusPoller(tray *TrayItem, conn *dbus.Conn, stopChan chan struct{}, sigChan chan *dbus.Signal) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
 	var lastAllOnline *bool
+
+	// Initialize host status
+	watcher := conn.Object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
+	var lastHostRegistered bool
+	if v, err := watcher.GetProperty("org.kde.StatusNotifierWatcher.IsStatusNotifierHostRegistered"); err == nil {
+		if b, ok := v.Value().(bool); ok {
+			lastHostRegistered = b
+		}
+	}
 
 	updateLoop := func() {
 		if !conn.Connected() {
@@ -784,20 +815,77 @@ func (tm *TrayManager) runStatusPoller(tray *TrayItem, conn *dbus.Conn, stopChan
 		select {
 		case <-stopChan:
 			return
+
 		case <-conn.Context().Done():
+			log.Println("[Tray] D-Bus session bus disconnected. Cleaning up tray...")
+			tm.cleanupActiveTray()
 			select {
 			case tm.wakeChan <- struct{}{}:
 			default:
 			}
 			return
+
+		case sig, ok := <-sigChan:
+			if !ok {
+				return
+			}
+			if strings.HasSuffix(sig.Name, "StatusNotifierHostRegistered") ||
+				(strings.HasSuffix(sig.Name, "NameOwnerChanged") && len(sig.Body) > 0 && sig.Body[0] == "org.kde.StatusNotifierWatcher") {
+				log.Printf("[Tray] Desktop System Tray Host registered or restarted. Re-attaching %s...", tray.busName)
+				_ = watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, tray.busName)
+				lastHostRegistered = true
+			} else if strings.HasSuffix(sig.Name, "StatusNotifierHostUnregistered") {
+				log.Println("[Tray] Desktop System Tray Host unregistered (desktop shell logout/restart).")
+				lastHostRegistered = false
+			}
+
 		case <-ticker.C:
 			if !conn.Connected() {
+				tm.cleanupActiveTray()
 				select {
 				case tm.wakeChan <- struct{}{}:
 				default:
 				}
 				return
 			}
+
+			// Periodic Host verification & auto-reconnect
+			var hostRegistered bool
+			if v, err := watcher.GetProperty("org.kde.StatusNotifierWatcher.IsStatusNotifierHostRegistered"); err == nil {
+				if b, ok := v.Value().(bool); ok {
+					hostRegistered = b
+				}
+			}
+
+			if hostRegistered {
+				shouldReRegister := !lastHostRegistered
+				if !shouldReRegister {
+					// Verify our busName is actually listed in RegisteredStatusNotifierItems
+					if itemsV, err := watcher.GetProperty("org.kde.StatusNotifierWatcher.RegisteredStatusNotifierItems"); err == nil {
+						if items, ok := itemsV.Value().([]string); ok {
+							found := false
+							for _, it := range items {
+								if strings.Contains(it, tray.busName) || strings.Contains(it, "CloudVault") {
+									found = true
+									break
+								}
+							}
+							if !found {
+								shouldReRegister = true
+							}
+						}
+					}
+				}
+
+				if shouldReRegister {
+					log.Printf("[Tray] Ensuring tray registration with active desktop host (%s)...", tray.busName)
+					_ = watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, tray.busName)
+					lastHostRegistered = true
+				}
+			} else {
+				lastHostRegistered = false
+			}
+
 			updateLoop()
 		}
 	}
