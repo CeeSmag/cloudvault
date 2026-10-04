@@ -62,8 +62,13 @@ func moveToTrash(relPath string) (*TrashItem, error) {
 		return nil, fmt.Errorf("failed to move to trash: %w", err)
 	}
 
+	cfg := loadConfig()
+	ttlDays := cfg.TrashTTLDays
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
 	deletedAt := time.Now().Unix()
-	expiresAt := deletedAt + (30 * 24 * 3600) // 30 days TTL
+	expiresAt := deletedAt + int64(ttlDays*24*3600)
 
 	var sizeBytes int64 = info.Size()
 	if info.IsDir() {
@@ -208,6 +213,13 @@ func purgeExpiredTrashItems() int {
 	now := time.Now().Unix()
 	purgedCount := 0
 
+	cfg := loadConfig()
+	ttlDays := cfg.TrashTTLDays
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
+	ttlSeconds := int64(ttlDays * 24 * 3600)
+
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".meta.json") {
 			manifestPath := filepath.Join(trashDirPath, entry.Name())
@@ -221,8 +233,8 @@ func purgeExpiredTrashItems() int {
 				continue
 			}
 
-			// Check 30-day expiration
-			if now >= item.ExpiresAt || (now-item.DeletedAt) > (30*24*3600) {
+			// Check expiration based on configured TTL
+			if (item.ExpiresAt > 0 && now >= item.ExpiresAt) || (now-item.DeletedAt) > ttlSeconds {
 				itemID := item.ID
 				if itemID == "" {
 					itemID = strings.TrimSuffix(entry.Name(), ".meta.json")

@@ -249,6 +249,10 @@ func checkCloudVaultStatus(addr string) (bool, string) {
 
 // checkTailscaleStatus queries the Tailscale daemon for connection status.
 func checkTailscaleStatus() (bool, string, string) {
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		return false, "Tailscale is not installed", ""
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -330,8 +334,12 @@ func (t *TrayItem) showStatusNotification(cvOnline bool, cvURL string, tsOnline 
 	)
 
 	if call.Err != nil {
-		log.Printf("[Tray] D-Bus Notify returned: %v, falling back to notify-send", call.Err)
-		_ = exec.Command("notify-send", "-a", "CloudVault", "-u", "normal", title, body).Run()
+		log.Printf("[Tray] D-Bus Notify returned: %v, falling back to desktop notifier", call.Err)
+		if _, err := exec.LookPath("notify-send"); err == nil {
+			_ = exec.Command("notify-send", "-a", "CloudVault", "-u", "normal", title, body).Run()
+		} else if _, err := exec.LookPath("kdialog"); err == nil {
+			_ = exec.Command("kdialog", "--title", title, "--passivepopup", body, "5").Run()
+		}
 	}
 }
 

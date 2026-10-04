@@ -233,6 +233,12 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 		PeersList: []string{},
 	}
 
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		info.IP = "Tailscale not installed"
+		info.MagicDNS = "Optional (pacman -S tailscale)"
+		return info
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -619,6 +625,11 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("Configure Tailscale Serve proxy for this port? [y/N]: ")
 			confirm, _ := reader.ReadString('\n')
 			if strings.ToLower(strings.TrimSpace(confirm)) == "y" {
+				if _, err := exec.LookPath("tailscale"); err != nil {
+					fmt.Printf("%sTailscale is not installed. Run 'sudo pacman -S tailscale' first.%s\n", ansiRed, ansiReset)
+					time.Sleep(2 * time.Second)
+					break
+				}
 				fmt.Println("Configuring Tailscale serve...")
 				rawPort := strings.TrimPrefix(cfg.ListenAddr, ":")
 				if strings.Contains(rawPort, ":") {
@@ -638,6 +649,11 @@ func runInteractiveDashboard(cfg *Config) {
 
 		case "5":
 			fmt.Printf("\n%s[5] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+			if _, err := exec.LookPath("tailscale"); err != nil {
+				fmt.Printf("%sTailscale is not installed. Run 'sudo pacman -S tailscale' first.%s\n", ansiRed, ansiReset)
+				time.Sleep(2 * time.Second)
+				break
+			}
 			fmt.Println("Enabling tailscaled.service...")
 			cmd := exec.Command("sudo", "systemctl", "enable", "--now", "tailscaled")
 			cmd.Stdout = os.Stdout
@@ -684,6 +700,11 @@ func runInteractiveDashboard(cfg *Config) {
 
 		case "9":
 			fmt.Printf("\n%s[9] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
+			if _, err := exec.LookPath("tailscale"); err != nil {
+				fmt.Printf("%sTailscale is not installed. Run 'sudo pacman -S tailscale' first.%s\n", ansiRed, ansiReset)
+				time.Sleep(2 * time.Second)
+				break
+			}
 			tsInfo := getTailscaleLiveInfo()
 			if tsInfo.MagicDNS != "" {
 				fmt.Printf("Provisioning Let's Encrypt SSL certificate for %s...\n", tsInfo.MagicDNS)
@@ -831,6 +852,15 @@ func installOrEnableSystemdService(cfg *Config) {
 		realExe = exe
 	}
 	workDir := filepath.Dir(realExe)
+	groupName := currentUser.Username
+	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
+		groupName = g.Name
+	}
+
+	desktopEnv := os.Getenv("XDG_CURRENT_DESKTOP")
+	if desktopEnv == "" {
+		desktopEnv = "KDE"
+	}
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
@@ -842,7 +872,7 @@ Type=simple
 User=%s
 Group=%s
 WorkingDirectory=%s
-Environment=XDG_CURRENT_DESKTOP=KDE
+Environment=XDG_CURRENT_DESKTOP=%s
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
 ExecStart=%s --server
 Restart=always
@@ -851,7 +881,7 @@ LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
-`, currentUser.Username, currentUser.Username, workDir, currentUser.Uid, realExe)
+`, currentUser.Username, groupName, workDir, desktopEnv, currentUser.Uid, realExe)
 
 	tmpFile := filepath.Join(os.TempDir(), "cloudvault.service")
 	if err := os.WriteFile(tmpFile, []byte(serviceContent), 0644); err != nil {

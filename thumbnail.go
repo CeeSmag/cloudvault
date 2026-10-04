@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Supported image extensions
@@ -140,12 +139,15 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
 		return
 	}
-	defer out.Close()
-
-	if err := jpeg.Encode(out, thumb, &jpeg.Options{Quality: 85}); err != nil {
+	err = jpeg.Encode(out, thumb, &jpeg.Options{Quality: 85})
+	out.Close()
+	if err != nil {
 		log.Printf("Warning: failed to encode thumbnail: %v", err)
+		w.Header().Set("Content-Type", "image/jpeg")
+		jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
+		return
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeContent(w, r, filepath.Base(thumbFile), time.Now(), out)
+	http.ServeFile(w, r, thumbFile)
 }

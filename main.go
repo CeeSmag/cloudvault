@@ -124,16 +124,23 @@ func runServer() {
 	}
 	mux.Handle("/", http.FileServer(http.FS(uiRoot)))
 
+	cfg := loadConfig()
+	ttlDays := cfg.TrashTTLDays
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
 	log.Printf("====================================================")
 	log.Printf("  CloudVault File Manager is running!               ")
 	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
 	log.Printf("  Storage:    %s                                    ", rootDir)
-	log.Printf("  Trash:      %s (30-day TTL)                       ", trashDirPath)
+	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
 	log.Printf("  Max Upload: %d MB                                 ", maxUploadMB)
 	log.Printf("====================================================")
 
-	// Initialize KDE Plasma system tray icon if supported
-	go startKDETray(listenAddr)
+	// Initialize KDE Plasma system tray icon if enabled and supported
+	if cfg.TrayEnabled {
+		go startKDETray(listenAddr)
+	}
 
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		log.Fatalf("Server terminated: %v", err)
