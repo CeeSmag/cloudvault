@@ -98,6 +98,9 @@ func main() {
 	log.Printf("  Max Upload: %d MB                                 ", maxUploadMB)
 	log.Printf("====================================================")
 
+	// Initialize KDE Plasma system tray icon if supported
+	go startKDETray(listenAddr)
+
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}

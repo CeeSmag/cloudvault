@@ -1,0 +1,577 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
+	"github.com/godbus/dbus/v5/prop"
+)
+
+// Pixmap represents an image pixmap in StatusNotifierItem specification.
+// Format is ARGB32 network byte order (big-endian).
+type Pixmap struct {
+	Width  int32
+	Height int32
+	Data   []byte
+}
+
+// ToolTip represents the StatusNotifierItem ToolTip struct: (sa(iiay)ss)
+type ToolTip struct {
+	IconName    string
+	IconPixmap  []Pixmap
+	Title       string
+	Description string
+}
+
+// TailscaleStatusJSON models relevant fields from `tailscale status --json`.
+type TailscaleStatusJSON struct {
+	BackendState string   `json:"BackendState"`
+	CertDomains  []string `json:"CertDomains"`
+	Self         struct {
+		DNSName      string   `json:"DNSName"`
+		TailscaleIPs []string `json:"TailscaleIPs"`
+		Online       bool     `json:"Online"`
+	} `json:"Self"`
+}
+
+// TrayItem implements the org.kde.StatusNotifierItem D-Bus interface.
+type TrayItem struct {
+	conn       *dbus.Conn
+	props      *prop.Properties
+	listenAddr string
+
+	mu        sync.RWMutex
+	cvOnline  bool
+	cvURL     string
+	tsOnline  bool
+	tsURL     string
+	allOnline bool
+}
+
+// Activate handles left-click on the tray icon.
+func (t *TrayItem) Activate(x, y int32) *dbus.Error {
+	log.Printf("[Tray] Left-click Activate received at (%d, %d)", x, y)
+	go t.refreshAndNotify()
+	return nil
+}
+
+// ContextMenu handles right-click on the tray icon.
+func (t *TrayItem) ContextMenu(x, y int32) *dbus.Error {
+	log.Printf("[Tray] ContextMenu click received at (%d, %d)", x, y)
+	go t.refreshAndNotify()
+	return nil
+}
+
+// SecondaryActivate handles middle-click on the tray icon (opens web UI).
+func (t *TrayItem) SecondaryActivate(x, y int32) *dbus.Error {
+	log.Printf("[Tray] SecondaryActivate (middle-click) received at (%d, %d)", x, y)
+	t.mu.RLock()
+	targetURL := t.cvURL
+	if targetURL == "" {
+		targetURL = "http://" + formatListenAddr(t.listenAddr)
+	}
+	t.mu.RUnlock()
+
+	go func() {
+		_ = exec.Command("xdg-open", targetURL).Start()
+	}()
+	return nil
+}
+
+// Scroll handles scroll wheel events.
+func (t *TrayItem) Scroll(delta int32, orientation string) *dbus.Error {
+	return nil
+}
+
+// isKDEPlasma checks whether the current desktop environment is KDE Plasma.
+func isKDEPlasma() bool {
+	// Check standard desktop environment variables
+	envVars := []string{
+		os.Getenv("XDG_CURRENT_DESKTOP"),
+		os.Getenv("DESKTOP_SESSION"),
+		os.Getenv("XDG_SESSION_DESKTOP"),
+	}
+	for _, val := range envVars {
+		v := strings.ToLower(val)
+		if strings.Contains(v, "kde") || strings.Contains(v, "plasma") {
+			return true
+		}
+	}
+
+	if os.Getenv("KDE_FULL_SESSION") == "true" || os.Getenv("KDE_SESSION_VERSION") != "" {
+		return true
+	}
+
+	// Fallback check: plasmashell process running for the current user and user D-Bus available
+	uid := os.Getuid()
+	busPath := fmt.Sprintf("/run/user/%d/bus", uid)
+	if _, err := os.Stat(busPath); err == nil {
+		out, err := exec.Command("pgrep", "-u", strconv.Itoa(uid), "-x", "plasmashell").Output()
+		if err == nil && len(strings.TrimSpace(string(out))) > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// generateTrayPixmap renders a 32x32 ARGB icon of CloudVault with a dynamic status dot.
+func generateTrayPixmap(isGreen bool) Pixmap {
+	const size = 32
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+
+	outlineColor := color.RGBA{R: 30, G: 41, B: 59, A: 220}      // #1e293b dark outline
+	bodyColor := color.RGBA{R: 56, G: 189, B: 248, A: 255}       // #38bdf8 sky blue
+	highlightColor := color.RGBA{R: 224, G: 242, B: 254, A: 255} // #e0f2fe top highlight
+
+	drawCircle := func(cx, cy, r float64, col color.RGBA) {
+		r2 := r * r
+		minX := int(math.Floor(cx - r))
+		maxX := int(math.Ceil(cx + r))
+		minY := int(math.Floor(cy - r))
+		maxY := int(math.Ceil(cy + r))
+
+		for y := minY; y <= maxY; y++ {
+			if y < 0 || y >= size {
+				continue
+			}
+			for x := minX; x <= maxX; x++ {
+				if x < 0 || x >= size {
+					continue
+				}
+				dx := float64(x) - cx
+				dy := float64(y) - cy
+				dist2 := dx*dx + dy*dy
+				if dist2 <= r2 {
+					img.Set(x, y, col)
+				}
+			}
+		}
+	}
+
+	// 1. Cloud Outline
+	drawCircle(9.5, 16.5, 6.5, outlineColor)
+	drawCircle(16.0, 12.0, 7.8, outlineColor)
+	drawCircle(22.0, 16.0, 6.2, outlineColor)
+	for y := 15; y <= 23; y++ {
+		for x := 6; x <= 25; x++ {
+			img.Set(x, y, outlineColor)
+		}
+	}
+
+	// 2. Cloud Body
+	drawCircle(9.5, 16.5, 5.5, bodyColor)
+	drawCircle(16.0, 12.0, 6.8, bodyColor)
+	drawCircle(22.0, 16.0, 5.2, bodyColor)
+	for y := 16; y <= 22; y++ {
+		for x := 7; x <= 24; x++ {
+			img.Set(x, y, bodyColor)
+		}
+	}
+
+	// 3. Highlight reflection
+	drawCircle(15.5, 10.5, 3.5, highlightColor)
+	drawCircle(9.0, 14.5, 2.5, highlightColor)
+
+	// 4. Status indicator dot in bottom-right corner (center 23.5, 23.5)
+	var badgeColor color.RGBA
+	var badgeGlow color.RGBA
+	if isGreen {
+		badgeColor = color.RGBA{R: 34, G: 197, B: 94, A: 255}  // Green #22c55e
+		badgeGlow = color.RGBA{R: 134, G: 239, B: 172, A: 255} // Light Green #86efac
+	} else {
+		badgeColor = color.RGBA{R: 239, G: 68, B: 68, A: 255}  // Red #ef4444
+		badgeGlow = color.RGBA{R: 252, G: 165, B: 165, A: 255} // Light Red #fca5a5
+	}
+	badgeBorder := color.RGBA{R: 15, G: 23, B: 42, A: 255} // Dark #0f172a
+
+	// Outer border for indicator dot
+	drawCircle(23.5, 23.5, 5.5, badgeBorder)
+	// Badge body
+	drawCircle(23.5, 23.5, 4.2, badgeColor)
+	// Inner reflection dot
+	drawCircle(22.5, 22.5, 1.5, badgeGlow)
+
+	// Convert RGBA to ARGB network byte order (big-endian)
+	data := make([]byte, size*size*4)
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			c := img.RGBAAt(x, y)
+			idx := (y*size + x) * 4
+			data[idx+0] = c.A
+			data[idx+1] = c.R
+			data[idx+2] = c.G
+			data[idx+3] = c.B
+		}
+	}
+
+	return Pixmap{
+		Width:  size,
+		Height: size,
+		Data:   data,
+	}
+}
+
+// checkCloudVaultStatus checks if the CloudVault HTTP server is online.
+func checkCloudVaultStatus(addr string) (bool, string) {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	hostAddr := formatListenAddr(addr)
+	targetURL := "http://" + hostAddr + "/"
+
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false, targetURL
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, targetURL
+	}
+	_ = resp.Body.Close()
+
+	// Any response means CloudVault server is actively listening and answering
+	return true, targetURL
+}
+
+// checkTailscaleStatus queries the Tailscale daemon for connection status.
+func checkTailscaleStatus() (bool, string, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "tailscale", "status", "--json")
+	out, err := cmd.Output()
+	if err != nil {
+		return false, "Tailscale service is unreachable", ""
+	}
+
+	var status TailscaleStatusJSON
+	if err := json.Unmarshal(out, &status); err != nil {
+		return false, "Unable to parse Tailscale status", ""
+	}
+
+	isOnline := status.BackendState == "Running"
+	var urlStr string
+	if len(status.CertDomains) > 0 && status.CertDomains[0] != "" {
+		urlStr = "https://" + status.CertDomains[0]
+	} else if status.Self.DNSName != "" {
+		urlStr = "https://" + strings.TrimSuffix(status.Self.DNSName, ".")
+	} else if len(status.Self.TailscaleIPs) > 0 {
+		urlStr = "http://" + status.Self.TailscaleIPs[0] + ":8080"
+	}
+
+	var desc string
+	if isOnline {
+		desc = "Tailscale is connected"
+	} else {
+		desc = fmt.Sprintf("Tailscale is %s", status.BackendState)
+	}
+
+	return isOnline, desc, urlStr
+}
+
+// showStatusNotification displays the CloudVault & Tailscale status in KDE.
+func (t *TrayItem) showStatusNotification(cvOnline bool, cvURL string, tsOnline bool, tsURL string) {
+	cvStatus := "Offline"
+	if cvOnline {
+		cvStatus = "Online (" + cvURL + ")"
+	}
+
+	tsStatus := "Offline"
+	if tsOnline {
+		if tsURL != "" {
+			tsStatus = "Online (" + tsURL + ")"
+		} else {
+			tsStatus = "Online"
+		}
+	}
+
+	title := "CloudVault Status"
+	body := fmt.Sprintf("● CloudVault: %s\n● Tailscale: %s", cvStatus, tsStatus)
+
+	// Attempt D-Bus desktop notification
+	obj := t.conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+	hints := map[string]dbus.Variant{
+		"urgency": dbus.MakeVariant(byte(1)),
+	}
+
+	var iconName string
+	if cvOnline && tsOnline {
+		iconName = "security-high"
+	} else {
+		iconName = "security-low"
+	}
+
+	log.Printf("[Tray] Showing status notification: CloudVault=%s, Tailscale=%s", cvStatus, tsStatus)
+
+	call := obj.Call(
+		"org.freedesktop.Notifications.Notify", 0,
+		"CloudVault",
+		uint32(0),
+		iconName,
+		title,
+		body,
+		[]string{},
+		hints,
+		int32(5000),
+	)
+
+	if call.Err != nil {
+		log.Printf("[Tray] D-Bus Notify returned: %v, falling back to notify-send", call.Err)
+		_ = exec.Command("notify-send", "-a", "CloudVault", "-u", "normal", title, body).Run()
+	}
+}
+
+// refreshAndNotify queries current statuses, updates tray icon/tooltip, and displays popup.
+func (t *TrayItem) refreshAndNotify() {
+	cvOnline, cvURL := checkCloudVaultStatus(t.listenAddr)
+	tsOnline, _, tsURL := checkTailscaleStatus()
+	allOnline := cvOnline && tsOnline
+
+	t.mu.Lock()
+	t.cvOnline = cvOnline
+	t.cvURL = cvURL
+	t.tsOnline = tsOnline
+	t.tsURL = tsURL
+	t.allOnline = allOnline
+	t.mu.Unlock()
+
+	t.updateTrayProperties(allOnline, cvOnline, tsOnline)
+	t.showStatusNotification(cvOnline, cvURL, tsOnline, tsURL)
+}
+
+// updateTrayProperties updates D-Bus IconPixmap and ToolTip.
+func (t *TrayItem) updateTrayProperties(allOnline, cvOnline, tsOnline bool) {
+	if t.props == nil {
+		return
+	}
+
+	pix := generateTrayPixmap(allOnline)
+
+	var cvDesc, tsDesc string
+	if cvOnline {
+		cvDesc = "CloudVault: Online"
+	} else {
+		cvDesc = "CloudVault: Offline"
+	}
+
+	if tsOnline {
+		tsDesc = "Tailscale: Online"
+	} else {
+		tsDesc = "Tailscale: Offline"
+	}
+
+	tooltipDesc := cvDesc + "\n" + tsDesc
+	tooltip := ToolTip{
+		IconName:    "",
+		IconPixmap:  []Pixmap{pix},
+		Title:       "CloudVault",
+		Description: tooltipDesc,
+	}
+
+	path := dbus.ObjectPath("/StatusNotifierItem")
+
+	t.props.SetMust("org.kde.StatusNotifierItem", "IconPixmap", []Pixmap{pix})
+	t.props.SetMust("org.kde.StatusNotifierItem", "ToolTip", tooltip)
+
+	// Emit StatusNotifierItem signals
+	_ = t.conn.Emit(path, "org.kde.StatusNotifierItem.NewIcon")
+	_ = t.conn.Emit(path, "org.kde.StatusNotifierItem.NewToolTip")
+}
+
+// startKDETray initializes the StatusNotifierItem tray icon if running under KDE Plasma.
+func startKDETray(listenAddr string) {
+	if !isKDEPlasma() {
+		log.Println("[Tray] Desktop environment is not KDE Plasma. System tray icon disabled.")
+		return
+	}
+
+	// Ensure DBUS_SESSION_BUS_ADDRESS is configured
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		uid := os.Getuid()
+		busPath := fmt.Sprintf("/run/user/%d/bus", uid)
+		if _, err := os.Stat(busPath); err == nil {
+			_ = os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+busPath)
+		}
+	}
+
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		log.Printf("[Tray] Failed to connect to D-Bus session bus: %v", err)
+		return
+	}
+
+	busName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-1", os.Getpid())
+	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)
+	if err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+		log.Printf("[Tray] Failed to request D-Bus name %s: %v, reply: %v", busName, err, reply)
+		return
+	}
+
+	tray := &TrayItem{
+		conn:       conn,
+		listenAddr: listenAddr,
+	}
+
+	path := dbus.ObjectPath("/StatusNotifierItem")
+	if err := conn.Export(tray, path, "org.kde.StatusNotifierItem"); err != nil {
+		log.Printf("[Tray] Failed to export StatusNotifierItem interface: %v", err)
+		return
+	}
+
+	// Initial icon with both online
+	initialPix := generateTrayPixmap(true)
+	propsSpec := prop.Map{
+		"org.kde.StatusNotifierItem": {
+			"Category":            {Value: "ApplicationStatus", Emit: prop.EmitTrue},
+			"Id":                  {Value: "CloudVault", Emit: prop.EmitTrue},
+			"Title":               {Value: "CloudVault", Emit: prop.EmitTrue},
+			"Status":              {Value: "Active", Emit: prop.EmitTrue},
+			"WindowId":            {Value: int32(0), Emit: prop.EmitTrue},
+			"IconName":            {Value: "", Emit: prop.EmitTrue},
+			"IconPixmap":          {Value: []Pixmap{initialPix}, Writable: true, Emit: prop.EmitTrue},
+			"OverlayIconName":     {Value: "", Emit: prop.EmitTrue},
+			"OverlayIconPixmap":   {Value: []Pixmap{}, Emit: prop.EmitTrue},
+			"AttentionIconName":   {Value: "", Emit: prop.EmitTrue},
+			"AttentionIconPixmap": {Value: []Pixmap{}, Emit: prop.EmitTrue},
+			"AttentionMovieName":  {Value: "", Emit: prop.EmitTrue},
+			"ItemIsMenu":          {Value: false, Emit: prop.EmitTrue},
+			"Menu":                {Value: dbus.ObjectPath("/NO_DBUSMENU"), Emit: prop.EmitTrue},
+			"ToolTip": {
+				Value: ToolTip{
+					IconName:    "",
+					IconPixmap:  []Pixmap{initialPix},
+					Title:       "CloudVault",
+					Description: "CloudVault: Checking...\nTailscale: Checking...",
+				},
+				Writable: true,
+				Emit:     prop.EmitTrue,
+			},
+		},
+	}
+
+	props, err := prop.Export(conn, path, propsSpec)
+	if err != nil {
+		log.Printf("[Tray] Failed to export properties: %v", err)
+		return
+	}
+	tray.props = props
+
+	// Export Introspection Data for KDE Plasma
+	node := &introspect.Node{
+		Name: string(path),
+		Interfaces: []introspect.Interface{
+			introspect.IntrospectData,
+			prop.IntrospectData,
+			{
+				Name: "org.kde.StatusNotifierItem",
+				Methods: []introspect.Method{
+					{
+						Name: "ContextMenu",
+						Args: []introspect.Arg{
+							{Name: "x", Type: "i", Direction: "in"},
+							{Name: "y", Type: "i", Direction: "in"},
+						},
+					},
+					{
+						Name: "Activate",
+						Args: []introspect.Arg{
+							{Name: "x", Type: "i", Direction: "in"},
+							{Name: "y", Type: "i", Direction: "in"},
+						},
+					},
+					{
+						Name: "SecondaryActivate",
+						Args: []introspect.Arg{
+							{Name: "x", Type: "i", Direction: "in"},
+							{Name: "y", Type: "i", Direction: "in"},
+						},
+					},
+					{
+						Name: "Scroll",
+						Args: []introspect.Arg{
+							{Name: "delta", Type: "i", Direction: "in"},
+							{Name: "orientation", Type: "s", Direction: "in"},
+						},
+					},
+				},
+				Signals: []introspect.Signal{
+					{Name: "NewTitle"},
+					{Name: "NewIcon"},
+					{Name: "NewAttentionIcon"},
+					{Name: "NewOverlayIcon"},
+					{Name: "NewToolTip"},
+					{Name: "NewStatus", Args: []introspect.Arg{{Name: "status", Type: "s"}}},
+				},
+			},
+		},
+	}
+	_ = conn.Export(introspect.NewIntrospectable(node), path, "org.freedesktop.DBus.Introspectable")
+
+	// Register with StatusNotifierWatcher
+	registerWithWatcher := func() bool {
+		watcher := conn.Object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
+		call := watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, "/StatusNotifierItem")
+		return call.Err == nil
+	}
+
+	for i := 0; i < 5; i++ {
+		if registerWithWatcher() {
+			log.Println("[Tray] CloudVault StatusNotifierItem registered successfully with KDE Plasma.")
+			break
+		}
+		time.Sleep(1 * time.Second)
+	}
+
+	// Status polling worker
+	go func() {
+		// Wait 1 second before first check so HTTP server is up
+		time.Sleep(1 * time.Second)
+
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+
+		var lastAllOnline *bool
+
+		updateLoop := func() {
+			cvOnline, cvURL := checkCloudVaultStatus(tray.listenAddr)
+			tsOnline, _, tsURL := checkTailscaleStatus()
+			allOnline := cvOnline && tsOnline
+
+			tray.mu.Lock()
+			tray.cvOnline = cvOnline
+			tray.cvURL = cvURL
+			tray.tsOnline = tsOnline
+			tray.tsURL = tsURL
+			tray.allOnline = allOnline
+			tray.mu.Unlock()
+
+			if lastAllOnline == nil || *lastAllOnline != allOnline {
+				tray.updateTrayProperties(allOnline, cvOnline, tsOnline)
+				val := allOnline
+				lastAllOnline = &val
+				log.Printf("[Tray] Status updated: CloudVault=%v, Tailscale=%v, AllOnline=%v", cvOnline, tsOnline, allOnline)
+			}
+		}
+
+		// Run immediately once
+		updateLoop()
+
+		for range ticker.C {
+			updateLoop()
+		}
+	}()
+}
