@@ -52,25 +52,35 @@ cloudvault
 Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired terminal user interface (TUI) featuring live telemetry, colored status boxes, and one-key system management:
 
 ```text
-╭── System Telemetry ──────────────────────────────╮╭── CloudVault Status ─────────────────────────────╮
-│ CPU:  [████████░░░░░░░░░░░░░░░░░░░░░░░░]  24.2%  ││ Server:    ● RUNNING (PID 146572)                │
-│ RAM:  [████████████░░░░░░░░░░░░░░░░░░░░]  31.5%  ││ Address:   http://localhost:8080                 │
-│ Disk: [████████████████░░░░░░░░░░░░░░░░]  45.8%  ││ Autostart: [ON] (cloudvault.service enabled)    │
-│ Pool: 48.2 GB used / 512.0 GB total              ││ Tray Icon: [ON] (KDE Plasma SNI registered)      │
-│ Net:  ▲ 14.2 KB/s   ▼ 88.6 KB/s   Up: 2d 14h 32m ││ Tailscale: [ON] https://my-node.example.ts.net   │
-╰──────────────────────────────────────────────────╯╰──────────────────────────────────────────────────╯
-╭── Management Actions ────────────────────────────────────────────────────────────────────────────────╮
-│ [1]  Start / Restart Server (systemd)                                                                │
-│ [2]  Stop Server                                                                                     │
-│ [3]  Configure Master Password                                                                       │
-│ [4]  Configure Storage Directory                                                                     │
-│ [5]  Configure Listening Port & Address                                                              │
-│ [6]  Tailscale HTTPS Mesh Setup & Diagnostics                                                        │
-│ [7]  Enable / Disable Autostart at Boot                                                              │
-│ [8]  Toggle Desktop System Tray Integration                                                          │
-│ [99] Uninstall CloudVault & Tailscale (Complete Cleanup)                                             │
-│ [q]  Quit Dashboard (Service remains running in background)                                          │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭── CloudVault System ───────────────────────────────────╮  ╭── Tailscale Mesh & Proxy ──────────────────────────────╮
+│ CPU:  [████████░░░░░░░░░░░░░░░░░░░░░░░░]   24.2%       │  │ Mesh Status:     ● CONNECTED                           │
+│ RAM:  [████████████░░░░░░░░░░░░░░░░░░░░]   31.5%       │  │ Tailscale IP:    100.64.0.10                        │
+│ Disk: [████████████████░░░░░░░░░░░░░░░░]   45.8%       │  │ MagicDNS Domain: my-node.example.ts.net                │
+│ Pool: 48.2 GB used / 512.0 GB total                   │  │ HTTPS Serve URL: https://my-node.example.ts.net        │
+│ Net:  ▲ 14.2 MB/s   ▼ 88.6 KB/s                        │  │ Proxy Target:    127.0.0.1:8080 (Encrypted Proxy)      │
+│ Status:  ● ONLINE                                      │  │ Active Devices:  3 Mesh Peers Connected                │
+│ Systemd Service: Active (running) - PID 146572         │  │                  ● my-node [This PC]                   │
+│ Uptime: 12d:35m:15s                                    │  │                  ● remote-laptop [Online]              │
+│ Desktop Tray: KDE Plasma [● Active]                    │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
+╰────────────────────────────────────────────────────────╯  ╰────────────────────────────────────────────────────────╯
+╭── Configuration & Quick Actions ───────────────────────────────────────────────────────────────────────────────────╮
+│ [1] Set Master Access Password [●●●●●●●●] (Configured) ✓                                                           │
+│ [2] Configure Root Storage Directory [./storage] (Set) ✓                                                           │
+│ [3] Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                              │
+│ [4] Enable CloudVault Run on Startup [systemd: YES] ✓                                                              │
+│ [5] Enable Tailscale Run on Startup [systemd: YES] ✓                                                               │
+│ [6] Set Max Upload File Limit & Chunk Size [5000 MB]                                                               │
+│ [7] Trash Bin Auto-Pruning Retention TTL [30 Days]                                                                 │
+│ [8] Toggle Desktop System Tray Integration [KDE Plasma: ON] ✓                                                      │
+│ [9] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                     │
+│ [t] Download & Setup Tailscale (Pacman) [Installed: YES] ✓                                                         │
+│ [99] Uninstall CloudVault & Tailscale (Complete Cleanup)                                                           │
+│ [0] Apply Settings & Launch Web Application (or press Enter)                                                       │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ [1-9] Settings  [t] Tailscale  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
+
+[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [1-9, t, r, o, 99, q] or [Enter] for actions:
 ```
 
 ### Dashboard Menu Options
