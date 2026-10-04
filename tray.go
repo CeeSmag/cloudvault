@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -400,11 +401,41 @@ func (t *TrayItem) updateTrayProperties(allOnline, cvOnline, tsOnline bool) {
 	_ = t.conn.Emit(path, "org.kde.StatusNotifierItem.NewToolTip")
 }
 
-// startKDETray initializes the StatusNotifierItem tray icon if running under KDE Plasma.
-func startKDETray(listenAddr string) {
+// TrayManager controls the lifecycle of the StatusNotifierItem tray icon.
+type TrayManager struct {
+	mu         sync.Mutex
+	tray       *TrayItem
+	conn       *dbus.Conn
+	props      *prop.Properties
+	stopChan   chan struct{}
+	listenAddr string
+	running    bool
+}
+
+var (
+	GlobalTrayManager   = &TrayManager{}
+	trayInstanceCounter int64
+)
+
+// IsRunning reports whether the KDE StatusNotifierItem tray icon is actively running.
+func (tm *TrayManager) IsRunning() bool {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.running
+}
+
+// Start initializes and registers the StatusNotifierItem with KDE Plasma.
+func (tm *TrayManager) Start(listenAddr string) bool {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+
+	if tm.running {
+		return true
+	}
+
 	if !isKDEPlasma() {
 		log.Println("[Tray] Desktop environment is not KDE Plasma. System tray icon disabled.")
-		return
+		return false
 	}
 
 	// Ensure DBUS_SESSION_BUS_ADDRESS is configured
@@ -419,14 +450,16 @@ func startKDETray(listenAddr string) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		log.Printf("[Tray] Failed to connect to D-Bus session bus: %v", err)
-		return
+		return false
 	}
 
-	busName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-1", os.Getpid())
+	instanceID := atomic.AddInt64(&trayInstanceCounter, 1)
+	busName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-%d", os.Getpid(), instanceID)
 	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)
 	if err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
 		log.Printf("[Tray] Failed to request D-Bus name %s: %v, reply: %v", busName, err, reply)
-		return
+		_ = conn.Close()
+		return false
 	}
 
 	tray := &TrayItem{
@@ -437,7 +470,8 @@ func startKDETray(listenAddr string) {
 	path := dbus.ObjectPath("/StatusNotifierItem")
 	if err := conn.Export(tray, path, "org.kde.StatusNotifierItem"); err != nil {
 		log.Printf("[Tray] Failed to export StatusNotifierItem interface: %v", err)
-		return
+		_ = conn.Close()
+		return false
 	}
 
 	// Initial icon with both online
@@ -474,7 +508,8 @@ func startKDETray(listenAddr string) {
 	props, err := prop.Export(conn, path, propsSpec)
 	if err != nil {
 		log.Printf("[Tray] Failed to export properties: %v", err)
-		return
+		_ = conn.Close()
+		return false
 	}
 	tray.props = props
 
@@ -541,14 +576,20 @@ func startKDETray(listenAddr string) {
 			log.Println("[Tray] CloudVault StatusNotifierItem registered successfully with KDE Plasma.")
 			break
 		}
-		time.Sleep(1 * time.Second)
+		time.Sleep(500 * time.Millisecond)
 	}
+
+	stopChan := make(chan struct{})
+	tm.tray = tray
+	tm.conn = conn
+	tm.props = props
+	tm.stopChan = stopChan
+	tm.listenAddr = listenAddr
+	tm.running = true
 
 	// Status polling worker
 	go func() {
-		// Wait 1 second before first check so HTTP server is up
 		time.Sleep(1 * time.Second)
-
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 
@@ -578,8 +619,77 @@ func startKDETray(listenAddr string) {
 		// Run immediately once
 		updateLoop()
 
-		for range ticker.C {
-			updateLoop()
+		for {
+			select {
+			case <-stopChan:
+				return
+			case <-ticker.C:
+				updateLoop()
+			}
 		}
 	}()
+
+	RefreshKDEPlasmaShell()
+	return true
+}
+
+// Stop cleanly unregisters and destroys the StatusNotifierItem tray icon from KDE Plasma.
+func (tm *TrayManager) Stop() {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+
+	if !tm.running {
+		return
+	}
+
+	if tm.stopChan != nil {
+		close(tm.stopChan)
+		tm.stopChan = nil
+	}
+
+	if tm.conn != nil {
+		if tm.props != nil {
+			path := dbus.ObjectPath("/StatusNotifierItem")
+			tm.props.SetMust("org.kde.StatusNotifierItem", "Status", "Passive")
+			_ = tm.conn.Emit(path, "org.kde.StatusNotifierItem.NewStatus", "Passive")
+		}
+		_ = tm.conn.Close()
+		tm.conn = nil
+	}
+
+	tm.props = nil
+	tm.tray = nil
+	tm.running = false
+	log.Println("[Tray] CloudVault StatusNotifierItem stopped and unregistered from KDE Plasma.")
+
+	RefreshKDEPlasmaShell()
+}
+
+// Sync starts or stops the tray icon based on enabled state.
+func (tm *TrayManager) Sync(enabled bool, listenAddr string) {
+	if enabled {
+		tm.Start(listenAddr)
+	} else {
+		tm.Stop()
+	}
+}
+
+// RefreshKDEPlasmaShell requests KDE Plasma Shell to reload/refresh the system tray widgets.
+func RefreshKDEPlasmaShell() {
+	if !isKDEPlasma() {
+		return
+	}
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	obj := conn.Object("org.kde.plasmashell", "/PlasmaShell")
+	_ = obj.Call("org.kde.PlasmaShell.refreshCurrentShell", 0).Err
+}
+
+// startKDETray initializes the StatusNotifierItem tray icon if running under KDE Plasma.
+func startKDETray(listenAddr string) {
+	GlobalTrayManager.Start(listenAddr)
 }

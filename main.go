@@ -2,10 +2,12 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -114,6 +116,9 @@ func runServer() {
 	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 	mux.Handle("/api/fs/", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 
+	// Desktop System Tray live control endpoint
+	mux.HandleFunc("/api/system/tray", handleSystemTrayControl)
+
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
 
@@ -202,3 +207,48 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}
 }
+
+// handleSystemTrayControl dynamically toggles and synchronizes the KDE desktop system tray.
+func handleSystemTrayControl(w http.ResponseWriter, r *http.Request) {
+	isLoopback := false
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		ip := net.ParseIP(host)
+		if ip != nil && ip.IsLoopback() {
+			isLoopback = true
+		}
+	} else if r.RemoteAddr == "localhost" || r.RemoteAddr == "127.0.0.1" || r.RemoteAddr == "::1" {
+		isLoopback = true
+	}
+
+	if !isLoopback && !hasValidSession(r) {
+		http.Error(w, "Forbidden: loopback or authentication required", http.StatusForbidden)
+		return
+	}
+
+	cfg := loadConfig()
+
+	if r.Method == http.MethodPost {
+		var req struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+
+		if req.Enabled != nil {
+			cfg.TrayEnabled = *req.Enabled
+			_ = saveConfig(cfg)
+		}
+
+		GlobalTrayManager.Sync(cfg.TrayEnabled, listenAddr)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":      true,
+		"tray_enabled": cfg.TrayEnabled,
+		"active":       GlobalTrayManager.IsRunning(),
+	})
+}
+

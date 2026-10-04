@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -1044,7 +1045,13 @@ func runInteractiveDashboard(cfg *Config) {
 			if cfg.TrayEnabled {
 				state = colNeonGreen + "ON (Enabled)" + ansiReset
 			}
-			fmt.Printf("\n%sSystem tray integration toggled: %s%s\n", ansiBrightCyan, state, ansiReset)
+			fmt.Printf("\n%s[8] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("Updating system tray status to: %s\n", state)
+
+			resultMsg := syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
+			if resultMsg != "" {
+				fmt.Printf("%s✓ %s%s\n", ansiBrightGreen, resultMsg, ansiReset)
+			}
 			time.Sleep(1 * time.Second)
 
 		case "9":
@@ -1437,3 +1444,45 @@ func handleTailscaleInstallAndSetup(cfg *Config, reader *bufio.Reader) {
 	fmt.Print("\nSetup complete! Press [Enter] to return to the dashboard...")
 	_, _ = reader.ReadString('\n')
 }
+
+// syncDesktopSystemTray applies the new tray state to the live daemon and refreshes KDE Plasma.
+func syncDesktopSystemTray(enabled bool, listenAddr string) string {
+	// 1. Attempt live HTTP notification to the running CloudVault server
+	targetURL := fmt.Sprintf("http://%s/api/system/tray", formatListenAddr(listenAddr))
+	payload := fmt.Sprintf(`{"enabled":%t}`, enabled)
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+
+	resp, err := client.Post(targetURL, "application/json", strings.NewReader(payload))
+	if err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			RefreshKDEPlasmaShell()
+			if enabled {
+				return "Live server notified: KDE Plasma system tray icon activated!"
+			}
+			return "Live server notified: KDE Plasma system tray icon removed!"
+		}
+	}
+
+	// 2. If live HTTP endpoint was not reachable, check if systemd service is active
+	sysStatus := getCloudVaultServiceStatus()
+	if sysStatus.Active {
+		// Restart cloudvault.service so it loads new config.json
+		cmd := exec.Command("systemctl", "restart", "cloudvault")
+		if err := cmd.Run(); err == nil {
+			RefreshKDEPlasmaShell()
+			if enabled {
+				return "CloudVault service restarted: KDE Plasma system tray activated!"
+			}
+			return "CloudVault service restarted: KDE Plasma system tray removed!"
+		}
+	}
+
+	// 3. If neither server nor service is running, refresh KDE shell and report saved
+	RefreshKDEPlasmaShell()
+	if enabled {
+		return "Configuration saved: System tray will be enabled when CloudVault starts."
+	}
+	return "Configuration saved: System tray will remain disabled."
+}
+

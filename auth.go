@@ -105,11 +105,17 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("cv_session")
-		if err != nil || !verifySessionToken(cookie.Value) {
+		if !hasValidSession(r) {
 			http.Error(w, "Unauthorized: authentication required", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
+
+// hasValidSession checks if the incoming HTTP request carries a verified session cookie.
+func hasValidSession(r *http.Request) bool {
+	cookie, err := r.Cookie("cv_session")
+	return err == nil && verifySessionToken(cookie.Value)
+}
+
