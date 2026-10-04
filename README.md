@@ -61,7 +61,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ Status:  ● ONLINE                                      │  │ Active Devices:  3 Mesh Peers Connected                │
 │ Systemd Service: Active (running) - PID 146572         │  │                  ● my-node [This PC]                   │
 │ Uptime: 12d:35m:15s                                    │  │                  ● remote-laptop [Online]              │
-│ Desktop Tray: KDE Plasma [● Active]                    │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
+│ CloudVault Uptime: 00d:15m:22s                         │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
 ╰────────────────────────────────────────────────────────╯  ╰────────────────────────────────────────────────────────╯
 ╭── Configuration & Quick Actions ───────────────────────────────────────────────────────────────────────────────────╮
 │ [1] Set Master Access Password [●●●●●●●●] (Configured) ✓                                                           │

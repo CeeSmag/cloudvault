@@ -728,6 +728,59 @@ func getSystemUptimeFormatted() string {
 	return fmt.Sprintf("%02dm:%02ds", mins, secs)
 }
 
+// formatProcessUptime formats a process duration as 00d:15m:22s (or 00d:02h:15m:22s).
+func formatProcessUptime(dur time.Duration) string {
+	totalSec := int(dur.Seconds())
+	if totalSec < 0 {
+		totalSec = 0
+	}
+	days := totalSec / 86400
+	hours := (totalSec % 86400) / 3600
+	mins := (totalSec % 3600) / 60
+	secs := totalSec % 60
+
+	if hours > 0 {
+		return fmt.Sprintf("%02dd:%02dh:%02dm:%02ds", days, hours, mins, secs)
+	}
+	return fmt.Sprintf("%02dd:%02dm:%02ds", days, mins, secs)
+}
+
+// getCloudVaultProcessUptime calculates the exact runtime of the CloudVault server.
+func getCloudVaultProcessUptime(pid int, active bool) string {
+	if !active && pid <= 0 {
+		return "00d:00m:00s (Offline)"
+	}
+
+	if active {
+		propOut, err := exec.Command("systemctl", "show", "cloudvault", "--property=ActiveEnterTimestamp").Output()
+		if err == nil {
+			line := strings.TrimSpace(string(propOut))
+			val := strings.TrimPrefix(line, "ActiveEnterTimestamp=")
+			layouts := []string{
+				"Mon 2006-01-02 15:04:05 MST",
+				"2006-01-02 15:04:05 MST",
+				time.ANSIC,
+			}
+			for _, layout := range layouts {
+				if t, err := time.Parse(layout, val); err == nil {
+					return formatProcessUptime(time.Since(t))
+				}
+			}
+		}
+	}
+
+	if pid > 0 {
+		if fi, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err == nil {
+			return formatProcessUptime(time.Since(fi.ModTime()))
+		}
+	}
+
+	if active {
+		return "00d:00m:01s"
+	}
+	return "00d:00m:00s (Offline)"
+}
+
 func formatBytesRate(b float64) string {
 	if b >= 1024*1024*1024 {
 		return fmt.Sprintf("%.1f GB/s", b/(1024*1024*1024))
@@ -885,20 +938,7 @@ func renderDashboard(cfg *Config) {
 		sysdLine = fmt.Sprintf("%sInactive (stopped)%s", colRed, ansiReset)
 	}
 
-	var trayStr string
-	if cfg.TrayEnabled {
-		if isKDEPlasma() {
-			if cvOnline && tsInfo.Connected {
-				trayStr = fmt.Sprintf("KDE Plasma [%s● Active%s]", colNeonGreen, ansiReset)
-			} else {
-				trayStr = fmt.Sprintf("KDE Plasma [%s● Warning%s]", colYellow, ansiReset)
-			}
-		} else {
-			trayStr = fmt.Sprintf("FreeDesktop [%s● Active%s]", colNeonGreen, ansiReset)
-		}
-	} else {
-		trayStr = fmt.Sprintf("KDE Plasma [%s● Disabled%s]", colRed, ansiReset)
-	}
+	cvUptimeStr := getCloudVaultProcessUptime(sysMet.CloudPID, cvOnline || sysStatus.Active)
 
 	meterWidth := 32
 	if boxWidth-4 < 47 {
@@ -917,7 +957,7 @@ func renderDashboard(cfg *Config) {
 		fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
 		fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
 		fmt.Sprintf("%sUptime:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset),
-		fmt.Sprintf("%sDesktop Tray:%s %s", colMuted, ansiReset, trayStr),
+		fmt.Sprintf("%sCloudVault Uptime:%s %s%s%s", colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset),
 	}
 
 	// 5. Prepare Tailscale Network (Right Box)
