@@ -61,6 +61,8 @@ const dragOverlay = document.getElementById('drag-overlay');
 const dropTargetPath = document.getElementById('drop-target-path');
 
 const uploadDrawer = document.getElementById('upload-drawer');
+const uploadDrawerHeader = document.getElementById('upload-drawer-header');
+const uploadIconContainer = document.getElementById('upload-icon-container');
 const uploadHeaderTitle = document.getElementById('upload-header-title');
 const uploadFilename = document.getElementById('upload-filename');
 const uploadPercentage = document.getElementById('upload-percentage');
@@ -68,6 +70,8 @@ const uploadProgressBar = document.getElementById('upload-progress-bar');
 const uploadSpeed = document.getElementById('upload-speed');
 const uploadSizeInfo = document.getElementById('upload-size-info');
 const uploadCancelBtn = document.getElementById('upload-cancel-btn');
+const uploadCancelIcon = document.getElementById('upload-cancel-icon');
+const uploadCancelText = document.getElementById('upload-cancel-text');
 
 // Desktop Menus
 const wsContext = document.getElementById('workspace-context');
@@ -1210,38 +1214,91 @@ window.addEventListener('drop', (e) => {
     }
 });
 
+let uploadDrawerTimeout = null;
+
+function hideUploadDrawer(delay = 0) {
+    if (uploadDrawerTimeout) {
+        clearTimeout(uploadDrawerTimeout);
+        uploadDrawerTimeout = null;
+    }
+    if (delay > 0) {
+        uploadDrawerTimeout = setTimeout(() => {
+            uploadDrawer.classList.add('is-closing');
+            setTimeout(() => {
+                uploadDrawer.classList.add('hidden');
+                uploadDrawer.classList.remove('is-closing');
+            }, 220);
+        }, delay);
+    } else {
+        uploadDrawer.classList.add('is-closing');
+        setTimeout(() => {
+            uploadDrawer.classList.add('hidden');
+            uploadDrawer.classList.remove('is-closing');
+        }, 220);
+    }
+}
+
 function uploadFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
 
+    if (uploadDrawerTimeout) {
+        clearTimeout(uploadDrawerTimeout);
+        uploadDrawerTimeout = null;
+    }
+
+    const count = fileList.length;
     const formData = new FormData();
     formData.append('path', currentPath);
 
     let totalBytes = 0;
-    for (let i = 0; i < fileList.length; i++) {
+    for (let i = 0; i < count; i++) {
         formData.append('files', fileList[i]);
         // Forward client mtime timestamp to preserve original metadata
         formData.append('mtimes', fileList[i].lastModified || Date.now());
         totalBytes += fileList[i].size;
     }
 
-    // Show floating upload drawer
-    uploadDrawer.classList.remove('hidden');
-    uploadHeaderTitle.innerText = `Uploading ${fileList.length} ${fileList.length === 1 ? 'file' : 'files'}...`;
-    uploadFilename.innerText = fileList[0].name;
+    // STATE: STARTING / UPLOADING
+    uploadDrawer.classList.remove('hidden', 'is-closing');
+
+    // Header styling & icon
+    if (uploadDrawerHeader) {
+        uploadDrawerHeader.className = 'bg-slate-900 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200';
+    }
+    if (uploadIconContainer) {
+        uploadIconContainer.innerHTML = '<i data-lucide="arrow-up-circle" class="w-4 h-4 text-blue-400 animate-pulse"></i>';
+    }
+    uploadHeaderTitle.innerText = `Uploading ${count} ${count === 1 ? 'file' : 'files'}...`;
+
+    // Action button
+    uploadCancelBtn.className = 'text-slate-400 hover:text-white active:text-slate-200 text-xs flex items-center gap-1 font-medium transition py-1 px-2.5 -mr-1 rounded-lg hover:bg-slate-800 active:bg-slate-700 shrink-0';
+    uploadCancelBtn.title = 'Cancel upload';
+    if (uploadCancelText) uploadCancelText.innerText = 'Cancel';
+    if (uploadCancelIcon) uploadCancelIcon.setAttribute('data-lucide', 'x');
+
+    // Content info
+    const displayName = count === 1
+        ? fileList[0].name
+        : `${fileList[0].name} (+${count - 1} more)`;
+    uploadFilename.innerText = displayName;
     uploadPercentage.innerText = '0%';
+    uploadPercentage.className = 'font-bold text-blue-600 tabular-nums shrink-0';
+    uploadProgressBar.className = 'bg-blue-600 h-full rounded-full transition-all duration-150';
     uploadProgressBar.style.width = '0%';
-    uploadSpeed.innerText = 'Calculating...';
+    uploadSpeed.innerText = 'Starting...';
+    uploadSpeed.className = 'tabular-nums font-medium text-slate-500 truncate';
     uploadSizeInfo.innerText = `0 B of ${formatBytes(totalBytes)}`;
 
+    lucide.createIcons();
+
     let startTime = Date.now();
-    let lastLoaded = 0;
 
     const xhr = new XMLHttpRequest();
     activeUploadXHR = xhr;
 
     xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
-            const percent = Math.round((e.loaded / e.total) * 100);
+            const percent = Math.min(100, Math.round((e.loaded / e.total) * 100));
             uploadPercentage.innerText = `${percent}%`;
             uploadProgressBar.style.width = `${percent}%`;
 
@@ -1257,30 +1314,128 @@ function uploadFiles(fileList) {
     xhr.onload = () => {
         activeUploadXHR = null;
         if (xhr.status >= 200 && xhr.status < 300) {
-            uploadProgressBar.style.width = '100%';
+            // STATE: SUCCESS
+            if (uploadDrawerHeader) {
+                uploadDrawerHeader.className = 'bg-emerald-950 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200';
+            }
+            if (uploadIconContainer) {
+                uploadIconContainer.innerHTML = '<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>';
+            }
+            uploadHeaderTitle.innerText = 'Upload complete';
+
+            uploadCancelBtn.className = 'text-emerald-300 hover:text-white active:text-emerald-200 text-xs flex items-center gap-1 font-medium transition py-1 px-2.5 -mr-1 rounded-lg hover:bg-emerald-900/60 active:bg-emerald-900 shrink-0';
+            uploadCancelBtn.title = 'Dismiss';
+            if (uploadCancelText) uploadCancelText.innerText = 'Done';
+            if (uploadCancelIcon) uploadCancelIcon.setAttribute('data-lucide', 'check');
+
             uploadPercentage.innerText = '100%';
-            showToast(`Uploaded ${fileList.length} file(s) successfully`, 'success');
-            setTimeout(() => {
-                uploadDrawer.classList.add('hidden');
-            }, 1200);
+            uploadPercentage.className = 'font-bold text-emerald-600 tabular-nums shrink-0';
+            uploadProgressBar.className = 'bg-emerald-500 h-full rounded-full transition-all duration-150';
+            uploadProgressBar.style.width = '100%';
+
+            uploadSpeed.innerText = 'Complete';
+            uploadSpeed.className = 'tabular-nums font-medium text-emerald-600 truncate';
+            uploadSizeInfo.innerText = `${count} ${count === 1 ? 'file' : 'files'} (${formatBytes(totalBytes)})`;
+
+            lucide.createIcons();
+            showToast(`Uploaded ${count} file(s) successfully`, 'success');
+
+            hideUploadDrawer(2200);
             loadPath(currentPath, false);
             updateStorageStats();
         } else {
-            showToast(`Upload failed: ${xhr.responseText || 'Server error'}`, 'error');
-            uploadDrawer.classList.add('hidden');
+            // STATE: ERROR / SERVER REJECTION
+            let errorMsg = 'Server error';
+            try {
+                const res = JSON.parse(xhr.responseText);
+                if (res.error) errorMsg = res.error;
+            } catch (_) {
+                if (xhr.status === 413) {
+                    errorMsg = 'File exceeds maximum upload limit';
+                } else if (xhr.responseText) {
+                    errorMsg = xhr.responseText.slice(0, 60);
+                }
+            }
+
+            if (uploadDrawerHeader) {
+                uploadDrawerHeader.className = 'bg-rose-950 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200';
+            }
+            if (uploadIconContainer) {
+                uploadIconContainer.innerHTML = '<i data-lucide="alert-circle" class="w-4 h-4 text-rose-400"></i>';
+            }
+            uploadHeaderTitle.innerText = 'Upload failed';
+
+            uploadCancelBtn.className = 'text-rose-300 hover:text-white active:text-rose-200 text-xs flex items-center gap-1 font-medium transition py-1 px-2.5 -mr-1 rounded-lg hover:bg-rose-900/60 active:bg-rose-900 shrink-0';
+            uploadCancelBtn.title = 'Dismiss';
+            if (uploadCancelText) uploadCancelText.innerText = 'Dismiss';
+            if (uploadCancelIcon) uploadCancelIcon.setAttribute('data-lucide', 'x');
+
+            uploadPercentage.innerText = 'Failed';
+            uploadPercentage.className = 'font-bold text-rose-600 tabular-nums shrink-0';
+            uploadProgressBar.className = 'bg-rose-500 h-full rounded-full transition-all duration-150';
+
+            uploadSpeed.innerText = 'Error';
+            uploadSpeed.className = 'tabular-nums font-medium text-rose-500 truncate';
+            uploadSizeInfo.innerText = errorMsg;
+
+            lucide.createIcons();
+            showToast(`Upload failed: ${errorMsg}`, 'error');
+
+            hideUploadDrawer(5000);
         }
     };
 
     xhr.onerror = () => {
         activeUploadXHR = null;
+        if (uploadDrawerHeader) {
+            uploadDrawerHeader.className = 'bg-rose-950 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200';
+        }
+        if (uploadIconContainer) {
+            uploadIconContainer.innerHTML = '<i data-lucide="alert-circle" class="w-4 h-4 text-rose-400"></i>';
+        }
+        uploadHeaderTitle.innerText = 'Upload failed';
+
+        uploadCancelBtn.className = 'text-rose-300 hover:text-white active:text-rose-200 text-xs flex items-center gap-1 font-medium transition py-1 px-2.5 -mr-1 rounded-lg hover:bg-rose-900/60 active:bg-rose-900 shrink-0';
+        if (uploadCancelText) uploadCancelText.innerText = 'Dismiss';
+        if (uploadCancelIcon) uploadCancelIcon.setAttribute('data-lucide', 'x');
+
+        uploadPercentage.innerText = 'Error';
+        uploadPercentage.className = 'font-bold text-rose-600 tabular-nums shrink-0';
+        uploadProgressBar.className = 'bg-rose-500 h-full rounded-full transition-all duration-150';
+
+        uploadSpeed.innerText = 'Network error';
+        uploadSpeed.className = 'tabular-nums font-medium text-rose-500 truncate';
+        uploadSizeInfo.innerText = 'Connection lost';
+
+        lucide.createIcons();
         showToast('Network error during upload', 'error');
-        uploadDrawer.classList.add('hidden');
+        hideUploadDrawer(5000);
     };
 
     xhr.onabort = () => {
         activeUploadXHR = null;
+        if (uploadDrawerHeader) {
+            uploadDrawerHeader.className = 'bg-slate-900 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200';
+        }
+        if (uploadIconContainer) {
+            uploadIconContainer.innerHTML = '<i data-lucide="slash" class="w-4 h-4 text-amber-400"></i>';
+        }
+        uploadHeaderTitle.innerText = 'Upload cancelled';
+
+        if (uploadCancelText) uploadCancelText.innerText = 'Dismiss';
+        if (uploadCancelIcon) uploadCancelIcon.setAttribute('data-lucide', 'x');
+
+        uploadPercentage.innerText = 'Cancelled';
+        uploadPercentage.className = 'font-bold text-amber-500 tabular-nums shrink-0';
+        uploadProgressBar.className = 'bg-amber-500 h-full rounded-full transition-all duration-150';
+
+        uploadSpeed.innerText = 'Stopped';
+        uploadSpeed.className = 'tabular-nums font-medium text-amber-500 truncate';
+        uploadSizeInfo.innerText = 'Cancelled by user';
+
+        lucide.createIcons();
         showToast('Upload cancelled by user', 'info');
-        uploadDrawer.classList.add('hidden');
+        hideUploadDrawer(1500);
     };
 
     xhr.open('POST', `${API_BASE}/fs/upload`, true);
@@ -1290,6 +1445,8 @@ function uploadFiles(fileList) {
 uploadCancelBtn.addEventListener('click', () => {
     if (activeUploadXHR) {
         activeUploadXHR.abort();
+    } else {
+        hideUploadDrawer(0);
     }
 });
 

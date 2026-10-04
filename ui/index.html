@@ -261,29 +261,31 @@
     </div>
 
     <!-- ================= FLOATING UPLOAD PROGRESS DRAWER ================= -->
-    <div id="upload-drawer" class="hidden fixed bottom-6 right-6 w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-slideUp">
-        <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
-            <div class="flex items-center gap-2">
-                <i data-lucide="arrow-up-circle" class="w-4 h-4 text-blue-400"></i>
-                <span class="text-xs font-semibold" id="upload-header-title">Uploading 1 file...</span>
+    <div id="upload-drawer" class="hidden fixed bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div id="upload-drawer-header" class="bg-slate-900 text-white px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200">
+            <div class="flex items-center gap-2 min-w-0 mr-2">
+                <span id="upload-icon-container" class="shrink-0 flex items-center">
+                    <i data-lucide="arrow-up-circle" class="w-4 h-4 text-blue-400"></i>
+                </span>
+                <span class="text-xs font-semibold truncate" id="upload-header-title">Uploading 1 file...</span>
             </div>
-            <button id="upload-cancel-btn" class="text-slate-400 hover:text-white text-xs flex items-center gap-1 font-medium transition" title="Cancel upload">
-                <i data-lucide="x" class="w-3.5 h-3.5"></i>
-                <span>Cancel</span>
+            <button id="upload-cancel-btn" class="text-slate-400 hover:text-white active:text-slate-200 text-xs flex items-center gap-1 font-medium transition py-1 px-2.5 -mr-1 rounded-lg hover:bg-slate-800 active:bg-slate-700 shrink-0" title="Cancel upload">
+                <i id="upload-cancel-icon" data-lucide="x" class="w-3.5 h-3.5"></i>
+                <span id="upload-cancel-text">Cancel</span>
             </button>
         </div>
-        <div class="p-4 space-y-3">
-            <div class="flex items-center justify-between text-xs text-slate-600">
-                <span id="upload-filename" class="font-medium truncate max-w-[200px]">file.png</span>
-                <span id="upload-percentage" class="font-bold text-blue-600">45%</span>
+        <div class="p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
+            <div class="flex items-center justify-between text-xs text-slate-700 gap-2">
+                <span id="upload-filename" class="font-medium truncate flex-1 min-w-0 text-slate-800">file.png</span>
+                <span id="upload-percentage" class="font-bold text-blue-600 tabular-nums shrink-0">0%</span>
             </div>
             <!-- Progress bar -->
-            <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                <div id="upload-progress-bar" class="bg-blue-600 h-full rounded-full transition-all duration-150" style="width: 45%;"></div>
+            <div class="w-full bg-slate-100 rounded-full h-2 sm:h-2.5 overflow-hidden">
+                <div id="upload-progress-bar" class="bg-blue-600 h-full rounded-full transition-all duration-150" style="width: 0%;"></div>
             </div>
-            <div class="flex items-center justify-between text-[11px] text-slate-400">
-                <span id="upload-speed">2.4 MB/s</span>
-                <span id="upload-size-info">12.0 MB of 24.5 MB</span>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 gap-2">
+                <span id="upload-speed" class="tabular-nums font-medium text-slate-500 truncate">Calculating...</span>
+                <span id="upload-size-info" class="tabular-nums text-slate-400 text-right shrink-0">0 B</span>
             </div>
         </div>
     </div>
