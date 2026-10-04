@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"strconv"
+	"os/user"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,7 +98,7 @@ func (t *TrayItem) Scroll(delta int32, orientation string) *dbus.Error {
 	return nil
 }
 
-// isKDEPlasma checks whether the current desktop environment is KDE Plasma.
+// isKDEPlasma checks whether the current desktop environment is KDE Plasma or supports StatusNotifierItem.
 func isKDEPlasma() bool {
 	// Check standard desktop environment variables
 	envVars := []string{
@@ -117,17 +117,59 @@ func isKDEPlasma() bool {
 		return true
 	}
 
-	// Fallback check: plasmashell process running for the current user and user D-Bus available
-	uid := os.Getuid()
-	busPath := fmt.Sprintf("/run/user/%d/bus", uid)
-	if _, err := os.Stat(busPath); err == nil {
-		out, err := exec.Command("pgrep", "-u", strconv.Itoa(uid), "-x", "plasmashell").Output()
-		if err == nil && len(strings.TrimSpace(string(out))) > 0 {
-			return true
+	// Fallback check: plasmashell process running
+	out, err := exec.Command("pgrep", "-x", "plasmashell").Output()
+	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		return true
+	}
+
+	// If session bus is active, allow StatusNotifierItem connection attempt
+	return true
+}
+
+// getSessionBusAddress discovers the active user D-Bus session bus socket path.
+func getSessionBusAddress() string {
+	if addr := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); addr != "" {
+		if strings.HasPrefix(addr, "unix:path=") {
+			sock := strings.TrimPrefix(addr, "unix:path=")
+			if _, err := os.Stat(sock); err == nil {
+				return addr
+			}
+		} else {
+			return addr
 		}
 	}
 
-	return false
+	uid := os.Getuid()
+	if uid >= 1000 {
+		cand := fmt.Sprintf("/run/user/%d/bus", uid)
+		if _, err := os.Stat(cand); err == nil {
+			return "unix:path=" + cand
+		}
+	}
+
+	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
+		if u, err := user.Lookup(sudoUser); err == nil {
+			cand := fmt.Sprintf("/run/user/%s/bus", u.Uid)
+			if _, err := os.Stat(cand); err == nil {
+				return "unix:path=" + cand
+			}
+		}
+	}
+
+	// Scan /run/user/ for any active user session bus (UID >= 1000)
+	if entries, err := os.ReadDir("/run/user"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() && entry.Name() != "0" {
+				cand := fmt.Sprintf("/run/user/%s/bus", entry.Name())
+				if _, err := os.Stat(cand); err == nil {
+					return "unix:path=" + cand
+				}
+			}
+		}
+	}
+
+	return ""
 }
 
 // generateTrayPixmap renders a 32x32 ARGB icon of CloudVault with a dynamic status dot.
@@ -401,19 +443,24 @@ func (t *TrayItem) updateTrayProperties(allOnline, cvOnline, tsOnline bool) {
 	_ = t.conn.Emit(path, "org.kde.StatusNotifierItem.NewToolTip")
 }
 
-// TrayManager controls the lifecycle of the StatusNotifierItem tray icon.
+// TrayManager controls the lifecycle of the StatusNotifierItem tray icon with an auto-reconnecting supervisor.
 type TrayManager struct {
-	mu         sync.Mutex
-	tray       *TrayItem
-	conn       *dbus.Conn
-	props      *prop.Properties
-	stopChan   chan struct{}
-	listenAddr string
-	running    bool
+	mu             sync.Mutex
+	tray           *TrayItem
+	conn           *dbus.Conn
+	props          *prop.Properties
+	stopChan       chan struct{}
+	listenAddr     string
+	running        bool
+	desiredState   bool
+	supervisorOnce sync.Once
+	wakeChan       chan struct{}
 }
 
 var (
-	GlobalTrayManager   = &TrayManager{}
+	GlobalTrayManager = &TrayManager{
+		wakeChan: make(chan struct{}, 1),
+	}
 	trayInstanceCounter int64
 )
 
@@ -424,32 +471,140 @@ func (tm *TrayManager) IsRunning() bool {
 	return tm.running
 }
 
-// Start initializes and registers the StatusNotifierItem with KDE Plasma.
+// Start initializes the tray manager and starts the background reconnection supervisor.
 func (tm *TrayManager) Start(listenAddr string) bool {
+	tm.mu.Lock()
+	tm.listenAddr = listenAddr
+	tm.desiredState = true
+	if tm.wakeChan == nil {
+		tm.wakeChan = make(chan struct{}, 1)
+	}
+	tm.mu.Unlock()
+
+	tm.supervisorOnce.Do(func() {
+		go tm.runSupervisor()
+	})
+
+	select {
+	case tm.wakeChan <- struct{}{}:
+	default:
+	}
+
+	return true
+}
+
+// cleanupActiveTray closes the existing D-Bus connection and resets exported objects.
+func (tm *TrayManager) cleanupActiveTray() {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
-	if tm.running {
-		return true
+	if tm.stopChan != nil {
+		close(tm.stopChan)
+		tm.stopChan = nil
 	}
 
-	if !isKDEPlasma() {
-		log.Println("[Tray] Desktop environment is not KDE Plasma. System tray icon disabled.")
-		return false
+	if tm.conn != nil {
+		if tm.props != nil {
+			path := dbus.ObjectPath("/StatusNotifierItem")
+			_ = tm.props.Set("org.kde.StatusNotifierItem", "Status", dbus.MakeVariant("Passive"))
+			_ = tm.conn.Emit(path, "org.kde.StatusNotifierItem.NewStatus", "Passive")
+		}
+		_ = tm.conn.Close()
+		tm.conn = nil
 	}
 
-	// Ensure DBUS_SESSION_BUS_ADDRESS is configured
-	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
-		uid := os.Getuid()
-		busPath := fmt.Sprintf("/run/user/%d/bus", uid)
-		if _, err := os.Stat(busPath); err == nil {
-			_ = os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+busPath)
+	tm.props = nil
+	tm.tray = nil
+	tm.running = false
+}
+
+// runSupervisor runs a persistent background loop that auto-attaches to the KDE Plasma session
+// as soon as the user logs in after boot, and auto-recovers if plasmashell restarts.
+func (tm *TrayManager) runSupervisor() {
+	var loggedWaiting bool
+
+	for {
+		tm.mu.Lock()
+		desired := tm.desiredState
+		listenAddr := tm.listenAddr
+		running := tm.running
+		conn := tm.conn
+		tm.mu.Unlock()
+
+		if !desired {
+			loggedWaiting = false
+			select {
+			case <-tm.wakeChan:
+			case <-time.After(10 * time.Second):
+			}
+			continue
+		}
+
+		if running && conn != nil {
+			if !conn.Connected() {
+				log.Println("[Tray] D-Bus session bus disconnected. Cleaning up tray...")
+				tm.cleanupActiveTray()
+				loggedWaiting = false
+				continue
+			}
+
+			// Active and healthy: wait before next check
+			select {
+			case <-tm.wakeChan:
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+
+		// Not running: discover session bus socket
+		busAddr := getSessionBusAddress()
+		if busAddr == "" {
+			if !loggedWaiting {
+				log.Println("[Tray] Waiting for desktop user session bus to become available...")
+				loggedWaiting = true
+			}
+			select {
+			case <-tm.wakeChan:
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+
+		// Configure D-Bus environment
+		_ = os.Setenv("DBUS_SESSION_BUS_ADDRESS", busAddr)
+
+		if !isKDEPlasma() {
+			select {
+			case <-tm.wakeChan:
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+
+		success := tm.attemptRegister(listenAddr)
+		if success {
+			loggedWaiting = false
+			log.Println("[Tray] CloudVault StatusNotifierItem registered successfully with KDE Plasma.")
+		}
+
+		select {
+		case <-tm.wakeChan:
+		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// attemptRegister connects to the session bus, exports StatusNotifierItem, and registers with StatusNotifierWatcher.
+func (tm *TrayManager) attemptRegister(listenAddr string) bool {
+	tm.mu.Lock()
+	if !tm.desiredState || tm.running {
+		tm.mu.Unlock()
+		return tm.running
+	}
+	tm.mu.Unlock()
 
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		log.Printf("[Tray] Failed to connect to D-Bus session bus: %v", err)
 		return false
 	}
 
@@ -457,7 +612,6 @@ func (tm *TrayManager) Start(listenAddr string) bool {
 	busName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-%d", os.Getpid(), instanceID)
 	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)
 	if err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
-		log.Printf("[Tray] Failed to request D-Bus name %s: %v, reply: %v", busName, err, reply)
 		_ = conn.Close()
 		return false
 	}
@@ -469,12 +623,10 @@ func (tm *TrayManager) Start(listenAddr string) bool {
 
 	path := dbus.ObjectPath("/StatusNotifierItem")
 	if err := conn.Export(tray, path, "org.kde.StatusNotifierItem"); err != nil {
-		log.Printf("[Tray] Failed to export StatusNotifierItem interface: %v", err)
 		_ = conn.Close()
 		return false
 	}
 
-	// Initial icon with both online
 	initialPix := generateTrayPixmap(true)
 	propsSpec := prop.Map{
 		"org.kde.StatusNotifierItem": {
@@ -507,7 +659,6 @@ func (tm *TrayManager) Start(listenAddr string) bool {
 
 	props, err := prop.Export(conn, path, propsSpec)
 	if err != nil {
-		log.Printf("[Tray] Failed to export properties: %v", err)
 		_ = conn.Close()
 		return false
 	}
@@ -564,101 +715,106 @@ func (tm *TrayManager) Start(listenAddr string) bool {
 	}
 	_ = conn.Export(introspect.NewIntrospectable(node), path, "org.freedesktop.DBus.Introspectable")
 
-	// Register with StatusNotifierWatcher
-	registerWithWatcher := func() bool {
-		watcher := conn.Object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
-		call := watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, "/StatusNotifierItem")
-		return call.Err == nil
-	}
-
-	for i := 0; i < 5; i++ {
-		if registerWithWatcher() {
-			log.Println("[Tray] CloudVault StatusNotifierItem registered successfully with KDE Plasma.")
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
+	// Call RegisterStatusNotifierItem on StatusNotifierWatcher
+	watcher := conn.Object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
+	call := watcher.Call("org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem", 0, "/StatusNotifierItem")
+	if call.Err != nil {
+		_ = conn.Close()
+		return false
 	}
 
 	stopChan := make(chan struct{})
+
+	tm.mu.Lock()
+	if !tm.desiredState {
+		tm.mu.Unlock()
+		_ = conn.Close()
+		return false
+	}
 	tm.tray = tray
 	tm.conn = conn
 	tm.props = props
 	tm.stopChan = stopChan
 	tm.listenAddr = listenAddr
 	tm.running = true
+	tm.mu.Unlock()
 
-	// Status polling worker
-	go func() {
-		time.Sleep(1 * time.Second)
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		var lastAllOnline *bool
-
-		updateLoop := func() {
-			cvOnline, cvURL := checkCloudVaultStatus(tray.listenAddr)
-			tsOnline, _, tsURL := checkTailscaleStatus()
-			allOnline := cvOnline && tsOnline
-
-			tray.mu.Lock()
-			tray.cvOnline = cvOnline
-			tray.cvURL = cvURL
-			tray.tsOnline = tsOnline
-			tray.tsURL = tsURL
-			tray.allOnline = allOnline
-			tray.mu.Unlock()
-
-			if lastAllOnline == nil || *lastAllOnline != allOnline {
-				tray.updateTrayProperties(allOnline, cvOnline, tsOnline)
-				val := allOnline
-				lastAllOnline = &val
-				log.Printf("[Tray] Status updated: CloudVault=%v, Tailscale=%v, AllOnline=%v", cvOnline, tsOnline, allOnline)
-			}
-		}
-
-		// Run immediately once
-		updateLoop()
-
-		for {
-			select {
-			case <-stopChan:
-				return
-			case <-ticker.C:
-				updateLoop()
-			}
-		}
-	}()
+	// Launch status polling worker
+	go tm.runStatusPoller(tray, conn, stopChan)
 
 	return true
+}
+
+// runStatusPoller updates tray icon colors and tooltip every 5 seconds.
+func (tm *TrayManager) runStatusPoller(tray *TrayItem, conn *dbus.Conn, stopChan chan struct{}) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	var lastAllOnline *bool
+
+	updateLoop := func() {
+		if !conn.Connected() {
+			return
+		}
+
+		cvOnline, cvURL := checkCloudVaultStatus(tray.listenAddr)
+		tsOnline, _, tsURL := checkTailscaleStatus()
+		allOnline := cvOnline && tsOnline
+
+		tray.mu.Lock()
+		tray.cvOnline = cvOnline
+		tray.cvURL = cvURL
+		tray.tsOnline = tsOnline
+		tray.tsURL = tsURL
+		tray.allOnline = allOnline
+		tray.mu.Unlock()
+
+		if lastAllOnline == nil || *lastAllOnline != allOnline {
+			tray.updateTrayProperties(allOnline, cvOnline, tsOnline)
+			val := allOnline
+			lastAllOnline = &val
+			log.Printf("[Tray] Status updated: CloudVault=%v, Tailscale=%v, AllOnline=%v", cvOnline, tsOnline, allOnline)
+		}
+	}
+
+	// Run immediately once
+	updateLoop()
+
+	for {
+		select {
+		case <-stopChan:
+			return
+		case <-conn.Context().Done():
+			select {
+			case tm.wakeChan <- struct{}{}:
+			default:
+			}
+			return
+		case <-ticker.C:
+			if !conn.Connected() {
+				select {
+				case tm.wakeChan <- struct{}{}:
+				default:
+				}
+				return
+			}
+			updateLoop()
+		}
+	}
 }
 
 // Stop cleanly unregisters and destroys the StatusNotifierItem tray icon from KDE Plasma.
 func (tm *TrayManager) Stop() {
 	tm.mu.Lock()
-	defer tm.mu.Unlock()
+	tm.desiredState = false
+	tm.mu.Unlock()
 
-	if !tm.running {
-		return
+	tm.cleanupActiveTray()
+
+	select {
+	case tm.wakeChan <- struct{}{}:
+	default:
 	}
-
-	if tm.stopChan != nil {
-		close(tm.stopChan)
-		tm.stopChan = nil
-	}
-
-	if tm.conn != nil {
-		if tm.props != nil {
-			path := dbus.ObjectPath("/StatusNotifierItem")
-			tm.props.SetMust("org.kde.StatusNotifierItem", "Status", "Passive")
-			_ = tm.conn.Emit(path, "org.kde.StatusNotifierItem.NewStatus", "Passive")
-		}
-		_ = tm.conn.Close()
-		tm.conn = nil
-	}
-
-	tm.props = nil
-	tm.tray = nil
-	tm.running = false
 	log.Println("[Tray] CloudVault StatusNotifierItem stopped and unregistered from KDE Plasma.")
 }
 

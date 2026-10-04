@@ -3,20 +3,38 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 )
 
+// getUserHome returns the reliable user home directory across interactive and non-interactive systemd environments.
+func getUserHome() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	if h := os.Getenv("HOME"); h != "" {
+		return h
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
+		if u, err := user.Lookup(sudoUser); err == nil && u.HomeDir != "" {
+			return u.HomeDir
+		}
+	}
+	return "/home"
+}
+
 // resolveStorageDir resolves ~, absolute, or relative paths based on user home or working directory.
 func resolveStorageDir(p string) string {
 	if strings.HasPrefix(p, "~/") || p == "~" {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			if p == "~" {
-				return home
-			}
-			return filepath.Join(home, p[2:])
+		home := getUserHome()
+		if p == "~" {
+			return home
 		}
+		return filepath.Join(home, p[2:])
 	}
 	abs, err := filepath.Abs(p)
 	if err == nil {
@@ -38,13 +56,7 @@ type Config struct {
 
 // defaultConfig returns sensible default configuration values for new users.
 func defaultConfig() *Config {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		home = os.Getenv("HOME")
-		if home == "" {
-			home = "/home"
-		}
-	}
+	home := getUserHome()
 	storagePath := filepath.Join(home, "cloudvault")
 	return &Config{
 		MasterPassword: "change-me",
@@ -59,13 +71,10 @@ func defaultConfig() *Config {
 
 // configFilePath locates or defaults to /home/[user]/.config/couldvault-config.json.
 func configFilePath() string {
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		home = os.Getenv("HOME")
-	}
+	home := getUserHome()
 
 	// 1. Primary default location: /home/[user]/.config/couldvault-config.json
-	if home != "" {
+	if home != "" && home != "/home" {
 		primary := filepath.Join(home, ".config", "couldvault-config.json")
 		if _, err := os.Stat(primary); err == nil {
 			return primary
@@ -78,7 +87,7 @@ func configFilePath() string {
 	}
 
 	// 2. Default target for new users: /home/[user]/.config/couldvault-config.json
-	if home != "" {
+	if home != "" && home != "/home" {
 		return filepath.Join(home, ".config", "couldvault-config.json")
 	}
 	return "couldvault-config.json"
@@ -93,8 +102,8 @@ func loadConfig() *Config {
 		_ = json.Unmarshal(data, cfg)
 		// Ensure StorageDir defaults to ~/cloudvault if empty or legacy relative default
 		if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
-			home, _ := os.UserHomeDir()
-			if home != "" {
+			home := getUserHome()
+			if home != "" && home != "/home" {
 				cfg.StorageDir = filepath.Join(home, "cloudvault")
 				cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 			}
@@ -105,8 +114,8 @@ func loadConfig() *Config {
 			_ = json.Unmarshal(legacyData, cfg)
 		}
 		// Default storage for new users: /home/[user]/cloudvault
-		home, _ := os.UserHomeDir()
-		if home != "" {
+		home := getUserHome()
+		if home != "" && home != "/home" {
 			cfg.StorageDir = filepath.Join(home, "cloudvault")
 			cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 		}

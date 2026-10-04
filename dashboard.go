@@ -1621,6 +1621,11 @@ func installOrEnableSystemdService(cfg *Config) {
 		fmt.Printf("Unable to detect current user: %v\n", err)
 		return
 	}
+	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
+		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
+			currentUser = u
+		}
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -1633,7 +1638,10 @@ func installOrEnableSystemdService(cfg *Config) {
 	}
 	workDir := currentUser.HomeDir
 	if workDir == "" {
-		workDir = filepath.Dir(realExe)
+		workDir = getUserHome()
+	}
+	if workDir == "" || workDir == "/home" {
+		workDir = "/home/" + currentUser.Username
 	}
 	groupName := currentUser.Username
 	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
@@ -1650,8 +1658,10 @@ func installOrEnableSystemdService(cfg *Config) {
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
-After=network.target tailscaled.service
-Wants=tailscaled.service
+After=network.target network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+StartLimitIntervalSec=60s
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -1662,8 +1672,8 @@ Environment=HOME=%s
 Environment=XDG_CURRENT_DESKTOP=%s
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
 ExecStart=%s --server
-Restart=always
-RestartSec=3s
+Restart=on-failure
+RestartSec=5s
 LimitNOFILE=65536
 
 [Install]

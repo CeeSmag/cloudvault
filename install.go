@@ -135,7 +135,7 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 
 	line1 := fmt.Sprintf("  %s[1]%s Install system-wide (/usr/local/bin/cloudvault) %s[Recommended]%s",
 		ansiBold+colCyan, ansiReset, ansiBold+colNeonGreen, ansiReset)
-	line1Sub := "      Available to all users on this system (requires sudo)"
+	line1Sub := "      Available to all users • Auto-starts on boot via systemd (requires sudo)"
 
 	line2 := fmt.Sprintf("  %s[2]%s Install for current user only (~/.local/bin/cloudvault)",
 		ansiBold+colCyan, ansiReset)
@@ -186,11 +186,13 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 
 	switch strings.ToLower(input) {
 	case "1":
-		fmt.Printf("\n%s[Step 1/1] Installing CloudVault system-wide to /usr/local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
+		fmt.Printf("\n%s[Step 1/2] Installing CloudVault system-wide to /usr/local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
 		installed := installToSystemWide(exePath, systemBinTarget, isGitWorkspace)
 		if installed {
 			fmt.Printf("\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, systemBinTarget, ansiReset)
 			fmt.Printf("%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
+			fmt.Printf("%s[Step 2/2] Configuring systemd service for automatic startup on reboot...%s\n", ansiBold+colCyan, ansiReset)
+			installOrEnableSystemdService(loadConfig())
 			time.Sleep(2 * time.Second)
 		} else {
 			fmt.Println("\nSystem-wide installation could not be completed. Continuing to dashboard...")
