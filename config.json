@@ -1,8 +1,8 @@
 {
   "master_password": "change-me",
   "listen_addr": "127.0.0.1:8080",
-  "storage_dir": "/path/to/cloudvault/storage",
-  "trash_dir": "/path/to/cloudvault/storage/.trash",
+  "storage_dir": "./storage",
+  "trash_dir": "./storage/.trash",
   "max_upload_mb": 5000,
   "trash_ttl_days": 30,
   "tray_enabled": true

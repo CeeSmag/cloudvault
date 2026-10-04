@@ -4,7 +4,28 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// resolveStorageDir resolves ~, absolute, or relative paths based on config location.
+func resolveStorageDir(p string) string {
+	if strings.HasPrefix(p, "~/") || p == "~" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	if filepath.IsAbs(p) {
+		return p
+	}
+	// Relative path: resolve relative to config.json directory
+	cfgPath := configFilePath()
+	baseDir := filepath.Dir(cfgPath)
+	return filepath.Clean(filepath.Join(baseDir, p))
+}
 
 // Config represents persistent application settings.
 type Config struct {
@@ -52,9 +73,11 @@ func configFilePath() string {
 			return candidate
 		}
 	}
-	projectPath := "/path/to/cloudvault/config.json"
-	if _, err := os.Stat(projectPath); err == nil {
-		return projectPath
+	if uConfig, err := os.UserConfigDir(); err == nil {
+		candidate := filepath.Join(uConfig, "cloudvault", "config.json")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
 	}
 	return "config.json"
 }

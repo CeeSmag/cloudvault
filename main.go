@@ -79,19 +79,12 @@ func main() {
 
 func runServer() {
 	// Resolve absolute paths
-	var err error
-	rootDir, err = filepath.Abs(rootDir)
-	if err != nil {
-		log.Fatalf("Failed to resolve root dir path: %v", err)
-	}
+	rootDir = resolveStorageDir(rootDir)
 
 	if trashDirPath == "" {
 		trashDirPath = filepath.Join(rootDir, ".trash")
 	} else {
-		trashDirPath, err = filepath.Abs(trashDirPath)
-		if err != nil {
-			log.Fatalf("Failed to resolve trash dir path: %v", err)
-		}
+		trashDirPath = resolveStorageDir(trashDirPath)
 	}
 
 	// Create root directory

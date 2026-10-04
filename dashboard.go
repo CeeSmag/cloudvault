@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -122,10 +123,7 @@ type StorageStats struct {
 }
 
 func getStorageStats(path string) StorageStats {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		absPath = path
-	}
+	absPath := resolveStorageDir(path)
 	_ = os.MkdirAll(absPath, 0755)
 
 	var stat syscall.Statfs_t
@@ -295,7 +293,11 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 
 	selfHost := raw.Self.HostName
 	if selfHost == "" {
-		selfHost = "example-host"
+		if h, err := os.Hostname(); err == nil && h != "" {
+			selfHost = h
+		} else {
+			selfHost = "localhost"
+		}
 	}
 	info.PeersList = append(info.PeersList, fmt.Sprintf("%s [This PC]", selfHost))
 
@@ -632,14 +634,7 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 
 		case "4":
-			fmt.Printf("\n%s[4] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
-			fmt.Println("Enabling cloudvault.service...")
-			cmd := exec.Command("sudo", "systemctl", "enable", "--now", "cloudvault")
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			cmd.Stdin = os.Stdin
-			_ = cmd.Run()
-			time.Sleep(2 * time.Second)
+			installOrEnableSystemdService(cfg)
 
 		case "5":
 			fmt.Printf("\n%s[5] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
@@ -814,4 +809,73 @@ func runLiveMonitorHUD(cfg *Config, reader *bufio.Reader) {
 			// Refresh loop
 		}
 	}
+}
+
+// installOrEnableSystemdService dynamically configures and enables systemd service for any user and host.
+func installOrEnableSystemdService(cfg *Config) {
+	fmt.Printf("\n%s[4] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+
+	currentUser, err := user.Current()
+	if err != nil {
+		fmt.Printf("Unable to detect current user: %v\n", err)
+		return
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Printf("Unable to detect executable path: %v\n", err)
+		return
+	}
+	realExe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		realExe = exe
+	}
+	workDir := filepath.Dir(realExe)
+
+	serviceContent := fmt.Sprintf(`[Unit]
+Description=CloudVault Personal Cloud Storage & Web File Manager
+After=network.target tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=simple
+User=%s
+Group=%s
+WorkingDirectory=%s
+Environment=XDG_CURRENT_DESKTOP=KDE
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
+ExecStart=%s --server
+Restart=always
+RestartSec=3s
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+`, currentUser.Username, currentUser.Username, workDir, currentUser.Uid, realExe)
+
+	tmpFile := filepath.Join(os.TempDir(), "cloudvault.service")
+	if err := os.WriteFile(tmpFile, []byte(serviceContent), 0644); err != nil {
+		fmt.Printf("Error writing temporary service file: %v\n", err)
+		return
+	}
+
+	fmt.Printf("Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
+	cpCmd := exec.Command("sudo", "cp", tmpFile, "/etc/systemd/system/cloudvault.service")
+	cpCmd.Stdout = os.Stdout
+	cpCmd.Stderr = os.Stderr
+	cpCmd.Stdin = os.Stdin
+	if err := cpCmd.Run(); err != nil {
+		fmt.Printf("Failed to install service file: %v\n", err)
+		return
+	}
+
+	_ = exec.Command("sudo", "systemctl", "daemon-reload").Run()
+	enableCmd := exec.Command("sudo", "systemctl", "enable", "--now", "cloudvault")
+	enableCmd.Stdout = os.Stdout
+	enableCmd.Stderr = os.Stderr
+	enableCmd.Stdin = os.Stdin
+	_ = enableCmd.Run()
+
+	fmt.Printf("%sCloudVault service configured and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
+	time.Sleep(2 * time.Second)
 }
