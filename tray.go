@@ -629,7 +629,6 @@ func (tm *TrayManager) Start(listenAddr string) bool {
 		}
 	}()
 
-	RefreshKDEPlasmaShell()
 	return true
 }
 
@@ -661,8 +660,6 @@ func (tm *TrayManager) Stop() {
 	tm.tray = nil
 	tm.running = false
 	log.Println("[Tray] CloudVault StatusNotifierItem stopped and unregistered from KDE Plasma.")
-
-	RefreshKDEPlasmaShell()
 }
 
 // Sync starts or stops the tray icon based on enabled state.
@@ -674,22 +671,8 @@ func (tm *TrayManager) Sync(enabled bool, listenAddr string) {
 	}
 }
 
-// RefreshKDEPlasmaShell requests KDE Plasma Shell to reload/refresh the system tray widgets.
-func RefreshKDEPlasmaShell() {
-	if !isKDEPlasma() {
-		return
-	}
-	conn, err := dbus.ConnectSessionBus()
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-
-	obj := conn.Object("org.kde.plasmashell", "/PlasmaShell")
-	_ = obj.Call("org.kde.PlasmaShell.refreshCurrentShell", 0).Err
-}
-
 // startKDETray initializes the StatusNotifierItem tray icon if running under KDE Plasma.
 func startKDETray(listenAddr string) {
 	GlobalTrayManager.Start(listenAddr)
 }
+

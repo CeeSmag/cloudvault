@@ -1456,7 +1456,6 @@ func syncDesktopSystemTray(enabled bool, listenAddr string) string {
 	if err == nil {
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
-			RefreshKDEPlasmaShell()
 			if enabled {
 				return "Live server notified: KDE Plasma system tray icon activated!"
 			}
@@ -1470,7 +1469,6 @@ func syncDesktopSystemTray(enabled bool, listenAddr string) string {
 		// Restart cloudvault.service so it loads new config.json
 		cmd := exec.Command("systemctl", "restart", "cloudvault")
 		if err := cmd.Run(); err == nil {
-			RefreshKDEPlasmaShell()
 			if enabled {
 				return "CloudVault service restarted: KDE Plasma system tray activated!"
 			}
@@ -1478,11 +1476,11 @@ func syncDesktopSystemTray(enabled bool, listenAddr string) string {
 		}
 	}
 
-	// 3. If neither server nor service is running, refresh KDE shell and report saved
-	RefreshKDEPlasmaShell()
+	// 3. If neither server nor service is running, report saved
 	if enabled {
 		return "Configuration saved: System tray will be enabled when CloudVault starts."
 	}
 	return "Configuration saved: System tray will remain disabled."
 }
+
 
