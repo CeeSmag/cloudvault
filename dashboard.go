@@ -729,7 +729,7 @@ func renderDashboard(cfg *Config) {
 		sysdLine = fmt.Sprintf("%sInactive (stopped)%s", colMuted, ansiReset)
 	}
 
-	trayStr := "Disabled"
+	trayStr := colRed + "Disabled" + ansiReset
 	if cfg.TrayEnabled {
 		if isKDEPlasma() {
 			if cvOnline && tsInfo.Connected {
@@ -738,7 +738,7 @@ func renderDashboard(cfg *Config) {
 				trayStr = fmt.Sprintf("KDE Plasma SNI [%s● Warning - Red Dot%s]", colRed, ansiReset)
 			}
 		} else {
-			trayStr = "Enabled (Non-KDE Desktop)"
+			trayStr = fmt.Sprintf("%sEnabled (Non-KDE Desktop)%s", colGreen, ansiReset)
 		}
 	}
 
@@ -832,25 +832,33 @@ func renderDashboard(cfg *Config) {
 	}
 
 	// 7. Configuration Menu Box
-	cvEnabledStr := "NO"
+	cvEnabledStr := colRed + "NO" + ansiReset
+	cvMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if sysStatus.Enabled {
-		cvEnabledStr = "YES"
+		cvEnabledStr = colNeonGreen + "YES" + ansiReset
+		cvMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
-	tsEnabledStr := "NO"
+	tsEnabledStr := colRed + "NO" + ansiReset
+	tsMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	out, err := exec.Command("systemctl", "is-enabled", "tailscaled").Output()
 	if err == nil && strings.TrimSpace(string(out)) == "enabled" {
-		tsEnabledStr = "YES"
+		tsEnabledStr = colNeonGreen + "YES" + ansiReset
+		tsMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
-	trayMenuStr := "OFF"
+	trayMenuStr := colRed + "OFF" + ansiReset
+	trayMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if cfg.TrayEnabled {
-		trayMenuStr = "ON"
+		trayMenuStr = colNeonGreen + "ON" + ansiReset
+		trayMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
-	certStr := "OFF"
+	certStr := colRed + "OFF" + ansiReset
+	certMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if tsInfo.ServeActive {
-		certStr = "ON"
+		certStr = colNeonGreen + "ON" + ansiReset
+		certMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
 	displayCfgDir := cfg.StorageDir
@@ -860,21 +868,21 @@ func renderDashboard(cfg *Config) {
 
 	var tsInstallLine string
 	if _, err := exec.LookPath("tailscale"); err == nil {
-		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: YES] %s✓%s", colNeonGreen, ansiReset)
+		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
 	} else {
-		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s]", colYellow, ansiReset)
+		tsInstallLine = fmt.Sprintf("[t] Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
 	}
 
 	menuLines := []string{
 		fmt.Sprintf("[1] Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
 		fmt.Sprintf("[2] Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
 		fmt.Sprintf("[3] Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[4] Enable CloudVault Run on Startup [systemd: %s] %s✓%s", cvEnabledStr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[5] Enable Tailscale Run on Startup [systemd: %s] %s✓%s", tsEnabledStr, colNeonGreen, ansiReset),
+		fmt.Sprintf("[4] Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
+		fmt.Sprintf("[5] Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
 		fmt.Sprintf("[6] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
 		fmt.Sprintf("[7] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[8] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s✓%s", trayMenuStr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[9] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s✓%s", certStr, colNeonGreen, ansiReset),
+		fmt.Sprintf("[8] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
+		fmt.Sprintf("[9] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
 		tsInstallLine,
 		fmt.Sprintf("[0] Apply Settings & Launch Web Application (or press Enter)"),
 	}
@@ -1032,9 +1040,9 @@ func runInteractiveDashboard(cfg *Config) {
 		case "8":
 			cfg.TrayEnabled = !cfg.TrayEnabled
 			_ = saveConfig(cfg)
-			state := "Disabled"
+			state := colRed + "OFF (Disabled)" + ansiReset
 			if cfg.TrayEnabled {
-				state = "Enabled"
+				state = colNeonGreen + "ON (Enabled)" + ansiReset
 			}
 			fmt.Printf("\n%sSystem tray integration toggled: %s%s\n", ansiBrightCyan, state, ansiReset)
 			time.Sleep(1 * time.Second)
