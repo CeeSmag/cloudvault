@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -484,7 +486,72 @@ func handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
 }
 
-// GET /api/fs/raw?path=<FILE>
+var (
+	activeStreamsMu sync.Mutex
+	activeStreams   = make(map[string]context.CancelFunc)
+)
+
+func registerStream(id string, cancel context.CancelFunc) {
+	activeStreamsMu.Lock()
+	defer activeStreamsMu.Unlock()
+	activeStreams[id] = cancel
+}
+
+func unregisterStream(id string) {
+	activeStreamsMu.Lock()
+	defer activeStreamsMu.Unlock()
+	delete(activeStreams, id)
+}
+
+func cancelStream(id string) bool {
+	activeStreamsMu.Lock()
+	defer activeStreamsMu.Unlock()
+	if cancel, exists := activeStreams[id]; exists {
+		cancel()
+		delete(activeStreams, id)
+		return true
+	}
+	return false
+}
+
+// POST/GET /api/fs/abort-stream?stream_id=<ID>
+func handleAbortStream(w http.ResponseWriter, r *http.Request) {
+	streamID := r.URL.Query().Get("stream_id")
+	if streamID == "" {
+		streamID = r.FormValue("stream_id")
+	}
+	if streamID != "" {
+		cancelStream(streamID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"success":true}`))
+}
+
+type contextReadSeeker struct {
+	ctx context.Context
+	rs  io.ReadSeeker
+}
+
+func (c *contextReadSeeker) Read(p []byte) (n int, err error) {
+	select {
+	case <-c.ctx.Done():
+		return 0, c.ctx.Err()
+	default:
+		return c.rs.Read(p)
+	}
+}
+
+func (c *contextReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	select {
+	case <-c.ctx.Done():
+		return 0, c.ctx.Err()
+	default:
+		return c.rs.Seek(offset, whence)
+	}
+}
+
+// GET /api/fs/raw?path=<FILE>&stream_id=<OPTIONAL_ID>
 func handleRawFile(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
@@ -510,13 +577,27 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	streamID := r.URL.Query().Get("stream_id")
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	if streamID != "" {
+		registerStream(streamID, cancel)
+		defer unregisterStream(streamID)
+	}
+
 	mimeType := resolveMimeType(info.Name())
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Accept-Ranges", "bytes")
 
+	crs := &contextReadSeeker{
+		ctx: ctx,
+		rs:  file,
+	}
+
 	// http.ServeContent handles HTTP Range requests natively for streaming!
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+	http.ServeContent(w, r.WithContext(ctx), info.Name(), info.ModTime(), crs)
 }
 
 func resolveMimeType(filename string) string {

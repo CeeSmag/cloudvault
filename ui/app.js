@@ -1580,18 +1580,40 @@ btnStorageStats.addEventListener('click', async () => {
 
 // ================= VIEWERS & MEDIA PLAYERS =================
 
+let activeStreamId = null;
+
+function cancelActiveFileStream() {
+    if (!activeStreamId) return;
+    const streamId = activeStreamId;
+    activeStreamId = null;
+
+    try {
+        const url = `${API_BASE}/fs/abort-stream?stream_id=${encodeURIComponent(streamId)}`;
+        if (navigator.sendBeacon) {
+            navigator.sendBeacon(url);
+        } else {
+            fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+        }
+    } catch (_) {}
+}
+
+function getStreamUrl(filePath) {
+    cancelActiveFileStream();
+    activeStreamId = 'stream_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
+    return `${API_BASE}/fs/raw?path=${encodeURIComponent(filePath)}&stream_id=${encodeURIComponent(activeStreamId)}`;
+}
+
 function openItemViewer(item) {
     const ext = item.name.split('.').pop().toLowerCase();
-    const rawURL = `${API_BASE}/fs/raw?path=${encodeURIComponent(item.path)}`;
 
     if (isImageExtension(item.name)) {
         openLightboxViewer(item);
     } else if (isVideoExtension(item.name)) {
-        openVideoPlayer(item, rawURL);
+        openVideoPlayer(item);
     } else if (isAudioExtension(item.name)) {
-        openAudioPlayer(item, rawURL);
+        openAudioPlayer(item);
     } else if (ext === 'pdf') {
-        openPdfViewer(item, rawURL);
+        openPdfViewer(item);
     } else if (isTextExtension(item.name)) {
         openTextEditor(item);
     } else {
@@ -1629,13 +1651,24 @@ function updateLightbox() {
     lbRotation = 0;
     lbScale = 1.0;
     lbImg.style.transform = `scale(1) rotate(0deg)`;
-    lbImg.src = `${API_BASE}/fs/raw?path=${encodeURIComponent(cur.path)}`;
+    lbImg.src = getStreamUrl(cur.path);
 }
 
-document.getElementById('lb-close').addEventListener('click', () => {
+function closeLightbox() {
     lightbox.classList.remove('flex');
     lightbox.classList.add('hidden');
-    lbImg.src = '';
+    cancelActiveFileStream();
+    if (lbImg) {
+        lbImg.removeAttribute('src');
+        lbImg.src = '';
+    }
+}
+
+document.getElementById('lb-close').addEventListener('click', closeLightbox);
+lightbox.addEventListener('click', (e) => {
+    if (e.target === lightbox || e.target.id === 'lightbox') {
+        closeLightbox();
+    }
 });
 
 document.getElementById('lb-prev').addEventListener('click', () => {
@@ -1674,12 +1707,12 @@ document.getElementById('lb-download').addEventListener('click', () => {
 });
 
 // Video Player Modal
-function openVideoPlayer(item, streamUrl) {
+function openVideoPlayer(item) {
+    const streamUrl = getStreamUrl(item.path);
     mediaModalTitle.innerText = item.name;
     const mimeType = getVideoMimeType(item.name);
     mediaPlayerContainer.innerHTML = `
-        <video controls autoplay playsinline preload="metadata" src="${streamUrl}" class="w-full max-h-[75vh] rounded-b-2xl bg-black focus:outline-none">
-            <source src="${streamUrl}" type="${mimeType}">
+        <video controls autoplay playsinline preload="metadata" src="${streamUrl}" type="${mimeType}" class="w-full max-h-[75vh] rounded-b-2xl bg-black focus:outline-none">
             Your browser does not support HTML5 video streaming.
         </video>
     `;
@@ -1709,14 +1742,14 @@ function getVideoMimeType(name) {
     }
 }
 
-function openAudioPlayer(item, streamUrl) {
+function openAudioPlayer(item) {
+    const streamUrl = getStreamUrl(item.path);
     mediaModalTitle.innerText = item.name;
     mediaPlayerContainer.innerHTML = `
         <div class="p-8 w-full flex flex-col items-center justify-center">
             <i data-lucide="music" class="w-16 h-16 text-indigo-400 mb-4 animate-pulse"></i>
             <h4 class="text-white text-sm font-semibold mb-4">${escapeHTML(item.name)}</h4>
-            <audio controls autoplay class="w-full max-w-lg">
-                <source src="${streamUrl}">
+            <audio controls autoplay src="${streamUrl}" class="w-full max-w-lg">
                 Your browser does not support audio playback.
             </audio>
         </div>
@@ -1726,29 +1759,45 @@ function openAudioPlayer(item, streamUrl) {
     mediaModal.classList.add('flex');
 }
 
-document.querySelectorAll('.close-media').forEach(btn => {
-    btn.addEventListener('click', () => {
-        mediaModal.classList.remove('flex');
-        mediaModal.classList.add('hidden');
-        const video = mediaPlayerContainer.querySelector('video');
-        if (video) {
-            video.pause();
-            video.removeAttribute('src');
-            video.load();
-        }
-        const audio = mediaPlayerContainer.querySelector('audio');
-        if (audio) {
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.load();
-        }
-        mediaPlayerContainer.innerHTML = '';
+function closeMediaModal() {
+    mediaModal.classList.remove('flex');
+    mediaModal.classList.add('hidden');
+
+    cancelActiveFileStream();
+
+    const mediaElements = mediaPlayerContainer.querySelectorAll('video, audio');
+    mediaElements.forEach(el => {
+        try {
+            el.pause();
+            el.currentTime = 0;
+            el.querySelectorAll('source').forEach(s => {
+                s.removeAttribute('src');
+                s.src = '';
+                s.remove();
+            });
+            el.removeAttribute('src');
+            el.src = '';
+            el.load();
+            el.remove();
+        } catch (_) {}
     });
+
+    mediaPlayerContainer.innerHTML = '';
+}
+
+document.querySelectorAll('.close-media').forEach(btn => btn.addEventListener('click', closeMediaModal));
+mediaModal.addEventListener('click', (e) => {
+    if (e.target === mediaModal) {
+        closeMediaModal();
+    }
 });
 
 // ================= EMBEDDED PDF.JS VIEWER =================
 
-async function openPdfViewer(item, url) {
+let activePdfLoadingTask = null;
+
+async function openPdfViewer(item) {
+    const url = getStreamUrl(item.path);
     pdfTitle.innerText = item.name;
     pdfModal.classList.remove('hidden');
     pdfModal.classList.add('flex');
@@ -1756,7 +1805,11 @@ async function openPdfViewer(item, url) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
     try {
-        pdfDoc = await pdfjsLib.getDocument(url).promise;
+        if (activePdfLoadingTask) {
+            try { activePdfLoadingTask.destroy(); } catch (_) {}
+        }
+        activePdfLoadingTask = pdfjsLib.getDocument(url);
+        pdfDoc = await activePdfLoadingTask.promise;
         pdfPageCount.innerText = pdfDoc.numPages;
         pdfPageInput.max = pdfDoc.numPages;
         pdfPageNum = 1;
@@ -1764,7 +1817,9 @@ async function openPdfViewer(item, url) {
         pdfZoomVal.innerText = `${Math.round(pdfScale * 100)}%`;
         renderPdfPage(pdfPageNum);
     } catch (err) {
-        showToast('Failed to load PDF document: ' + err.message, 'error');
+        if (err && err.name !== 'RenderingCancelledException' && err.name !== 'AbortException') {
+            showToast('Failed to load PDF document: ' + err.message, 'error');
+        }
         closePdfViewer();
     }
 }
@@ -1895,13 +1950,33 @@ document.getElementById('pdf-search-prev').addEventListener('click', () => {
 function closePdfViewer() {
     pdfModal.classList.remove('flex');
     pdfModal.classList.add('hidden');
-    pdfDoc = null;
-    const ctx = pdfCanvas.getContext('2d');
-    ctx.clearRect(0, 0, pdfCanvas.width, pdfCanvas.height);
+    cancelActiveFileStream();
+
+    if (activePdfLoadingTask) {
+        try {
+            activePdfLoadingTask.destroy();
+        } catch (_) {}
+        activePdfLoadingTask = null;
+    }
+    if (pdfDoc) {
+        try {
+            pdfDoc.destroy();
+        } catch (_) {}
+        pdfDoc = null;
+    }
+    if (pdfCanvas) {
+        const ctx = pdfCanvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, pdfCanvas.width, pdfCanvas.height);
+    }
 }
 document.querySelectorAll('.close-pdf').forEach(btn => btn.addEventListener('click', closePdfViewer));
+pdfModal.addEventListener('click', (e) => {
+    if (e.target === pdfModal) closePdfViewer();
+});
 
 // ================= TEXT / CODE EDITOR =================
+
+let activeEditorAbortController = null;
 
 async function openTextEditor(item) {
     currentEditingPath = item.path;
@@ -1912,18 +1987,42 @@ async function openTextEditor(item) {
     editorModal.classList.remove('hidden');
     editorModal.classList.add('flex');
 
+    if (activeEditorAbortController) {
+        try { activeEditorAbortController.abort(); } catch (_) {}
+    }
+    activeEditorAbortController = new AbortController();
+
     try {
-        const res = await fetch(`${API_BASE}/fs/content?path=${encodeURIComponent(item.path)}`);
+        const res = await fetch(`${API_BASE}/fs/content?path=${encodeURIComponent(item.path)}`, {
+            signal: activeEditorAbortController.signal
+        });
         if (!res.ok) throw new Error('Failed to read file content');
         const text = await res.text();
         editorTextarea.value = text;
         editorStatus.innerText = 'Ready';
         editorTextarea.focus();
     } catch (err) {
-        showToast(err.message, 'error');
-        editorStatus.innerText = 'Error loading';
+        if (err && err.name !== 'AbortError') {
+            showToast(err.message, 'error');
+            editorStatus.innerText = 'Error loading';
+        }
     }
 }
+
+function closeTextEditor() {
+    editorModal.classList.remove('flex');
+    editorModal.classList.add('hidden');
+    if (activeEditorAbortController) {
+        try { activeEditorAbortController.abort(); } catch (_) {}
+        activeEditorAbortController = null;
+    }
+    currentEditingPath = null;
+    if (editorTextarea) editorTextarea.value = '';
+}
+document.querySelectorAll('.close-editor').forEach(btn => btn.addEventListener('click', closeTextEditor));
+editorModal.addEventListener('click', (e) => {
+    if (e.target === editorModal) closeTextEditor();
+});
 
 async function saveTextEditorContent() {
     if (!currentEditingPath) return;
@@ -1969,14 +2068,6 @@ window.addEventListener('keydown', (e) => {
         if (e.key === 'ArrowRight') document.getElementById('lb-next').click();
         if (e.key === 'Escape') document.getElementById('lb-close').click();
     }
-});
-
-document.querySelectorAll('.close-editor').forEach(btn => {
-    btn.addEventListener('click', () => {
-        editorModal.classList.remove('flex');
-        editorModal.classList.add('hidden');
-        currentEditingPath = null;
-    });
 });
 
 // ================= SEARCH SYSTEM WITH DUAL MODE =================
@@ -2252,16 +2343,20 @@ function getIconColorForFile(name) {
     return 'text-slate-500';
 }
 
+function closeAllFileViewers() {
+    if (!lightbox.classList.contains('hidden')) closeLightbox();
+    if (!mediaModal.classList.contains('hidden')) closeMediaModal();
+    if (!pdfModal.classList.contains('hidden')) closePdfViewer();
+    if (!editorModal.classList.contains('hidden')) closeTextEditor();
+}
+
 function initEventListeners() {
     // Keyboard Escape to dismiss modals
     window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeModals();
             closeAllMenus();
-            if (!lightbox.classList.contains('hidden')) document.getElementById('lb-close').click();
-            if (!mediaModal.classList.contains('hidden')) document.querySelector('.close-media').click();
-            if (!pdfModal.classList.contains('hidden')) closePdfViewer();
-            if (!editorModal.classList.contains('hidden')) document.querySelector('.close-editor').click();
+            closeAllFileViewers();
         }
 
         // F5 or Ctrl+R / Cmd+R to soft-refresh current directory when inside app
@@ -2285,4 +2380,7 @@ function initEventListeners() {
             }
         }
     });
+
+    window.addEventListener('pagehide', closeAllFileViewers);
+    window.addEventListener('beforeunload', closeAllFileViewers);
 }

@@ -140,6 +140,8 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		handleTrashAPI(w, r)
 	case (path == "/permanent" || path == "/delete"):
 		handlePermanentDelete(w, r)
+	case (path == "/abort-stream" || path == "/cancel-stream"):
+		handleAbortStream(w, r)
 	case path == "/raw" && isGetOrHead:
 		handleRawFile(w, r)
 	case path == "/thumbnail" && isGetOrHead:
