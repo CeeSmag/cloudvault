@@ -31,11 +31,14 @@ When executed for the first time outside of standard system command paths, Cloud
 │       No sudo required • User-level installation                               │
 │                                                                                │
 │   [3] Run once without installing (Skip)                                       │
+│                                                                                │
+│   [4] Quit                                                                     │
 ╰────────────────────────────────────────────────────────────────────────────────╯
 ```
 - **Option 1 [Recommended]**: Symlinks/installs to `/usr/local/bin/cloudvault`. Available system-wide and required for systemd background service execution.
 - **Option 2**: Installs to `~/.local/bin/cloudvault` for single-user environments without requiring root permissions.
 - **Option 3**: Skips installation and proceeds immediately into the dashboard.
+- **Option 4 / 'q'**: Exits CloudVault immediately without making changes.
 
 Once installed, simply open any terminal shell (Bash, Zsh, Fish) and type:
 ```bash

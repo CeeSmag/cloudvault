@@ -144,6 +144,9 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 	line3 := fmt.Sprintf("  %s[3]%s Run once without installing (Skip)",
 		ansiBold+colCyan, ansiReset)
 
+	line4 := fmt.Sprintf("  %s[4]%s Quit",
+		ansiBold+colCyan, ansiReset)
+
 	contentLines := []string{
 		"CloudVault is running from: " + displayPath,
 		"It is not yet installed into your system command PATH.",
@@ -158,6 +161,8 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 		line2Sub,
 		"",
 		line3,
+		"",
+		line4,
 	}
 
 	fmt.Printf("%s╭%s %s%s%s %s╮%s\n", colBorder, strings.Repeat("─", dashL), ansiBold+colWhite, title, ansiReset+colBorder, strings.Repeat("─", dashR), ansiReset)
@@ -167,7 +172,7 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 	fmt.Printf("%s╰%s╯%s\n\n", colBorder, strings.Repeat("─", boxWidth-2), ansiReset)
 
 	reader := bufio.NewReader(os.Stdin)
-	fmt.Printf("%sSelect an option [1-3, default 1]: %s", ansiBold+colWhite, ansiReset)
+	fmt.Printf("%sSelect an option [1-4, or 'q' to quit, default 1]: %s", ansiBold+colWhite, ansiReset)
 	input, _ := reader.ReadString('\n')
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -179,7 +184,7 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 		isGitWorkspace = true
 	}
 
-	switch input {
+	switch strings.ToLower(input) {
 	case "1":
 		fmt.Printf("\n%s[Step 1/1] Installing CloudVault system-wide to /usr/local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
 		installed := installToSystemWide(exePath, systemBinTarget, isGitWorkspace)
@@ -203,6 +208,14 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 			fmt.Println("\nUser installation could not be completed. Continuing to dashboard...")
 			time.Sleep(2 * time.Second)
 		}
+
+	case "3":
+		fmt.Printf("\n%sContinuing without installing...%s\n", ansiDim, ansiReset)
+		time.Sleep(1 * time.Second)
+
+	case "4", "q", "quit", "exit":
+		fmt.Printf("\n%sExiting CloudVault. Goodbye!%s\n", ansiDim, ansiReset)
+		os.Exit(0)
 
 	default:
 		fmt.Printf("\n%sContinuing without installing...%s\n", ansiDim, ansiReset)
