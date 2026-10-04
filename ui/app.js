@@ -842,7 +842,7 @@ function openWorkspaceContextMenu(x, y) {
     }
 
     const menuWidth = 200;
-    const menuHeight = 180;
+    const menuHeight = 220;
     const posX = (x + menuWidth > window.innerWidth) ? (window.innerWidth - menuWidth - 10) : x;
     const posY = (y + menuHeight > window.innerHeight) ? (window.innerHeight - menuHeight - 10) : y;
 
@@ -921,6 +921,9 @@ function openMobileWorkspaceSheet() {
     sheetItemIcon.innerHTML = `<i data-lucide="folder" class="w-5 h-5 text-blue-600"></i>`;
 
     let actions = `
+        <button onclick="fileUploadInput.click(); closeAllMenus();" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-50 flex items-center gap-3 active:bg-slate-100 font-medium text-slate-800">
+            <i data-lucide="upload" class="w-5 h-5 text-indigo-500"></i> Upload Files
+        </button>
         <button onclick="showNewFolderPrompt(); closeAllMenus();" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-50 flex items-center gap-3 active:bg-slate-100">
             <i data-lucide="folder-plus" class="w-5 h-5 text-blue-500"></i> New Folder
         </button>
@@ -1019,6 +1022,10 @@ document.getElementById('ctx-item-delete').addEventListener('click', () => handl
 document.getElementById('ctx-item-props').addEventListener('click', () => handleContextAction('props'));
 
 // Workspace context buttons
+const ctxWsUpload = document.getElementById('ctx-ws-upload');
+if (ctxWsUpload) {
+    ctxWsUpload.addEventListener('click', () => { closeAllMenus(); fileUploadInput.click(); });
+}
 document.getElementById('ctx-ws-new-folder').addEventListener('click', () => { closeAllMenus(); showNewFolderPrompt(); });
 document.getElementById('ctx-ws-new-file').addEventListener('click', () => { closeAllMenus(); showNewFilePrompt(); });
 document.getElementById('ctx-ws-paste').addEventListener('click', () => { closeAllMenus(); handlePaste(); });
