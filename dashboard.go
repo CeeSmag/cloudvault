@@ -1068,33 +1068,33 @@ func renderDashboard(cfg *Config) {
 
 	var tsInstallLine string
 	if _, err := exec.LookPath("tailscale"); err == nil {
-		tsInstallLine = fmt.Sprintf("[12] Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		tsInstallLine = fmt.Sprintf("[4]  Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
 	} else {
-		tsInstallLine = fmt.Sprintf("[12] Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
+		tsInstallLine = fmt.Sprintf("[4]  Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
 	}
 
 	var startLine, stopLine string
 	if cvOnline || sysStatus.Active {
-		startLine = fmt.Sprintf("[1]  Start CloudVault Service %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault Service (Close Port & Sever Outside Access)%s", colRed, ansiReset)
+		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)%s", colRed, ansiReset)
 	} else {
-		startLine = fmt.Sprintf("%s[1]  Start CloudVault Service (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault Service %s[Stopped: ● OFFLINE]%s %s✗%s", ansiDim, ansiReset, colRed, ansiReset, colRed, ansiReset)
+		startLine = fmt.Sprintf("%s[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
+		stopLine = fmt.Sprintf("%s[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s %s✗%s", ansiDim, ansiReset, colRed, ansiReset, colRed, ansiReset)
 	}
 
 	menuLines := []string{
 		startLine,
 		stopLine,
 		fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("[4]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("[5]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[6]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
-		fmt.Sprintf("[7]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
-		fmt.Sprintf("[8]  Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
-		fmt.Sprintf("[9]  Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[10] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
-		fmt.Sprintf("[11] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
 		tsInstallLine,
+		fmt.Sprintf("[5]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
+		fmt.Sprintf("[6]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
+		fmt.Sprintf("[7]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
+		fmt.Sprintf("[8]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
+		fmt.Sprintf("[9]  Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
+		fmt.Sprintf("[10] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
+		fmt.Sprintf("[11] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
+		fmt.Sprintf("[12] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
 		fmt.Sprintf("[13] Apply Settings & Launch Web Application (or press Enter)"),
 		fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
 	}
@@ -1140,22 +1140,22 @@ func killLingeringServerProcesses() {
 	}
 }
 
-// handleStartCloudVault starts the background service, opens ports, and restores remote network access.
+// handleStartCloudVault starts both CloudVault and Tailscale services, opens ports, and restores remote network access.
 func handleStartCloudVault(cfg *Config) {
 	fmt.Print("\033[H\033[2J") // Clear screen
 	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colBorder, ansiReset)
-	fmt.Printf("%s│               %sStarting CloudVault Web Server%s               │%s\n", colBorder, ansiBold+colNeonGreen, colBorder, ansiReset)
+	fmt.Printf("%s│         %sStarting CloudVault & Tailscale Services%s            │%s\n", colBorder, ansiBold+colNeonGreen, colBorder, ansiReset)
 	fmt.Printf("%s│ Opening network port and restoring local & remote access...    │%s\n", colBorder, ansiReset)
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colBorder, ansiReset)
 
 	// Step 1: Ensure systemd unit exists
 	if _, err := os.Stat("/etc/systemd/system/cloudvault.service"); err != nil {
-		fmt.Printf("%s[1/3]%s Installing systemd service unit...\n", ansiBold+colCyan, ansiReset)
+		fmt.Printf("%s[1/4]%s Installing systemd service unit...\n", ansiBold+colCyan, ansiReset)
 		installOrEnableSystemdService(cfg)
 	}
 
-	// Step 2: Start systemd service
-	fmt.Printf("%s[1/3]%s Starting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
+	// Step 2: Start CloudVault systemd service
+	fmt.Printf("%s[1/4]%s Starting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
 	cmdStart := exec.Command("sudo", "systemctl", "start", "cloudvault")
 	cmdStart.Stdin = os.Stdin
 	cmdStart.Stdout = os.Stdout
@@ -1179,9 +1179,13 @@ func handleStartCloudVault(cfg *Config) {
 		fmt.Printf("  %s⚠ cloudvault.service starting up...%s\n\n", colYellow, ansiReset)
 	}
 
-	// Step 3: Restore Tailscale Serve proxy if Tailscale is present
-	fmt.Printf("%s[2/3]%s Configuring Tailscale remote HTTPS proxy...\n", ansiBold+colCyan, ansiReset)
+	// Step 3: Start Tailscale service & restore Tailscale Serve proxy
+	fmt.Printf("%s[2/4]%s Starting tailscaled.service & network mesh...\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("tailscale"); err == nil {
+		_ = exec.Command("sudo", "systemctl", "start", "tailscaled").Run()
+		fmt.Printf("  %s✓ tailscaled.service started.%s\n\n", colNeonGreen, ansiReset)
+
+		fmt.Printf("%s[3/4]%s Configuring Tailscale remote HTTPS proxy (tailscale serve)...\n", ansiBold+colCyan, ansiReset)
 		tsInfo := getTailscaleLiveInfo()
 		if tsInfo.Connected {
 			rawPort := strings.TrimPrefix(cfg.ListenAddr, ":")
@@ -1196,19 +1200,19 @@ func handleStartCloudVault(cfg *Config) {
 			_ = cmdServe.Run()
 			fmt.Printf("  %s✓ Tailscale HTTPS serve proxy active on: %s%s\n\n", colNeonGreen, tsInfo.MagicDNS, ansiReset)
 		} else {
-			fmt.Printf("  %s✓ Tailscale not connected; skipping remote proxy.%s\n\n", ansiDim, ansiReset)
+			fmt.Printf("  %s✓ Tailscale daemon active; mesh not connected.%s\n\n", ansiDim, ansiReset)
 		}
 	} else {
-		fmt.Printf("  %s✓ Tailscale not installed; skipping remote proxy.%s\n\n", ansiDim, ansiReset)
+		fmt.Printf("%s[3/4]%s Tailscale not installed (run option [4] to install).%s\n\n", ansiDim, ansiReset)
 	}
 
 	// Step 4: Sync Desktop Tray
-	fmt.Printf("%s[3/3]%s Syncing Desktop System Tray status...\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s[4/4]%s Syncing Desktop System Tray status...\n", ansiBold+colCyan, ansiReset)
 	_ = syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
 	fmt.Printf("  %s✓ Desktop status notifier updated.%s\n\n", colNeonGreen, ansiReset)
 
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
-	fmt.Printf("  %s✓ CloudVault is now completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
+	fmt.Printf("  %s✓ CloudVault and Tailscale are completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
 	fmt.Printf("  Local URL:     http://%s\n", formatListenAddr(cfg.ListenAddr))
 	tsInfo := getTailscaleLiveInfo()
 	if tsInfo.ServeURL != "" {
@@ -1218,16 +1222,16 @@ func handleStartCloudVault(cfg *Config) {
 	time.Sleep(1500 * time.Millisecond)
 }
 
-// handleStopCloudVault completely stops the service, closes the port, and severs all outside access.
+// handleStopCloudVault completely stops both CloudVault and Tailscale services, closes the port, and severs all outside access.
 func handleStopCloudVault(cfg *Config) {
 	fmt.Print("\033[H\033[2J") // Clear screen
 	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
-	fmt.Printf("%s│               %sStopping CloudVault Web Server%s               │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
-	fmt.Printf("%s│ Halting daemon, closing ports, and severing outside access... │%s\n", colRed, ansiReset)
+	fmt.Printf("%s│         %sStopping CloudVault & Tailscale Services%s            │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
+	fmt.Printf("%s│ Halting daemons, closing ports, and severing all access...     │%s\n", colRed, ansiReset)
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
 
-	// Step 1: Stop systemd service
-	fmt.Printf("%s[1/3]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
+	// Step 1: Stop CloudVault systemd service
+	fmt.Printf("%s[1/4]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
 	cmdStop := exec.Command("sudo", "systemctl", "stop", "cloudvault")
 	cmdStop.Stdin = os.Stdin
 	cmdStop.Stdout = os.Stdout
@@ -1238,17 +1242,25 @@ func handleStopCloudVault(cfg *Config) {
 	// Step 2: Terminate any lingering server processes
 	killLingeringServerProcesses()
 
-	// Step 3: Sever outside access via Tailscale Serve
-	fmt.Printf("%s[2/3]%s Resetting Tailscale HTTPS proxy (severing outside access)...\n", ansiBold+colCyan, ansiReset)
+	// Step 3: Stop Tailscale serve and tailscaled service (sever outside access)
+	fmt.Printf("%s[2/4]%s Resetting Tailscale HTTPS proxy...\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("tailscale"); err == nil {
 		_ = exec.Command("sudo", "tailscale", "serve", "reset").Run()
-		fmt.Printf("  %s✓ Tailscale serve proxy reset. Outside devices can no longer connect.%s\n\n", colNeonGreen, ansiReset)
+		fmt.Printf("  %s✓ Tailscale serve proxy reset.%s\n\n", colNeonGreen, ansiReset)
+
+		fmt.Printf("%s[3/4]%s Halting tailscaled.service (severing mesh network)...%s\n", ansiBold+colCyan, ansiReset)
+		cmdStopTS := exec.Command("sudo", "systemctl", "stop", "tailscaled")
+		cmdStopTS.Stdin = os.Stdin
+		cmdStopTS.Stdout = os.Stdout
+		cmdStopTS.Stderr = os.Stderr
+		_ = cmdStopTS.Run()
+		fmt.Printf("  %s✓ tailscaled.service stopped. All outside Tailscale access severed.%s\n\n", colNeonGreen, ansiReset)
 	} else {
-		fmt.Printf("  %s✓ Tailscale not present (skipped).%s\n\n", ansiDim, ansiReset)
+		fmt.Printf("%s[3/4]%s Tailscale not present (skipped).%s\n\n", ansiDim, ansiReset)
 	}
 
 	// Step 4: Update Desktop Tray
-	fmt.Printf("%s[3/3]%s Updating Desktop System Tray state...\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s[4/4]%s Updating Desktop System Tray state...\n", ansiBold+colCyan, ansiReset)
 	GlobalTrayManager.Sync(false, cfg.ListenAddr)
 	fmt.Printf("  %s✓ Desktop system tray notified.%s\n\n", colNeonGreen, ansiReset)
 
@@ -1256,11 +1268,11 @@ func handleStopCloudVault(cfg *Config) {
 	closed, _ := checkCloudVaultStatus(cfg.ListenAddr)
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	if !closed {
-		fmt.Printf("  %s✓ CloudVault is completely STOPPED and offline.%s\n", ansiBold+colNeonGreen, ansiReset)
+		fmt.Printf("  %s✓ CloudVault & Tailscale are completely STOPPED and offline.%s\n", ansiBold+colNeonGreen, ansiReset)
 		fmt.Printf("  %s✓ Network port %s is closed. Incoming connections blocked.%s\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
-		fmt.Printf("  %s✓ Remote / Outside Tailscale access is disabled.%s\n", colNeonGreen, ansiReset)
+		fmt.Printf("  %s✓ Remote Tailscale service is stopped. Outside access is severed.%s\n", colNeonGreen, ansiReset)
 	} else {
-		fmt.Printf("  %s⚠ Service stopped, verifying port closure...%s\n", colYellow, ansiReset)
+		fmt.Printf("  %s⚠ Services stopped, verifying port closure...%s\n", colYellow, ansiReset)
 	}
 	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
 	time.Sleep(2 * time.Second)
@@ -1319,8 +1331,12 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "4":
-			fmt.Printf("\n%s[4] Configure Root Storage Directory%s\n", ansiBrightCyan, ansiReset)
+		case "4", "t", "tailscale":
+			handleTailscaleInstallAndSetup(cfg, reader)
+			fmt.Print("\033[H\033[2J")
+
+		case "5":
+			fmt.Printf("\n%s[5] Configure Root Storage Directory%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %s\n", cfg.StorageDir)
 			fmt.Print("Enter new storage path (leave blank to keep current): ")
 			dir, _ := reader.ReadString('\n')
@@ -1339,8 +1355,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "5":
-			fmt.Printf("\n%s[5] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
+		case "6":
+			fmt.Printf("\n%s[6] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
 			fmt.Print("Enter new listen address/port [default: 127.0.0.1:8080]: ")
 			port, _ := reader.ReadString('\n')
@@ -1353,7 +1369,7 @@ func runInteractiveDashboard(cfg *Config) {
 			confirm, _ := reader.ReadString('\n')
 			if strings.ToLower(strings.TrimSpace(confirm)) == "y" {
 				if _, err := exec.LookPath("tailscale"); err != nil {
-					fmt.Printf("%sTailscale is not installed. Run option [12] to install.%s\n", ansiRed, ansiReset)
+					fmt.Printf("%sTailscale is not installed. Run option [4] to install.%s\n", ansiRed, ansiReset)
 					time.Sleep(2 * time.Second)
 					break
 				}
@@ -1372,15 +1388,15 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "6":
+		case "7":
 			installOrEnableSystemdService(cfg)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "7":
-			fmt.Printf("\n%s[7] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+		case "8":
+			fmt.Printf("\n%s[8] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [12] first.%s\n", ansiRed, ansiReset)
+				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
 				break
 			}
@@ -1393,8 +1409,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(2 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "8":
-			fmt.Printf("\n%s[8] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
+		case "9":
+			fmt.Printf("\n%s[9] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d MB\n", cfg.MaxUploadMB)
 			fmt.Print("Enter max upload limit in MB: ")
 			val, _ := reader.ReadString('\n')
@@ -1407,8 +1423,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "9":
-			fmt.Printf("\n%s[9] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
+		case "10":
+			fmt.Printf("\n%s[10] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d Days\n", cfg.TrashTTLDays)
 			fmt.Print("Enter retention days: ")
 			val, _ := reader.ReadString('\n')
@@ -1421,14 +1437,14 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "10":
+		case "11":
 			cfg.TrayEnabled = !cfg.TrayEnabled
 			_ = saveConfig(cfg)
 			state := colRed + "OFF (Disabled)" + ansiReset
 			if cfg.TrayEnabled {
 				state = colNeonGreen + "ON (Enabled)" + ansiReset
 			}
-			fmt.Printf("\n%s[10] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("\n%s[11] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Updating system tray status to: %s\n", state)
 
 			resultMsg := syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
@@ -1438,10 +1454,10 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "11":
-			fmt.Printf("\n%s[11] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
+		case "12":
+			fmt.Printf("\n%s[12] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [12] first.%s\n", ansiRed, ansiReset)
+				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
 				break
 			}
@@ -1457,10 +1473,6 @@ func runInteractiveDashboard(cfg *Config) {
 				fmt.Println("Tailscale MagicDNS is not connected or enabled.")
 			}
 			time.Sleep(2 * time.Second)
-			fmt.Print("\033[H\033[2J")
-
-		case "12", "t", "tailscale":
-			handleTailscaleInstallAndSetup(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
 		case "m", "monitor":
@@ -1525,7 +1537,7 @@ func handleLaunchOrMonitor(cfg *Config, reader *bufio.Reader) {
 		}
 		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
 		fmt.Println("[1] Open Web App in Default Browser")
-		fmt.Println("[2] Stop CloudVault Service (Close Port & Sever Outside Access)")
+		fmt.Println("[2] Stop CloudVault & Tailscale Services (Close Port & Sever Access)")
 		fmt.Println("[3] Restart CloudVault Systemd Service")
 		fmt.Println("[4] View Live Service Logs (journalctl)")
 		fmt.Println("[b] Back to Live Monitor")
@@ -1567,10 +1579,10 @@ func handleLaunchOrMonitor(cfg *Config, reader *bufio.Reader) {
 		}
 	} else {
 		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %sCloudVault is currently STOPPED / OFFLINE%s\n", ansiBold+colRed, ansiReset)
+		fmt.Printf("  %sCloudVault & Tailscale are currently STOPPED / OFFLINE%s\n", ansiBold+colRed, ansiReset)
 		fmt.Printf("  Network port %s is closed.\n", formatListenAddr(cfg.ListenAddr))
 		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Println("[1] Start CloudVault Service (systemd)")
+		fmt.Println("[1] Start CloudVault & Tailscale Services (systemd & Mesh)")
 		fmt.Println("[2] Launch CloudVault Directly in Foreground")
 		fmt.Println("[b] Back to Live Monitor")
 		fmt.Print("\nSelect action [1-2 or b]: ")

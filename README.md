@@ -64,18 +64,18 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ CloudVault Uptime: 00d:15m:22s                         │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
 ╰────────────────────────────────────────────────────────╯  ╰────────────────────────────────────────────────────────╯
 ╭── Configuration & Quick Actions ───────────────────────────────────────────────────────────────────────────────────╮
-│ [1]  Start CloudVault Service [Running: ● ONLINE] ✓                                                                │
-│ [2]  Stop CloudVault Service (Close Port & Sever Outside Access)                                                   │
+│ [1]  Start CloudVault & Tailscale Services [Running: ● ONLINE] ✓                                                   │
+│ [2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)                                              │
 │ [3]  Set Master Access Password [●●●●●●●●] (Configured) ✓                                                          │
-│ [4]  Configure Root Storage Directory [./storage] (Set) ✓                                                          │
-│ [5]  Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                             │
-│ [6]  Enable CloudVault Run on Startup [systemd: YES] ✓                                                             │
-│ [7]  Enable Tailscale Run on Startup [systemd: YES] ✓                                                              │
-│ [8]  Set Max Upload File Limit & Chunk Size [5000 MB]                                                              │
-│ [9]  Trash Bin Auto-Pruning Retention TTL [30 Days]                                                                │
-│ [10] Toggle Desktop System Tray Integration [KDE Plasma: ON] ✓                                                     │
-│ [11] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                    │
-│ [12] Download & Setup Tailscale (Pacman) [Installed: YES] ✓                                                        │
+│ [4]  Download & Setup Tailscale (Pacman) [Installed: YES] ✓                                                        │
+│ [5]  Configure Root Storage Directory [./storage] (Set) ✓                                                          │
+│ [6]  Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                             │
+│ [7]  Enable CloudVault Run on Startup [systemd: YES] ✓                                                             │
+│ [8]  Enable Tailscale Run on Startup [systemd: YES] ✓                                                              │
+│ [9]  Set Max Upload File Limit & Chunk Size [5000 MB]                                                              │
+│ [10] Trash Bin Auto-Pruning Retention TTL [30 Days]                                                                │
+│ [11] Toggle Desktop System Tray Integration [KDE Plasma: ON] ✓                                                     │
+│ [12] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                    │
 │ [13] Apply Settings & Launch Web Application (or press Enter)                                                      │
 │ [99] Uninstall CloudVault & Tailscale (Complete Cleanup)                                                           │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -89,18 +89,18 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 
 | Key | Action | Description |
 |---|---|---|
-| `[1]` / `[start]` | **Start Service** | Launches `cloudvault.service` via systemd, opens listening port, restores Tailscale HTTPS serve proxy, and updates desktop tray. |
-| `[2]` / `[stop]` | **Stop Service** | Halts the background service, terminates lingering processes, resets Tailscale HTTPS serve proxy to completely sever outside remote access, and closes the listening port. |
+| `[1]` / `[start]` | **Start Services** | Launches `cloudvault.service` & `tailscaled.service`, opens the listening port, and restores the Tailscale HTTPS serve proxy. |
+| `[2]` / `[stop]` | **Stop Services** | Halts `cloudvault.service` & `tailscaled.service`, closes the listening port, and severs remote Tailscale access. |
 | `[3]` | **Configure Master Password** | Prompts securely to update the web login authentication password. |
-| `[4]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
-| `[5]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
-| `[6]` | **CloudVault Autostart** | Toggles `systemctl enable/disable cloudvault.service`. |
-| `[7]` | **Tailscale Autostart** | Toggles `systemctl enable/disable tailscaled.service`. |
-| `[8]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
-| `[9]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
-| `[10]` | **Desktop System Tray** | Toggles KDE Plasma D-Bus StatusNotifierItem integration dynamically. |
-| `[11]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
-| `[12]` / `[t]` | **Tailscale Remote Access** | Detects Tailscale, installs via `pacman` if missing, and manages HTTPS serve. |
+| `[4]` / `[t]` | **Tailscale Download & Setup** | Installs Tailscale via `pacman` and authenticates node on your Tailnet. |
+| `[5]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
+| `[6]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
+| `[7]` | **CloudVault Autostart** | Toggles `systemctl enable/disable cloudvault.service`. |
+| `[8]` | **Tailscale Autostart** | Toggles `systemctl enable/disable tailscaled.service`. |
+| `[9]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
+| `[10]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
+| `[11]` | **Desktop System Tray** | Toggles KDE Plasma D-Bus StatusNotifierItem integration dynamically. |
+| `[12]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
 | `[13]` / `[0]` | **Apply & Launch Web App** | Applies configuration and opens web application or foreground monitor. |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[o]` | **Open Web UI** | Opens the CloudVault web client in your default web browser (`xdg-open`). |
@@ -121,7 +121,7 @@ CloudVault includes a native D-Bus FreeDesktop `StatusNotifierItem` (SNI) implem
   - **Restart Server**: Instantly reloads the background service.
   - **Stop Server**: Halts the web server.
   - **Exit / Hide Tray**: Unregisters cleanly from D-Bus `StatusNotifierWatcher` without crashing or restarting the desktop shell.
-- **Live In-Memory Sync**: Toggling tray integration from Option `[10]` in the dashboard synchronizes instantly with the running daemon over an internal loopback API (`POST /api/system/tray`) without needing to restart the server.
+- **Live In-Memory Sync**: Toggling tray integration from Option `[11]` in the dashboard synchronizes instantly with the running daemon over an internal loopback API (`POST /api/system/tray`) without needing to restart the server.
 
 ---
 
