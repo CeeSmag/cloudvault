@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -123,18 +124,56 @@ type winsize struct {
 	Ypixel uint16
 }
 
-// getTerminalWidth queries the terminal column count via kernel ioctl (zero subprocess forks).
-func getTerminalWidth() int {
+// getTerminalSize queries both columns and rows via kernel ioctl (zero subprocess forks).
+func getTerminalSize() (int, int) {
 	ws := &winsize{}
 	ret, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
-	if int(ret) >= 0 && ws.Col > 0 {
-		return int(ws.Col)
+	if int(ret) >= 0 && ws.Col > 0 && ws.Row > 0 {
+		return int(ws.Col), int(ws.Row)
 	}
 	retIn, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
-	if int(retIn) >= 0 && ws.Col > 0 {
-		return int(ws.Col)
+	if int(retIn) >= 0 && ws.Col > 0 && ws.Row > 0 {
+		return int(ws.Col), int(ws.Row)
 	}
-	return 120
+	return 120, 24
+}
+
+// getTerminalWidth queries the terminal column count via kernel ioctl (zero subprocess forks).
+func getTerminalWidth() int {
+	w, _ := getTerminalSize()
+	return w
+}
+
+// getTerminalHeight queries the terminal row count via kernel ioctl (zero subprocess forks).
+func getTerminalHeight() int {
+	_, h := getTerminalSize()
+	return h
+}
+
+var (
+	termInitMu    sync.Mutex
+	isAltScreenOn bool
+)
+
+// enterAltScreen switches to the xterm alternate screen buffer, clears it, and homes the cursor.
+// This completely locks the terminal viewport and eliminates scrollback (identical to btop Term::init()).
+func enterAltScreen() {
+	termInitMu.Lock()
+	defer termInitMu.Unlock()
+	if !isAltScreenOn {
+		os.Stdout.WriteString("\033[?1049h\033[H\033[2J")
+		isAltScreenOn = true
+	}
+}
+
+// restoreTerminal switches back to the primary screen buffer and restores the cursor (identical to btop Term::restore()).
+func restoreTerminal() {
+	termInitMu.Lock()
+	defer termInitMu.Unlock()
+	if isAltScreenOn {
+		os.Stdout.WriteString("\033[0m\033[?25h\033[?1049l")
+		isAltScreenOn = false
+	}
 }
 
 // StorageStats holds filesystem disk usage.
@@ -974,16 +1013,19 @@ func getNetTrafficRates() (rxRateStr, txRateStr string, totalRateMB float64) {
 
 // renderDashboard renders the complete btop-grade terminal dashboard.
 func renderDashboard(cfg *Config) {
-	termWidth := getTerminalWidth()
+	termWidth, termHeight := getTerminalSize()
+	isSideBySide := termWidth >= 80
 	boxWidth := 58
-	if termWidth >= 122 {
+	if isSideBySide {
 		boxWidth = (termWidth - 2) / 2
 		if boxWidth > 68 {
 			boxWidth = 68
 		}
 	}
 	totalWidth := boxWidth*2 + 2
-	isSideBySide := termWidth >= 105
+	if !isSideBySide {
+		totalWidth = termWidth
+	}
 
 	// 1. Live status probing
 	cvOnline, _ := checkCloudVaultStatus(cfg.ListenAddr)
@@ -1074,18 +1116,6 @@ func renderDashboard(cfg *Config) {
 		}
 	}
 
-	leftLines := []string{
-		fmt.Sprintf("%sCPU:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
-		fmt.Sprintf("%sRAM:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct),
-		fmt.Sprintf("%sDisk:%s %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct),
-		fmt.Sprintf("%sPool:%s %s%.1f GB%s used / %s%.1f GB%s total", colMuted, ansiReset, colWhite, storage.UsedGB, ansiReset, colWhite, storage.TotalGB, ansiReset),
-		fmt.Sprintf("%sNet:%s  %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
-		fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
-		fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
-		fmt.Sprintf("%sUptime:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset),
-		fmt.Sprintf("%sCloudVault Uptime:%s %s%s%s", colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset),
-	}
-
 	// 5. Prepare Tailscale Network (Right Box)
 	var tsStatusBadge string
 	if tsInfo.Connected {
@@ -1110,16 +1140,58 @@ func renderDashboard(cfg *Config) {
 		peerLine2 = fmt.Sprintf("%s●%s %s", colNeonGreen, ansiReset, tsInfo.PeersList[1])
 	}
 
-	rightLines := []string{
-		fmt.Sprintf("%sMesh Status:%s     %s", colMuted, ansiReset, tsStatusBadge),
-		fmt.Sprintf("%sTailscale IP:%s    %s%s%s", colMuted, ansiReset, colWhite, tsInfo.IP, ansiReset),
-		fmt.Sprintf("%sMagicDNS Domain:%s %s%s%s", colMuted, ansiReset, colWhite, tsInfo.MagicDNS, ansiReset),
-		fmt.Sprintf("%sHTTPS Serve URL:%s %s%s%s", colMuted, ansiReset, colCyan, serveDisplay, ansiReset),
-		fmt.Sprintf("%sProxy Target:%s    %s", colMuted, ansiReset, proxyTarget),
-		fmt.Sprintf("%sActive Devices:%s  %d Mesh Peers Connected", colMuted, ansiReset, tsInfo.PeersCount),
-		fmt.Sprintf("                 %s", peerLine1),
-		fmt.Sprintf("                 %s", peerLine2),
-		fmt.Sprintf("%sTunnel Traffic:%s  %s %s[WireGuard Mesh]%s", colMuted, ansiReset, sparkNet, colCyan, ansiReset),
+	var leftLines, rightLines []string
+	if termHeight <= 25 {
+		uptimeCombined := fmt.Sprintf("%sUptime:%s %s%s%s • %sCloud:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset, colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset)
+		leftLines = []string{
+			fmt.Sprintf("%sCPU:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
+			fmt.Sprintf("%sRAM:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct),
+			fmt.Sprintf("%sDisk:%s %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct),
+			fmt.Sprintf("%sPool:%s %s%.1f GB%s used / %s%.1f GB%s total", colMuted, ansiReset, colWhite, storage.UsedGB, ansiReset, colWhite, storage.TotalGB, ansiReset),
+			fmt.Sprintf("%sNet:%s  %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
+			fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
+			fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
+			uptimeCombined,
+		}
+
+		peerSummary := peerLine1
+		if peerLine2 != "" {
+			peerSummary = peerLine1 + ", " + peerLine2
+		}
+		rightLines = []string{
+			fmt.Sprintf("%sMesh Status:%s     %s", colMuted, ansiReset, tsStatusBadge),
+			fmt.Sprintf("%sTailscale IP:%s    %s%s%s", colMuted, ansiReset, colWhite, tsInfo.IP, ansiReset),
+			fmt.Sprintf("%sMagicDNS Domain:%s %s%s%s", colMuted, ansiReset, colWhite, tsInfo.MagicDNS, ansiReset),
+			fmt.Sprintf("%sHTTPS Serve URL:%s %s%s%s", colMuted, ansiReset, colCyan, serveDisplay, ansiReset),
+			fmt.Sprintf("%sProxy Target:%s    %s", colMuted, ansiReset, proxyTarget),
+			fmt.Sprintf("%sActive Devices:%s  %d Peers Connected", colMuted, ansiReset, tsInfo.PeersCount),
+			fmt.Sprintf("                 %s", peerSummary),
+			fmt.Sprintf("%sTunnel Traffic:%s  %s %s[WireGuard Mesh]%s", colMuted, ansiReset, sparkNet, colCyan, ansiReset),
+		}
+	} else {
+		leftLines = []string{
+			fmt.Sprintf("%sCPU:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
+			fmt.Sprintf("%sRAM:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct),
+			fmt.Sprintf("%sDisk:%s %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct),
+			fmt.Sprintf("%sPool:%s %s%.1f GB%s used / %s%.1f GB%s total", colMuted, ansiReset, colWhite, storage.UsedGB, ansiReset, colWhite, storage.TotalGB, ansiReset),
+			fmt.Sprintf("%sNet:%s  %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
+			fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
+			fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
+			fmt.Sprintf("%sUptime:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset),
+			fmt.Sprintf("%sCloudVault Uptime:%s %s%s%s", colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset),
+		}
+
+		rightLines = []string{
+			fmt.Sprintf("%sMesh Status:%s     %s", colMuted, ansiReset, tsStatusBadge),
+			fmt.Sprintf("%sTailscale IP:%s    %s%s%s", colMuted, ansiReset, colWhite, tsInfo.IP, ansiReset),
+			fmt.Sprintf("%sMagicDNS Domain:%s %s%s%s", colMuted, ansiReset, colWhite, tsInfo.MagicDNS, ansiReset),
+			fmt.Sprintf("%sHTTPS Serve URL:%s %s%s%s", colMuted, ansiReset, colCyan, serveDisplay, ansiReset),
+			fmt.Sprintf("%sProxy Target:%s    %s", colMuted, ansiReset, proxyTarget),
+			fmt.Sprintf("%sActive Devices:%s  %d Mesh Peers Connected", colMuted, ansiReset, tsInfo.PeersCount),
+			fmt.Sprintf("                 %s", peerLine1),
+			fmt.Sprintf("                 %s", peerLine2),
+			fmt.Sprintf("%sTunnel Traffic:%s  %s %s[WireGuard Mesh]%s", colMuted, ansiReset, sparkNet, colCyan, ansiReset),
+		}
 	}
 
 	// 6. Render Panels
@@ -1237,9 +1309,42 @@ func renderDashboard(cfg *Config) {
 	h3 := boxTop("Configuration & Quick Actions", "", menuBoxWidth)
 	buf.WriteString(h3 + "\n")
 
-	for _, m := range menuLines {
-		lineMenu := fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
-		buf.WriteString(lineMenu)
+	if menuBoxWidth >= 78 {
+		menuColL := (menuBoxWidth - 7) / 2
+		menuColR := menuBoxWidth - 7 - menuColL
+
+		menuLeft := []string{
+			startLine,
+			stopLine,
+			fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
+			tsInstallLine,
+			fmt.Sprintf("[5]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
+			fmt.Sprintf("%s[6]  Debugging & Diagnostics Center (Logs, Errors) %s%s", ansiBold+colBrightCyan, debugStatusStr, ansiReset),
+			fmt.Sprintf("[7]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
+			fmt.Sprintf("[8]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
+		}
+
+		menuRight := []string{
+			fmt.Sprintf("[9]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
+			fmt.Sprintf("[10] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
+			fmt.Sprintf("[11] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
+			fmt.Sprintf("[12] Toggle Desktop System Tray Integration [KDE: %s] %s", trayMenuStr, trayMark),
+			fmt.Sprintf("[13] Provision HTTPS / MagicDNS Certs [Auto-Renew: %s] %s", certStr, certMark),
+			"[14] Apply Settings & Launch Web Application",
+			fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
+			"",
+		}
+
+		for i := 0; i < len(menuLeft); i++ {
+			lL := fitWidth(menuLeft[i], menuColL)
+			lR := fitWidth(menuRight[i], menuColR)
+			buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s %s %s│%s\n", colBorder, ansiReset, lL, colBorder, ansiReset, lR, colBorder, ansiReset))
+		}
+	} else {
+		for _, m := range menuLines {
+			lineMenu := fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
+			buf.WriteString(lineMenu)
+		}
 	}
 
 	buf.WriteString(boxBottom(menuBoxWidth, "[1-14] actions • [q] quit") + "\n")
@@ -1255,7 +1360,7 @@ func renderDashboard(cfg *Config) {
 		ansiBold+colRed, ansiReset,
 		ansiBold+colRed, ansiReset,
 	)
-	buf.WriteString(fmt.Sprintf("\n%s\n", keyBar))
+	buf.WriteString(fmt.Sprintf("%s\n", keyBar))
 
 	// Mode 2026 terminal synchronized update end (btop_tools.hpp:144)
 	buf.WriteString("\033[?2026l")
@@ -1415,8 +1520,19 @@ func handleStopCloudVault(cfg *Config) {
 func runInteractiveDashboard(cfg *Config) {
 	reader := bufio.NewReader(os.Stdin)
 
-	// Clear screen on entry
-	fmt.Print("\033[H\033[2J")
+	// Enter btop-grade alternate screen buffer (locks terminal, zero scrollback)
+	enterAltScreen()
+	defer restoreTerminal()
+
+	// Signal trap: guarantee terminal restoration on Ctrl+C (SIGINT), SIGTERM, or SIGHUP
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-sigChan
+		restoreTerminal()
+		os.Exit(0)
+	}()
+	defer signal.Stop(sigChan)
 
 	for {
 		renderDashboard(cfg)
@@ -1646,6 +1762,7 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "q", "exit":
+			restoreTerminal()
 			fmt.Println("\nExiting CloudVault dashboard.")
 			return
 

@@ -126,3 +126,42 @@ func TestRenderDashboardNonPanic(t *testing.T) {
 	// Should execute smoothly without panic
 	renderDashboard(cfg)
 }
+
+func TestTerminalSizeAndAltScreenLifecycle(t *testing.T) {
+	w, h := getTerminalSize()
+	if w <= 0 || h <= 0 {
+		t.Errorf("getTerminalSize returned non-positive dimensions: %dx%d", w, h)
+	}
+
+	if getTerminalWidth() != w {
+		t.Errorf("getTerminalWidth() %d != getTerminalSize() width %d", getTerminalWidth(), w)
+	}
+
+	if getTerminalHeight() != h {
+		t.Errorf("getTerminalHeight() %d != getTerminalSize() height %d", getTerminalHeight(), h)
+	}
+
+	// Test alternate screen state transitions
+	enterAltScreen()
+	if !isAltScreenOn {
+		t.Errorf("expected isAltScreenOn to be true after enterAltScreen")
+	}
+
+	// Re-entering should be safely idempotent
+	enterAltScreen()
+	if !isAltScreenOn {
+		t.Errorf("expected isAltScreenOn to remain true on repeated enterAltScreen")
+	}
+
+	// Restoring should restore state
+	restoreTerminal()
+	if isAltScreenOn {
+		t.Errorf("expected isAltScreenOn to be false after restoreTerminal")
+	}
+
+	// Re-restoring should be safely idempotent
+	restoreTerminal()
+	if isAltScreenOn {
+		t.Errorf("expected isAltScreenOn to remain false on repeated restoreTerminal")
+	}
+}
