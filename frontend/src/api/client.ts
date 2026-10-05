@@ -4,7 +4,8 @@ import type {
   FileProperties,
   StorageStats,
   SystemTrayStatus,
-  ConflictResolution
+  ConflictResolution,
+  VideoMetadata
 } from '../types'
 
 export class ApiError extends Error {
@@ -280,5 +281,17 @@ export const api = {
       promise,
       abort: () => xhr.abort()
     }
+  },
+
+  async getVideoInfo(path: string): Promise<VideoMetadata> {
+    return request<VideoMetadata>(`/api/fs/video/info?path=${encodeURIComponent(path)}`)
+  },
+
+  async optimizeVideo(path: string): Promise<{ success: boolean; message: string; target: string }> {
+    return request('/api/fs/video/optimize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    })
   }
 }

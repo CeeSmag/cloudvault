@@ -82,3 +82,16 @@ export interface ConflictItem {
 }
 
 export type ConflictResolution = 'overwrite' | 'rename' | 'skip'
+
+export interface VideoMetadata {
+  duration: number
+  width: number
+  height: number
+  video_codec: string
+  audio_codec: string
+  format_name: string
+  bitrate: number
+  is_faststart: boolean
+  needs_stream: boolean
+  recommended: 'direct' | 'stream'
+}

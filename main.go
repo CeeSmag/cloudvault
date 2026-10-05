@@ -251,6 +251,12 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		handleProperties(w, r)
 	case path == "/content":
 		handleFileContent(w, r)
+	case (path == "/video/stream" || path == "/stream") && isGetOrHead:
+		handleVideoStream(w, r)
+	case (path == "/video/info" || path == "/video-info") && isGetOrHead:
+		handleVideoInfo(w, r)
+	case (path == "/video/optimize" || path == "/video-optimize") && r.Method == http.MethodPost:
+		handleVideoOptimize(w, r)
 	case path == "/search" && isGetOrHead:
 		handleSearch(w, r)
 	case path == "/stats" && isGetOrHead:

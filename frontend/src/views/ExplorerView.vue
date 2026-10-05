@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
+import { api } from '../api/client'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
 import FileListItem from '../components/files/FileListItem.vue'
@@ -19,7 +20,8 @@ import {
   FolderOpen,
   ClipboardPaste,
   X,
-  UploadCloud
+  UploadCloud,
+  Sparkles
 } from 'lucide-vue-next'
 
 const fileStore = useFileStore()
@@ -173,6 +175,27 @@ function handleDrop(e: DragEvent) {
     uploadStore.enqueueFiles(Array.from(e.dataTransfer.files), fileStore.currentPath)
   }
 }
+
+const optimizeNotification = ref<string>('')
+
+async function handleOptimizeVideo(item: FileItem) {
+  try {
+    const res = await api.optimizeVideo(item.path)
+    optimizeNotification.value = `Web optimization started for '${item.name}' (${res.target})`
+    setTimeout(() => {
+      fileStore.refresh()
+    }, 4000)
+    setTimeout(() => {
+      optimizeNotification.value = ''
+      fileStore.refresh()
+    }, 9000)
+  } catch (err: any) {
+    optimizeNotification.value = `Failed to optimize: ${err?.message || 'Error'}`
+    setTimeout(() => {
+      optimizeNotification.value = ''
+    }, 5000)
+  }
+}
 </script>
 
 <template>
@@ -214,6 +237,20 @@ function handleDrop(e: DragEvent) {
           <X :size="14" />
         </button>
       </div>
+    </div>
+
+    <!-- Optimization Notification Banner -->
+    <div
+      v-if="optimizeNotification"
+      class="bg-purple-950/90 border-b border-purple-850 px-4 md:px-6 py-2 flex items-center justify-between text-xs text-purple-200 animate-in fade-in"
+    >
+      <div class="flex items-center gap-2 truncate mr-2">
+        <Sparkles :size="16" class="text-purple-400 shrink-0" />
+        <span class="truncate">{{ optimizeNotification }}</span>
+      </div>
+      <button @click="optimizeNotification = ''" class="p-1 hover:text-white rounded">
+        <X :size="14" />
+      </button>
     </div>
 
     <!-- Main Content Area -->
@@ -371,6 +408,7 @@ function handleDrop(e: DragEvent) {
       @new-file="openNewItem('file')"
       @paste="fileStore.pasteClipboard()"
       @properties-current="handleCurrentFolderProperties"
+      @optimize-video="handleOptimizeVideo"
       @refresh="fileStore.refresh()"
       @select-all="fileStore.selectAll()"
     />

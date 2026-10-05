@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, computed } from 'vue'
 import type { FileItem } from '../../types'
-import { isPreviewable } from '../../utils'
+import { isPreviewable, getFileCategory } from '../../utils'
 import {
   Eye,
   Download,
@@ -16,7 +16,8 @@ import {
   FilePlus,
   ClipboardPaste,
   RefreshCw,
-  CheckSquare
+  CheckSquare,
+  Sparkles
 } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   (e: 'cut', item: FileItem): void
   (e: 'trash', item: FileItem): void
   (e: 'properties', item: FileItem): void
+  (e: 'optimize-video', item: FileItem): void
   (e: 'upload-files'): void
   (e: 'upload-folder'): void
   (e: 'new-folder'): void
@@ -119,6 +121,15 @@ onUnmounted(() => {
           >
             <Edit2 :size="15" class="text-slate-400" />
             <span>Rename</span>
+          </button>
+
+          <button
+            v-if="!item.is_dir && getFileCategory(item) === 'video'"
+            @click="emit('optimize-video', item); emit('close')"
+            class="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-vault-800 hover:text-white transition-colors text-left text-purple-300"
+          >
+            <Sparkles :size="15" class="text-purple-400" />
+            <span>Optimize for Web</span>
           </button>
 
           <div class="h-px bg-vault-800 my-1"></div>
@@ -297,6 +308,15 @@ onUnmounted(() => {
             >
               <Edit2 :size="18" class="text-slate-400" />
               <span>Rename</span>
+            </button>
+
+            <button
+              v-if="!item.is_dir && getFileCategory(item) === 'video'"
+              @click="emit('optimize-video', item); emit('close')"
+              class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-purple-300"
+            >
+              <Sparkles :size="18" class="text-purple-400" />
+              <span>Optimize for Web</span>
             </button>
 
             <button
