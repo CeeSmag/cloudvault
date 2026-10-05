@@ -13,7 +13,9 @@ import {
   Clock,
   FolderOpen,
   FileText,
-  Menu
+  Menu,
+  Info,
+  X
 } from 'lucide-vue-next'
 
 const systemStore = useSystemStore()
@@ -24,6 +26,7 @@ const error = ref<string | null>(null)
 
 const showEmptyModal = ref(false)
 const itemToDelete = ref<TrashItem | null>(null)
+const itemInfo = ref<TrashItem | null>(null)
 
 onMounted(async () => {
   await loadTrash()
@@ -208,10 +211,19 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
               </td>
 
               <td class="px-3 sm:px-4 py-3 text-right whitespace-nowrap">
-                <div class="flex items-center justify-end gap-1.5">
+                <div class="flex items-center justify-end gap-1 sm:gap-1.5">
+                  <!-- Info icon left of Restore -->
+                  <button
+                    @click="itemInfo = item"
+                    class="p-1.5 text-slate-400 hover:text-sky-400 hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
+                    title="File Information"
+                  >
+                    <Info :size="15" />
+                  </button>
+
                   <button
                     @click="restore(item.id)"
-                    class="px-2.5 sm:px-3 py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-lg transition-colors text-xs font-medium flex items-center gap-1.5 shadow-sm"
+                    class="px-2 sm:px-3 py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-lg transition-colors text-xs font-medium flex items-center gap-1 sm:gap-1.5 shadow-sm"
                     title="Restore to original location"
                   >
                     <RotateCcw :size="13" class="text-primary-400" />
@@ -232,6 +244,107 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
         </table>
       </div>
     </main>
+
+    <!-- Trashed File Information Modal -->
+    <Teleport to="body">
+      <div
+        v-if="itemInfo"
+        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm select-none"
+        @click="itemInfo = null"
+        @touchstart.self.prevent="itemInfo = null"
+      >
+        <div
+          @click.stop
+          class="w-full max-w-sm sm:max-w-md bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-5 sm:p-6 text-slate-200 animate-in fade-in zoom-in-95 duration-150"
+        >
+          <!-- Header -->
+          <div class="flex items-center justify-between mb-4 pb-3 border-b border-vault-800">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="p-2 rounded-xl bg-sky-500/15 text-sky-400 shrink-0">
+                <Info :size="20" />
+              </div>
+              <div class="min-w-0">
+                <h3 class="text-sm sm:text-base font-semibold text-white truncate">File Information</h3>
+                <p class="text-[11px] text-slate-400">Trash Details</p>
+              </div>
+            </div>
+            <button
+              @click="itemInfo = null"
+              class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+
+          <!-- File Name & Icon -->
+          <div class="flex items-center gap-3 bg-vault-950 p-3 rounded-xl border border-vault-800 mb-4">
+            <FolderOpen v-if="itemInfo.is_dir" :size="24" class="text-amber-400 shrink-0" />
+            <FileText v-else :size="24" class="text-slate-400 shrink-0" />
+            <div class="min-w-0 flex-1">
+              <p class="font-medium text-xs sm:text-sm text-white break-all">{{ itemInfo.name }}</p>
+              <p class="text-[11px] text-slate-500 capitalize">{{ itemInfo.is_dir ? 'Folder' : 'File' }}</p>
+            </div>
+          </div>
+
+          <!-- Properties List -->
+          <div class="space-y-2.5 text-xs">
+            <div class="flex items-start justify-between gap-2 py-1 border-b border-vault-850/60">
+              <span class="text-slate-400 shrink-0">Original Location</span>
+              <span class="text-slate-200 font-mono text-[11px] text-right break-all max-w-[200px] sm:max-w-xs">
+                {{ itemInfo.original_path }}
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 py-1 border-b border-vault-850/60">
+              <span class="text-slate-400">File Size</span>
+              <span class="text-slate-200 font-medium">
+                {{ formatBytes(itemInfo.size_bytes) }}
+                <span class="text-slate-500 font-normal text-[11px]">({{ itemInfo.size_bytes.toLocaleString() }} bytes)</span>
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 py-1 border-b border-vault-850/60">
+              <span class="text-slate-400">Deleted On</span>
+              <span class="text-slate-200 font-medium">
+                {{ formatDate(itemInfo.deleted_at * 1000) }}
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 py-1 border-b border-vault-850/60">
+              <span class="text-slate-400">Auto-Purge In</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-300 border border-amber-800/40 text-[11px] font-medium">
+                <Clock :size="11" />
+                {{ calculateDaysLeft(itemInfo.expires_at, itemInfo.deleted_at) }} days remaining
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 py-1">
+              <span class="text-slate-400">Trash ID</span>
+              <span class="text-slate-500 font-mono text-[10px] truncate max-w-[180px]" :title="itemInfo.id">
+                {{ itemInfo.id }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div class="mt-5 pt-3 border-t border-vault-800 flex items-center justify-end gap-2">
+            <button
+              @click="restore(itemInfo.id); itemInfo = null"
+              class="px-3 py-2 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
+            >
+              <RotateCcw :size="13" class="text-primary-400" />
+              <span>Restore</span>
+            </button>
+            <button
+              @click="itemInfo = null"
+              class="px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-medium transition-colors shadow-sm"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- Empty Trash Confirmation Modal -->
     <ConfirmModal
