@@ -1080,18 +1080,15 @@ func getSystemUptimeFormatted() string {
 	mins := (totalSec % 3600) / 60
 	secs := totalSec % 60
 	if days > 0 {
-		if hours > 0 {
-			return fmt.Sprintf("%dd:%02dh:%02dm:%02ds", days, hours, mins, secs)
-		}
-		return fmt.Sprintf("%dd:%02dm:%02ds", days, mins, secs)
+		return fmt.Sprintf("%dd %02dh %02dm", days, hours, mins)
 	}
 	if hours > 0 {
-		return fmt.Sprintf("%02dh:%02dm:%02ds", hours, mins, secs)
+		return fmt.Sprintf("%02dh %02dm %02ds", hours, mins, secs)
 	}
-	return fmt.Sprintf("%02dm:%02ds", mins, secs)
+	return fmt.Sprintf("%02dm %02ds", mins, secs)
 }
 
-// formatProcessUptime formats a process duration as 00d:15m:22s (or 00d:02h:15m:22s).
+// formatProcessUptime formats a process duration cleanly without awkward leading zeros.
 func formatProcessUptime(dur time.Duration) string {
 	totalSec := int(dur.Seconds())
 	if totalSec < 0 {
@@ -1102,16 +1099,19 @@ func formatProcessUptime(dur time.Duration) string {
 	mins := (totalSec % 3600) / 60
 	secs := totalSec % 60
 
-	if hours > 0 {
-		return fmt.Sprintf("%02dd:%02dh:%02dm:%02ds", days, hours, mins, secs)
+	if days > 0 {
+		return fmt.Sprintf("%dd %02dh %02dm", days, hours, mins)
 	}
-	return fmt.Sprintf("%02dd:%02dm:%02ds", days, mins, secs)
+	if hours > 0 {
+		return fmt.Sprintf("%02dh %02dm %02ds", hours, mins, secs)
+	}
+	return fmt.Sprintf("%02dm %02ds", mins, secs)
 }
 
 // getCloudVaultProcessUptime calculates the exact runtime of the CloudVault server without spawning child processes.
 func getCloudVaultProcessUptime(pid int, active bool, activeEnter time.Time) string {
 	if !active && pid <= 0 {
-		return "00d:00m:00s (Offline)"
+		return "Offline"
 	}
 
 	if !activeEnter.IsZero() {
@@ -1125,9 +1125,9 @@ func getCloudVaultProcessUptime(pid int, active bool, activeEnter time.Time) str
 	}
 
 	if active {
-		return "00d:00m:01s"
+		return "1s"
 	}
-	return "00d:00m:00s (Offline)"
+	return "Offline"
 }
 
 func formatBytesRate(b float64) string {
@@ -1207,7 +1207,7 @@ func getNetTrafficRates() (rxRateStr, txRateStr string, totalRateMB float64) {
 
 // renderDashboard renders the complete btop-grade terminal dashboard.
 func renderDashboard(cfg *Config) {
-	termWidth, termHeight := getTerminalSize()
+	termWidth, _ := getTerminalSize()
 	isSideBySide := termWidth >= 80
 	boxWidth := 58
 	if isSideBySide {
@@ -1261,8 +1261,8 @@ func renderDashboard(cfg *Config) {
 
 	// 3. Prepare Header Bar
 	clockStr := time.Now().Format("15:04:05")
-	headerTitle := fmt.Sprintf("CloudVault v1.2.0 • Host: %s • %s • Mem: %.1f/%.1f GB (%d%%) • %s",
-		sysMet.Hostname, sysMet.OSName, sysMet.MemUsedGB, sysMet.MemTotalGB, int(sysMet.MemPct), clockStr)
+	headerTitle := fmt.Sprintf("CloudVault v1.2.0 │ %s │ %s (%d Cores) │ Load: %.2f │ %s",
+		sysMet.Hostname, sysMet.OSName, runtime.NumCPU(), sysMet.Load1m, clockStr)
 
 	headerWidth := totalWidth
 	if !isSideBySide {
@@ -1270,9 +1270,9 @@ func renderDashboard(cfg *Config) {
 	}
 	maxTitleVis := headerWidth - 8
 	if maxTitleVis > 10 && utf8.RuneCountInString(stripANSI(headerTitle)) > maxTitleVis {
-		headerTitle = fmt.Sprintf("CloudVault v1.2.0 • %s • Mem: %d%% • %s", sysMet.Hostname, int(sysMet.MemPct), clockStr)
+		headerTitle = fmt.Sprintf("CloudVault v1.2.0 │ %s │ Load: %.2f │ %s", sysMet.Hostname, sysMet.Load1m, clockStr)
 		if utf8.RuneCountInString(stripANSI(headerTitle)) > maxTitleVis {
-			headerTitle = fmt.Sprintf("CloudVault • %s", clockStr)
+			headerTitle = fmt.Sprintf("CloudVault │ %s", clockStr)
 		}
 	}
 	buf.WriteString(boxTop(headerTitle, "", headerWidth) + "\n")
@@ -1285,26 +1285,15 @@ func renderDashboard(cfg *Config) {
 		cvStatusBadge = fmt.Sprintf("%s● OFFLINE%s", colRed, ansiReset)
 	}
 
-	var sysdLine string
-	if sysStatus.Active {
-		if sysMet.CloudPID > 0 {
-			sysdLine = fmt.Sprintf("%sActive (running)%s - PID %d", colNeonGreen, ansiReset, sysMet.CloudPID)
-		} else {
-			sysdLine = fmt.Sprintf("%sActive (running)%s", colNeonGreen, ansiReset)
-		}
-	} else {
-		sysdLine = fmt.Sprintf("%sInactive (stopped)%s", colRed, ansiReset)
-	}
-
 	cvUptimeStr := getCloudVaultProcessUptime(sysMet.CloudPID, cvOnline || sysStatus.Active, sysStatus.ActiveEnter)
 
-	meterWidth := 32
+	meterWidth := 24
 	avail := boxWidth - 4
 	if !isSideBySide {
 		avail = headerWidth - 4
 	}
-	if avail < 47 {
-		meterWidth = avail - 15
+	if avail < 48 {
+		meterWidth = avail - 18
 		if meterWidth < 8 {
 			meterWidth = 8
 		}
@@ -1320,72 +1309,71 @@ func renderDashboard(cfg *Config) {
 
 	serveDisplay := tsInfo.ServeURL
 	if serveDisplay == "" {
-		serveDisplay = fmt.Sprintf("https://%s (offline)", tsInfo.MagicDNS)
+		if tsInfo.MagicDNS != "" {
+			serveDisplay = fmt.Sprintf("https://%s (offline)", tsInfo.MagicDNS)
+		} else {
+			serveDisplay = "None (Tailscale disconnected)"
+		}
 	}
 
-	proxyTarget := fmt.Sprintf("%s %s(Encrypted Proxy)%s", formatListenAddr(cfg.ListenAddr), colMuted, ansiReset)
-
-	peerLine1 := "● None detected"
-	peerLine2 := ""
+	peerSummary := "None detected"
 	if len(tsInfo.PeersList) > 0 {
-		peerLine1 = fmt.Sprintf("%s●%s %s", colNeonGreen, ansiReset, tsInfo.PeersList[0])
-	}
-	if len(tsInfo.PeersList) > 1 {
-		peerLine2 = fmt.Sprintf("%s●%s %s", colNeonGreen, ansiReset, tsInfo.PeersList[1])
+		peerSummary = fmt.Sprintf("%d online: %s", tsInfo.PeersCount, tsInfo.PeersList[0])
+		if len(tsInfo.PeersList) > 1 {
+			peerSummary += ", " + tsInfo.PeersList[1]
+		}
 	}
 
-	var leftLines, rightLines []string
-	if termHeight <= 25 {
-		uptimeCombined := fmt.Sprintf("%sUptime:%s %s%s%s • %sCloud:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset, colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset)
-		leftLines = []string{
-			fmt.Sprintf("%sCPU:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
-			fmt.Sprintf("%sRAM:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct),
-			fmt.Sprintf("%sDisk:%s %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct),
-			fmt.Sprintf("%sPool:%s %s%.1f GB%s used / %s%.1f GB%s total", colMuted, ansiReset, colWhite, storage.UsedGB, ansiReset, colWhite, storage.TotalGB, ansiReset),
-			fmt.Sprintf("%sNet:%s  %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
-			fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
-			fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
-			uptimeCombined,
-		}
+	var certStatusStr string
+	if tsInfo.ServeActive {
+		certStatusStr = fmt.Sprintf("%sActive (Let's Encrypt / MagicDNS)%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+	} else {
+		certStatusStr = fmt.Sprintf("%sInactive%s %s✗%s", colMuted, ansiReset, colRed, ansiReset)
+	}
 
-		peerSummary := peerLine1
-		if peerLine2 != "" {
-			peerSummary = peerLine1 + ", " + peerLine2
-		}
-		rightLines = []string{
-			fmt.Sprintf("%sMesh Status:%s     %s", colMuted, ansiReset, tsStatusBadge),
-			fmt.Sprintf("%sTailscale IP:%s    %s%s%s", colMuted, ansiReset, colWhite, tsInfo.IP, ansiReset),
-			fmt.Sprintf("%sMagicDNS Domain:%s %s%s%s", colMuted, ansiReset, colWhite, tsInfo.MagicDNS, ansiReset),
-			fmt.Sprintf("%sHTTPS Serve URL:%s %s%s%s", colMuted, ansiReset, colCyan, serveDisplay, ansiReset),
-			fmt.Sprintf("%sProxy Target:%s    %s", colMuted, ansiReset, proxyTarget),
-			fmt.Sprintf("%sActive Devices:%s  %d Peers Connected", colMuted, ansiReset, tsInfo.PeersCount),
-			fmt.Sprintf("                 %s", peerSummary),
-			fmt.Sprintf("%sTunnel Traffic:%s  %s %s[WireGuard Mesh]%s", colMuted, ansiReset, sparkNet, colCyan, ansiReset),
+	var daemonStr string
+	if sysStatus.Active {
+		if sysMet.CloudPID > 0 {
+			daemonStr = fmt.Sprintf("PID %s%d%s (active) %s│%s Port %s%s%s",
+				colWhite, sysMet.CloudPID, ansiReset, colBorder, ansiReset, colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
+		} else {
+			daemonStr = fmt.Sprintf("Active %s│%s Port %s%s%s",
+				colBorder, ansiReset, colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
 		}
 	} else {
-		leftLines = []string{
-			fmt.Sprintf("%sCPU:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
-			fmt.Sprintf("%sRAM:%s  %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct),
-			fmt.Sprintf("%sDisk:%s %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct),
-			fmt.Sprintf("%sPool:%s %s%.1f GB%s used / %s%.1f GB%s total", colMuted, ansiReset, colWhite, storage.UsedGB, ansiReset, colWhite, storage.TotalGB, ansiReset),
-			fmt.Sprintf("%sNet:%s  %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
-			fmt.Sprintf("%sStatus:%s  %s", colMuted, ansiReset, cvStatusBadge),
-			fmt.Sprintf("%sSystemd Service:%s %s", colMuted, ansiReset, sysdLine),
-			fmt.Sprintf("%sUptime:%s %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset),
-			fmt.Sprintf("%sCloudVault Uptime:%s %s%s%s", colMuted, ansiReset, colWhite, cvUptimeStr, ansiReset),
-		}
+		daemonStr = fmt.Sprintf("%sInactive (stopped)%s", colRed, ansiReset)
+	}
 
-		rightLines = []string{
-			fmt.Sprintf("%sMesh Status:%s     %s", colMuted, ansiReset, tsStatusBadge),
-			fmt.Sprintf("%sTailscale IP:%s    %s%s%s", colMuted, ansiReset, colWhite, tsInfo.IP, ansiReset),
-			fmt.Sprintf("%sMagicDNS Domain:%s %s%s%s", colMuted, ansiReset, colWhite, tsInfo.MagicDNS, ansiReset),
-			fmt.Sprintf("%sHTTPS Serve URL:%s %s%s%s", colMuted, ansiReset, colCyan, serveDisplay, ansiReset),
-			fmt.Sprintf("%sProxy Target:%s    %s", colMuted, ansiReset, proxyTarget),
-			fmt.Sprintf("%sActive Devices:%s  %d Mesh Peers Connected", colMuted, ansiReset, tsInfo.PeersCount),
-			fmt.Sprintf("                 %s", peerLine1),
-			fmt.Sprintf("                 %s", peerLine2),
-			fmt.Sprintf("%sTunnel Traffic:%s  %s %s[WireGuard Mesh]%s", colMuted, ansiReset, sparkNet, colCyan, ansiReset),
-		}
+	var tunnelStateStr string
+	if tsInfo.Connected {
+		tunnelStateStr = fmt.Sprintf("%sServing Remote HTTPS Mesh%s", colNeonGreen, ansiReset)
+	} else {
+		tunnelStateStr = fmt.Sprintf("%sMesh Offline - Run Option [4]%s", colYellow, ansiReset)
+	}
+
+	tsIPStr := tsInfo.IP
+	if tsIPStr == "" {
+		tsIPStr = "Disconnected"
+	}
+
+	leftLines := []string{
+		fmt.Sprintf("%sCPU%s     %s  %5.1f%%", colMuted, ansiReset, renderGradientMeter(cpuPct, meterWidth), cpuPct),
+		fmt.Sprintf("%sRAM%s     %s  %5.1f%% %s(%.1fG)%s", colMuted, ansiReset, renderGradientMeter(sysMet.MemPct, meterWidth), sysMet.MemPct, colMuted, sysMet.MemUsedGB, ansiReset),
+		fmt.Sprintf("%sDisk%s    %s  %5.1f%% %s(%.1fG)%s", colMuted, ansiReset, renderGradientMeter(storage.Pct, meterWidth), storage.Pct, colMuted, storage.TotalGB, ansiReset),
+		fmt.Sprintf("%sStorage%s %.1f / %.1f GB %s│%s Load %.2f (%d cores)", colMuted, ansiReset, storage.UsedGB, storage.TotalGB, colBorder, ansiReset, sysMet.Load1m, runtime.NumCPU()),
+		fmt.Sprintf("%sNet%s     %s▲ %s%s   %s▼ %s%s", colMuted, ansiReset, colNeonGreen, txRateStr, ansiReset, colCyan, rxRateStr, ansiReset),
+		fmt.Sprintf("%sDaemon%s  %s", colMuted, ansiReset, daemonStr),
+		fmt.Sprintf("%sUptime%s  System: %s%s%s %s│%s App: %s%s%s", colMuted, ansiReset, colWhite, uptimeStr, ansiReset, colBorder, ansiReset, colWhite, cvUptimeStr, ansiReset),
+	}
+
+	rightLines := []string{
+		fmt.Sprintf("%sIP Addr%s  %s%s%s %s(WireGuard)%s", colMuted, ansiReset, colWhite, tsIPStr, ansiReset, colMuted, ansiReset),
+		fmt.Sprintf("%sEndpoint%s %s%s%s", colMuted, ansiReset, colBrightCyan, serveDisplay, ansiReset),
+		fmt.Sprintf("%sProxy%s    %s%s → Port 443 (TLS)%s", colMuted, ansiReset, colWhite, formatListenAddr(cfg.ListenAddr), ansiReset),
+		fmt.Sprintf("%sPeers%s    %s", colMuted, ansiReset, peerSummary),
+		fmt.Sprintf("%sSSL Cert%s %s", colMuted, ansiReset, certStatusStr),
+		fmt.Sprintf("%sTraffic%s  [%s] %s(WireGuard Mesh)%s", colMuted, ansiReset, sparkNet, colMuted, ansiReset),
+		fmt.Sprintf("%sStatus%s   %s", colMuted, ansiReset, tunnelStateStr),
 	}
 
 	// 6. Render Panels
@@ -1424,17 +1412,17 @@ func renderDashboard(cfg *Config) {
 	}
 
 	// 7. Configuration Menu Box
-	cvEnabledStr := colRed + "NO" + ansiReset
+	cvEnabledStr := colRed + "OFF" + ansiReset
 	cvMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if sysStatus.Enabled {
-		cvEnabledStr = colNeonGreen + "YES" + ansiReset
+		cvEnabledStr = colNeonGreen + "ON" + ansiReset
 		cvMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
-	tsEnabledStr := colRed + "NO" + ansiReset
+	tsEnabledStr := colRed + "OFF" + ansiReset
 	tsMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if isTailscaledEnabled() {
-		tsEnabledStr = colNeonGreen + "YES" + ansiReset
+		tsEnabledStr = colNeonGreen + "ON" + ansiReset
 		tsMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
@@ -1456,78 +1444,66 @@ func renderDashboard(cfg *Config) {
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(displayCfgDir, home) {
 		displayCfgDir = "~" + strings.TrimPrefix(displayCfgDir, home)
 	}
+	if len(displayCfgDir) > 16 {
+		displayCfgDir = "~/.../" + filepath.Base(displayCfgDir)
+	}
 
-	var tsInstallLine string
+	var tsSetupState string
 	if _, err := exec.LookPath("tailscale"); err == nil {
-		tsInstallLine = fmt.Sprintf("[4]  Download & Setup Tailscale (Pacman) [Installed: %sYES%s] %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		tsSetupState = fmt.Sprintf("%s[Installed ✓]%s", colNeonGreen, ansiReset)
 	} else {
-		tsInstallLine = fmt.Sprintf("[4]  Download & Setup Tailscale (Pacman) [Installed: %sNO - Action Required%s] %s✗%s", colRed, ansiReset, colRed, ansiReset)
+		tsSetupState = fmt.Sprintf("%s[Missing ✗]%s", colRed, ansiReset)
 	}
 
-	var startLine, stopLine string
+	var startState string
 	if cvOnline || sysStatus.Active {
-		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
-		stopLine = "[2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)"
+		startState = fmt.Sprintf("%s[Running ✓]%s", colNeonGreen, ansiReset)
 	} else {
-		startLine = fmt.Sprintf("%s[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
-		stopLine = fmt.Sprintf("[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s", colMuted, ansiReset)
+		startState = fmt.Sprintf("%s[Start ↵]%s", ansiBold+colNeonGreen, ansiReset)
 	}
 
-	debugStatusStr := fmt.Sprintf("%s[OFF]%s", colMuted, ansiReset)
+	var stopState string
+	if cvOnline || sysStatus.Active {
+		stopState = fmt.Sprintf("%s[Ready]%s", colYellow, ansiReset)
+	} else {
+		stopState = fmt.Sprintf("%s[Stopped ✗]%s", colMuted, ansiReset)
+	}
+
+	debugState := fmt.Sprintf("%s[OFF]%s", colMuted, ansiReset)
 	if cfg.Debug || IsVerboseDebug() {
-		debugStatusStr = fmt.Sprintf("%s[● ON]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+		debugState = fmt.Sprintf("%s[ON ✓]%s", colNeonGreen, ansiReset)
 	}
 
-	menuLines := []string{
-		startLine,
-		stopLine,
-		fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
-		tsInstallLine,
-		fmt.Sprintf("[5]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("%s[6]  Debugging & Diagnostics Center (Logs, Errors, Health) %s%s", ansiBold+colBrightCyan, debugStatusStr, ansiReset),
-		fmt.Sprintf("[7]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[8]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
-		fmt.Sprintf("[9]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
-		fmt.Sprintf("[10] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
-		fmt.Sprintf("[11] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[12] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
-		fmt.Sprintf("[13] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
-		fmt.Sprintf("[14] Apply Settings & Launch Web Application (or press Enter)"),
-		fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
+	menuLeft := []string{
+		fmt.Sprintf("[1] Start Service       %s", startState),
+		fmt.Sprintf("[2] Stop Service        %s", stopState),
+		fmt.Sprintf("[3] Master Password     %s[Configured ✓]%s", colGreen, ansiReset),
+		fmt.Sprintf("[4] Tailscale Setup     %s", tsSetupState),
+		fmt.Sprintf("[5] Storage Directory   %s[%s]%s", colWhite, displayCfgDir, ansiReset),
+		fmt.Sprintf("[6] Diagnostic Center   %s", debugState),
+		fmt.Sprintf("[7] Port Configuration  %s[%s]%s", colWhite, formatListenAddr(cfg.ListenAddr), ansiReset),
+	}
+
+	menuRight := []string{
+		fmt.Sprintf("[8]  Startup Service     [%s %s]", cvEnabledStr, cvMark),
+		fmt.Sprintf("[9]  Tailscale Startup   [%s %s]", tsEnabledStr, tsMark),
+		fmt.Sprintf("[10] Max Upload Limit    [%d MB]", cfg.MaxUploadMB),
+		fmt.Sprintf("[11] Trash Retention TTL [%d Days]", cfg.TrashTTLDays),
+		fmt.Sprintf("[12] Desktop System Tray [KDE: %s %s]", trayMenuStr, trayMark),
+		fmt.Sprintf("[13] Provision SSL Certs [Auto-Renew: %s %s]", certStr, certMark),
+		"[14] Open Web App        [Enter ↵]",
 	}
 
 	menuBoxWidth := totalWidth
 	if !isSideBySide {
 		menuBoxWidth = headerWidth
 	}
-	h3 := boxTop("Configuration & Quick Actions", "", menuBoxWidth)
+	h3 := boxTop("Quick Actions & Configuration", "", menuBoxWidth)
 	buf.WriteString(h3 + "\n")
 
 	if menuBoxWidth >= 78 {
 		menuColL := (menuBoxWidth - 7) / 2
 		menuColR := menuBoxWidth - 7 - menuColL
-
-		menuLeft := []string{
-			startLine,
-			stopLine,
-			fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
-			tsInstallLine,
-			fmt.Sprintf("[5]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
-			fmt.Sprintf("%s[6]  Debugging & Diagnostics Center (Logs, Errors) %s%s", ansiBold+colBrightCyan, debugStatusStr, ansiReset),
-			fmt.Sprintf("[7]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-			fmt.Sprintf("[8]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
-		}
-
-		menuRight := []string{
-			fmt.Sprintf("[9]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
-			fmt.Sprintf("[10] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
-			fmt.Sprintf("[11] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-			fmt.Sprintf("[12] Toggle Desktop System Tray Integration [KDE: %s] %s", trayMenuStr, trayMark),
-			fmt.Sprintf("[13] Provision HTTPS / MagicDNS Certs [Auto-Renew: %s] %s", certStr, certMark),
-			"[14] Apply Settings & Launch Web Application",
-			fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
-			"",
-		}
 
 		for i := 0; i < len(menuLeft); i++ {
 			lL := fitWidth(menuLeft[i], menuColL)
@@ -1535,26 +1511,15 @@ func renderDashboard(cfg *Config) {
 			buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s %s %s│%s\n", colBorder, ansiReset, lL, colBorder, ansiReset, lR, colBorder, ansiReset))
 		}
 	} else {
-		for _, m := range menuLines {
+		allLines := append(menuLeft, menuRight...)
+		allLines = append(allLines, fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale%s", colRed, ansiReset))
+		for _, m := range allLines {
 			lineMenu := fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
 			buf.WriteString(lineMenu)
 		}
 	}
 
-	buf.WriteString(boxBottom(menuBoxWidth, "[1-14] actions • [q] quit") + "\n")
-
-	// 8. Keybind Footer Bar
-	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[6]%s Debug  %s[3-14]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
-		ansiBold+colNeonGreen, ansiReset,
-		ansiBold+colWhite, ansiReset,
-		ansiBold+colBrightCyan, ansiReset,
-		ansiBold+colCyan, ansiReset,
-		ansiBold+colOrange, ansiReset,
-		ansiBold+colYellow, ansiReset,
-		ansiBold+colRed, ansiReset,
-		ansiBold+colRed, ansiReset,
-	)
-	buf.WriteString(fmt.Sprintf("%s\n", keyBar))
+	buf.WriteString(boxBottom(menuBoxWidth, "[1-14] select • [99] uninstall") + "\n")
 
 	// Mode 2026 terminal synchronized update end (btop_tools.hpp:144)
 	buf.WriteString("\033[?2026l")
@@ -1730,8 +1695,17 @@ func runInteractiveDashboard(cfg *Config) {
 		_ = setTerminalRaw(true)
 		renderDashboard(cfg)
 
-		fmt.Printf("%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [1-14, r, o, 99, q] or [Enter]: \033[K",
-			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset)
+		fmt.Printf(" %s%s%s %sLIVE 1s%s %s│%s %s[Enter]%s Launch  %s[o]%s Web  %s[r]%s Restart  %s[d]%s Debug  %s[q]%s Quit %s│%s > \033[K",
+			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset,
+			colWhite, ansiReset,
+			colBorder, ansiReset,
+			colNeonGreen, ansiReset,
+			colCyan, ansiReset,
+			colOrange, ansiReset,
+			colBrightCyan, ansiReset,
+			colRed, ansiReset,
+			colBorder, ansiReset,
+		)
 		spinnerIdx++
 
 		key := readDashboardKey(1 * time.Second)
