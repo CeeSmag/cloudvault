@@ -34,5 +34,6 @@ cloudvault-config.json
 node_modules/
 frontend/node_modules/
 filebrowser-*/
+btop-*/
 *.zip
 ui_legacy_backup/
