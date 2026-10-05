@@ -151,7 +151,7 @@ function openMenu(e: MouseEvent) {
           <span class="text-[11px] text-slate-500 sm:hidden">
             <span v-if="item.is_dir">{{ item.item_count !== undefined ? `${item.item_count} items` : 'Folder' }}</span>
             <span v-else>{{ formatBytes(item.size || 0) }}</span>
-            • {{ formatDate(item.modified_at) }}
+            • {{ fileStore.sortKey === 'created_at' ? `Uploaded ${formatDate(item.created_at)}` : formatDate(item.modified_at) }}
           </span>
         </div>
       </div>
@@ -167,13 +167,18 @@ function openMenu(e: MouseEvent) {
       </span>
     </td>
 
-    <!-- Modified Date column -->
+    <!-- Uploaded / Date Added column -->
     <td class="px-4 py-3 text-xs text-slate-400 whitespace-nowrap hidden md:table-cell">
+      {{ formatDate(item.created_at) }}
+    </td>
+
+    <!-- Modified Date column -->
+    <td class="px-4 py-3 text-xs text-slate-400 whitespace-nowrap hidden lg:table-cell">
       {{ formatDate(item.modified_at) }}
     </td>
 
     <!-- Permissions column -->
-    <td class="px-4 py-3 text-xs font-mono text-slate-500 whitespace-nowrap hidden lg:table-cell">
+    <td class="px-4 py-3 text-xs font-mono text-slate-500 whitespace-nowrap hidden xl:table-cell">
       {{ item.permissions || '-' }}
     </td>
 

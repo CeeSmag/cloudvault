@@ -88,13 +88,20 @@ func TestFixes(t *testing.T) {
 
 	// 5. Test Atomic Config File Write and Permissions
 	t.Run("ConfigAtomicPermissions", func(t *testing.T) {
+		target := configFilePath()
+		origBytes, origErr := os.ReadFile(target)
+		if origErr == nil {
+			defer func() {
+				_ = os.WriteFile(target, origBytes, 0600)
+			}()
+		}
+
 		cfg := defaultConfig()
 		cfg.MasterPassword = "test-atomic-password"
 		err := saveConfig(cfg)
 		if err != nil {
 			t.Fatalf("Failed to save config: %v", err)
 		}
-		target := configFilePath()
 		fi, err := os.Stat(target)
 		if err != nil {
 			t.Fatalf("Failed to stat config file: %v", err)
@@ -189,6 +196,26 @@ func TestFixes(t *testing.T) {
 		target, finalName, ok := resolveConflictFilename(cDir, "photo.jpg", "rename")
 		if !ok || finalName != "photo (1).jpg" {
 			t.Fatalf("Expected rename to produce 'photo (1).jpg', got %s", finalName)
+		}
+	})
+
+	// 9. Test Birthtime and Created At Attribute
+	t.Run("BirthtimeAndCreatedAttr", func(t *testing.T) {
+		bDir := filepath.Join(tempDir, "birth_test")
+		_ = os.MkdirAll(bDir, 0755)
+		fPath := filepath.Join(bDir, "test.txt")
+		_ = os.WriteFile(fPath, []byte("content"), 0644)
+
+		targetTimestamp := int64(1750000000000)
+		setFileCreatedAttr(fPath, targetTimestamp)
+
+		fi, err := getFileInfo(fPath, "/birth_test/test.txt")
+		if err != nil {
+			t.Fatalf("getFileInfo failed: %v", err)
+		}
+
+		if fi.CreatedAt != targetTimestamp {
+			t.Fatalf("Expected CreatedAt %d, got %d", targetTimestamp, fi.CreatedAt)
 		}
 	})
 }

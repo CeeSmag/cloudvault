@@ -15,8 +15,8 @@ export const useFileStore = defineStore('files', () => {
 
   // View preferences
   const viewMode = ref<ViewMode>((localStorage.getItem('cloudvault_view_mode') as ViewMode) || 'list')
-  const sortKey = ref<SortKey>('name')
-  const sortOrder = ref<SortOrder>('asc')
+  const sortKey = ref<SortKey>((localStorage.getItem('cloudvault_sort_key') as SortKey) || 'name')
+  const sortOrder = ref<SortOrder>((localStorage.getItem('cloudvault_sort_order') as SortOrder) || 'asc')
 
   // Clipboard
   const clipboard = ref<{ op: 'copy' | 'cut' | null; paths: string[] }>({
@@ -59,8 +59,14 @@ export const useFileStore = defineStore('files', () => {
         comp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
       } else if (sortKey.value === 'size') {
         comp = (a.size || 0) - (b.size || 0)
+      } else if (sortKey.value === 'created_at') {
+        const timeA = typeof a.created_at === 'number' ? a.created_at : new Date(a.created_at).getTime()
+        const timeB = typeof b.created_at === 'number' ? b.created_at : new Date(b.created_at).getTime()
+        comp = (timeA || 0) - (timeB || 0)
       } else if (sortKey.value === 'modified_at') {
-        comp = new Date(a.modified_at).getTime() - new Date(b.modified_at).getTime()
+        const timeA = typeof a.modified_at === 'number' ? a.modified_at : new Date(a.modified_at).getTime()
+        const timeB = typeof b.modified_at === 'number' ? b.modified_at : new Date(b.modified_at).getTime()
+        comp = (timeA || 0) - (timeB || 0)
       } else if (sortKey.value === 'type') {
         const catA = getFileCategory(a)
         const catB = getFileCategory(b)
@@ -140,8 +146,17 @@ export const useFileStore = defineStore('files', () => {
       sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
     } else {
       sortKey.value = key
-      sortOrder.value = 'asc'
+      sortOrder.value = (key === 'created_at' || key === 'modified_at' || key === 'size') ? 'desc' : 'asc'
     }
+    localStorage.setItem('cloudvault_sort_key', sortKey.value)
+    localStorage.setItem('cloudvault_sort_order', sortOrder.value)
+  }
+
+  function setSort(key: SortKey, order: SortOrder) {
+    sortKey.value = key
+    sortOrder.value = order
+    localStorage.setItem('cloudvault_sort_key', sortKey.value)
+    localStorage.setItem('cloudvault_sort_order', sortOrder.value)
   }
 
   function toggleSelect(path: string, event?: MouseEvent) {
@@ -299,6 +314,7 @@ export const useFileStore = defineStore('files', () => {
     performServerSearch,
     setViewMode,
     toggleSort,
+    setSort,
     toggleSelect,
     selectSingle,
     selectAll,

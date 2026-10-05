@@ -100,6 +100,11 @@ function copySha() {
         </div>
 
         <div class="flex justify-between py-1.5 border-b border-vault-800/80">
+          <span class="text-slate-400">Date Added</span>
+          <span class="font-medium text-slate-200">{{ formatDate(properties?.created_at || item.created_at) }}</span>
+        </div>
+
+        <div class="flex justify-between py-1.5 border-b border-vault-800/80">
           <span class="text-slate-400">Last Modified</span>
           <span class="font-medium text-slate-200">{{ formatDate(properties?.modified_at || item.modified_at) }}</span>
         </div>

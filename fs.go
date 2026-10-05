@@ -10,10 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type FileInfo struct {
@@ -54,18 +57,52 @@ func toRelPath(fullPath string) string {
 	return "/" + filepath.ToSlash(rel)
 }
 
+// setFileCreatedAttr sets the upload/creation timestamp in an extended attribute
+func setFileCreatedAttr(fullPath string, t int64) {
+	if t <= 0 {
+		t = time.Now().UnixMilli()
+	}
+	val := []byte(strconv.FormatInt(t, 10))
+	_ = unix.Setxattr(fullPath, "user.cloudvault.created", val, 0)
+}
+
+// getFileBirthtime determines the true upload/creation time using xattr, statx btime, or fallback.
+func getFileBirthtime(fullPath string, fi os.FileInfo) int64 {
+	// 1. Try extended attribute user.cloudvault.created
+	buf := make([]byte, 64)
+	sz, err := unix.Getxattr(fullPath, "user.cloudvault.created", buf)
+	if err == nil && sz > 0 {
+		if t, err := strconv.ParseInt(string(buf[:sz]), 10, 64); err == nil && t > 0 {
+			return t
+		}
+	}
+
+	// 2. Try Linux statx for true birth time (Btrfs, Ext4, XFS, ZFS, F2FS, etc.)
+	var stx unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, fullPath, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &stx); err == nil {
+		if (stx.Mask&unix.STATX_BTIME) != 0 && stx.Btime.Sec > 0 {
+			return time.Unix(stx.Btime.Sec, int64(stx.Btime.Nsec)).UnixMilli()
+		}
+	}
+
+	// 3. Fallback to stat.Ctim or ModTime
+	if stat, ok := fi.Sys().(*syscall.Stat_t); ok && stat.Ctim.Sec > 0 {
+		return time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec).UnixMilli()
+	}
+	return fi.ModTime().UnixMilli()
+}
+
 func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		return FileInfo{}, err
 	}
 
-	var createdAt int64 = info.ModTime().UnixMilli()
+	var createdAt int64 = getFileBirthtime(fullPath, info)
 	var modifiedAt int64 = info.ModTime().UnixMilli()
 	permStr := fmt.Sprintf("%s (%04o)", info.Mode().String(), info.Mode().Perm())
 
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		createdAt = time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec).UnixMilli()
 		modifiedAt = time.Unix(stat.Mtim.Sec, stat.Mtim.Nsec).UnixMilli()
 	}
 
@@ -230,6 +267,9 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		out.Close()
 		file.Close()
 
+		// Explicitly record upload timestamp in extended attributes
+		setFileCreatedAttr(destFile, time.Now().UnixMilli())
+
 		// Preserve client mtime if provided
 		if i < len(mtimes) && mtimes[i] != "" {
 			var ts int64
@@ -339,6 +379,8 @@ func handleNewItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	setFileCreatedAttr(destPath, time.Now().UnixMilli())
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -538,6 +580,7 @@ func handleCopyInternal(srcPath, destPath string) error {
 		}
 		_ = os.Chmod(dst, mode)
 		_ = os.Chtimes(dst, mtime, mtime)
+		setFileCreatedAttr(dst, time.Now().UnixMilli())
 		return nil
 	}
 

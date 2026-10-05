@@ -275,14 +275,21 @@ function handleDrop(e: DragEvent) {
                   <ArrowDown v-else-if="fileStore.sortKey === 'size' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
                 </div>
               </th>
-              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden md:table-cell" @click="fileStore.toggleSort('modified_at')">
+              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden md:table-cell" @click="fileStore.toggleSort('created_at')">
+                <div class="flex items-center gap-1.5">
+                  <span>Uploaded</span>
+                  <ArrowUp v-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
+                  <ArrowDown v-else-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
+                </div>
+              </th>
+              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden lg:table-cell" @click="fileStore.toggleSort('modified_at')">
                 <div class="flex items-center gap-1.5">
                   <span>Modified</span>
                   <ArrowUp v-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
                 </div>
               </th>
-              <th class="px-4 py-3 hidden lg:table-cell">Permissions</th>
+              <th class="px-4 py-3 hidden xl:table-cell">Permissions</th>
               <th class="px-2 md:px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>

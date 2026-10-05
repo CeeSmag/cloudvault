@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFileStore } from '../../stores/files'
 import { useAuthStore } from '../../stores/auth'
 import { useUploadStore } from '../../stores/upload'
 import { useLayoutStore } from '../../stores/layout'
+import type { SortKey, SortOrder } from '../../types'
 import {
   FolderPlus,
   FilePlus,
@@ -19,7 +20,9 @@ import {
   Home,
   Menu,
   MoreVertical,
-  ChevronLeft
+  ChevronLeft,
+  ArrowUpDown,
+  Check
 } from 'lucide-vue-next'
 
 const fileStore = useFileStore()
@@ -31,8 +34,38 @@ const router = useRouter()
 const searchInput = ref<string>('')
 const isMobileSearchOpen = ref<boolean>(false)
 const isMobileMenuOpen = ref<boolean>(false)
+const isDesktopSortOpen = ref<boolean>(false)
+const isSortModalOpen = ref<boolean>(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const folderInputRef = ref<HTMLInputElement | null>(null)
+
+const sortOptions: { label: string; key: SortKey; order: SortOrder }[] = [
+  { label: 'Upload Date (Newest first)', key: 'created_at', order: 'desc' },
+  { label: 'Upload Date (Oldest first)', key: 'created_at', order: 'asc' },
+  { label: 'Name (A to Z)', key: 'name', order: 'asc' },
+  { label: 'Name (Z to A)', key: 'name', order: 'desc' },
+  { label: 'Modified Date (Newest first)', key: 'modified_at', order: 'desc' },
+  { label: 'Modified Date (Oldest first)', key: 'modified_at', order: 'asc' },
+  { label: 'File Size (Largest first)', key: 'size', order: 'desc' },
+  { label: 'File Size (Smallest first)', key: 'size', order: 'asc' },
+]
+
+const currentSortLabel = computed(() => {
+  const k = fileStore.sortKey
+  const o = fileStore.sortOrder
+  if (k === 'created_at') return o === 'desc' ? 'Uploaded (Newest)' : 'Uploaded (Oldest)'
+  if (k === 'modified_at') return o === 'desc' ? 'Modified (Newest)' : 'Modified (Oldest)'
+  if (k === 'size') return o === 'desc' ? 'Size (Largest)' : 'Size (Smallest)'
+  if (k === 'name') return o === 'asc' ? 'Name (A-Z)' : 'Name (Z-A)'
+  if (k === 'type') return o === 'asc' ? 'Type (A-Z)' : 'Type (Z-A)'
+  return 'Sort'
+})
+
+function applySort(key: SortKey, order: SortOrder) {
+  fileStore.setSort(key, order)
+  isDesktopSortOpen.value = false
+  isSortModalOpen.value = false
+}
 
 const emit = defineEmits<{
   (e: 'new-folder'): void
@@ -228,9 +261,54 @@ function navigateUp() {
         <span class="hidden sm:inline">Upload</span>
       </button>
 
-      <!-- Desktop View Switcher & Refresh -->
+      <!-- Desktop View Switcher, Sort & Refresh -->
       <div class="hidden md:flex items-center gap-1.5">
         <div class="h-5 w-px bg-vault-800 mx-1"></div>
+
+        <!-- Desktop Sort Menu -->
+        <div class="relative">
+          <button
+            @click="isDesktopSortOpen = !isDesktopSortOpen"
+            class="px-2.5 py-1.5 bg-vault-950/70 hover:bg-vault-800 border border-vault-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors"
+            title="Sort files"
+          >
+            <ArrowUpDown :size="14" class="text-primary-400" />
+            <span class="max-w-[130px] truncate">{{ currentSortLabel }}</span>
+          </button>
+
+          <!-- Desktop Backdrop -->
+          <div
+            v-if="isDesktopSortOpen"
+            class="fixed inset-0 z-40"
+            @click="isDesktopSortOpen = false"
+          />
+
+          <!-- Desktop Dropdown -->
+          <div
+            v-if="isDesktopSortOpen"
+            class="absolute right-0 mt-1.5 w-56 bg-vault-900 border border-vault-700/80 rounded-xl shadow-2xl p-1 text-xs text-slate-200 select-none z-50 animate-in fade-in zoom-in-95 duration-100 divide-y divide-vault-800/60"
+          >
+            <div class="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Sort By
+            </div>
+            <div class="py-1">
+              <button
+                v-for="opt in sortOptions"
+                :key="`desktop-${opt.key}-${opt.order}`"
+                @click="applySort(opt.key, opt.order)"
+                class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-vault-800 text-left transition-colors"
+                :class="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order ? 'text-primary-400 font-semibold bg-vault-850' : 'text-slate-300'"
+              >
+                <span>{{ opt.label }}</span>
+                <Check
+                  v-if="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order"
+                  :size="14"
+                  class="text-primary-400 shrink-0 ml-1.5"
+                />
+              </button>
+            </div>
+          </div>
+        </div>
 
         <div class="flex items-center bg-vault-950/70 p-0.5 rounded-lg border border-vault-800">
           <button
@@ -328,6 +406,16 @@ function navigateUp() {
 
                 <div class="py-1">
                   <button
+                    @click="isMobileMenuOpen = false; isSortModalOpen = true"
+                    class="w-full flex items-center justify-between px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <div class="flex items-center gap-2.5">
+                      <ArrowUpDown :size="16" class="text-primary-400" />
+                      <span>Sort By</span>
+                    </div>
+                    <span class="text-[11px] text-slate-400 truncate max-w-[90px]">{{ currentSortLabel }}</span>
+                  </button>
+                  <button
                     @click="fileStore.setViewMode(fileStore.viewMode === 'list' ? 'grid' : 'list'); isMobileMenuOpen = false"
                     class="w-full flex items-center justify-between px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
                   >
@@ -354,6 +442,61 @@ function navigateUp() {
                   >
                     <LogOut :size="16" class="text-rose-400" />
                     <span>Lock & Logout</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </transition>
+        </Teleport>
+
+        <!-- Mobile Sort Modal (Teleported to body) -->
+        <Teleport to="body">
+          <transition
+            enter-active-class="transition-opacity ease-out duration-150"
+            enter-from-class="opacity-0"
+            enter-to-class="opacity-100"
+            leave-active-class="transition-opacity ease-in duration-100"
+            leave-from-class="opacity-100"
+            leave-to-class="opacity-0"
+          >
+            <div
+              v-if="isSortModalOpen"
+              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              @click="isSortModalOpen = false"
+              @touchstart.self.prevent="isSortModalOpen = false"
+            >
+              <div
+                class="w-full sm:max-w-sm bg-vault-900 border border-vault-700/80 rounded-t-3xl sm:rounded-2xl shadow-2xl p-4 sm:p-5 text-xs text-slate-200 select-none pb-[calc(env(safe-area-inset-bottom)+1.25rem)] sm:pb-5 animate-in fade-in slide-in-from-bottom duration-200 max-h-[85vh] overflow-y-auto"
+                @click.stop
+              >
+                <div class="flex items-center justify-between pb-3 mb-2 border-b border-vault-800">
+                  <div class="flex items-center gap-2">
+                    <ArrowUpDown :size="18" class="text-primary-400" />
+                    <h3 class="text-sm font-semibold text-white">Sort By</h3>
+                  </div>
+                  <button
+                    @click="isSortModalOpen = false"
+                    class="p-1 text-slate-400 hover:text-white rounded-lg"
+                    title="Close"
+                  >
+                    <X :size="18" />
+                  </button>
+                </div>
+
+                <div class="space-y-1">
+                  <button
+                    v-for="opt in sortOptions"
+                    :key="`mobile-${opt.key}-${opt.order}`"
+                    @click="applySort(opt.key, opt.order)"
+                    class="w-full flex items-center justify-between px-3.5 py-3 rounded-xl transition-colors text-left"
+                    :class="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order ? 'bg-primary-950/80 border border-primary-800/80 text-primary-200 font-semibold shadow-sm' : 'hover:bg-vault-800 active:bg-vault-800 text-slate-300'"
+                  >
+                    <span class="text-xs sm:text-sm">{{ opt.label }}</span>
+                    <Check
+                      v-if="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order"
+                      :size="16"
+                      class="text-primary-400 shrink-0 ml-2"
+                    />
                   </button>
                 </div>
               </div>

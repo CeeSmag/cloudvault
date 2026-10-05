@@ -5,8 +5,8 @@ export interface FileItem {
   size: number
   size_bytes?: number
   mime_type: string
-  created_at: string
-  modified_at: string
+  created_at: string | number
+  modified_at: string | number
   permissions: string
   item_count?: number
 }
@@ -27,8 +27,8 @@ export interface FileProperties {
   is_dir: boolean
   size: number
   mime_type: string
-  created_at: string
-  modified_at: string
+  created_at: string | number
+  modified_at: string | number
   permissions: string
   sha256?: string
 }
@@ -56,7 +56,7 @@ export interface SystemTrayStatus {
 }
 
 export type ViewMode = 'list' | 'grid'
-export type SortKey = 'name' | 'size' | 'modified_at' | 'type'
+export type SortKey = 'name' | 'size' | 'modified_at' | 'created_at' | 'type'
 export type SortOrder = 'asc' | 'desc'
 
 export interface UploadTask {
