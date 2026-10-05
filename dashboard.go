@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -1130,20 +1131,26 @@ func renderDashboard(cfg *Config) {
 		stopLine = fmt.Sprintf("[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s", colMuted, ansiReset)
 	}
 
+	debugStatusStr := fmt.Sprintf("%s[OFF]%s", colMuted, ansiReset)
+	if cfg.Debug || IsVerboseDebug() {
+		debugStatusStr = fmt.Sprintf("%s[● ON]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
+	}
+
 	menuLines := []string{
 		startLine,
 		stopLine,
 		fmt.Sprintf("[3]  Set Master Access Password [●●●●●●●●] %s(Configured)%s %s✓%s", colGreen, ansiReset, colNeonGreen, ansiReset),
 		tsInstallLine,
 		fmt.Sprintf("[5]  Configure Root Storage Directory [%s] %s(Set)%s %s✓%s", displayCfgDir, colGreen, ansiReset, colNeonGreen, ansiReset),
-		fmt.Sprintf("[6]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
-		fmt.Sprintf("[7]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
-		fmt.Sprintf("[8]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
-		fmt.Sprintf("[9]  Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
-		fmt.Sprintf("[10] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[11] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
-		fmt.Sprintf("[12] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
-		fmt.Sprintf("[13] Apply Settings & Launch Web Application (or press Enter)"),
+		fmt.Sprintf("%s[6]  Debugging & Diagnostics Center (Logs, Errors, Health) %s%s", ansiBold+colBrightCyan, debugStatusStr, ansiReset),
+		fmt.Sprintf("[7]  Configure Ports & Tailscale HTTPS Proxy [%s -> 443] %s✓%s", cfg.ListenAddr, colNeonGreen, ansiReset),
+		fmt.Sprintf("[8]  Enable CloudVault Run on Startup [systemd: %s] %s", cvEnabledStr, cvMark),
+		fmt.Sprintf("[9]  Enable Tailscale Run on Startup [systemd: %s] %s", tsEnabledStr, tsMark),
+		fmt.Sprintf("[10] Set Max Upload File Limit & Chunk Size [%d MB]", cfg.MaxUploadMB),
+		fmt.Sprintf("[11] Trash Bin Auto-Pruning Retention TTL [%d Days]", cfg.TrashTTLDays),
+		fmt.Sprintf("[12] Toggle Desktop System Tray Integration [KDE Plasma: %s] %s", trayMenuStr, trayMark),
+		fmt.Sprintf("[13] Provision HTTPS / MagicDNS Certificates [Auto-Renew: %s] %s", certStr, certMark),
+		fmt.Sprintf("[14] Apply Settings & Launch Web Application (or press Enter)"),
 		fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale (Complete Cleanup)%s", colRed, ansiReset),
 	}
 
@@ -1162,9 +1169,10 @@ func renderDashboard(cfg *Config) {
 	fmt.Println(boxBottom(menuBoxWidth))
 
 	// 8. Keybind Footer Bar
-	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[3-13]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
+	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[6]%s Debug  %s[3-14]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
 		ansiBold+colNeonGreen, ansiReset,
 		ansiBold+colWhite, ansiReset,
+		ansiBold+colBrightCyan, ansiReset,
 		ansiBold+colCyan, ansiReset,
 		ansiBold+colOrange, ansiReset,
 		ansiBold+colYellow, ansiReset,
@@ -1351,7 +1359,7 @@ func runInteractiveDashboard(cfg *Config) {
 		input = strings.TrimSpace(input)
 
 		switch strings.ToLower(input) {
-		case "", "13", "0":
+		case "", "14", "0":
 			handleLaunchOrMonitor(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
@@ -1398,8 +1406,12 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "6":
-			fmt.Printf("\n%s[6] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
+		case "6", "d", "debug", "doctor":
+			handleDebuggingCenter(cfg, reader)
+			fmt.Print("\033[H\033[2J")
+
+		case "7":
+			fmt.Printf("\n%s[7] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
 			fmt.Print("Enter new listen address/port [default: 127.0.0.1:8080]: ")
 			port, _ := reader.ReadString('\n')
@@ -1431,13 +1443,13 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "7":
+		case "8":
 			installOrEnableSystemdService(cfg)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "8":
-			fmt.Printf("\n%s[8] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+		case "9":
+			fmt.Printf("\n%s[9] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
 				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
@@ -1453,8 +1465,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(2 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "9":
-			fmt.Printf("\n%s[9] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
+		case "10":
+			fmt.Printf("\n%s[10] Set Max Upload File Limit & Chunk Size%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d MB\n", cfg.MaxUploadMB)
 			fmt.Print("Enter max upload limit in MB: ")
 			val, _ := reader.ReadString('\n')
@@ -1467,8 +1479,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "10":
-			fmt.Printf("\n%s[10] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
+		case "11":
+			fmt.Printf("\n%s[11] Trash Bin Auto-Pruning Retention TTL%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current: %d Days\n", cfg.TrashTTLDays)
 			fmt.Print("Enter retention days: ")
 			val, _ := reader.ReadString('\n')
@@ -1481,14 +1493,14 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "11":
+		case "12":
 			cfg.TrayEnabled = !cfg.TrayEnabled
 			_ = saveConfig(cfg)
 			state := colRed + "OFF (Disabled)" + ansiReset
 			if cfg.TrayEnabled {
 				state = colNeonGreen + "ON (Enabled)" + ansiReset
 			}
-			fmt.Printf("\n%s[11] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("\n%s[12] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Updating system tray status to: %s\n", state)
 
 			resultMsg := syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
@@ -1498,8 +1510,8 @@ func runInteractiveDashboard(cfg *Config) {
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
-		case "12":
-			fmt.Printf("\n%s[12] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
+		case "13":
+			fmt.Printf("\n%s[13] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
 			if _, err := exec.LookPath("tailscale"); err != nil {
 				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
 				time.Sleep(2 * time.Second)
@@ -1560,7 +1572,7 @@ func runInteractiveDashboard(cfg *Config) {
 			return
 
 		default:
-			fmt.Printf("\nInvalid option: %s. Enter [1-13], [r], [o], [99], or [q].\n", input)
+			fmt.Printf("\nInvalid option: %s. Enter [1-14], [d], [r], [o], [99], or [q].\n", input)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 		}
@@ -1910,6 +1922,277 @@ func syncDesktopSystemTray(enabled bool, listenAddr string) string {
 		return "KDE Plasma desktop system tray monitor activated!"
 	}
 	return "KDE Plasma desktop system tray monitor removed!"
+}
+
+// handleDebuggingCenter provides an interactive debugging, log viewing, and health check console.
+func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
+	for {
+		fmt.Print("\033[H\033[2J")
+		debugStatus := colRed + "OFF (Standard Logging)" + ansiReset
+		if cfg.Debug || IsVerboseDebug() {
+			debugStatus = colNeonGreen + "ON (Verbose Trace & Diagnostics)" + ansiReset
+		}
+
+		fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colBorder, ansiReset)
+		fmt.Printf("%s│             %sCloudVault Debugging & Diagnostic Center%s        │%s\n", colBorder, ansiBold+colBrightCyan, colBorder, ansiReset)
+		fmt.Printf("%s│      Real-time health check, logs, errors, and traces         │%s\n", colBorder, ansiReset)
+		fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colBorder, ansiReset)
+
+		fmt.Println(" [1] Run CloudVault Health Check (\"Doctor\")")
+		fmt.Println("     Comprehensive automated self-test (storage, ports, FFmpeg, systemd)")
+		fmt.Println()
+		fmt.Println(" [2] Live Real-Time Logs & Activity Stream")
+		fmt.Println("     Stream live incoming HTTP requests, latencies, and streaming events")
+		fmt.Println()
+		fmt.Println(" [3] Recent Errors & Warnings Inspector")
+		fmt.Println("     Review recent captured backend & streaming errors with stack details")
+		fmt.Println()
+		fmt.Println(" [4] Inspect Active Streaming & Background Jobs")
+		fmt.Println("     View active FFmpeg instances, streaming sessions, and trash cleaner")
+		fmt.Println()
+		fmt.Printf(" [5] Toggle Verbose Debug Mode (Currently: %s)\n", debugStatus)
+		fmt.Println("     Dynamically switch verbose debug logging on or off at runtime")
+		fmt.Println()
+		fmt.Println(" [6] Export Full Diagnostic Report (.txt)")
+		fmt.Println("     Generate and save a complete diagnostic bundle to file")
+		fmt.Println()
+		fmt.Println(" [b] Back to Main Dashboard")
+		fmt.Println()
+		fmt.Print("Select diagnostic action [1-6 or b]: ")
+
+		action, _ := reader.ReadString('\n')
+		action = strings.ToLower(strings.TrimSpace(action))
+
+		switch action {
+		case "1", "doctor", "health":
+			runDoctorConsoleView(cfg, reader)
+
+		case "2", "logs", "stream":
+			runLiveLogStreamView(cfg, reader)
+
+		case "3", "errors":
+			runRecentErrorsView(reader)
+
+		case "4", "jobs", "streams":
+			runActiveStreamsView(cfg, reader)
+
+		case "5", "toggle":
+			newVal := !IsVerboseDebug()
+			SetVerboseDebug(newVal)
+			cfg.Debug = newVal
+			_ = saveConfig(cfg)
+			syncDebugWithRunningServer(newVal)
+			fmt.Printf("\n%s✓ Verbose debug mode updated to: %v%s\n", ansiBrightGreen, newVal, ansiReset)
+			time.Sleep(1 * time.Second)
+
+		case "6", "export", "report":
+			runExportReportView(cfg, reader)
+
+		case "b", "back", "q", "exit", "":
+			return
+
+		default:
+			fmt.Printf("\nInvalid option: %s. Enter [1-6 or b].\n", action)
+			time.Sleep(1 * time.Second)
+		}
+	}
+}
+
+// runDoctorConsoleView runs automated health checks and renders a btop-grade status report.
+func runDoctorConsoleView(cfg *Config, reader *bufio.Reader) {
+	fmt.Print("\033[H\033[2J")
+	fmt.Printf("%sRunning CloudVault automated system health check...%s\n\n", ansiCyan, ansiReset)
+
+	report := RunCloudVaultDoctor(cfg)
+
+	overallColor := colNeonGreen
+	if report.OverallStatus == "DEGRADED" {
+		overallColor = colYellow
+	} else if report.OverallStatus == "CRITICAL" {
+		overallColor = colRed
+	}
+
+	fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+	fmt.Printf("               %sCLOUDVAULT SYSTEM HEALTH CHECK (\"DOCTOR\")%s\n", ansiBold+colBrightCyan, ansiReset)
+	fmt.Printf("  Overall Status: %s%s%s | Generated: %s\n", overallColor, report.OverallStatus, ansiReset, report.Timestamp.Format("15:04:05"))
+	fmt.Printf("%s================================================================================%s\n\n", colBorder, ansiReset)
+
+	for _, c := range report.Checks {
+		mark := colNeonGreen + "[PASS]" + ansiReset
+		if c.Status == "WARN" {
+			mark = colYellow + "[WARN]" + ansiReset
+		} else if c.Status == "FAIL" {
+			mark = colRed + "[FAIL]" + ansiReset
+		}
+		fmt.Printf(" %s  %-26s %s\n", mark, c.Name, c.Details)
+		if c.Error != "" {
+			fmt.Printf("        %s└─ Error: %s%s\n", colRed, c.Error, ansiReset)
+		}
+	}
+
+	fmt.Printf("\n%s--------------------------------------------------------------------------------%s\n", colBorder, ansiReset)
+	fmt.Println(" SYSTEM & RUNTIME METRICS:")
+	fmt.Printf("  • Goroutines:    %v threads        • CPU Cores:      %v cores\n", report.Metrics["goroutines"], report.Metrics["cpu_cores"])
+	fmt.Printf("  • Heap Alloc:    %.2f MB            • Sys Memory:     %.2f MB\n", report.Metrics["heap_alloc_mb"], report.Metrics["sys_ram_mb"])
+	if tot, ok := report.Metrics["disk_total_gb"]; ok {
+		fmt.Printf("  • Storage Disk:  %.2f GB total (%.2f GB free)\n", tot, report.Metrics["disk_free_gb"])
+	}
+	fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+
+	fmt.Print("\nPress [Enter] to return to Debugging Center...")
+	_, _ = reader.ReadString('\n')
+}
+
+// runLiveLogStreamView displays real-time logs.
+func runLiveLogStreamView(cfg *Config, reader *bufio.Reader) {
+	fmt.Print("\033[H\033[2J")
+	sysStatus := getCloudVaultServiceStatus()
+
+	if sysStatus.Active {
+		fmt.Printf("%sStreaming live systemd service logs (journalctl -f)... Press Ctrl+C or Enter to exit.%s\n\n", ansiBrightCyan, ansiReset)
+		cmd := exec.Command("journalctl", "-u", "cloudvault", "-n", "30", "-f")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		cmd.Stdin = os.Stdin
+		_ = cmd.Run()
+		return
+	}
+
+	// Show in-memory logs if running standalone or systemd inactive
+	fmt.Printf("%sRecent in-memory activity logs (Newest to Oldest):%s\n\n", ansiBrightCyan, ansiReset)
+	entries := GlobalLogBuffer.GetEntries(40, LevelDebug, "")
+	if len(entries) == 0 {
+		fmt.Println("No log entries currently recorded.")
+	} else {
+		for _, e := range entries {
+			lvlCol := ansiReset
+			switch e.Level {
+			case LevelError:
+				lvlCol = colRed
+			case LevelWarn:
+				lvlCol = colYellow
+			case LevelInfo:
+				lvlCol = colBrightCyan
+			case LevelDebug:
+				lvlCol = colMuted
+			}
+			if e.Method != "" {
+				fmt.Printf("[%s] %s%-5s%s [%s] %s %s -> %d (%dms)\n",
+					e.Timestamp.Format("15:04:05.000"), lvlCol, e.Level, ansiReset, e.Category, e.Method, e.Path, e.StatusCode, e.LatencyMs)
+			} else {
+				fmt.Printf("[%s] %s%-5s%s [%s] %s\n",
+					e.Timestamp.Format("15:04:05.000"), lvlCol, e.Level, ansiReset, e.Category, e.Message)
+			}
+		}
+	}
+
+	fmt.Print("\nPress [Enter] to return...")
+	_, _ = reader.ReadString('\n')
+}
+
+// runRecentErrorsView shows recorded error and warning events.
+func runRecentErrorsView(reader *bufio.Reader) {
+	fmt.Print("\033[H\033[2J")
+	fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+	fmt.Printf("                    %sRECENT ERRORS & WARNINGS INSPECTOR%s\n", ansiBold+colRed, ansiReset)
+	fmt.Printf("%s================================================================================%s\n\n", colBorder, ansiReset)
+
+	errors := GlobalLogBuffer.GetErrors(25)
+	if len(errors) == 0 {
+		fmt.Printf(" %s✓ No errors or warnings captured! All operations succeeded.%s\n\n", colNeonGreen, ansiReset)
+	} else {
+		for idx, e := range errors {
+			lvlCol := colYellow
+			if e.Level == LevelError {
+				lvlCol = colRed
+			}
+			fmt.Printf(" [%d] %s[%s]%s %s | Category: %s\n", idx+1, lvlCol, e.Level, ansiReset, e.Timestamp.Format("15:04:05"), e.Category)
+			fmt.Printf("     Event: %s\n", e.Message)
+			if e.Details != "" {
+				fmt.Printf("     %sCause: %s%s\n", colRed, e.Details, ansiReset)
+			}
+			fmt.Println()
+		}
+	}
+
+	fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+	fmt.Print("\nPress [Enter] to return...")
+	_, _ = reader.ReadString('\n')
+}
+
+// runActiveStreamsView shows in-progress video transcoding/remuxing sessions.
+func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
+	fmt.Print("\033[H\033[2J")
+	fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+	fmt.Printf("                 %sACTIVE STREAMING & BACKGROUND OPERATIONS%s\n", ansiBold+colBrightCyan, ansiReset)
+	fmt.Printf("%s================================================================================%s\n\n", colBorder, ansiReset)
+
+	streams := GlobalStreamTracker.GetActiveStreams()
+	fmt.Printf(" ACTIVE VIDEO STREAMS (%d in-flight):\n", len(streams))
+	if len(streams) == 0 {
+		fmt.Printf("   %s• No active video streaming sessions right now.%s\n", colMuted, ansiReset)
+	} else {
+		for _, s := range streams {
+			fmt.Printf("   %s• [%s]%s File: %s\n", colBrightCyan, s.ID, ansiReset, s.Path)
+			fmt.Printf("     Quality: %s | Client IP: %s | Streamed: %s\n", s.Quality, s.ClientIP, s.Duration)
+		}
+	}
+
+	fmt.Println()
+	trashed, _ := listTrashItems()
+	fmt.Println(" BACKGROUND WORKERS:")
+	fmt.Printf("   • Trash Auto-Cleaner: Active (%d items in bin, %d-day TTL retention)\n", len(trashed), cfg.TrashTTLDays)
+	trayStatus := "Disabled"
+	if cfg.TrayEnabled {
+		trayStatus = "Active (KDE Plasma D-Bus)"
+	}
+	fmt.Printf("   • Desktop System Tray: %s\n", trayStatus)
+
+	fmt.Printf("\n%s================================================================================%s\n", colBorder, ansiReset)
+	fmt.Print("\nPress [Enter] to return...")
+	_, _ = reader.ReadString('\n')
+}
+
+// runExportReportView saves the diagnostic report to a timestamped text file.
+func runExportReportView(cfg *Config, reader *bufio.Reader) {
+	fmt.Print("\033[H\033[2J")
+	reportText := GenerateDiagnosticReport(cfg)
+
+	home := getUserHome()
+	filename := fmt.Sprintf("cloudvault-diagnostics-%s.txt", time.Now().Format("20060102-150405"))
+	outPath := filepath.Join(home, filename)
+
+	if err := os.WriteFile(outPath, []byte(reportText), 0644); err != nil {
+		fmt.Printf("%sFailed to write diagnostic report: %v%s\n", colRed, err, ansiReset)
+	} else {
+		fmt.Printf("%s================================================================================%s\n", colBorder, ansiReset)
+		fmt.Printf("           %sDIAGNOSTIC REPORT EXPORTED SUCCESSFULLY%s\n", ansiBold+colNeonGreen, ansiReset)
+		fmt.Printf("%s================================================================================%s\n\n", colBorder, ansiReset)
+		fmt.Printf(" File Location: %s%s%s\n", ansiBrightCyan, outPath, ansiReset)
+		fmt.Printf(" File Size:     %d bytes\n\n", len(reportText))
+		fmt.Println(" You can view this file at any time with:")
+		fmt.Printf("   cat \"%s\"\n", outPath)
+	}
+
+	fmt.Print("\nPress [Enter] to return...")
+	_, _ = reader.ReadString('\n')
+}
+
+// syncDebugWithRunningServer sends a notification to the background server to update debug mode.
+func syncDebugWithRunningServer(enabled bool) {
+	cfg := loadConfig()
+	targetURL := fmt.Sprintf("http://%s/api/system/debug", formatListenAddr(cfg.ListenAddr))
+
+	payload, _ := json.Marshal(map[string]bool{"verbose": enabled})
+	client := http.Client{Timeout: 500 * time.Millisecond}
+	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		resp, reqErr := client.Do(req)
+		if reqErr == nil {
+			_ = resp.Body.Close()
+		}
+	}
 }
 
 

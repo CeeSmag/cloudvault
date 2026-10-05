@@ -56,6 +56,7 @@ type Config struct {
 	MaxUploadMB    int64  `json:"max_upload_mb"`
 	TrashTTLDays   int    `json:"trash_ttl_days"`
 	TrayEnabled    bool   `json:"tray_enabled"`
+	Debug          bool   `json:"debug"`
 }
 
 // defaultConfig returns sensible default configuration values for new users.
@@ -70,6 +71,7 @@ func defaultConfig() *Config {
 		MaxUploadMB:    5000,
 		TrashTTLDays:   30,
 		TrayEnabled:    true,
+		Debug:          false,
 	}
 }
 

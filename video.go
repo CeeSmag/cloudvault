@@ -218,6 +218,10 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		quality = "auto"
 	}
 
+	streamID := fmt.Sprintf("%d-%s", time.Now().UnixNano(), filepath.Base(relPath))
+	cleanupStream := GlobalStreamTracker.RegisterStream(streamID, relPath, r.RemoteAddr, quality)
+	defer cleanupStream()
+
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 

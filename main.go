@@ -28,6 +28,7 @@ var (
 	forceDashboard bool
 	forceServer    bool
 	forceTray      bool
+	forceDebug     bool
 )
 
 func main() {
@@ -41,6 +42,7 @@ func main() {
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceTray, "tray", false, "Run Desktop System Tray monitor daemon")
+	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.Parse()
@@ -73,6 +75,12 @@ func main() {
 	}
 	if maxUploadMB > 0 {
 		cfg.MaxUploadMB = maxUploadMB
+	}
+	if forceDebug {
+		cfg.Debug = true
+	}
+	if forceDebug || cfg.Debug {
+		SetVerboseDebug(true)
 	}
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
@@ -138,6 +146,11 @@ func runServer() {
 	// Desktop System Tray live control endpoint
 	mux.HandleFunc("/api/system/tray", handleSystemTrayControl)
 
+	// System Diagnostics & Debug endpoints
+	mux.HandleFunc("/api/system/debug", handleSystemDebug)
+	mux.HandleFunc("/api/system/logs", handleSystemLogs)
+	mux.HandleFunc("/api/system/logs/clear", handleSystemLogsClear)
+
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
 
@@ -173,14 +186,18 @@ func runServer() {
 	log.Printf("  Storage:    %s                                    ", rootDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
 	log.Printf("  Max Upload: %d MB                                 ", maxUploadMB)
+	log.Printf("  Debug Mode: %v                                    ", IsVerboseDebug())
 	log.Printf("====================================================")
+
+	LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, IsVerboseDebug())
 
 	// Initialize KDE Plasma system tray user service if enabled
 	if cfg.TrayEnabled {
 		_ = ensureUserTrayService(true)
 	}
 
-	if err := http.ListenAndServe(listenAddr, mux); err != nil {
+	handler := debugLoggingMiddleware(mux)
+	if err := http.ListenAndServe(listenAddr, handler); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}
 }
