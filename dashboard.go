@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode/utf8"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // btop-grade TrueColor and ANSI terminal palette
@@ -153,26 +155,72 @@ func getTerminalHeight() int {
 var (
 	termInitMu    sync.Mutex
 	isAltScreenOn bool
+	origTermios   *unix.Termios
+	isTerminalRaw bool
 )
 
 // enterAltScreen switches to the xterm alternate screen buffer, clears it, and homes the cursor.
-// This completely locks the terminal viewport and eliminates scrollback (identical to btop Term::init()).
+// It also disables Alternate Scroll Mode (\033[?1007l) and mouse reporting to prevent touchpad scroll
+// gestures from generating cursor escape codes (^[OA, ^[OB) in terminal emulators like Alacritty.
 func enterAltScreen() {
 	termInitMu.Lock()
 	defer termInitMu.Unlock()
 	if !isAltScreenOn {
-		os.Stdout.WriteString("\033[?1049h\033[H\033[2J")
+		os.Stdout.WriteString("\033[?1049h\033[?1007l\033[?1000l\033[?1002l\033[?1006l\033[H\033[2J")
 		isAltScreenOn = true
 	}
 }
 
-// restoreTerminal switches back to the primary screen buffer and restores the cursor (identical to btop Term::restore()).
+// restoreTerminal switches back to the primary screen buffer, restores cooked termios mode,
+// re-enables alternate scroll mode, and unhides the cursor (identical to btop Term::restore()).
 func restoreTerminal() {
 	termInitMu.Lock()
 	defer termInitMu.Unlock()
+	if isTerminalRaw && origTermios != nil {
+		_ = unix.IoctlSetTermios(int(os.Stdin.Fd()), unix.TCSETS, origTermios)
+		isTerminalRaw = false
+	}
 	if isAltScreenOn {
-		os.Stdout.WriteString("\033[0m\033[?25h\033[?1049l")
+		os.Stdout.WriteString("\033[0m\033[?25h\033[?1007h\033[?1049l")
 		isAltScreenOn = false
+	}
+}
+
+// setTerminalRaw puts stdin into non-canonical mode without echo (btop: echo(false), linebuffered(false)),
+// or restores cooked mode for interactive submenus with normal line-editing and backspace.
+func setTerminalRaw(enable bool) error {
+	termInitMu.Lock()
+	defer termInitMu.Unlock()
+
+	fd := int(os.Stdin.Fd())
+	if enable {
+		if isTerminalRaw {
+			return nil
+		}
+		t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+		if err != nil {
+			return err
+		}
+		if origTermios == nil {
+			saved := *t
+			origTermios = &saved
+		}
+		raw := *t
+		raw.Lflag &^= (unix.ECHO | unix.ICANON)
+		raw.Cc[unix.VMIN] = 0
+		raw.Cc[unix.VTIME] = 0
+		if err := unix.IoctlSetTermios(fd, unix.TCSETS, &raw); err != nil {
+			return err
+		}
+		isTerminalRaw = true
+		return nil
+	} else {
+		if !isTerminalRaw || origTermios == nil {
+			return nil
+		}
+		_ = unix.IoctlSetTermios(fd, unix.TCSETS, origTermios)
+		isTerminalRaw = false
+		return nil
 	}
 }
 
@@ -789,11 +837,157 @@ var (
 // waitForStdin blocks for up to timeout waiting for data on standard input.
 func waitForStdin(timeout time.Duration) bool {
 	fd := int(os.Stdin.Fd())
-	var rSet syscall.FdSet
-	rSet.Bits[fd/64] |= 1 << (uint(fd) % 64)
-	tv := syscall.NsecToTimeval(timeout.Nanoseconds())
-	n, err := syscall.Select(fd+1, &rSet, nil, nil, &tv)
+	var rSet unix.FdSet
+	rSet.Zero()
+	rSet.Set(fd)
+	tv := unix.NsecToTimeval(timeout.Nanoseconds())
+	n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
 	return err == nil && n > 0
+}
+
+var (
+	unreadKey    byte
+	hasUnreadKey bool
+	readKeyMu    sync.Mutex
+)
+
+// drainEscapeSequence consumes any remaining bytes of an escape sequence (e.g. touchpad scroll, cursor keys).
+func drainEscapeSequence() {
+	fd := int(os.Stdin.Fd())
+	discard := make([]byte, 128)
+	for {
+		var rSet unix.FdSet
+		rSet.Zero()
+		rSet.Set(fd)
+		tv := unix.NsecToTimeval((20 * time.Millisecond).Nanoseconds())
+		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
+		if err != nil || n <= 0 {
+			break
+		}
+		nRead, _ := unix.Read(fd, discard)
+		if nRead <= 0 {
+			break
+		}
+	}
+}
+
+// drainPendingNewline consumes an immediate trailing \r or \n if present within 50ms,
+// or buffers any other key pressed in rapid succession into unreadKey.
+func drainPendingNewline() {
+	fd := int(os.Stdin.Fd())
+	var rSet unix.FdSet
+	rSet.Zero()
+	rSet.Set(fd)
+	tv := unix.NsecToTimeval((50 * time.Millisecond).Nanoseconds())
+	n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
+	if err == nil && n > 0 {
+		var b [1]byte
+		nRead, _ := unix.Read(fd, b[:])
+		if nRead > 0 {
+			if b[0] != '\r' && b[0] != '\n' {
+				unreadKey = b[0]
+				hasUnreadKey = true
+			}
+		}
+	}
+}
+
+// readDashboardKey reads a single hotkey or menu choice with a timeout.
+// It drains touchpad scroll escape sequences without screen echo or hanging.
+func readDashboardKey(timeout time.Duration) string {
+	readKeyMu.Lock()
+	defer readKeyMu.Unlock()
+
+	var first byte
+	if hasUnreadKey {
+		first = unreadKey
+		hasUnreadKey = false
+	} else {
+		fd := int(os.Stdin.Fd())
+		var rSet unix.FdSet
+		rSet.Zero()
+		rSet.Set(fd)
+		tv := unix.NsecToTimeval(timeout.Nanoseconds())
+		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
+		if err != nil || n <= 0 {
+			return "" // timeout: live monitor tick
+		}
+		var b [1]byte
+		nRead, err := unix.Read(fd, b[:])
+		if err != nil || nRead <= 0 {
+			return ""
+		}
+		first = b[0]
+	}
+
+	// 1. Escape sequence (touchpad scroll \x1bOA / \x1bOB, arrows, mouse events)
+	if first == 0x1b {
+		drainEscapeSequence()
+		return "" // Discard completely, zero screen pollution!
+	}
+
+	// 2. Enter / Carriage return
+	if first == '\r' || first == '\n' {
+		return "enter"
+	}
+
+	// 3. Digit '1': check if followed by '0'-'4' (for options 10-14) or newline within 350ms
+	if first == '1' {
+		fd := int(os.Stdin.Fd())
+		var rSet unix.FdSet
+		rSet.Zero()
+		rSet.Set(fd)
+		tv := unix.NsecToTimeval((350 * time.Millisecond).Nanoseconds())
+		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
+		if err == nil && n > 0 {
+			var b2 [1]byte
+			nRead, _ := unix.Read(fd, b2[:])
+			if nRead > 0 {
+				if b2[0] >= '0' && b2[0] <= '4' {
+					drainPendingNewline()
+					return "1" + string(b2[0])
+				}
+				if b2[0] == '\r' || b2[0] == '\n' {
+					return "1"
+				}
+				unreadKey = b2[0]
+				hasUnreadKey = true
+				return "1"
+			}
+		}
+		return "1"
+	}
+
+	// 4. Digit '9': check if followed by '9' (for option 99) or newline within 350ms
+	if first == '9' {
+		fd := int(os.Stdin.Fd())
+		var rSet unix.FdSet
+		rSet.Zero()
+		rSet.Set(fd)
+		tv := unix.NsecToTimeval((350 * time.Millisecond).Nanoseconds())
+		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
+		if err == nil && n > 0 {
+			var b2 [1]byte
+			nRead, _ := unix.Read(fd, b2[:])
+			if nRead > 0 {
+				if b2[0] == '9' {
+					drainPendingNewline()
+					return "99"
+				}
+				if b2[0] == '\r' || b2[0] == '\n' {
+					return "9"
+				}
+				unreadKey = b2[0]
+				hasUnreadKey = true
+				return "9"
+			}
+		}
+		return "9"
+	}
+
+	// 5. Other single keys ('2'-'8', 'q', 'r', 'o', 'd', 'l', 'm', etc.)
+	drainPendingNewline()
+	return strings.ToLower(string(first))
 }
 
 // getCPUUsage calculates true live CPU utilization percentage across ticks from /proc/stat.
@@ -1518,8 +1712,6 @@ func handleStopCloudVault(cfg *Config) {
 
 // runInteractiveDashboard runs the btop-grade live interactive dashboard loop by default.
 func runInteractiveDashboard(cfg *Config) {
-	reader := bufio.NewReader(os.Stdin)
-
 	// Enter btop-grade alternate screen buffer (locks terminal, zero scrollback)
 	enterAltScreen()
 	defer restoreTerminal()
@@ -1535,25 +1727,25 @@ func runInteractiveDashboard(cfg *Config) {
 	defer signal.Stop(sigChan)
 
 	for {
+		_ = setTerminalRaw(true)
 		renderDashboard(cfg)
 
 		fmt.Printf("%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [1-14, r, o, 99, q] or [Enter]: \033[K",
 			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset)
 		spinnerIdx++
 
-		hasInput := waitForStdin(1 * time.Second)
-		if !hasInput {
+		key := readDashboardKey(1 * time.Second)
+		if key == "" {
 			continue // Live monitor tick
 		}
 
-		input, err := reader.ReadString('\n')
-		if err != nil {
-			break
-		}
-		input = strings.TrimSpace(input)
+		// A key was pressed. Temporarily restore cooked terminal mode for interactive prompts,
+		// line-editing (backspace/echo), submenus, and external commands.
+		_ = setTerminalRaw(false)
+		reader := bufio.NewReader(os.Stdin)
 
-		switch strings.ToLower(input) {
-		case "", "14", "0":
+		switch key {
+		case "enter", "", "14", "0":
 			handleLaunchOrMonitor(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
@@ -1767,7 +1959,7 @@ func runInteractiveDashboard(cfg *Config) {
 			return
 
 		default:
-			fmt.Printf("\nInvalid option: %s. Enter [1-14], [d], [r], [o], [99], or [q].\n", input)
+			fmt.Printf("\nInvalid option: %s. Enter [1-14], [d], [r], [o], [99], or [q].\n", key)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 		}

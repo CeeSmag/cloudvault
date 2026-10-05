@@ -193,6 +193,6 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	fmt.Println("")
 	fmt.Println("Thank you for using CloudVault!")
 	fmt.Println("")
-	time.Sleep(2 * time.Second)
+	restoreTerminal()
 	os.Exit(0)
 }
