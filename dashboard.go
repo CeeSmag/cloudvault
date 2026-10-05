@@ -404,26 +404,52 @@ func isTailscaledEnabled() bool {
 	return cachedTSEnabled
 }
 
-// Braille character generator: returns 1 braille rune for 2 horizontal columns with heights h1, h2 (0..4)
-func brailleCol(h1, h2 int) rune {
-	leftDots := []int{0, 0x40, 0x44, 0x46, 0x47}
-	rightDots := []int{0, 0x80, 0xA0, 0xB0, 0xB8}
-	if h1 < 0 {
-		h1 = 0
-	}
-	if h1 > 4 {
-		h1 = 4
-	}
-	if h2 < 0 {
-		h2 = 0
-	}
-	if h2 > 4 {
-		h2 = 4
-	}
-	return rune(0x2800 | leftDots[h1] | rightDots[h2])
+// btopBrailleUp table from btop-1.4.7/src/btop_draw.cpp:63-69
+var btopBrailleUp = [25]string{
+	" ", "⢀", "⢠", "⢰", "⢸",
+	"⡀", "⣀", "⣠", "⣰", "⣸",
+	"⡄", "⣄", "⣤", "⣴", "⣼",
+	"⡆", "⣆", "⣦", "⣶", "⣾",
+	"⡇", "⣇", "⣧", "⣷", "⣿",
 }
 
-// renderBrailleSparkline renders a single-row braille waveform
+// gradientRGB calculates linear TrueColor RGB stops: Sky Cyan -> Emerald Green -> Amber Yellow -> Neon Crimson
+func gradientRGB(val float64) (int, int, int) {
+	if val < 0 {
+		val = 0
+	}
+	if val > 1 {
+		val = 1
+	}
+
+	if val <= 0.5 {
+		t := val / 0.5
+		r := int(math.Round(56.0 + t*(34.0-56.0)))
+		g := int(math.Round(189.0 + t*(197.0-189.0)))
+		b := int(math.Round(248.0 + t*(94.0-248.0)))
+		return r, g, b
+	} else if val <= 0.8 {
+		t := (val - 0.5) / 0.3
+		r := int(math.Round(34.0 + t*(245.0-34.0)))
+		g := int(math.Round(197.0 + t*(158.0-197.0)))
+		b := int(math.Round(94.0 + t*(11.0-94.0)))
+		return r, g, b
+	} else {
+		t := (val - 0.8) / 0.2
+		r := int(math.Round(245.0 + t*(239.0-245.0)))
+		g := int(math.Round(158.0 + t*(68.0-158.0)))
+		b := int(math.Round(11.0 + t*(68.0-11.0)))
+		return r, g, b
+	}
+}
+
+// gradientColor returns an ANSI 24-bit TrueColor escape code for a value in range 0.0 .. 1.0
+func gradientColor(val float64) string {
+	r, g, b := gradientRGB(val)
+	return fmt.Sprintf("\033[38;2;%d;%d;%dm", r, g, b)
+}
+
+// renderBrailleSparkline renders a single-row braille waveform using btop's 2x4 dot matrix
 func renderBrailleSparkline(history []float64, width int) string {
 	if len(history) < width*2 {
 		pad := make([]float64, width*2-len(history))
@@ -439,26 +465,44 @@ func renderBrailleSparkline(history []float64, width int) string {
 		if i+1 < len(history) {
 			v2 = history[i+1]
 		}
+		if v1 < 0 {
+			v1 = 0
+		}
+		if v1 > 1 {
+			v1 = 1
+		}
+		if v2 < 0 {
+			v2 = 0
+		}
+		if v2 > 1 {
+			v2 = 1
+		}
+
 		h1 := int(math.Round(v1 * 4.0))
 		h2 := int(math.Round(v2 * 4.0))
-
-		avg := (v1 + v2) / 2.0
-		var col string
-		if avg < 0.4 {
-			col = "\033[38;5;49m" // Neon seafoam / green
-		} else if avg < 0.75 {
-			col = "\033[38;5;220m" // Golden yellow
-		} else {
-			col = "\033[38;5;197m" // Neon crimson / magenta
+		if h1 < 0 {
+			h1 = 0
 		}
-		sb.WriteString(col)
-		sb.WriteRune(brailleCol(h1, h2))
+		if h1 > 4 {
+			h1 = 4
+		}
+		if h2 < 0 {
+			h2 = 0
+		}
+		if h2 > 4 {
+			h2 = 4
+		}
+
+		sym := btopBrailleUp[h1*5+h2]
+		peak := math.Max(v1, v2)
+		sb.WriteString(gradientColor(peak))
+		sb.WriteString(sym)
 	}
 	sb.WriteString(ansiReset)
 	return sb.String()
 }
 
-// renderGradientMeter renders a btop-grade gradient progress bar with percentage
+// renderGradientMeter renders a btop-grade TrueColor gradient meter bar using '■' blocks
 func renderGradientMeter(pct float64, width int) string {
 	if width < 5 {
 		width = 25
@@ -473,65 +517,87 @@ func renderGradientMeter(pct float64, width int) string {
 	if filledLen > width {
 		filledLen = width
 	}
-	emptyLen := width - filledLen
 
 	var sb strings.Builder
 	sb.WriteString("[")
-	for i := 0; i < filledLen; i++ {
+	for i := 1; i <= filledLen; i++ {
 		pos := float64(i) / float64(width)
-		if pos < 0.5 {
-			sb.WriteString("\033[38;2;56;189;248m█") // Sky blue
-		} else if pos < 0.75 {
-			sb.WriteString("\033[38;2;74;222;128m█") // Green
-		} else if pos < 0.90 {
-			sb.WriteString("\033[38;2;251;191;36m█") // Yellow
-		} else {
-			sb.WriteString("\033[38;2;239;68;68m█") // Red
-		}
+		sb.WriteString(gradientColor(pos))
+		sb.WriteString("■")
 	}
-	if emptyLen > 0 {
-		sb.WriteString("\033[38;2;51;65;85m") // Dark slate empty bar
-		sb.WriteString(strings.Repeat("░", emptyLen))
+	if filledLen < width {
+		sb.WriteString("\033[38;2;51;65;85m") // Dark slate background track (#334155)
+		sb.WriteString(strings.Repeat("■", width-filledLen))
 	}
 	sb.WriteString(ansiReset)
 	sb.WriteString("]")
 	return sb.String()
 }
 
-// boxTop renders a btop-styled panel header with title and optional status badge
+// boxTop renders a btop-styled panel header with inverted tab borders (╭─┐ Title ┌──╮)
 func boxTop(title, badge string, width int) string {
 	titleVis := utf8.RuneCountInString(stripANSI(title))
-
-	if badge == "" {
-		dashLen := width - 6 - titleVis
-		if dashLen < 2 {
-			dashLen = 2
-		}
-		return fmt.Sprintf("%s╭── %s%s%s %s╮%s", colBorder, ansiBold+colWhite, title, ansiReset+colBorder, strings.Repeat("─", dashLen), ansiReset)
-	}
-
 	badgeVis := utf8.RuneCountInString(stripANSI(badge))
-	prefix := fmt.Sprintf("%s╭─┤ %s%s%s ├", colBorder, ansiBold+colCyan, title, ansiReset+colBorder)
-	usedWidth := 4 + titleVis + 2
 
-	prefix += fmt.Sprintf("──┤ %s%s ├", badge, colBorder)
-	usedWidth += 4 + badgeVis + 2
-
-	dashLen := width - usedWidth - 1
-	if dashLen < 1 {
-		dashLen = 1
+	if badge == "" || (width-titleVis-badgeVis-14 < 1) {
+		maxVis := width - 8
+		if maxVis < 4 {
+			maxVis = 4
+		}
+		if titleVis > maxVis {
+			title = fitWidth(title, maxVis)
+			titleVis = utf8.RuneCountInString(stripANSI(title))
+		}
+		dashLen := width - titleVis - 7
+		if dashLen < 1 {
+			dashLen = 1
+		}
+		return fmt.Sprintf("%s╭─┐ %s%s%s %s┌%s╮%s",
+			colBorder,
+			ansiBold+colWhite, title, ansiReset+colBorder,
+			colBorder,
+			strings.Repeat("─", dashLen),
+			ansiReset)
 	}
 
-	return prefix + strings.Repeat("─", dashLen) + "╮" + ansiReset
+	dashLen := width - titleVis - badgeVis - 14
+	return fmt.Sprintf("%s╭─┐ %s%s%s %s┌───┐ %s%s %s┌%s╮%s",
+		colBorder,
+		ansiBold+colCyan, title, ansiReset+colBorder,
+		colBorder,
+		badge, ansiReset+colBorder,
+		colBorder,
+		strings.Repeat("─", dashLen),
+		ansiReset)
 }
 
-// boxBottom renders a btop-styled panel bottom border
-func boxBottom(width int) string {
-	dashLen := width - 2
-	if dashLen < 1 {
-		dashLen = 1
+// boxBottom renders a btop-styled panel bottom border with optional inverted tab subtitle (╰─┘ Sub └───╯)
+func boxBottom(width int, subTitle ...string) string {
+	if len(subTitle) == 0 || subTitle[0] == "" {
+		dashLen := width - 2
+		if dashLen < 1 {
+			dashLen = 1
+		}
+		return fmt.Sprintf("%s╰%s╯%s", colBorder, strings.Repeat("─", dashLen), ansiReset)
 	}
-	return fmt.Sprintf("%s╰%s╯%s", colBorder, strings.Repeat("─", dashLen), ansiReset)
+
+	sub := subTitle[0]
+	subVis := utf8.RuneCountInString(stripANSI(sub))
+	dashLen := width - subVis - 9
+	if dashLen < 1 {
+		dashLen = width - 2
+		if dashLen < 1 {
+			dashLen = 1
+		}
+		return fmt.Sprintf("%s╰%s╯%s", colBorder, strings.Repeat("─", dashLen), ansiReset)
+	}
+
+	return fmt.Sprintf("%s╰─┘ %s%s%s %s└──%s╯%s",
+		colBorder,
+		colMuted, sub, ansiReset+colBorder,
+		colBorder,
+		strings.Repeat("─", dashLen),
+		ansiReset)
 }
 
 // SystemMetrics holds Linux system-wide resource metrics for btop headers.
@@ -952,6 +1018,11 @@ func renderDashboard(cfg *Config) {
 
 	sparkNet := renderBrailleSparkline(netHistory, 14)
 
+	var buf strings.Builder
+	// Mode 2026 terminal synchronized update start (btop_tools.hpp:143)
+	buf.WriteString("\033[?2026h")
+	buf.WriteString("\033[H")
+
 	// 3. Prepare Header Bar
 	clockStr := time.Now().Format("15:04:05")
 	headerTitle := fmt.Sprintf("CloudVault v1.2.0 • Host: %s • %s • Mem: %.1f/%.1f GB (%d%%) • %s",
@@ -961,13 +1032,14 @@ func renderDashboard(cfg *Config) {
 	if !isSideBySide {
 		headerWidth = termWidth
 	}
-	dashH := headerWidth - 4 - utf8.RuneCountInString(headerTitle)
-	if dashH < 2 {
-		dashH = 2
+	maxTitleVis := headerWidth - 8
+	if maxTitleVis > 10 && utf8.RuneCountInString(stripANSI(headerTitle)) > maxTitleVis {
+		headerTitle = fmt.Sprintf("CloudVault v1.2.0 • %s • Mem: %d%% • %s", sysMet.Hostname, int(sysMet.MemPct), clockStr)
+		if utf8.RuneCountInString(stripANSI(headerTitle)) > maxTitleVis {
+			headerTitle = fmt.Sprintf("CloudVault • %s", clockStr)
+		}
 	}
-	dashL := dashH / 2
-	dashR := dashH - dashL
-	fmt.Printf("%s╭%s %s%s%s %s╮%s\n", colBorder, strings.Repeat("─", dashL), ansiBold+colWhite, headerTitle, ansiReset+colBorder, strings.Repeat("─", dashR), ansiReset)
+	buf.WriteString(boxTop(headerTitle, "", headerWidth) + "\n")
 
 	// 4. Prepare CloudVault System (Left Box)
 	var cvStatusBadge string
@@ -982,7 +1054,7 @@ func renderDashboard(cfg *Config) {
 		if sysMet.CloudPID > 0 {
 			sysdLine = fmt.Sprintf("%sActive (running)%s - PID %d", colNeonGreen, ansiReset, sysMet.CloudPID)
 		} else {
-			sysdLine = fmt.Sprintf("%sActive (running) -%s", colNeonGreen, ansiReset)
+			sysdLine = fmt.Sprintf("%sActive (running)%s", colNeonGreen, ansiReset)
 		}
 	} else {
 		sysdLine = fmt.Sprintf("%sInactive (stopped)%s", colRed, ansiReset)
@@ -991,10 +1063,14 @@ func renderDashboard(cfg *Config) {
 	cvUptimeStr := getCloudVaultProcessUptime(sysMet.CloudPID, cvOnline || sysStatus.Active, sysStatus.ActiveEnter)
 
 	meterWidth := 32
-	if boxWidth-4 < 47 {
-		meterWidth = (boxWidth - 4) - 15
-		if meterWidth < 10 {
-			meterWidth = 10
+	avail := boxWidth - 4
+	if !isSideBySide {
+		avail = headerWidth - 4
+	}
+	if avail < 47 {
+		meterWidth = avail - 15
+		if meterWidth < 8 {
+			meterWidth = 8
 		}
 	}
 
@@ -1048,37 +1124,37 @@ func renderDashboard(cfg *Config) {
 
 	// 6. Render Panels
 	if isSideBySide {
-		h1 := boxTop("CloudVault System", "", boxWidth)
-		h2 := boxTop("Tailscale Mesh & Proxy", "", boxWidth)
-		fmt.Println(h1 + "  " + h2)
+		h1 := boxTop("CloudVault System", cvStatusBadge, boxWidth)
+		h2 := boxTop("Tailscale Mesh & Proxy", tsStatusBadge, boxWidth)
+		buf.WriteString(h1 + "  " + h2 + "\n")
 
 		for i := 0; i < len(leftLines); i++ {
 			lineL := fmt.Sprintf("%s│%s %s %s│%s", colBorder, ansiReset, fitWidth(leftLines[i], boxWidth-4), colBorder, ansiReset)
 			lineR := fmt.Sprintf("%s│%s %s %s│%s", colBorder, ansiReset, fitWidth(rightLines[i], boxWidth-4), colBorder, ansiReset)
-			fmt.Println(lineL + "  " + lineR)
+			buf.WriteString(lineL + "  " + lineR + "\n")
 		}
 
-		f1 := boxBottom(boxWidth)
-		f2 := boxBottom(boxWidth)
-		fmt.Println(f1 + "  " + f2)
+		f1 := boxBottom(boxWidth, "cloudvault.service")
+		f2 := boxBottom(boxWidth, "wireguard mesh")
+		buf.WriteString(f1 + "  " + f2 + "\n")
 	} else {
-		h1 := boxTop("CloudVault System", "", headerWidth)
-		fmt.Println(h1)
+		h1 := boxTop("CloudVault System", cvStatusBadge, headerWidth)
+		buf.WriteString(h1 + "\n")
 		for _, l := range leftLines {
 			if l != "" {
-				fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l, headerWidth-4), colBorder, ansiReset)
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l, headerWidth-4), colBorder, ansiReset))
 			}
 		}
-		fmt.Println(boxBottom(headerWidth))
+		buf.WriteString(boxBottom(headerWidth, "cloudvault.service") + "\n")
 
-		h2 := boxTop("Tailscale Mesh & Proxy", "", headerWidth)
-		fmt.Println(h2)
+		h2 := boxTop("Tailscale Mesh & Proxy", tsStatusBadge, headerWidth)
+		buf.WriteString(h2 + "\n")
 		for _, r := range rightLines {
 			if r != "" {
-				fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(r, headerWidth-4), colBorder, ansiReset)
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(r, headerWidth-4), colBorder, ansiReset))
 			}
 		}
-		fmt.Println(boxBottom(headerWidth))
+		buf.WriteString(boxBottom(headerWidth, "wireguard mesh") + "\n")
 	}
 
 	// 7. Configuration Menu Box
@@ -1159,14 +1235,14 @@ func renderDashboard(cfg *Config) {
 		menuBoxWidth = headerWidth
 	}
 	h3 := boxTop("Configuration & Quick Actions", "", menuBoxWidth)
-	fmt.Println(h3)
+	buf.WriteString(h3 + "\n")
 
 	for _, m := range menuLines {
-		lineMenu := fmt.Sprintf("%s│%s %s %s│%s", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
-		fmt.Println(lineMenu)
+		lineMenu := fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
+		buf.WriteString(lineMenu)
 	}
 
-	fmt.Println(boxBottom(menuBoxWidth))
+	buf.WriteString(boxBottom(menuBoxWidth, "[1-14] actions • [q] quit") + "\n")
 
 	// 8. Keybind Footer Bar
 	keyBar := fmt.Sprintf(" %s[1]%s Start  %s[2]%s Stop  %s[6]%s Debug  %s[3-14]%s Settings  %s[r]%s Restart  %s[o]%s Web  %s[99]%s Uninstall  %s[q]%s Quit ",
@@ -1179,7 +1255,11 @@ func renderDashboard(cfg *Config) {
 		ansiBold+colRed, ansiReset,
 		ansiBold+colRed, ansiReset,
 	)
-	fmt.Printf("\n%s\n", keyBar)
+	buf.WriteString(fmt.Sprintf("\n%s\n", keyBar))
+
+	// Mode 2026 terminal synchronized update end (btop_tools.hpp:144)
+	buf.WriteString("\033[?2026l")
+	os.Stdout.WriteString(buf.String())
 }
 
 // killLingeringServerProcesses terminates any lingering standalone server processes.
@@ -1339,11 +1419,9 @@ func runInteractiveDashboard(cfg *Config) {
 	fmt.Print("\033[H\033[2J")
 
 	for {
-		// Home cursor and render full dashboard live (zero flicker)
-		fmt.Print("\033[H")
 		renderDashboard(cfg)
 
-		fmt.Printf("\n%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [1-13, r, o, 99, q] or [Enter]: \033[K",
+		fmt.Printf("%s[%s LIVE MONITOR ACTIVE]%s Refreshing 1s • Enter option [1-14, r, o, 99, q] or [Enter]: \033[K",
 			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset)
 		spinnerIdx++
 
