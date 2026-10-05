@@ -4,13 +4,16 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"image"
+	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -20,7 +23,7 @@ func isImageFile(ext string) bool {
 	return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".gif" || ext == ".webp"
 }
 
-// Resizes image keeping aspect ratio
+// Resizes image keeping aspect ratio using smooth box-filter area averaging.
 func resizeImage(src image.Image, maxW, maxH int) image.Image {
 	bounds := src.Bounds()
 	srcW := bounds.Dx()
@@ -45,17 +48,48 @@ func resizeImage(src image.Image, maxW, maxH int) image.Image {
 	}
 
 	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
+	stepX := float64(srcW) / float64(newW)
+	stepY := float64(srcH) / float64(newH)
+
 	for y := 0; y < newH; y++ {
-		srcY := int(float64(y) / ratio)
-		if srcY >= srcH {
-			srcY = srcH - 1
+		sy0 := int(float64(y) * stepY)
+		sy1 := int(float64(y+1) * stepY)
+		if sy1 <= sy0 {
+			sy1 = sy0 + 1
 		}
+		if sy1 > srcH {
+			sy1 = srcH
+		}
+
 		for x := 0; x < newW; x++ {
-			srcX := int(float64(x) / ratio)
-			if srcX >= srcW {
-				srcX = srcW - 1
+			sx0 := int(float64(x) * stepX)
+			sx1 := int(float64(x+1) * stepX)
+			if sx1 <= sx0 {
+				sx1 = sx0 + 1
 			}
-			dst.Set(x, y, src.At(bounds.Min.X+srcX, bounds.Min.Y+srcY))
+			if sx1 > srcW {
+				sx1 = srcW
+			}
+
+			var rSum, gSum, bSum, aSum, count uint32
+			for sy := sy0; sy < sy1; sy++ {
+				for sx := sx0; sx < sx1; sx++ {
+					r, g, b, a := src.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
+					rSum += r >> 8
+					gSum += g >> 8
+					bSum += b >> 8
+					aSum += a >> 8
+					count++
+				}
+			}
+			if count > 0 {
+				dst.SetRGBA(x, y, color.RGBA{
+					R: uint8(rSum / count),
+					G: uint8(gSum / count),
+					B: uint8(bSum / count),
+					A: uint8(aSum / count),
+				})
+			}
 		}
 	}
 	return dst
@@ -89,7 +123,7 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	// Cache directory for thumbnails
 	cacheDir := filepath.Join(rootDir, ".cache", "thumbnails")
-	os.MkdirAll(cacheDir, 0755)
+	_ = os.MkdirAll(cacheDir, 0755)
 
 	cacheKey := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s_%d_%d", fullPath, info.ModTime().Unix(), info.Size()))))
 	thumbFile := filepath.Join(cacheDir, cacheKey+".jpg")
@@ -108,6 +142,23 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+
+	// Guard against decompression bombs by checking image dimensions first
+	cfg, _, configErr := image.DecodeConfig(file)
+	if configErr == nil {
+		// Enforce maximum dimension limit of 25 megapixels (e.g. 5000x5000)
+		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
+			// Oversized image: avoid loading gigabytes into RAM; serve original safely
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			http.ServeFile(w, r, fullPath)
+			return
+		}
+	}
+	// Rewind file pointer after DecodeConfig
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "Failed to inspect image", http.StatusInternalServerError)
+		return
+	}
 
 	// Decode image
 	var img image.Image
@@ -129,24 +180,28 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Downsample to max 256x256
+	// Downsample to max 256x256 using smooth box filtering
 	thumb := resizeImage(img, 256, 256)
 
-	// Save to cache file
-	out, err := os.Create(thumbFile)
+	// Save to temporary cache file then atomically rename to avoid race conditions
+	tmpThumb := thumbFile + ".tmp." + strconv.Itoa(os.Getpid())
+	out, err := os.Create(tmpThumb)
 	if err != nil {
 		w.Header().Set("Content-Type", "image/jpeg")
-		jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
+		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
 		return
 	}
 	err = jpeg.Encode(out, thumb, &jpeg.Options{Quality: 85})
-	out.Close()
+	_ = out.Close()
 	if err != nil {
+		_ = os.Remove(tmpThumb)
 		log.Printf("Warning: failed to encode thumbnail: %v", err)
 		w.Header().Set("Content-Type", "image/jpeg")
-		jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
+		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
 		return
 	}
+
+	_ = os.Rename(tmpThumb, thumbFile)
 
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, thumbFile)

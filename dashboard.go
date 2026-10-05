@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -18,6 +17,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // btop-grade TrueColor and ANSI terminal palette
@@ -115,18 +115,23 @@ func fitWidth(s string, targetWidth int) string {
 	return b.String()
 }
 
-// getTerminalWidth queries the terminal column count.
+type winsize struct {
+	Row    uint16
+	Col    uint16
+	Xpixel uint16
+	Ypixel uint16
+}
+
+// getTerminalWidth queries the terminal column count via kernel ioctl (zero subprocess forks).
 func getTerminalWidth() int {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err == nil {
-		parts := strings.Fields(string(out))
-		if len(parts) >= 2 {
-			if w, err := strconv.Atoi(parts[1]); err == nil && w > 0 {
-				return w
-			}
-		}
+	ws := &winsize{}
+	ret, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
+	if int(ret) >= 0 && ws.Col > 0 {
+		return int(ws.Col)
+	}
+	retIn, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
+	if int(retIn) >= 0 && ws.Col > 0 {
+		return int(ws.Col)
 	}
 	return 120
 }
@@ -172,65 +177,74 @@ func getStorageStats(path string) StorageStats {
 
 // SystemdStatus represents systemctl status information.
 type SystemdStatus struct {
-	Active    bool
-	Enabled   bool
-	UptimeStr string
+	Active      bool
+	Enabled     bool
+	UptimeStr   string
+	PID         int
+	ActiveEnter time.Time
 }
 
 func getCloudVaultServiceStatus() SystemdStatus {
-	active := false
-	out, err := exec.Command("systemctl", "is-active", "cloudvault").Output()
-	if err == nil && strings.TrimSpace(string(out)) == "active" {
-		active = true
+	st := SystemdStatus{
+		UptimeStr: "Inactive",
 	}
 
-	enabled := false
-	out, err = exec.Command("systemctl", "is-enabled", "cloudvault").Output()
-	if err == nil && strings.TrimSpace(string(out)) == "enabled" {
-		enabled = true
+	out, err := exec.Command("systemctl", "show", "cloudvault",
+		"-p", "ActiveState",
+		"-p", "UnitFileState",
+		"-p", "MainPID",
+		"-p", "ActiveEnterTimestamp",
+	).Output()
+	if err != nil {
+		return st
 	}
 
-	uptimeStr := "Inactive"
-	if active {
-		propOut, err := exec.Command("systemctl", "show", "cloudvault", "--property=ActiveEnterTimestamp").Output()
-		if err == nil {
-			line := strings.TrimSpace(string(propOut))
-			val := strings.TrimPrefix(line, "ActiveEnterTimestamp=")
-			// Format is e.g. "Sun 2026-10-04 20:01:38 +03"
-			layouts := []string{
-				"Mon 2006-01-02 15:04:05 MST",
-				"2006-01-02 15:04:05 MST",
-				time.ANSIC,
+	lines := strings.Split(string(out), "\n")
+	var rawTimestamp string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "ActiveState=") {
+			st.Active = (strings.TrimPrefix(l, "ActiveState=") == "active")
+		} else if strings.HasPrefix(l, "UnitFileState=") {
+			st.Enabled = (strings.TrimPrefix(l, "UnitFileState=") == "enabled")
+		} else if strings.HasPrefix(l, "MainPID=") {
+			if pid, err := strconv.Atoi(strings.TrimPrefix(l, "MainPID=")); err == nil {
+				st.PID = pid
 			}
-			for _, layout := range layouts {
-				t, err := time.Parse(layout, val)
-				if err == nil {
-					dur := time.Since(t)
-					if dur < time.Hour {
-						uptimeStr = fmt.Sprintf("Uptime: %dm", int(dur.Minutes()))
-					} else if dur < 24*time.Hour {
-						uptimeStr = fmt.Sprintf("Uptime: %dh %dm", int(dur.Hours()), int(dur.Minutes())%60)
-					} else {
-						days := int(dur.Hours()) / 24
-						hours := int(dur.Hours()) % 24
-						uptimeStr = fmt.Sprintf("Uptime: %dd %dh", days, hours)
-					}
-					break
+		} else if strings.HasPrefix(l, "ActiveEnterTimestamp=") {
+			rawTimestamp = strings.TrimPrefix(l, "ActiveEnterTimestamp=")
+		}
+	}
+
+	if st.Active && rawTimestamp != "" {
+		layouts := []string{
+			"Mon 2006-01-02 15:04:05 MST",
+			"2006-01-02 15:04:05 MST",
+			time.ANSIC,
+		}
+		for _, layout := range layouts {
+			t, err := time.Parse(layout, rawTimestamp)
+			if err == nil {
+				st.ActiveEnter = t
+				dur := time.Since(t)
+				if dur < time.Hour {
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dm", int(dur.Minutes()))
+				} else if dur < 24*time.Hour {
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dh %dm", int(dur.Hours()), int(dur.Minutes())%60)
+				} else {
+					days := int(dur.Hours()) / 24
+					hours := int(dur.Hours()) % 24
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dd %dh", days, hours)
 				}
+				break
 			}
 		}
-		if uptimeStr == "Inactive" {
-			uptimeStr = "Active (running)"
-		} else {
-			uptimeStr = "Active (running) - " + uptimeStr
+		if st.UptimeStr == "Inactive" {
+			st.UptimeStr = "Active (running)"
 		}
 	}
 
-	return SystemdStatus{
-		Active:    active,
-		Enabled:   enabled,
-		UptimeStr: uptimeStr,
-	}
+	return st
 }
 
 // TailscaleLiveInfo represents the live state of Tailscale.
@@ -345,6 +359,48 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	info.PeersCount = activePeers
 
 	return info
+}
+
+var (
+	tsCacheMu         sync.Mutex
+	cachedTS          TailscaleLiveInfo
+	lastTSCheck       time.Time
+	tsEnabledMu       sync.Mutex
+	cachedTSEnabled   bool
+	lastTSEnabledTime time.Time
+)
+
+func getTailscaleLiveInfoCached() TailscaleLiveInfo {
+	tsCacheMu.Lock()
+	defer tsCacheMu.Unlock()
+	if time.Since(lastTSCheck) < 3*time.Second && !lastTSCheck.IsZero() {
+		return cachedTS
+	}
+	cachedTS = getTailscaleLiveInfo()
+	lastTSCheck = time.Now()
+	return cachedTS
+}
+
+func invalidateTailscaleCache() {
+	tsCacheMu.Lock()
+	lastTSCheck = time.Time{}
+	tsCacheMu.Unlock()
+
+	tsEnabledMu.Lock()
+	lastTSEnabledTime = time.Time{}
+	tsEnabledMu.Unlock()
+}
+
+func isTailscaledEnabled() bool {
+	tsEnabledMu.Lock()
+	defer tsEnabledMu.Unlock()
+	if time.Since(lastTSEnabledTime) < 5*time.Second && !lastTSEnabledTime.IsZero() {
+		return cachedTSEnabled
+	}
+	out, err := exec.Command("systemctl", "is-enabled", "tailscaled").Output()
+	cachedTSEnabled = (err == nil && strings.TrimSpace(string(out)) == "enabled")
+	lastTSEnabledTime = time.Now()
+	return cachedTSEnabled
 }
 
 // Braille character generator: returns 1 braille rune for 2 horizontal columns with heights h1, h2 (0..4)
@@ -494,21 +550,30 @@ type SystemMetrics struct {
 	Goroutines   int
 }
 
+var (
+	osPrettyNameOnce   sync.Once
+	cachedOSPrettyName string
+)
+
 func getOSPrettyName() string {
-	data, err := os.ReadFile("/etc/os-release")
-	if err == nil {
-		lines := strings.Split(string(data), "\n")
-		for _, l := range lines {
-			if strings.HasPrefix(l, "PRETTY_NAME=") {
-				v := strings.TrimPrefix(l, "PRETTY_NAME=")
-				return strings.Trim(v, `"'`)
+	osPrettyNameOnce.Do(func() {
+		data, err := os.ReadFile("/etc/os-release")
+		if err == nil {
+			lines := strings.Split(string(data), "\n")
+			for _, l := range lines {
+				if strings.HasPrefix(l, "PRETTY_NAME=") {
+					v := strings.TrimPrefix(l, "PRETTY_NAME=")
+					cachedOSPrettyName = strings.Trim(v, `"'`)
+					return
+				}
 			}
 		}
-	}
-	return "Arch Linux"
+		cachedOSPrettyName = "Linux"
+	})
+	return cachedOSPrettyName
 }
 
-func getSystemMetrics() SystemMetrics {
+func getSystemMetrics(servicePID int) SystemMetrics {
 	hostname, _ := os.Hostname()
 	if hostname == "" {
 		hostname = "localhost"
@@ -571,11 +636,9 @@ func getSystemMetrics() SystemMetrics {
 		}
 	}
 
-	pid := os.Getpid()
-	if pidOut, err := exec.Command("systemctl", "show", "cloudvault", "--property=MainPID", "--value").Output(); err == nil {
-		if p, err := strconv.Atoi(strings.TrimSpace(string(pidOut))); err == nil && p > 0 {
-			pid = p
-		}
+	pid := servicePID
+	if pid <= 0 {
+		pid = os.Getpid()
 	}
 	met.CloudPID = pid
 
@@ -745,28 +808,14 @@ func formatProcessUptime(dur time.Duration) string {
 	return fmt.Sprintf("%02dd:%02dm:%02ds", days, mins, secs)
 }
 
-// getCloudVaultProcessUptime calculates the exact runtime of the CloudVault server.
-func getCloudVaultProcessUptime(pid int, active bool) string {
+// getCloudVaultProcessUptime calculates the exact runtime of the CloudVault server without spawning child processes.
+func getCloudVaultProcessUptime(pid int, active bool, activeEnter time.Time) string {
 	if !active && pid <= 0 {
 		return "00d:00m:00s (Offline)"
 	}
 
-	if active {
-		propOut, err := exec.Command("systemctl", "show", "cloudvault", "--property=ActiveEnterTimestamp").Output()
-		if err == nil {
-			line := strings.TrimSpace(string(propOut))
-			val := strings.TrimPrefix(line, "ActiveEnterTimestamp=")
-			layouts := []string{
-				"Mon 2006-01-02 15:04:05 MST",
-				"2006-01-02 15:04:05 MST",
-				time.ANSIC,
-			}
-			for _, layout := range layouts {
-				if t, err := time.Parse(layout, val); err == nil {
-					return formatProcessUptime(time.Since(t))
-				}
-			}
-		}
+	if !activeEnter.IsZero() {
+		return formatProcessUptime(time.Since(activeEnter))
 	}
 
 	if pid > 0 {
@@ -873,8 +922,8 @@ func renderDashboard(cfg *Config) {
 	cvOnline, _ := checkCloudVaultStatus(cfg.ListenAddr)
 	sysStatus := getCloudVaultServiceStatus()
 	storage := getStorageStats(cfg.StorageDir)
-	tsInfo := getTailscaleLiveInfo()
-	sysMet := getSystemMetrics()
+	tsInfo := getTailscaleLiveInfoCached()
+	sysMet := getSystemMetrics(sysStatus.PID)
 
 	// 2. Update rolling wave history
 	rxRateStr, txRateStr, netRateMB := getNetTrafficRates()
@@ -938,7 +987,7 @@ func renderDashboard(cfg *Config) {
 		sysdLine = fmt.Sprintf("%sInactive (stopped)%s", colRed, ansiReset)
 	}
 
-	cvUptimeStr := getCloudVaultProcessUptime(sysMet.CloudPID, cvOnline || sysStatus.Active)
+	cvUptimeStr := getCloudVaultProcessUptime(sysMet.CloudPID, cvOnline || sysStatus.Active, sysStatus.ActiveEnter)
 
 	meterWidth := 32
 	if boxWidth-4 < 47 {
@@ -1041,8 +1090,7 @@ func renderDashboard(cfg *Config) {
 
 	tsEnabledStr := colRed + "NO" + ansiReset
 	tsMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
-	out, err := exec.Command("systemctl", "is-enabled", "tailscaled").Output()
-	if err == nil && strings.TrimSpace(string(out)) == "enabled" {
+	if isTailscaledEnabled() {
 		tsEnabledStr = colNeonGreen + "YES" + ansiReset
 		tsMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
@@ -1078,7 +1126,7 @@ func renderDashboard(cfg *Config) {
 		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services %s[Running: ● ONLINE]%s %s✓%s", colNeonGreen, ansiReset, colNeonGreen, ansiReset)
 		stopLine = "[2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)"
 	} else {
-		startLine = fmt.Sprintf("[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
+		startLine = fmt.Sprintf("%s[1]  Start CloudVault & Tailscale Services (Open Port & Resume Access)%s", ansiBold+colNeonGreen, ansiReset)
 		stopLine = fmt.Sprintf("[2]  Stop CloudVault & Tailscale Services %s[Stopped: ● OFFLINE]%s", colMuted, ansiReset)
 	}
 
@@ -1203,7 +1251,7 @@ func handleStartCloudVault(cfg *Config) {
 			fmt.Printf("  %s✓ Tailscale daemon active; mesh not connected.%s\n\n", ansiDim, ansiReset)
 		}
 	} else {
-		fmt.Printf("%s[3/4]%s Tailscale not installed (run option [4] to install).%s\n\n", ansiDim, ansiReset)
+		fmt.Printf("%s[3/4]%s Tailscale not installed (run option [4] to install).\n\n", ansiDim, ansiReset)
 	}
 
 	// Step 4: Sync Desktop Tray
@@ -1219,6 +1267,7 @@ func handleStartCloudVault(cfg *Config) {
 		fmt.Printf("  Tailscale URL: %s%s%s\n", colCyan, tsInfo.ServeURL, ansiReset)
 	}
 	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
+	invalidateTailscaleCache()
 	time.Sleep(1500 * time.Millisecond)
 }
 
@@ -1231,7 +1280,7 @@ func handleStopCloudVault(cfg *Config) {
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
 
 	// Step 1: Stop CloudVault systemd service
-	fmt.Printf("%s[1/4]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s[1/3]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
 	cmdStop := exec.Command("sudo", "systemctl", "stop", "cloudvault")
 	cmdStop.Stdin = os.Stdin
 	cmdStop.Stdout = os.Stdout
@@ -1243,12 +1292,12 @@ func handleStopCloudVault(cfg *Config) {
 	killLingeringServerProcesses()
 
 	// Step 3: Stop Tailscale serve and tailscaled service (sever outside access)
-	fmt.Printf("%s[2/4]%s Resetting Tailscale HTTPS proxy...\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s[2/3]%s Resetting Tailscale HTTPS proxy...\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("tailscale"); err == nil {
 		_ = exec.Command("sudo", "tailscale", "serve", "reset").Run()
 		fmt.Printf("  %s✓ Tailscale serve proxy reset.%s\n\n", colNeonGreen, ansiReset)
 
-		fmt.Printf("%s[3/4]%s Halting tailscaled.service (severing mesh network)...%s\n", ansiBold+colCyan, ansiReset)
+		fmt.Printf("%s[3/3]%s Halting tailscaled.service (severing mesh network)...\n", ansiBold+colCyan, ansiReset)
 		cmdStopTS := exec.Command("sudo", "systemctl", "stop", "tailscaled")
 		cmdStopTS.Stdin = os.Stdin
 		cmdStopTS.Stdout = os.Stdout
@@ -1256,13 +1305,8 @@ func handleStopCloudVault(cfg *Config) {
 		_ = cmdStopTS.Run()
 		fmt.Printf("  %s✓ tailscaled.service stopped. All outside Tailscale access severed.%s\n\n", colNeonGreen, ansiReset)
 	} else {
-		fmt.Printf("%s[3/4]%s Tailscale not present (skipped).%s\n\n", ansiDim, ansiReset)
+		fmt.Printf("%s[3/3]%s Tailscale not present (skipped).\n\n", ansiDim, ansiReset)
 	}
-
-	// Step 4: Update Desktop Tray
-	fmt.Printf("%s[4/4]%s Updating Desktop System Tray state...\n", ansiBold+colCyan, ansiReset)
-	GlobalTrayManager.Sync(false, cfg.ListenAddr)
-	fmt.Printf("  %s✓ Desktop system tray notified.%s\n\n", colNeonGreen, ansiReset)
 
 	// Verification
 	closed, _ := checkCloudVaultStatus(cfg.ListenAddr)
@@ -1275,6 +1319,7 @@ func handleStopCloudVault(cfg *Config) {
 		fmt.Printf("  %s⚠ Services stopped, verifying port closure...%s\n", colYellow, ansiReset)
 	}
 	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
+	invalidateTailscaleCache()
 	time.Sleep(2 * time.Second)
 }
 
@@ -1404,6 +1449,7 @@ func runInteractiveDashboard(cfg *Config) {
 			cmd.Stderr = os.Stderr
 			cmd.Stdin = os.Stdin
 			_ = cmd.Run()
+			invalidateTailscaleCache()
 			time.Sleep(2 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
@@ -1854,42 +1900,16 @@ func handleTailscaleInstallAndSetup(cfg *Config, reader *bufio.Reader) {
 	_, _ = reader.ReadString('\n')
 }
 
-// syncDesktopSystemTray applies the new tray state to the live daemon and refreshes KDE Plasma.
+// syncDesktopSystemTray applies the new tray state to the user systemd service and refreshes KDE Plasma.
 func syncDesktopSystemTray(enabled bool, listenAddr string) string {
-	// 1. Attempt live HTTP notification to the running CloudVault server
-	targetURL := fmt.Sprintf("http://%s/api/system/tray", formatListenAddr(listenAddr))
-	payload := fmt.Sprintf(`{"enabled":%t}`, enabled)
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-
-	resp, err := client.Post(targetURL, "application/json", strings.NewReader(payload))
-	if err == nil {
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
-			if enabled {
-				return "Live server notified: KDE Plasma system tray icon activated!"
-			}
-			return "Live server notified: KDE Plasma system tray icon removed!"
-		}
+	err := ensureUserTrayService(enabled)
+	if err != nil {
+		return fmt.Sprintf("System tray configuration error: %v", err)
 	}
-
-	// 2. If live HTTP endpoint was not reachable, check if systemd service is active
-	sysStatus := getCloudVaultServiceStatus()
-	if sysStatus.Active {
-		// Restart cloudvault.service so it loads new config.json
-		cmd := exec.Command("systemctl", "restart", "cloudvault")
-		if err := cmd.Run(); err == nil {
-			if enabled {
-				return "CloudVault service restarted: KDE Plasma system tray activated!"
-			}
-			return "CloudVault service restarted: KDE Plasma system tray removed!"
-		}
-	}
-
-	// 3. If neither server nor service is running, report saved
 	if enabled {
-		return "Configuration saved: System tray will be enabled when CloudVault starts."
+		return "KDE Plasma desktop system tray monitor activated!"
 	}
-	return "Configuration saved: System tray will remain disabled."
+	return "KDE Plasma desktop system tray monitor removed!"
 }
 
 

@@ -41,9 +41,6 @@ func getTrashManifestPath(trashPath, id string) string {
 }
 
 func moveToTrash(relPath string) (*TrashItem, error) {
-	trashMutex.Lock()
-	defer trashMutex.Unlock()
-
 	srcPath, err := safePath(relPath)
 	if err != nil {
 		return nil, err
@@ -54,12 +51,29 @@ func moveToTrash(relPath string) (*TrashItem, error) {
 		return nil, fmt.Errorf("item does not exist: %w", err)
 	}
 
+	var sizeBytes int64 = info.Size()
+	if info.IsDir() {
+		// Calculate directory size before taking the global lock
+		_ = filepath.Walk(srcPath, func(_ string, fi os.FileInfo, err error) error {
+			if err == nil && !fi.IsDir() {
+				sizeBytes += fi.Size()
+			}
+			return nil
+		})
+	}
+
+	trashMutex.Lock()
+	defer trashMutex.Unlock()
+
 	id := generateTrashID(info.Name())
 	destPath := filepath.Join(trashDirPath, id)
 
-	// Move item to trash directory
+	// Move item to trash directory (try atomic rename, fallback to copy + delete for cross-device links)
 	if err := os.Rename(srcPath, destPath); err != nil {
-		return nil, fmt.Errorf("failed to move to trash: %w", err)
+		if copyErr := handleCopyInternal(srcPath, destPath); copyErr != nil {
+			return nil, fmt.Errorf("failed to move to trash: %w", copyErr)
+		}
+		_ = os.RemoveAll(srcPath)
 	}
 
 	cfg := loadConfig()
@@ -69,17 +83,6 @@ func moveToTrash(relPath string) (*TrashItem, error) {
 	}
 	deletedAt := time.Now().Unix()
 	expiresAt := deletedAt + int64(ttlDays*24*3600)
-
-	var sizeBytes int64 = info.Size()
-	if info.IsDir() {
-		// Calculate directory size
-		filepath.Walk(destPath, func(_ string, fi os.FileInfo, err error) error {
-			if err == nil && !fi.IsDir() {
-				sizeBytes += fi.Size()
-			}
-			return nil
-		})
-	}
 
 	item := TrashItem{
 		ID:           id,
@@ -164,11 +167,15 @@ func restoreTrashItem(id string) error {
 		destPath = fmt.Sprintf("%s_restored_%d%s", base, time.Now().Unix(), ext)
 	}
 
+	// Move item back (try atomic rename, fallback to copy + delete for cross-device links)
 	if err := os.Rename(srcPath, destPath); err != nil {
-		return fmt.Errorf("failed to restore file: %w", err)
+		if copyErr := handleCopyInternal(srcPath, destPath); copyErr != nil {
+			return fmt.Errorf("failed to restore file: %w", copyErr)
+		}
+		_ = os.RemoveAll(srcPath)
 	}
 
-	os.Remove(manifestPath)
+	_ = os.Remove(manifestPath)
 	return nil
 }
 
@@ -275,7 +282,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		items, err := listTrashItems()
 		if err != nil {
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+			http.Error(w, `{"error":"Failed to list trash items"}`, http.StatusInternalServerError)
 			return
 		}
 		if items == nil {
@@ -295,7 +302,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := restoreTrashItem(req.ID); err != nil {
-				http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+				http.Error(w, `{"error":"Failed to restore item from trash"}`, http.StatusInternalServerError)
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Restored successfully"})
@@ -312,7 +319,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		item, err := moveToTrash(req.Path)
 		if err != nil {
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+			http.Error(w, `{"error":"Failed to move item to trash"}`, http.StatusInternalServerError)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "item": item})
@@ -322,7 +329,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		all := r.URL.Query().Get("all")
 		if all == "true" {
 			if err := emptyAllTrash(); err != nil {
-				http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+				http.Error(w, `{"error":"Failed to empty trash"}`, http.StatusInternalServerError)
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Trash emptied"})
@@ -330,7 +337,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if id != "" {
 			if err := deletePermanentlyFromTrash(id); err != nil {
-				http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+				http.Error(w, `{"error":"Failed to delete item from trash"}`, http.StatusInternalServerError)
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Item deleted permanently"})

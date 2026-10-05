@@ -91,6 +91,7 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 
 	// Step 1: Stop and Unregister KDE Plasma System Tray
 	fmt.Printf("%s[Step 1/7] Removing KDE Plasma Desktop System Tray Integration...%s\n", ansiBold+colCyan, ansiReset)
+	_ = ensureUserTrayService(false)
 	GlobalTrayManager.Stop()
 	time.Sleep(300 * time.Millisecond)
 	fmt.Printf("  %s✓ KDE Plasma StatusNotifierItem tray icon unexported and removed.%s\n\n", colNeonGreen, ansiReset)
@@ -121,24 +122,32 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	_ = exec.Command("sudo", "systemctl", "disable", "tailscaled").Run()
 	fmt.Printf("  %s✓ tailscaled.service stopped and disabled on startup.%s\n\n", colNeonGreen, ansiReset)
 
-	// Step 5: Uninstall Tailscale package via pacman
-	fmt.Printf("%s[Step 5/7] Uninstalling Tailscale Package (Pacman)...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 5: Uninstall Tailscale package via pacman (optional)
+	fmt.Printf("%s[Step 5/7] Tailscale Package Cleanup...%s\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("pacman"); err == nil {
 		if err := exec.Command("pacman", "-Qi", "tailscale").Run(); err == nil {
-			fmt.Println("  Running: sudo pacman -Rns --noconfirm tailscale")
-			cmdPacman := exec.Command("sudo", "pacman", "-Rns", "--noconfirm", "tailscale")
-			cmdPacman.Stdin = os.Stdin
-			cmdPacman.Stdout = os.Stdout
-			cmdPacman.Stderr = os.Stderr
-			if err := cmdPacman.Run(); err != nil {
-				cmdFallback := exec.Command("sudo", "pacman", "-R", "--noconfirm", "tailscale")
-				cmdFallback.Stdin = os.Stdin
-				cmdFallback.Stdout = os.Stdout
-				cmdFallback.Stderr = os.Stderr
-				_ = cmdFallback.Run()
+			fmt.Printf("Do you also want to completely uninstall the Tailscale package from your OS\nand purge all Tailscale configuration and state (/var/lib/tailscale)?\n")
+			fmt.Printf("If you use Tailscale for other personal or work purposes, press [Enter] to keep it.\n")
+			fmt.Printf("Uninstall Tailscale package? [y/N]: ")
+			tsAns, _ := reader.ReadString('\n')
+			if strings.ToLower(strings.TrimSpace(tsAns)) == "y" {
+				fmt.Println("  Running: sudo pacman -Rns --noconfirm tailscale")
+				cmdPacman := exec.Command("sudo", "pacman", "-Rns", "--noconfirm", "tailscale")
+				cmdPacman.Stdin = os.Stdin
+				cmdPacman.Stdout = os.Stdout
+				cmdPacman.Stderr = os.Stderr
+				if err := cmdPacman.Run(); err != nil {
+					cmdFallback := exec.Command("sudo", "pacman", "-R", "--noconfirm", "tailscale")
+					cmdFallback.Stdin = os.Stdin
+					cmdFallback.Stdout = os.Stdout
+					cmdFallback.Stderr = os.Stderr
+					_ = cmdFallback.Run()
+				}
+				_ = exec.Command("sudo", "rm", "-rf", "/var/lib/tailscale").Run()
+				fmt.Printf("  %s✓ Tailscale package uninstalled and /var/lib/tailscale cleaned.%s\n\n", colNeonGreen, ansiReset)
+			} else {
+				fmt.Printf("  %s✓ Tailscale package and configuration preserved untouched.%s\n\n", colNeonGreen, ansiReset)
 			}
-			_ = exec.Command("sudo", "rm", "-rf", "/var/lib/tailscale").Run()
-			fmt.Printf("  %s✓ Tailscale package uninstalled and /var/lib/tailscale cleaned.%s\n\n", colNeonGreen, ansiReset)
 		} else {
 			fmt.Printf("  %s✓ Tailscale is not installed via pacman (skipped).%s\n\n", ansiDim, ansiReset)
 		}

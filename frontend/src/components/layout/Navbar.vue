@@ -1,0 +1,366 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useFileStore } from '../../stores/files'
+import { useAuthStore } from '../../stores/auth'
+import { useUploadStore } from '../../stores/upload'
+import { useLayoutStore } from '../../stores/layout'
+import {
+  FolderPlus,
+  FilePlus,
+  Upload,
+  RefreshCw,
+  LayoutGrid,
+  List,
+  Search,
+  X,
+  LogOut,
+  ChevronRight,
+  Home,
+  Menu,
+  MoreVertical,
+  ChevronLeft
+} from 'lucide-vue-next'
+
+const fileStore = useFileStore()
+const authStore = useAuthStore()
+const uploadStore = useUploadStore()
+const layoutStore = useLayoutStore()
+const router = useRouter()
+
+const searchInput = ref<string>('')
+const isMobileSearchOpen = ref<boolean>(false)
+const isMobileMenuOpen = ref<boolean>(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const folderInputRef = ref<HTMLInputElement | null>(null)
+
+const emit = defineEmits<{
+  (e: 'new-folder'): void
+  (e: 'new-file'): void
+}>()
+
+function onSearch() {
+  fileStore.searchQuery = searchInput.value
+  fileStore.performServerSearch(searchInput.value)
+}
+
+function clearSearch() {
+  searchInput.value = ''
+  fileStore.searchQuery = ''
+  fileStore.performServerSearch('')
+  isMobileSearchOpen.value = false
+}
+
+function triggerFileUpload() {
+  isMobileMenuOpen.value = false
+  fileInputRef.value?.click()
+}
+
+function triggerFolderUpload() {
+  isMobileMenuOpen.value = false
+  folderInputRef.value?.click()
+}
+
+function handleFileInput(e: Event) {
+  const target = e.target as HTMLInputElement
+  if (target.files && target.files.length > 0) {
+    uploadStore.enqueueFiles(Array.from(target.files), fileStore.currentPath)
+    target.value = ''
+  }
+}
+
+async function handleLogout() {
+  isMobileMenuOpen.value = false
+  await authStore.logout()
+  router.push('/login')
+}
+
+function navigateUp() {
+  if (fileStore.currentPath === '/' || fileStore.currentPath === '') return
+  const parts = fileStore.currentPath.split('/').filter(Boolean)
+  parts.pop()
+  const parent = '/' + parts.join('/')
+  fileStore.loadPath(parent)
+}
+</script>
+
+<template>
+  <header class="h-14 md:h-16 border-b border-vault-800 bg-vault-900/90 backdrop-blur-md px-3 md:px-5 flex items-center justify-between gap-2 md:gap-4 sticky top-0 z-30 select-none pt-[env(safe-area-inset-top)]">
+    <!-- Hidden file inputs -->
+    <input
+      ref="fileInputRef"
+      type="file"
+      multiple
+      class="hidden"
+      @change="handleFileInput"
+    />
+    <input
+      ref="folderInputRef"
+      type="file"
+      webkitdirectory
+      class="hidden"
+      @change="handleFileInput"
+    />
+
+    <!-- Mobile Full-Width Search Overlay -->
+    <div
+      v-if="isMobileSearchOpen"
+      class="absolute inset-x-0 inset-y-0 bg-vault-900 z-40 px-3 flex items-center gap-2 md:hidden"
+    >
+      <Search :size="16" class="text-slate-400 shrink-0" />
+      <input
+        v-model="searchInput"
+        @input="onSearch"
+        @keydown.esc="clearSearch"
+        type="text"
+        placeholder="Search files in vault..."
+        autofocus
+        class="flex-1 bg-vault-950 border border-vault-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-primary-500"
+      />
+      <button
+        @click="clearSearch"
+        class="p-1.5 text-slate-400 hover:text-white rounded-lg"
+      >
+        <X :size="18" />
+      </button>
+    </div>
+
+    <!-- Left: Hamburger (Mobile) + Breadcrumbs -->
+    <div class="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
+      <!-- Hamburger Menu Button on Mobile -->
+      <button
+        @click="layoutStore.toggleMobileSidebar"
+        class="p-1.5 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors shrink-0"
+        title="Open Navigation Menu"
+      >
+        <Menu :size="20" />
+      </button>
+
+      <!-- Up Directory Button on Mobile if not root -->
+      <button
+        v-if="fileStore.currentPath !== '/' && fileStore.currentPath !== ''"
+        @click="navigateUp"
+        class="p-1 md:hidden text-slate-400 hover:text-white rounded-md shrink-0"
+        title="Go Up"
+      >
+        <ChevronLeft :size="18" />
+      </button>
+
+      <!-- Breadcrumbs Path -->
+      <div class="flex items-center text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
+        <template v-for="(crumb, idx) in fileStore.breadcrumbs" :key="crumb.path">
+          <button
+            @click="fileStore.loadPath(crumb.path)"
+            class="flex items-center gap-1 px-1.5 md:px-2 py-1 rounded-md hover:bg-vault-800 hover:text-white transition-colors shrink-0"
+            :class="{ 'text-primary-400 font-semibold': idx === fileStore.breadcrumbs.length - 1 }"
+          >
+            <Home v-if="idx === 0" :size="15" class="text-primary-400 shrink-0" />
+            <span class="max-w-[120px] md:max-w-none truncate">{{ crumb.name }}</span>
+          </button>
+          <ChevronRight
+            v-if="idx < fileStore.breadcrumbs.length - 1"
+            :size="13"
+            class="text-slate-600 shrink-0 mx-0.5"
+          />
+        </template>
+      </div>
+    </div>
+
+    <!-- Center: Desktop Search Input -->
+    <div class="hidden md:block relative w-64 lg:w-80 shrink-0">
+      <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+      <input
+        v-model="searchInput"
+        @input="onSearch"
+        @keydown.esc="clearSearch"
+        type="text"
+        placeholder="Search files (Esc to clear)..."
+        class="w-full bg-vault-950/80 border border-vault-700/80 rounded-lg pl-9 pr-8 py-1.5 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all"
+      />
+      <button
+        v-if="searchInput"
+        @click="clearSearch"
+        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+      >
+        <X :size="14" />
+      </button>
+    </div>
+
+    <!-- Right: Actions Toolbar -->
+    <div class="flex items-center gap-1 md:gap-1.5 shrink-0">
+      <!-- Mobile Search Icon Button -->
+      <button
+        @click="isMobileSearchOpen = true"
+        class="p-2 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
+        title="Search"
+      >
+        <Search :size="18" />
+      </button>
+
+      <!-- Desktop Action Buttons -->
+      <div class="hidden md:flex items-center gap-1.5">
+        <button
+          @click="emit('new-folder')"
+          title="Create Folder"
+          class="p-2 text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
+        >
+          <FolderPlus :size="18" class="text-primary-400" />
+          <span class="hidden lg:inline">New Folder</span>
+        </button>
+
+        <button
+          @click="emit('new-file')"
+          title="Create Text File"
+          class="p-2 text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
+        >
+          <FilePlus :size="18" class="text-sky-400" />
+          <span class="hidden lg:inline">New File</span>
+        </button>
+      </div>
+
+      <!-- Upload Button (Always Visible) -->
+      <button
+        @click="triggerFileUpload"
+        title="Upload Files"
+        class="px-2.5 md:px-3 py-1.5 bg-primary-600 hover:bg-primary-500 active:bg-primary-700 text-white rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium shadow-md shadow-primary-900/30"
+      >
+        <Upload :size="15" />
+        <span class="hidden sm:inline">Upload</span>
+      </button>
+
+      <!-- Desktop View Switcher & Refresh -->
+      <div class="hidden md:flex items-center gap-1.5">
+        <div class="h-5 w-px bg-vault-800 mx-1"></div>
+
+        <div class="flex items-center bg-vault-950/70 p-0.5 rounded-lg border border-vault-800">
+          <button
+            @click="fileStore.setViewMode('list')"
+            :class="fileStore.viewMode === 'list' ? 'bg-vault-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+            class="p-1.5 rounded-md transition-colors"
+            title="List View"
+          >
+            <List :size="16" />
+          </button>
+          <button
+            @click="fileStore.setViewMode('grid')"
+            :class="fileStore.viewMode === 'grid' ? 'bg-vault-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+            class="p-1.5 rounded-md transition-colors"
+            title="Grid View"
+          >
+            <LayoutGrid :size="16" />
+          </button>
+        </div>
+
+        <button
+          @click="fileStore.refresh"
+          :class="{ 'animate-spin': fileStore.isLoading }"
+          title="Refresh Directory"
+          class="p-2 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
+        >
+          <RefreshCw :size="16" />
+        </button>
+
+        <div class="h-5 w-px bg-vault-800 mx-1"></div>
+
+        <button
+          @click="handleLogout"
+          title="Lock & Logout"
+          class="p-2 text-slate-400 hover:text-rose-400 hover:bg-vault-800 rounded-lg transition-colors"
+        >
+          <LogOut :size="16" />
+        </button>
+      </div>
+
+      <!-- Mobile More Actions Dropdown Menu -->
+      <div class="relative md:hidden">
+        <button
+          @click="isMobileMenuOpen = !isMobileMenuOpen"
+          class="p-2 text-slate-300 hover:text-white hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
+          title="More options"
+          aria-label="More options"
+        >
+          <MoreVertical :size="18" />
+        </button>
+
+        <!-- Dropdown Modal / Popup on Mobile (Teleported to body to cover full viewport) -->
+        <Teleport to="body">
+          <transition
+            enter-active-class="transition-opacity ease-out duration-150"
+            enter-from-class="opacity-0"
+            enter-to-class="opacity-100"
+            leave-active-class="transition-opacity ease-in duration-100"
+            leave-from-class="opacity-100"
+            leave-to-class="opacity-0"
+          >
+            <div
+              v-if="isMobileMenuOpen"
+              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm md:hidden"
+              @click="isMobileMenuOpen = false"
+              @touchstart.self.prevent="isMobileMenuOpen = false"
+            >
+              <div
+                class="absolute top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 w-56 bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-200 select-none divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-150"
+                @click.stop
+              >
+                <div class="py-1">
+                  <button
+                    @click="emit('new-folder'); isMobileMenuOpen = false"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <FolderPlus :size="16" class="text-primary-400" />
+                    <span>New Folder</span>
+                  </button>
+                  <button
+                    @click="emit('new-file'); isMobileMenuOpen = false"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <FilePlus :size="16" class="text-sky-400" />
+                    <span>New File</span>
+                  </button>
+                  <button
+                    @click="triggerFolderUpload"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <Upload :size="16" class="text-emerald-400" />
+                    <span>Upload Folder</span>
+                  </button>
+                </div>
+
+                <div class="py-1">
+                  <button
+                    @click="fileStore.setViewMode(fileStore.viewMode === 'list' ? 'grid' : 'list'); isMobileMenuOpen = false"
+                    class="w-full flex items-center justify-between px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <div class="flex items-center gap-2.5">
+                      <LayoutGrid v-if="fileStore.viewMode === 'list'" :size="16" class="text-slate-400" />
+                      <List v-else :size="16" class="text-slate-400" />
+                      <span>Switch View Mode</span>
+                    </div>
+                    <span class="text-[11px] text-slate-500 uppercase">{{ fileStore.viewMode === 'list' ? 'Grid' : 'List' }}</span>
+                  </button>
+                  <button
+                    @click="fileStore.refresh(); isMobileMenuOpen = false"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-vault-800 active:bg-vault-800 rounded-xl transition-colors text-left"
+                  >
+                    <RefreshCw :size="16" class="text-slate-400" />
+                    <span>Refresh Directory</span>
+                  </button>
+                </div>
+
+                <div class="py-1">
+                  <button
+                    @click="handleLogout"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-rose-950/60 active:bg-rose-950/80 text-rose-300 rounded-xl transition-colors text-left"
+                  >
+                    <LogOut :size="16" class="text-rose-400" />
+                    <span>Lock & Logout</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </transition>
+        </Teleport>
+      </div>
+    </div>
+  </header>
+</template>

@@ -4,21 +4,52 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
-var sessionSecret []byte
+var (
+	sessionSecret  []byte
+	failedLoginsMu sync.Mutex
+	failedLogins   = make(map[string][]time.Time)
+)
 
 func initAuth() {
 	sessionSecret = make([]byte, 32)
 	if _, err := rand.Read(sessionSecret); err != nil {
 		panic("Failed to generate secure random session secret: " + err.Error())
 	}
+}
+
+func checkLoginRateLimit(ip string) bool {
+	failedLoginsMu.Lock()
+	defer failedLoginsMu.Unlock()
+
+	now := time.Now()
+	cutoff := now.Add(-1 * time.Minute)
+	attempts := failedLogins[ip]
+	valid := attempts[:0]
+	for _, t := range attempts {
+		if t.After(cutoff) {
+			valid = append(valid, t)
+		}
+	}
+	failedLogins[ip] = valid
+	// Allow up to 10 failed attempts per minute per IP
+	return len(valid) < 10
+}
+
+func recordFailedLogin(ip string) {
+	failedLoginsMu.Lock()
+	defer failedLoginsMu.Unlock()
+	failedLogins[ip] = append(failedLogins[ip], time.Now())
 }
 
 func createSessionToken(duration time.Duration) string {
@@ -58,6 +89,19 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
+	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || clientIP == "" {
+		clientIP = r.RemoteAddr
+	}
+
+	if !checkLoginRateLimit(clientIP) {
+		http.Error(w, "Too many failed login attempts. Please wait 1 minute before retrying.", http.StatusTooManyRequests)
+		return
+	}
+
+	// Limit login payload size
+	r.Body = http.MaxBytesReader(w, r.Body, 1024*64)
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -65,22 +109,28 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request payload", http.StatusBadRequest)
 		return
 	}
-	if req.Password != masterPassword {
+
+	// Constant-time password check prevents timing side-channel attacks
+	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(masterPassword)) != 1 {
+		recordFailedLogin(clientIP)
+		time.Sleep(300 * time.Millisecond) // Throttle rapid brute-force dictionary attempts
 		http.Error(w, "Invalid password", http.StatusUnauthorized)
 		return
 	}
 
+	isHTTPS := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 	token := createSessionToken(7 * 24 * time.Hour)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cv_session",
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   7 * 86400,
 	})
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"message": "Authenticated successfully",
 	})
@@ -97,7 +147,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 		Expires:  time.Unix(0, 0),
 	})
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"message": "Logged out successfully",
 	})
@@ -118,4 +168,3 @@ func hasValidSession(r *http.Request) bool {
 	cookie, err := r.Cookie("cv_session")
 	return err == nil && verifySessionToken(cookie.Value)
 }
-

@@ -1,0 +1,84 @@
+export interface FileItem {
+  name: string
+  path: string
+  is_dir: boolean
+  size: number
+  size_bytes?: number
+  mime_type: string
+  created_at: string
+  modified_at: string
+  permissions: string
+  item_count?: number
+}
+
+export interface TrashItem {
+  id: string
+  name: string
+  original_path: string
+  is_dir: boolean
+  size_bytes: number
+  deleted_at: number // unix epoch seconds
+  expires_at: number // unix epoch seconds
+}
+
+export interface FileProperties {
+  name: string
+  path: string
+  is_dir: boolean
+  size: number
+  mime_type: string
+  created_at: string
+  modified_at: string
+  permissions: string
+  sha256?: string
+}
+
+export interface StorageStats {
+  vault_bytes: number
+  disk_total_bytes: number
+  disk_free_bytes: number
+  disk_used_bytes: number
+  file_count: number
+  dir_count: number
+  trash_count: number
+  max_upload_mb: number
+  tailscale?: {
+    online: boolean
+    description: string
+    url: string
+  }
+}
+
+export interface SystemTrayStatus {
+  success: boolean
+  tray_enabled: boolean
+  active: boolean
+}
+
+export type ViewMode = 'list' | 'grid'
+export type SortKey = 'name' | 'size' | 'modified_at' | 'type'
+export type SortOrder = 'asc' | 'desc'
+
+export interface UploadTask {
+  id: string
+  name: string
+  file: File
+  path: string
+  totalBytes: number
+  sentBytes: number
+  status: 'pending' | 'uploading' | 'completed' | 'failed' | 'skipped'
+  error?: string
+  progress: number // 0-100
+  xhr?: XMLHttpRequest
+}
+
+export interface ConflictItem {
+  file: File
+  targetPath: string
+  name: string
+  size: number
+  lastModified: number
+  existingItem?: FileItem
+}
+
+export type ConflictResolution = 'overwrite' | 'rename' | 'skip'

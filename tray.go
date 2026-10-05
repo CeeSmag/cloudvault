@@ -12,9 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -462,7 +463,6 @@ var (
 	GlobalTrayManager = &TrayManager{
 		wakeChan: make(chan struct{}, 1),
 	}
-	trayInstanceCounter int64
 )
 
 // IsRunning reports whether the KDE StatusNotifierItem tray icon is actively running.
@@ -510,6 +510,7 @@ func (tm *TrayManager) cleanupActiveTray() {
 			_ = tm.props.Set("org.kde.StatusNotifierItem", "Status", dbus.MakeVariant("Passive"))
 			_ = tm.conn.Emit(path, "org.kde.StatusNotifierItem.NewStatus", "Passive")
 		}
+		_, _ = tm.conn.ReleaseName("org.kde.StatusNotifierItem-cloudvault")
 		_ = tm.conn.Close()
 		tm.conn = nil
 	}
@@ -609,10 +610,10 @@ func (tm *TrayManager) attemptRegister(listenAddr string) bool {
 		return false
 	}
 
-	instanceID := atomic.AddInt64(&trayInstanceCounter, 1)
-	busName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-%d", os.Getpid(), instanceID)
+	busName := "org.kde.StatusNotifierItem-cloudvault"
 	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)
 	if err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+		log.Printf("[Tray] Bus name %s is already claimed by another instance; skipping duplicate registration.", busName)
 		_ = conn.Close()
 		return false
 	}
@@ -919,4 +920,72 @@ func (tm *TrayManager) Sync(enabled bool, listenAddr string) {
 func startKDETray(listenAddr string) {
 	GlobalTrayManager.Start(listenAddr)
 }
+
+// isUserTrayRunning checks if the standalone cloudvault --tray process is active.
+func isUserTrayRunning() bool {
+	currentPID := os.Getpid()
+	out, err := exec.Command("pgrep", "-f", "cloudvault.*--tray").Output()
+	if err != nil {
+		return false
+	}
+	lines := strings.Fields(string(out))
+	for _, pStr := range lines {
+		if p, err := strconv.Atoi(pStr); err == nil && p != currentPID && p > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureUserTrayService installs or removes the persistent user-level systemd service for the system tray.
+func ensureUserTrayService(enabled bool) error {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+
+	userSystemdDir := filepath.Join(userHome, ".config", "systemd", "user")
+	servicePath := filepath.Join(userSystemdDir, "cloudvault-tray.service")
+
+	// Ensure any stale autostart desktop file is purged so KDE Plasma does not create a duplicate
+	autostartPath := filepath.Join(userHome, ".config", "autostart", "cloudvault-tray.desktop")
+	_ = os.Remove(autostartPath)
+
+	binPath := "/usr/local/bin/cloudvault"
+	if _, err := os.Stat(binPath); err != nil {
+		if exe, err := os.Executable(); err == nil {
+			binPath = exe
+		}
+	}
+
+	if enabled {
+		_ = os.MkdirAll(userSystemdDir, 0755)
+
+		serviceContent := fmt.Sprintf(`[Unit]
+Description=CloudVault Desktop System Tray Status Notifier
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%s --tray
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=graphical-session.target
+`, binPath)
+		_ = os.WriteFile(servicePath, []byte(serviceContent), 0644)
+
+		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+		_ = exec.Command("systemctl", "--user", "enable", "--now", "cloudvault-tray.service").Run()
+	} else {
+		_ = exec.Command("systemctl", "--user", "stop", "cloudvault-tray.service").Run()
+		_ = exec.Command("systemctl", "--user", "disable", "cloudvault-tray.service").Run()
+		_ = os.Remove(servicePath)
+		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+	}
+	return nil
+}
+
 

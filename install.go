@@ -253,11 +253,16 @@ func installToSystemWide(exePath, target string, isGitWorkspace bool) bool {
 
 	// Run via sudo
 	fmt.Println("Copying binary to /usr/local/bin via sudo (please enter password if prompted)...")
-	cmd := exec.Command("sudo", "sh", "-c", fmt.Sprintf("mkdir -p %q && cp -f %q %q && chmod 0755 %q", targetDir, exePath, target, target))
+	_ = exec.Command("sudo", "mkdir", "-p", targetDir).Run()
+	cmd := exec.Command("sudo", "cp", "-f", exePath, target)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return cmd.Run() == nil
+	if err := cmd.Run(); err != nil {
+		return false
+	}
+	_ = exec.Command("sudo", "chmod", "0755", target).Run()
+	return true
 }
 
 func installToUserLocal(exePath, target string, isGitWorkspace bool) bool {

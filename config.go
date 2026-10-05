@@ -5,8 +5,12 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 )
+
+var configMutex sync.Mutex
 
 // getUserHome returns the reliable user home directory across interactive and non-interactive systemd environments.
 func getUserHome() string {
@@ -95,6 +99,9 @@ func configFilePath() string {
 
 // loadConfig reads ~/.config/couldvault-config.json or returns defaults.
 func loadConfig() *Config {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
 	cfg := defaultConfig()
 	target := configFilePath()
 	data, err := os.ReadFile(target)
@@ -119,20 +126,48 @@ func loadConfig() *Config {
 			cfg.StorageDir = filepath.Join(home, "cloudvault")
 			cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 		}
-		_ = saveConfig(cfg)
+		_ = saveConfigLocked(cfg)
 	}
 	return cfg
 }
 
-// saveConfig saves the configuration to ~/.config/couldvault-config.json.
+// saveConfig saves the configuration to ~/.config/couldvault-config.json with thread-safety and atomic rename.
 func saveConfig(cfg *Config) error {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+	return saveConfigLocked(cfg)
+}
+
+func saveConfigLocked(cfg *Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	target := configFilePath()
-	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(target, data, 0644)
+
+	tmpTarget := target + ".tmp." + strconv.Itoa(os.Getpid())
+	f, err := os.OpenFile(tmpTarget, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpTarget)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpTarget)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpTarget)
+		return err
+	}
+
+	return os.Rename(tmpTarget, target)
 }

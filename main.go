@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 //go:embed ui/*
@@ -25,6 +27,7 @@ var (
 	maxUploadMB    int64
 	forceDashboard bool
 	forceServer    bool
+	forceTray      bool
 )
 
 func main() {
@@ -37,9 +40,16 @@ func main() {
 	flag.Int64Var(&maxUploadMB, "max-upload", 0, "Maximum upload size in megabytes")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
+	flag.BoolVar(&forceTray, "tray", false, "Run Desktop System Tray monitor daemon")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.Parse()
+
+	// Handle standalone tray daemon mode
+	if forceTray {
+		runTrayDaemon(cfg)
+		return
+	}
 
 	// Handle explicit install flag
 	if forceInstall {
@@ -136,7 +146,21 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("Failed to locate embedded UI assets: %v", err)
 	}
-	mux.Handle("/", http.FileServer(http.FS(uiRoot)))
+	fileServer := http.FileServer(http.FS(uiRoot))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		cleanPath := strings.TrimPrefix(filepath.Clean(r.URL.Path), "/")
+		if cleanPath == "" || cleanPath == "." {
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		if f, err := uiRoot.Open(cleanPath); err == nil {
+			_ = f.Close()
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		r.URL.Path = "/"
+		fileServer.ServeHTTP(w, r)
+	})
 
 	cfg := loadConfig()
 	ttlDays := cfg.TrashTTLDays
@@ -151,14 +175,31 @@ func runServer() {
 	log.Printf("  Max Upload: %d MB                                 ", maxUploadMB)
 	log.Printf("====================================================")
 
-	// Initialize KDE Plasma system tray icon if enabled and supported
+	// Initialize KDE Plasma system tray user service if enabled
 	if cfg.TrayEnabled {
-		go startKDETray(listenAddr)
+		_ = ensureUserTrayService(true)
 	}
 
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}
+}
+
+func runTrayDaemon(cfg *Config) {
+	if isUserTrayRunning() {
+		log.Println("[Tray] Another cloudvault --tray daemon is already running; exiting duplicate.")
+		return
+	}
+
+	log.Println("[Tray] Starting CloudVault Desktop System Tray daemon...")
+	GlobalTrayManager.Start(cfg.ListenAddr)
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	<-sigChan
+
+	log.Println("[Tray] Shutting down tray daemon...")
+	GlobalTrayManager.Stop()
 }
 
 func formatListenAddr(addr string) string {
@@ -200,6 +241,8 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		handlePermanentDelete(w, r)
 	case (path == "/abort-stream" || path == "/cancel-stream"):
 		handleAbortStream(w, r)
+	case (path == "/download" || path == "/archive") && isGetOrHead:
+		handleDownloadArchive(w, r)
 	case path == "/raw" && isGetOrHead:
 		handleRawFile(w, r)
 	case path == "/thumbnail" && isGetOrHead:
@@ -248,16 +291,15 @@ func handleSystemTrayControl(w http.ResponseWriter, r *http.Request) {
 		if req.Enabled != nil {
 			cfg.TrayEnabled = *req.Enabled
 			_ = saveConfig(cfg)
+			_ = ensureUserTrayService(cfg.TrayEnabled)
 		}
-
-		GlobalTrayManager.Sync(cfg.TrayEnabled, listenAddr)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"success":      true,
 		"tray_enabled": cfg.TrayEnabled,
-		"active":       GlobalTrayManager.IsRunning(),
+		"active":       isUserTrayRunning() || GlobalTrayManager.IsRunning(),
 	})
 }
 
