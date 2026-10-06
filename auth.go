@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +23,29 @@ var (
 	failedLogins   = make(map[string][]time.Time)
 )
 
+func sessionKeyPath() string {
+	home := getUserHome()
+	if home != "" && home != "/home" {
+		return filepath.Join(home, ".config", "cloudvault-session.key")
+	}
+	return "cloudvault-session.key"
+}
+
 func initAuth() {
+	keyPath := sessionKeyPath()
+	if data, err := os.ReadFile(keyPath); err == nil && len(data) == 32 {
+		sessionSecret = data
+		return
+	}
+
 	sessionSecret = make([]byte, 32)
 	if _, err := rand.Read(sessionSecret); err != nil {
 		panic("Failed to generate secure random session secret: " + err.Error())
 	}
+
+	// Persist session key with owner-only (0600) permissions
+	_ = os.MkdirAll(filepath.Dir(keyPath), 0700)
+	_ = os.WriteFile(keyPath, sessionSecret, 0600)
 }
 
 func checkLoginRateLimit(ip string) bool {
@@ -133,6 +153,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"message": "Authenticated successfully",
+		"token":   token,
 	})
 }
 
@@ -163,8 +184,38 @@ func authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// hasValidSession checks if the incoming HTTP request carries a verified session cookie.
+// hasValidSession checks if the incoming HTTP request carries a verified session via:
+// 1. Authorization: Bearer <token or master_password> header (standard API / desktop client)
+// 2. X-CloudVault-Token / X-API-Key headers (alternative client headers)
+// 3. cv_session cookie (browser web app)
 func hasValidSession(r *http.Request) bool {
+	// 1. Authorization: Bearer <token or master_password>
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+		if token != "" {
+			if verifySessionToken(token) {
+				return true
+			}
+			if masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1 {
+				return true
+			}
+		}
+	}
+
+	// 2. X-CloudVault-Token / X-API-Key
+	if token := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); token != "" {
+		if verifySessionToken(token) || (masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1) {
+			return true
+		}
+	}
+	if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" {
+		if masterPassword != "" && subtle.ConstantTimeCompare([]byte(key), []byte(masterPassword)) == 1 {
+			return true
+		}
+	}
+
+	// 3. Browser session cookie: cv_session
 	cookie, err := r.Cookie("cv_session")
 	return err == nil && verifySessionToken(cookie.Value)
 }

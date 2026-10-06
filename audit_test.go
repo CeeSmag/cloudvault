@@ -218,4 +218,83 @@ func TestFixes(t *testing.T) {
 			t.Fatalf("Expected CreatedAt %d, got %d", targetTimestamp, fi.CreatedAt)
 		}
 	})
+
+	// 10. Test Symlink Escape Sandbox Detection
+	t.Run("SymlinkEscapeSandboxDetection", func(t *testing.T) {
+		outsideDir, err := os.MkdirTemp("", "outside-sandbox-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(outsideDir)
+
+		symlinkPath := filepath.Join(tempDir, "sneaky_link")
+		_ = os.Symlink(outsideDir, symlinkPath)
+
+		_, err = safePath("sneaky_link")
+		if err == nil {
+			t.Fatal("expected symlink pointing outside rootDir to be rejected by safePath, but got nil")
+		}
+		if !strings.Contains(err.Error(), "escapes root directory") {
+			t.Fatalf("unexpected error message: %v", err)
+		}
+	})
+
+	// 11. Test Null Byte Traversal Rejection
+	t.Run("NullByteInjectionRejection", func(t *testing.T) {
+		_, err := safePath("docs\x00/secret.txt")
+		if err == nil {
+			t.Fatal("expected null byte in path to be rejected, but got nil")
+		}
+	})
+
+	// 12. Test Security Headers & OS Obfuscation
+	t.Run("SecurityHeadersAndOSObfuscation", func(t *testing.T) {
+		dummyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/", nil)
+
+		securityHeadersMiddleware(dummyHandler).ServeHTTP(rec, req)
+
+		if rec.Header().Get("Server") != "CloudVault" {
+			t.Errorf("expected Server header 'CloudVault', got: %q", rec.Header().Get("Server"))
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options: nosniff, got: %q", rec.Header().Get("X-Content-Type-Options"))
+		}
+	})
+
+	// 13. Test Sanitized Health Endpoint (Zero OS Disclosure)
+	t.Run("SanitizedHealthEndpointZeroOSLeakage", func(t *testing.T) {
+		cfg := defaultConfig()
+		cfg.StorageDir = "/home/secretuser/private_vault"
+		summary := GetHealthSummary(cfg)
+
+		sanitized := sanitizeHealthSummaryForClient(summary)
+
+		// StorageDir MUST be virtualized to "/"
+		if sanitized.CloudVault.StorageDir != "/" {
+			t.Errorf("expected virtualized StorageDir '/', got: %q", sanitized.CloudVault.StorageDir)
+		}
+		// PID MUST be 0
+		if sanitized.CloudVault.PID != 0 {
+			t.Errorf("expected PID 0, got: %d", sanitized.CloudVault.PID)
+		}
+		// ListenAddr MUST be populated network address
+		if sanitized.CloudVault.ListenAddr == "" {
+			t.Errorf("expected populated network ListenAddr")
+		}
+		// Errors.Recent MUST be nil
+		if sanitized.Errors.Recent != nil {
+			t.Errorf("expected nil Errors.Recent, got %v", sanitized.Errors.Recent)
+		}
+
+		// Verify no check details contain /home/
+		for _, c := range sanitized.Health.Checks {
+			if strings.Contains(c.Details, "/home/") || strings.Contains(c.Details, "secretuser") {
+				t.Errorf("leak detected in check %q details: %s", c.Name, c.Details)
+			}
+		}
+	})
 }

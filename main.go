@@ -133,14 +133,14 @@ func runServer() {
 	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 	mux.Handle("/api/fs/", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 
-	// System Diagnostics & Debug endpoints
-	mux.HandleFunc("/api/system/health", handleSystemHealth)
-	mux.HandleFunc("/api/system/debug", handleSystemDebug)
-	mux.HandleFunc("/api/system/logs", handleSystemLogs)
-	mux.HandleFunc("/api/system/logs/clear", handleSystemLogsClear)
+	// System Diagnostics & Debug endpoints (protected by authentication)
+	mux.Handle("/api/system/health", authMiddleware(http.HandlerFunc(handleSystemHealth)))
+	mux.Handle("/api/system/debug", authMiddleware(http.HandlerFunc(handleSystemDebug)))
+	mux.Handle("/api/system/logs", authMiddleware(http.HandlerFunc(handleSystemLogs)))
+	mux.Handle("/api/system/logs/clear", authMiddleware(http.HandlerFunc(handleSystemLogsClear)))
 
-	// Embedded Tailscale status and control endpoint
-	mux.HandleFunc("/api/system/tailscale", handleSystemTailscale)
+	// Embedded Tailscale status and control endpoint (protected by authentication)
+	mux.Handle("/api/system/tailscale", authMiddleware(http.HandlerFunc(handleSystemTailscale)))
 
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
@@ -182,7 +182,7 @@ func runServer() {
 
 	LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, IsVerboseDebug())
 
-	handler := debugLoggingMiddleware(mux)
+	handler := securityHeadersMiddleware(debugLoggingMiddleware(mux))
 	setGlobalServerHandler(handler)
 
 	// Initialize embedded Tailscale in-process node if configured
@@ -207,6 +207,16 @@ func runServer() {
 	if err := http.ListenAndServe(listenAddr, handler); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Server", "CloudVault")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func formatListenAddr(addr string) string {

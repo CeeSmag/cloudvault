@@ -408,7 +408,14 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 
 	// 2. Query running local CloudVault server for embedded Tailscale status
 	client := http.Client{Timeout: 500 * time.Millisecond}
-	resp, err := client.Get(fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr)))
+	req, reqErr := http.NewRequest("GET", fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr)), nil)
+	if reqErr != nil {
+		return info
+	}
+	if cfg.MasterPassword != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
+	}
+	resp, err := client.Do(req)
 	if err == nil && resp.StatusCode == http.StatusOK {
 		var tsData struct {
 			Enabled      bool   `json:"enabled"`
@@ -2448,6 +2455,9 @@ func syncTailscaleWithRunningServer(cfg *Config, resetNode bool) {
 	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
+		if cfg.MasterPassword != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
+		}
 		resp, reqErr := client.Do(req)
 		if reqErr == nil {
 			_ = resp.Body.Close()
@@ -3111,6 +3121,9 @@ func syncDebugWithRunningServer(enabled bool) {
 	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
+		if cfg.MasterPassword != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
+		}
 		resp, reqErr := client.Do(req)
 		if reqErr == nil {
 			_ = resp.Body.Close()

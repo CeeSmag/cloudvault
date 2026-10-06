@@ -50,14 +50,27 @@ if [ "$HTTP_CODE" -ne 401 ]; then
 fi
 echo "PASS: Incorrect password correctly denied with 401"
 
-echo "=== 4. Test Valid Login and Session Cookie ==="
+echo "=== 4. Test Valid Login, Session Cookie, and Bearer Token ==="
 LOGIN_RES=$(curl -s -c "$COOKIE_JAR" -X POST -H "Content-Type: application/json" -d "{\"password\":\"$PASSWORD\"}" "$BASE_URL/api/login")
 echo "Login Response: $LOGIN_RES"
 if ! grep -q "cv_session" "$COOKIE_JAR"; then
     echo "FAIL: cv_session cookie not set"
     exit 1
 fi
-echo "PASS: Session cookie cv_session successfully issued"
+if ! echo "$LOGIN_RES" | grep -q '"token":'; then
+    echo "FAIL: token not returned in login JSON body for desktop clients"
+    exit 1
+fi
+TOKEN=$(echo "$LOGIN_RES" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+echo "PASS: Session cookie cv_session and Bearer token successfully issued"
+
+echo "=== 4b. Test Bearer Token Authentication (Desktop Client Flow) ==="
+BEARER_RES=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/list?path=/")
+if [ "$BEARER_RES" != "[]" ]; then
+    echo "FAIL: Bearer token auth failed, got: $BEARER_RES"
+    exit 1
+fi
+echo "PASS: Desktop client Bearer token authentication verified"
 
 echo "=== 5. Test Authenticated Directory Listing ==="
 LIST_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/")
@@ -191,22 +204,44 @@ fi
 echo "PASS: Permanent deletion verified"
 
 echo "=== 17. Test System Health Diagnostics API (/api/system/health) ==="
-HEALTH_RES=$(curl -s "$BASE_URL/api/system/health")
+# 1. Unauthenticated request must be denied with 401
+UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/system/health")
+if [ "$UNAUTH_CODE" -ne 401 ]; then
+    echo "FAIL: Unauthenticated /api/system/health must return 401, got $UNAUTH_CODE"
+    exit 1
+fi
+echo "PASS: Unauthenticated /api/system/health is safely blocked with 401"
+
+# 2. Authenticated request succeeds and does not leak host OS paths
+HEALTH_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/system/health")
 echo "Health Response: $HEALTH_RES"
 if ! echo "$HEALTH_RES" | grep -q -E '"status":"(HEALTHY|DEGRADED)"'; then
     echo "FAIL: Health endpoint did not return valid status"
     exit 1
 fi
-echo "PASS: System Health API verified"
+if echo "$HEALTH_RES" | grep -q "/home/"; then
+    echo "FAIL: Health endpoint leaked host OS path in response!"
+    exit 1
+fi
+echo "PASS: System Health API verified (authenticated and host OS paths sanitized)"
 
 echo "=== 18. Test Tailscale Mesh Status Endpoint (/api/system/tailscale) ==="
-TS_RES=$(curl -s "$BASE_URL/api/system/tailscale")
+# 1. Unauthenticated request must be denied with 401
+UNAUTH_TS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/system/tailscale")
+if [ "$UNAUTH_TS" -ne 401 ]; then
+    echo "FAIL: Unauthenticated /api/system/tailscale must return 401, got $UNAUTH_TS"
+    exit 1
+fi
+echo "PASS: Unauthenticated /api/system/tailscale is safely blocked with 401"
+
+# 2. Authenticated request succeeds
+TS_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/system/tailscale")
 echo "Tailscale Response: $TS_RES"
 if ! echo "$TS_RES" | grep -q '"hostname":'; then
     echo "FAIL: Tailscale endpoint did not return valid JSON"
     exit 1
 fi
-echo "PASS: Tailscale Status API verified"
+echo "PASS: Tailscale Status API verified (authenticated)"
 
 echo "=== 19. Test Logout ==="
 LOGOUT_RES=$(curl -s -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/logout")

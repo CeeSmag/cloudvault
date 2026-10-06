@@ -37,7 +37,7 @@ type FileInfo struct {
 }
 
 func safePath(relPath string) (string, error) {
-	if strings.Contains(relPath, "..") {
+	if strings.Contains(relPath, "..") || strings.Contains(relPath, "\x00") {
 		return "", fmt.Errorf("invalid path traversal")
 	}
 	clean := filepath.Clean("/" + relPath)
@@ -46,6 +46,15 @@ func safePath(relPath string) (string, error) {
 	if target != cleanRoot && !strings.HasPrefix(target, cleanRoot+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes root directory")
 	}
+
+	// Symlink containment check: if path exists, ensure resolved link does not escape rootDir
+	if realPath, err := filepath.EvalSymlinks(target); err == nil {
+		cleanReal := filepath.Clean(realPath)
+		if cleanReal != cleanRoot && !strings.HasPrefix(cleanReal, cleanRoot+string(filepath.Separator)) {
+			return "", fmt.Errorf("symbolic link escapes root directory")
+		}
+	}
+
 	return target, nil
 }
 
@@ -207,7 +216,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	// Buffer up to 32MB in RAM, rest in temp files
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusBadRequest)
+		http.Error(w, `{"error":"Failed to parse upload payload"}`, http.StatusBadRequest)
 		return
 	}
 
@@ -914,7 +923,7 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 		}
 		fullPath, err := safePath(req.Path)
 		if err != nil {
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusBadRequest)
+			http.Error(w, `{"error":"Invalid file path"}`, http.StatusBadRequest)
 			return
 		}
 

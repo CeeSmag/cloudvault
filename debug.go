@@ -755,6 +755,23 @@ func handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 
 	cfg := loadConfig()
 	report := RunCloudVaultDoctor(cfg)
+	for i := range report.Checks {
+		detail := report.Checks[i].Details
+		if strings.Contains(detail, "/home/") || strings.Contains(detail, "/usr/") {
+			if report.Checks[i].Status == "PASS" {
+				report.Checks[i].Details = "Operational"
+			} else {
+				report.Checks[i].Details = "Check failed"
+			}
+		}
+		if strings.Contains(detail, "PID") {
+			report.Checks[i].Details = "Active and listening"
+		}
+		if strings.Contains(detail, "btrfs") || strings.Contains(detail, "ext4") || strings.Contains(detail, "xfs") {
+			report.Checks[i].Details = "Storage is writable and healthy"
+		}
+		report.Checks[i].Error = ""
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(report)
 }
@@ -919,6 +936,47 @@ func GetHealthSummary(cfg *Config) HealthSummary {
 	return summary
 }
 
+// sanitizeHealthSummaryForClient returns a version of HealthSummary safe to send over HTTP without leaking host OS details.
+func sanitizeHealthSummaryForClient(s HealthSummary) HealthSummary {
+	s.CloudVault.StorageDir = "/"
+	s.CloudVault.PID = 0
+	if s.CloudVault.ListenAddr != "" {
+		s.CloudVault.ListenAddr = formatListenAddr(s.CloudVault.ListenAddr)
+	}
+
+	var sanitizedChecks []DoctorCheckItem
+	for _, c := range s.Health.Checks {
+		detail := c.Details
+		// Mask any host paths (e.g. /home/..., /usr/...)
+		if strings.Contains(detail, "/home/") || strings.Contains(detail, "/usr/") {
+			if c.Status == "PASS" {
+				detail = "Operational"
+			} else {
+				detail = "Check failed"
+			}
+		}
+		// Mask process IDs
+		if strings.Contains(detail, "PID") {
+			detail = "Service is active and listening"
+		}
+		// Mask filesystem names (e.g. btrfs, ext4, xfs)
+		if strings.Contains(detail, "btrfs") || strings.Contains(detail, "ext4") || strings.Contains(detail, "xfs") {
+			detail = "Storage is writable and healthy"
+		}
+		sanitizedChecks = append(sanitizedChecks, DoctorCheckItem{
+			Name:    c.Name,
+			Status:  c.Status,
+			Details: detail,
+		})
+	}
+	s.Health.Checks = sanitizedChecks
+
+	// Strip internal error log objects which might contain stack traces, host paths, or IPs
+	s.Errors.Recent = nil
+
+	return s
+}
+
 // handleSystemHealth serves GET /api/system/health.
 func handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -927,7 +985,7 @@ func handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := loadConfig()
 	summary := GetHealthSummary(cfg)
+	sanitized := sanitizeHealthSummaryForClient(summary)
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	json.NewEncoder(w).Encode(summary)
+	json.NewEncoder(w).Encode(sanitized)
 }
