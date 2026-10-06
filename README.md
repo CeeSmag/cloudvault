@@ -68,11 +68,11 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [3] Master Password     [Configured ✓]                   │ [10] Max Upload Limit    [500 MB]                         │
 │ [4] Tailscale Setup     [Disabled ✗]                     │ [11] Trash Retention TTL [30 Days]                        │
 │ [5] Storage Directory   [~/cloudvault]                   │ [12] Tailscale HTTPS     [ON ✓]                           │
-│ [6] Diagnostic Center   [OFF]                            │ [13] Open Web App        [Enter ↵]                        │
+│ [6] Diagnostic Center   [OFF]                            │ [13] Open Web App        [o]                              │
 │ [7] Port Configuration  [127.0.0.1:8080]                 │ [99] Full Uninstall      [Danger]                         │
 ╰─┘ [1-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
 
- [1] Start  [2] Stop  [3-13] Settings  [r] Restart  [Enter] Web  [99] Uninstall  [q] Quit 
+ [1] Start  [2] Stop  [3-13] Settings  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
 ```
 
 ### Dashboard Menu Options
@@ -91,7 +91,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 | `[10]` | **Max Upload Limit** | Configures maximum multipart file upload threshold in megabytes. |
 | `[11]` | **Trash Retention TTL** | Configures auto-pruning TTL retention days (default: 30 days). |
 | `[12]` | **Tailscale HTTPS** | Toggles automatic Let's Encrypt TLS certificates over port 443. |
-| `[13]` / `[Enter]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
+| `[13]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |

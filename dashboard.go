@@ -1596,7 +1596,7 @@ func renderDashboard(cfg *Config) {
 		fmt.Sprintf("[10] Max Upload Limit    [%d MB]", cfg.MaxUploadMB),
 		fmt.Sprintf("[11] Trash Retention TTL [%d Days]", cfg.TrashTTLDays),
 		fmt.Sprintf("[12] Tailscale HTTPS     [%s %s]", certStr, certMark),
-		"[13] Open Web App        [Enter ↵]",
+		"[13] Open Web App        [o]",
 		fmt.Sprintf("[99] Full Uninstall      [%sDanger%s]", colRed, ansiReset),
 	}
 
@@ -1764,11 +1764,10 @@ func runInteractiveDashboard(cfg *Config) {
 		_ = setTerminalRaw(true)
 		renderDashboard(cfg)
 
-		fmt.Printf(" %s%s%s %sLIVE 1s%s %s│%s %s[Enter]%s Launch  %s[o]%s Web  %s[r]%s Restart  %s[d]%s Debug  %s[q]%s Quit %s│%s > \033[K",
+		fmt.Printf(" %s%s%s %sLIVE 1s%s %s│%s %s[o]%s Web  %s[r]%s Restart  %s[d]%s Debug  %s[q]%s Quit %s│%s > \033[K",
 			colNeonGreen, spinnerFrames[spinnerIdx%len(spinnerFrames)], ansiReset,
 			colWhite, ansiReset,
 			colBorder, ansiReset,
-			colNeonGreen, ansiReset,
 			colCyan, ansiReset,
 			colOrange, ansiReset,
 			colBrightCyan, ansiReset,
@@ -1788,8 +1787,12 @@ func runInteractiveDashboard(cfg *Config) {
 		reader := bufio.NewReader(os.Stdin)
 
 		switch key {
-		case "enter", "", "13", "0", "o", "open":
-			handleLaunchOrMonitor(cfg, reader)
+		case "enter", "":
+			// Pressing Enter alone refreshes the dashboard view without triggering actions
+			continue
+
+		case "13", "o", "open":
+			handleOpenWebApp(cfg)
 			fmt.Print("\033[H\033[2J")
 
 		case "1", "start", "s", "start cloudvault":
@@ -1949,90 +1952,156 @@ func runInteractiveDashboard(cfg *Config) {
 	}
 }
 
-// handleLaunchOrMonitor handles pressing [Enter].
-func handleLaunchOrMonitor(cfg *Config, reader *bufio.Reader) {
-	sysStatus := getCloudVaultServiceStatus()
-	tsInfo := getTailscaleLiveInfo()
+// DesktopBrowserCheck contains the outcome of probing the host desktop session and browser launcher.
+type DesktopBrowserCheck struct {
+	Available bool
+	Opener    string
+	Args      []string
+	Reason    string
+}
 
-	if sysStatus.Active {
-		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %sCloudVault is already ACTIVE & RUNNING in background!%s\n", ansiBrightGreen, ansiReset)
-		fmt.Printf("  Local URL:     http://%s\n", formatListenAddr(cfg.ListenAddr))
-		if tsInfo.ServeURL != "" {
-			fmt.Printf("  Tailscale URL: %s%s%s\n", ansiBrightCyan, tsInfo.ServeURL, ansiReset)
+// checkDesktopEnvironmentWithBrowser inspects the current session to verify if a graphical
+// desktop environment is active and if a supported browser or opener utility is installed.
+func checkDesktopEnvironmentWithBrowser() DesktopBrowserCheck {
+	switch runtime.GOOS {
+	case "darwin":
+		if p, err := exec.LookPath("open"); err == nil {
+			return DesktopBrowserCheck{Available: true, Opener: p}
 		}
-		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Println("[1] Open Web App in Default Browser")
-		fmt.Println("[2] Stop CloudVault & Tailscale Services (Close Port & Sever Access)")
-		fmt.Println("[3] Restart CloudVault Systemd Service")
-		fmt.Println("[4] View Live Service Logs (journalctl)")
-		fmt.Println("[b] Back to Live Monitor")
-		fmt.Print("\nSelect action [1-4 or b]: ")
+		return DesktopBrowserCheck{
+			Available: false,
+			Reason:    "The 'open' command is not available in PATH on macOS.",
+		}
 
-		action, _ := reader.ReadString('\n')
-		action = strings.TrimSpace(action)
+	case "windows":
+		return DesktopBrowserCheck{
+			Available: true,
+			Opener:    "rundll32",
+			Args:      []string{"url.dll,FileProtocolHandler"},
+		}
 
-		switch action {
-		case "1", "o", "open":
-			targetURL := fmt.Sprintf("http://%s", formatListenAddr(cfg.ListenAddr))
-			if tsInfo.ServeURL != "" {
-				targetURL = tsInfo.ServeURL
+	default: // linux, freebsd, openbsd, etc.
+		wayland := os.Getenv("WAYLAND_DISPLAY")
+		display := os.Getenv("DISPLAY")
+		if wayland == "" && display == "" {
+			return DesktopBrowserCheck{
+				Available: false,
+				Reason:    "No graphical display detected ($DISPLAY and $WAYLAND_DISPLAY are unset).\nThe dashboard is running in a headless server or an SSH session without GUI forwarding.",
 			}
-			fmt.Printf("Opening %s...\n", targetURL)
-			_ = exec.Command("xdg-open", targetURL).Start()
-			time.Sleep(1 * time.Second)
-
-		case "2", "stop", "x":
-			handleStopCloudVault(cfg)
-
-		case "3", "r":
-			fmt.Println("Restarting cloudvault service...")
-			cmd := exec.Command("sudo", "systemctl", "restart", "cloudvault")
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			_ = cmd.Run()
-			time.Sleep(2 * time.Second)
-
-		case "4", "l", "logs":
-			cmd := exec.Command("journalctl", "-u", "cloudvault", "-f")
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			cmd.Stdin = os.Stdin
-			_ = cmd.Run()
-
-		default:
-			return
 		}
-	} else {
-		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %sCloudVault & Tailscale are currently STOPPED / OFFLINE%s\n", ansiBold+colRed, ansiReset)
-		fmt.Printf("  Network port %s is closed.\n", formatListenAddr(cfg.ListenAddr))
-		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Println("[1] Start CloudVault & Tailscale Services (systemd & Mesh)")
-		fmt.Println("[2] Launch CloudVault Directly in Foreground")
-		fmt.Println("[b] Back to Live Monitor")
-		fmt.Print("\nSelect action [1-2 or b]: ")
 
-		action, _ := reader.ReadString('\n')
-		action = strings.TrimSpace(action)
+		// Check for standard desktop openers
+		if p, err := exec.LookPath("xdg-open"); err == nil {
+			return DesktopBrowserCheck{Available: true, Opener: p}
+		}
+		if p, err := exec.LookPath("gio"); err == nil {
+			return DesktopBrowserCheck{Available: true, Opener: p, Args: []string{"open"}}
+		}
 
-		switch action {
-		case "1", "start", "s":
-			handleStartCloudVault(cfg)
+		// Fallback check for known graphical web browser binaries
+		browsers := []string{
+			"firefox", "chromium", "google-chrome", "google-chrome-stable",
+			"brave", "brave-browser", "zen-browser", "epiphany", "microsoft-edge", "opera",
+		}
+		for _, b := range browsers {
+			if p, err := exec.LookPath(b); err == nil {
+				return DesktopBrowserCheck{Available: true, Opener: p}
+			}
+		}
 
-		case "2":
-			fmt.Printf("\n%sLaunching CloudVault Web Server in foreground...%s\n", ansiBrightGreen, ansiReset)
-			masterPassword = cfg.MasterPassword
-			listenAddr = cfg.ListenAddr
-			rootDir = cfg.StorageDir
-			trashDirPath = cfg.TrashDir
-			maxUploadMB = cfg.MaxUploadMB
-			runServer()
-
-		default:
-			return
+		return DesktopBrowserCheck{
+			Available: false,
+			Reason:    "A display session was detected, but no default browser opener ('xdg-open', 'gio') or graphical web browser executable was found in PATH.",
 		}
 	}
+}
+
+// handleOpenWebApp checks service health and desktop environment before opening the web client.
+func handleOpenWebApp(cfg *Config) {
+	fmt.Print("\033[H\033[2J") // Clear screen
+
+	// Step 1: Check if CloudVault is currently active
+	sysStatus := getCloudVaultServiceStatus()
+	online, _ := checkCloudVaultStatus(cfg.ListenAddr)
+	if !sysStatus.Active && !online {
+		fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colYellow, ansiReset)
+		fmt.Printf("%s│                 CloudVault Service is Offline                 │%s\n", ansiBold+colYellow, ansiReset)
+		fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colYellow, ansiReset)
+		fmt.Printf("  %sNotice:%s CloudVault is currently STOPPED or unreachable.\n", ansiBold+colYellow, ansiReset)
+		fmt.Printf("  Network port %s is closed.\n\n", formatListenAddr(cfg.ListenAddr))
+		fmt.Printf("  Please start the service first using menu option %s[1]%s.\n\n", ansiBold+colNeonGreen, ansiReset)
+		fmt.Printf("%s───────────────────────────────────────────────────────────────%s\n", colBorder, ansiReset)
+		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
+		waitForReturnKey()
+		return
+	}
+
+	// Step 2: Pre-check: Verify desktop environment and browser availability
+	browserCheck := checkDesktopEnvironmentWithBrowser()
+	if !browserCheck.Available {
+		tsInfo := getTailscaleLiveInfo()
+		fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
+		fmt.Printf("%s│                Cannot Open Web App in Browser                 │%s\n", ansiBold+colRed, ansiReset)
+		fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
+		fmt.Printf("  %sError:%s No desktop environment with a graphical browser detected!\n\n", ansiBold+colRed, ansiReset)
+		fmt.Printf("  %sReason:%s\n  • %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Reason)
+		fmt.Printf("  %sSession Details:%s\n", ansiBold+colWhite, ansiReset)
+		displayVal := os.Getenv("DISPLAY")
+		if displayVal == "" {
+			displayVal = "(unset)"
+		}
+		waylandVal := os.Getenv("WAYLAND_DISPLAY")
+		if waylandVal == "" {
+			waylandVal = "(unset)"
+		}
+		desktopVal := os.Getenv("XDG_CURRENT_DESKTOP")
+		if desktopVal == "" {
+			desktopVal = "(none)"
+		}
+		fmt.Printf("  • DISPLAY:         %s\n", displayVal)
+		fmt.Printf("  • WAYLAND_DISPLAY: %s\n", waylandVal)
+		fmt.Printf("  • Desktop Session: %s\n\n", desktopVal)
+		fmt.Printf("  %sAccess CloudVault remotely or via another machine:%s\n", ansiBold+colCyan, ansiReset)
+		fmt.Printf("  • Local Address:   http://%s\n", formatListenAddr(cfg.ListenAddr))
+		if tsInfo.ServeURL != "" {
+			fmt.Printf("  • Tailscale HTTPS: %s%s%s\n", ansiBold+colNeonGreen, tsInfo.ServeURL, ansiReset)
+		} else {
+			fmt.Println("  • Tailscale HTTPS: (Tailscale mesh not connected)")
+		}
+		fmt.Printf("\n  %sTip:%s Access the URL above from a browser on any device in your network.\n\n", ansiBold+colOrange, ansiReset)
+		fmt.Printf("%s───────────────────────────────────────────────────────────────%s\n", colBorder, ansiReset)
+		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
+		waitForReturnKey()
+		return
+	}
+
+	// Step 3: Desktop and browser available: determine target URL and launch
+	tsInfo := getTailscaleLiveInfo()
+	targetURL := fmt.Sprintf("http://%s", formatListenAddr(cfg.ListenAddr))
+	if tsInfo.ServeURL != "" {
+		targetURL = tsInfo.ServeURL
+	}
+
+	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colCyan, ansiReset)
+	fmt.Printf("%s│                  Opening CloudVault Web App                   │%s\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colCyan, ansiReset)
+	fmt.Printf("  %sTarget URL:%s %s%s%s\n", ansiBold+colWhite, ansiReset, colBrightCyan, targetURL, ansiReset)
+	fmt.Printf("  %sOpener:%s     %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Opener)
+	fmt.Printf("  %s✓ Launching default browser...%s\n\n", colNeonGreen, ansiReset)
+
+	launchArgs := append(browserCheck.Args, targetURL)
+	cmd := exec.Command(browserCheck.Opener, launchArgs...)
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	if err := cmd.Start(); err != nil {
+		fmt.Printf("  %sFailed to launch browser (%s): %v%s\n\n", colRed, browserCheck.Opener, err, ansiReset)
+		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
+		waitForReturnKey()
+		return
+	}
+
+	time.Sleep(1200 * time.Millisecond)
 }
 
 // runLiveMonitorHUD provides an explicit entry point to live monitoring.
