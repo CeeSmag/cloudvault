@@ -336,6 +336,46 @@ func getCloudVaultServiceStatus() SystemdStatus {
 	return st
 }
 
+// checkCloudVaultStatus checks if the CloudVault HTTP server is online.
+func checkCloudVaultStatus(addr string) (bool, string) {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	hostAddr := formatListenAddr(addr)
+	targetURL := "http://" + hostAddr + "/"
+
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false, targetURL
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, targetURL
+	}
+	_ = resp.Body.Close()
+
+	return true, targetURL
+}
+
+// checkTailscaleStatus returns the live status of CloudVault's Tailscale node.
+func checkTailscaleStatus() (bool, string, string) {
+	tsInfo := getTailscaleLiveInfo()
+	if tsInfo.Connected {
+		urlStr := tsInfo.ServeURL
+		if urlStr == "" && tsInfo.MagicDNS != "" {
+			urlStr = "https://" + tsInfo.MagicDNS
+		}
+		return true, "Tailscale is connected (embedded)", urlStr
+	}
+	cfg := loadConfig()
+	if cfg.TailscaleEnabled {
+		if tsInfo.AuthURL != "" {
+			return false, "Tailscale pending login", ""
+		}
+		return false, "Tailscale connecting", ""
+	}
+	return false, "Tailscale disabled", ""
+}
+
 // TailscaleLiveInfo represents the live state of Tailscale.
 type TailscaleLiveInfo struct {
 	Connected   bool
@@ -1488,13 +1528,6 @@ func renderDashboard(cfg *Config) {
 		tsMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
 
-	trayMenuStr := colRed + "OFF" + ansiReset
-	trayMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
-	if cfg.TrayEnabled {
-		trayMenuStr = colNeonGreen + "ON" + ansiReset
-		trayMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
-	}
-
 	certStr := colRed + "OFF" + ansiReset
 	certMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
 	if cfg.TailscaleHTTPS {
@@ -1559,9 +1592,9 @@ func renderDashboard(cfg *Config) {
 		fmt.Sprintf("[9]  Tailscale Embedded  [%s %s]", tsEnabledStr, tsMark),
 		fmt.Sprintf("[10] Max Upload Limit    [%d MB]", cfg.MaxUploadMB),
 		fmt.Sprintf("[11] Trash Retention TTL [%d Days]", cfg.TrashTTLDays),
-		fmt.Sprintf("[12] Desktop System Tray [KDE: %s %s]", trayMenuStr, trayMark),
-		fmt.Sprintf("[13] Tailscale HTTPS     [%s %s]", certStr, certMark),
-		"[14] Open Web App        [Enter ↵]",
+		fmt.Sprintf("[12] Tailscale HTTPS     [%s %s]", certStr, certMark),
+		"[13] Open Web App        [Enter ↵]",
+		fmt.Sprintf("[99] Full Uninstall      [%sDanger%s]", colRed, ansiReset),
 	}
 
 	menuBoxWidth := totalWidth
@@ -1575,21 +1608,32 @@ func renderDashboard(cfg *Config) {
 		menuColL := (menuBoxWidth - 7) / 2
 		menuColR := menuBoxWidth - 7 - menuColL
 
-		for i := 0; i < len(menuLeft); i++ {
-			lL := fitWidth(menuLeft[i], menuColL)
-			lR := fitWidth(menuRight[i], menuColR)
+		maxRows := len(menuLeft)
+		if len(menuRight) > maxRows {
+			maxRows = len(menuRight)
+		}
+		for i := 0; i < maxRows; i++ {
+			itemL := ""
+			if i < len(menuLeft) {
+				itemL = menuLeft[i]
+			}
+			itemR := ""
+			if i < len(menuRight) {
+				itemR = menuRight[i]
+			}
+			lL := fitWidth(itemL, menuColL)
+			lR := fitWidth(itemR, menuColR)
 			buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s %s %s│%s\n", colBorder, ansiReset, lL, colBorder, ansiReset, lR, colBorder, ansiReset))
 		}
 	} else {
 		allLines := append(menuLeft, menuRight...)
-		allLines = append(allLines, fmt.Sprintf("%s[99] Uninstall CloudVault & Tailscale%s", colRed, ansiReset))
 		for _, m := range allLines {
 			lineMenu := fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(m, menuBoxWidth-4), colBorder, ansiReset)
 			buf.WriteString(lineMenu)
 		}
 	}
 
-	buf.WriteString(boxBottom(menuBoxWidth, "[1-14] select • [99] uninstall") + "\n")
+	buf.WriteString(boxBottom(menuBoxWidth, "[1-13] select • [99] uninstall") + "\n")
 
 	// Mode 2026 terminal synchronized update end (btop_tools.hpp:144)
 	buf.WriteString("\033[?2026l")
@@ -1648,11 +1692,6 @@ func handleStartCloudVault(cfg *Config) {
 	} else {
 		fmt.Printf("  %s⚠ cloudvault.service starting up...%s\n\n", colYellow, ansiReset)
 	}
-
-	// Step 2: Sync Desktop Tray
-	fmt.Printf("%s[2/2]%s Syncing Desktop System Tray status...\n", ansiBold+colCyan, ansiReset)
-	_ = syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
-	fmt.Printf("  %s✓ Desktop status notifier updated.%s\n\n", colNeonGreen, ansiReset)
 
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	fmt.Printf("  %s✓ CloudVault is completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
@@ -1746,7 +1785,7 @@ func runInteractiveDashboard(cfg *Config) {
 		reader := bufio.NewReader(os.Stdin)
 
 		switch key {
-		case "enter", "", "14", "0":
+		case "enter", "", "13", "0", "o", "open":
 			handleLaunchOrMonitor(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
@@ -1858,23 +1897,6 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "12":
-			cfg.TrayEnabled = !cfg.TrayEnabled
-			_ = saveConfig(cfg)
-			state := colRed + "OFF (Disabled)" + ansiReset
-			if cfg.TrayEnabled {
-				state = colNeonGreen + "ON (Enabled)" + ansiReset
-			}
-			fmt.Printf("\n%s[12] Toggle Desktop System Tray Integration%s\n", ansiBrightCyan, ansiReset)
-			fmt.Printf("Updating system tray status to: %s\n", state)
-
-			resultMsg := syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
-			if resultMsg != "" {
-				fmt.Printf("%s✓ %s%s\n", ansiBrightGreen, resultMsg, ansiReset)
-			}
-			time.Sleep(1 * time.Second)
-			fmt.Print("\033[H\033[2J")
-
-		case "13":
 			cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
 			_ = saveConfig(cfg)
 			syncTailscaleWithRunningServer(cfg, false)
@@ -1882,23 +1904,12 @@ func runInteractiveDashboard(cfg *Config) {
 			if !cfg.TailscaleHTTPS {
 				state = colYellow + "HTTP Only (port 80)" + ansiReset
 			}
-			fmt.Printf("\n%s[13] Toggle Tailscale HTTPS Mode%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("\n%s[12] Toggle Tailscale HTTPS Mode%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Tailscale HTTPS mode updated to: %s\n", state)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
 		case "m", "monitor":
-			fmt.Print("\033[H\033[2J")
-
-		case "o", "open":
-			targetURL := fmt.Sprintf("http://%s", formatListenAddr(cfg.ListenAddr))
-			tsInfo := getTailscaleLiveInfo()
-			if tsInfo.ServeURL != "" {
-				targetURL = tsInfo.ServeURL
-			}
-			fmt.Printf("\nOpening %s in default browser...\n", targetURL)
-			_ = exec.Command("xdg-open", targetURL).Start()
-			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
 		case "r", "restart":
@@ -1929,7 +1940,7 @@ func runInteractiveDashboard(cfg *Config) {
 			return
 
 		default:
-			fmt.Printf("\nInvalid option: %s. Enter [1-14], [d], [r], [o], [99], or [q].\n", key)
+			fmt.Printf("\nInvalid option: %s. Enter [1-13], [d], [r], [o], [99], or [q].\n", key)
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 		}
@@ -2289,18 +2300,6 @@ func syncTailscaleWithRunningServer(cfg *Config, resetNode bool) {
 		}
 	}
 	invalidateTailscaleCache()
-}
-
-// syncDesktopSystemTray applies the new tray state to the user systemd service and refreshes KDE Plasma.
-func syncDesktopSystemTray(enabled bool, listenAddr string) string {
-	err := ensureUserTrayService(enabled)
-	if err != nil {
-		return fmt.Sprintf("System tray configuration error: %v", err)
-	}
-	if enabled {
-		return "KDE Plasma desktop system tray monitor activated!"
-	}
-	return "KDE Plasma desktop system tray monitor removed!"
 }
 
 // waitForReturnKey waits for a single keypress (Enter, Space, 'b', 'q', or Esc) to return.
@@ -2879,19 +2878,12 @@ func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
 		}
 
 		trashed, _ := listTrashItems()
-		trayStatus := "Disabled"
-		if cfg.TrayEnabled {
-			trayStatus = "Active (KDE Plasma D-Bus)"
-		}
-
 		sec2 := fmt.Sprintf(" %sBACKGROUND WORKERS & DAEMONS:%s", ansiBold+colBrightCyan, ansiReset)
 		w1 := fmt.Sprintf("   • Trash Auto-Cleaner: Active (%d items in bin, %d-day TTL retention)", len(trashed), cfg.TrashTTLDays)
-		w2 := fmt.Sprintf("   • Desktop System Tray: %s", trayStatus)
 
 		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth("", boxWidth-4), colBorder, ansiReset))
 		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(sec2, boxWidth-4), colBorder, ansiReset))
 		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w1, boxWidth-4), colBorder, ansiReset))
-		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w2, boxWidth-4), colBorder, ansiReset))
 
 		buf.WriteString(boxBottom(boxWidth, "[q / b / Enter] return to debug menu") + "\n")
 		buf.WriteString("\033[?2026l")

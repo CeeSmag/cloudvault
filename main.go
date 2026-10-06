@@ -2,12 +2,10 @@ package main
 
 import (
 	"embed"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,7 +25,6 @@ var (
 	maxUploadMB    int64
 	forceDashboard bool
 	forceServer    bool
-	forceTray      bool
 	forceDebug     bool
 )
 
@@ -41,17 +38,10 @@ func main() {
 	flag.Int64Var(&maxUploadMB, "max-upload", 0, "Maximum upload size in megabytes")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
-	flag.BoolVar(&forceTray, "tray", false, "Run Desktop System Tray monitor daemon")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.Parse()
-
-	// Handle standalone tray daemon mode
-	if forceTray {
-		runTrayDaemon(cfg)
-		return
-	}
 
 	// Handle explicit install flag
 	if forceInstall {
@@ -143,10 +133,8 @@ func runServer() {
 	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 	mux.Handle("/api/fs/", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
 
-	// Desktop System Tray live control endpoint
-	mux.HandleFunc("/api/system/tray", handleSystemTrayControl)
-
 	// System Diagnostics & Debug endpoints
+	mux.HandleFunc("/api/system/health", handleSystemHealth)
 	mux.HandleFunc("/api/system/debug", handleSystemDebug)
 	mux.HandleFunc("/api/system/logs", handleSystemLogs)
 	mux.HandleFunc("/api/system/logs/clear", handleSystemLogsClear)
@@ -194,11 +182,6 @@ func runServer() {
 
 	LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, IsVerboseDebug())
 
-	// Initialize KDE Plasma system tray user service if enabled
-	if cfg.TrayEnabled {
-		_ = ensureUserTrayService(true)
-	}
-
 	handler := debugLoggingMiddleware(mux)
 	setGlobalServerHandler(handler)
 
@@ -224,23 +207,6 @@ func runServer() {
 	if err := http.ListenAndServe(listenAddr, handler); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}
-}
-
-func runTrayDaemon(cfg *Config) {
-	if isUserTrayRunning() {
-		log.Println("[Tray] Another cloudvault --tray daemon is already running; exiting duplicate.")
-		return
-	}
-
-	log.Println("[Tray] Starting CloudVault Desktop System Tray daemon...")
-	GlobalTrayManager.Start(cfg.ListenAddr)
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-	<-sigChan
-
-	log.Println("[Tray] Shutting down tray daemon...")
-	GlobalTrayManager.Stop()
 }
 
 func formatListenAddr(addr string) string {
@@ -313,48 +279,5 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
-}
-
-// handleSystemTrayControl dynamically toggles and synchronizes the KDE desktop system tray.
-func handleSystemTrayControl(w http.ResponseWriter, r *http.Request) {
-	isLoopback := false
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		ip := net.ParseIP(host)
-		if ip != nil && ip.IsLoopback() {
-			isLoopback = true
-		}
-	} else if r.RemoteAddr == "localhost" || r.RemoteAddr == "127.0.0.1" || r.RemoteAddr == "::1" {
-		isLoopback = true
-	}
-
-	if !isLoopback && !hasValidSession(r) {
-		http.Error(w, "Forbidden: loopback or authentication required", http.StatusForbidden)
-		return
-	}
-
-	cfg := loadConfig()
-
-	if r.Method == http.MethodPost {
-		var req struct {
-			Enabled *bool `json:"enabled"`
-		}
-		if r.Body != nil {
-			_ = json.NewDecoder(r.Body).Decode(&req)
-		}
-
-		if req.Enabled != nil {
-			cfg.TrayEnabled = *req.Enabled
-			_ = saveConfig(cfg)
-			_ = ensureUserTrayService(cfg.TrayEnabled)
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"success":      true,
-		"tray_enabled": cfg.TrayEnabled,
-		"active":       isUserTrayRunning() || GlobalTrayManager.IsRunning(),
-	})
 }
 

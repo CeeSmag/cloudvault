@@ -37,6 +37,6 @@ else
     fi
 fi
 
-echo -e "\n==================== RECENT TRAY & APP LOGS ==============="
+echo -e "\n==================== RECENT APP LOGS ==============="
 journalctl -u cloudvault -n 6 --no-pager -o cat 2>/dev/null
 echo "==========================================================="

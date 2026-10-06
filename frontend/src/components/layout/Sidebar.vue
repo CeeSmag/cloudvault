@@ -10,7 +10,6 @@ import {
   FolderOpen,
   Wifi,
   WifiOff,
-  Sliders,
   Copy,
   Check,
   Box,
@@ -146,7 +145,7 @@ function copyTailscaleUrl() {
         </nav>
       </div>
 
-      <!-- Bottom: System Status, Storage, Tailscale & Tray -->
+      <!-- Bottom: System Status, Storage & Tailscale -->
       <div class="p-4 border-t border-vault-800 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <!-- Storage Capacity Gauge -->
         <div class="bg-vault-950/70 p-3 rounded-xl border border-vault-800/80">
@@ -203,31 +202,6 @@ function copyTailscaleUrl() {
               <Copy v-else :size="13" />
             </button>
           </div>
-        </div>
-
-        <!-- Desktop System Tray Toggle -->
-        <div class="bg-vault-950/70 p-3 rounded-xl border border-vault-800/80 flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <Sliders :size="15" class="text-slate-400" />
-            <div>
-              <div class="text-xs font-medium text-slate-300">KDE System Tray</div>
-              <div class="text-[10px] text-slate-500">
-                {{ systemStore.tray?.active ? 'Running in panel' : 'Standby / Disabled' }}
-              </div>
-            </div>
-          </div>
-
-          <button
-            @click="systemStore.toggleTray"
-            :disabled="systemStore.isLoading"
-            class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
-            :class="systemStore.tray?.tray_enabled ? 'bg-primary-600' : 'bg-vault-800'"
-          >
-            <span
-              class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out"
-              :class="systemStore.tray?.tray_enabled ? 'translate-x-4' : 'translate-x-0'"
-            ></span>
-          </button>
         </div>
       </div>
     </aside>

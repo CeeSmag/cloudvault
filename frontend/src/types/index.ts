@@ -49,12 +49,6 @@ export interface StorageStats {
   }
 }
 
-export interface SystemTrayStatus {
-  success: boolean
-  tray_enabled: boolean
-  active: boolean
-}
-
 export type ViewMode = 'list' | 'grid'
 export type SortKey = 'name' | 'size' | 'modified_at' | 'created_at' | 'type'
 export type SortOrder = 'asc' | 'desc'

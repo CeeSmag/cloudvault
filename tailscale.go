@@ -347,7 +347,7 @@ func getEmbeddedTailscaleStatus() TailscaleLiveInfo {
 	}
 }
 
-// checkEmbeddedTailscaleStatus returns status information for tray and stats if embedded TS is in use.
+// checkEmbeddedTailscaleStatus returns status information for dashboard, health API, and stats if embedded TS is in use.
 func checkEmbeddedTailscaleStatus() (bool, string, string, bool) {
 	cfg := loadConfig()
 	if !cfg.TailscaleEnabled && cfg.TailscaleAuthKey == "" {

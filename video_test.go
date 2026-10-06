@@ -97,6 +97,16 @@ func TestVideoFeatures(t *testing.T) {
 
 	// 6. Test Video Optimize Status Endpoint
 	t.Run("VideoOptimizeStatusExists", func(t *testing.T) {
+		webPath := "/home/user/cloudvault/new/sample_web.mp4"
+		createdTemp := false
+		if _, err := os.Stat(webPath); os.IsNotExist(err) {
+			_ = os.WriteFile(webPath, []byte("dummy mp4"), 0644)
+			createdTemp = true
+		}
+		if createdTemp {
+			defer os.Remove(webPath)
+		}
+
 		req := httptest.NewRequest(http.MethodGet, "/api/fs/video/optimize?path=/new/sample.mov", nil)
 		w := httptest.NewRecorder()
 		handleVideoOptimizeStatus(w, req)

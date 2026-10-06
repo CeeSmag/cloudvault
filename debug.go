@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -460,15 +461,17 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 	}
 
 	// 7. Tailscale Mesh Network Check
-	if _, err := exec.LookPath("tailscale"); err != nil {
-		addCheck("Tailscale Mesh Network", "WARN", "Tailscale not installed", "Not installed")
-	} else {
-		tsInfo := getTailscaleLiveInfo()
-		if tsInfo.Connected {
-			addCheck("Tailscale Mesh Network", "PASS", fmt.Sprintf("Connected (IP: %s, MagicDNS: %s)", tsInfo.IP, tsInfo.MagicDNS), "")
+	tsInfo := getTailscaleLiveInfo()
+	if tsInfo.Connected {
+		addCheck("Tailscale Mesh Network", "PASS", fmt.Sprintf("Connected (IP: %s, MagicDNS: %s)", tsInfo.IP, tsInfo.MagicDNS), "")
+	} else if cfg.TailscaleEnabled {
+		if tsInfo.AuthURL != "" {
+			addCheck("Tailscale Mesh Network", "WARN", "Embedded node pending login authentication", tsInfo.AuthURL)
 		} else {
-			addCheck("Tailscale Mesh Network", "WARN", "Installed but offline or disconnected", "")
+			addCheck("Tailscale Mesh Network", "WARN", "Embedded node offline or connecting", "")
 		}
+	} else {
+		addCheck("Tailscale Mesh Network", "PASS", "Embedded Tailscale disabled in configuration", "")
 	}
 
 	// 8. Master Access Password & Security Check
@@ -791,4 +794,140 @@ func handleSystemLogsClear(w http.ResponseWriter, r *http.Request) {
 		"success": true,
 		"message": "Log buffer cleared",
 	})
+}
+
+var serverStartTime = time.Now()
+
+// HealthSummary provides a concise, high-speed status report for UI widgets, plasmoids, and monitoring.
+type HealthSummary struct {
+	Timestamp  string `json:"timestamp"`
+	CloudVault struct {
+		Online           bool    `json:"online"`
+		PID              int     `json:"pid"`
+		Uptime           string  `json:"uptime"`
+		UptimeSeconds    int64   `json:"uptime_seconds"`
+		ListenAddr       string  `json:"listen_addr"`
+		StorageDir       string  `json:"storage_dir"`
+		DiskFreeGB       float64 `json:"disk_free_gb"`
+		DiskTotalGB      float64 `json:"disk_total_gb"`
+		DiskUsagePercent float64 `json:"disk_usage_percent"`
+	} `json:"cloudvault"`
+	Tailscale struct {
+		Enabled      bool   `json:"enabled"`
+		Connected    bool   `json:"connected"`
+		Mode         string `json:"mode"`
+		Hostname     string `json:"hostname"`
+		MagicDNS     string `json:"magic_dns"`
+		IP           string `json:"ip"`
+		ServeURL     string `json:"serve_url"`
+		HTTPSEnabled bool   `json:"https_enabled"`
+		AuthURL      string `json:"auth_url,omitempty"`
+	} `json:"tailscale"`
+	Health struct {
+		Status       string  `json:"status"` // "HEALTHY", "DEGRADED", "ERROR"
+		ScorePercent int     `json:"score_percent"`
+		ChecksPassed int     `json:"checks_passed"`
+		ChecksTotal  int     `json:"checks_total"`
+		Checks       []DoctorCheckItem `json:"checks"`
+	} `json:"health"`
+	Errors struct {
+		Count       int        `json:"count"`
+		HasCritical bool       `json:"has_critical"`
+		Recent      []LogEntry `json:"recent"`
+	} `json:"errors"`
+	Metrics struct {
+		HeapAllocMB float64 `json:"heap_alloc_mb"`
+		SysRAMMB    float64 `json:"sys_ram_mb"`
+		Goroutines  int     `json:"goroutines"`
+	} `json:"metrics"`
+}
+
+// GetHealthSummary generates a fast, consolidated system health report.
+func GetHealthSummary(cfg *Config) HealthSummary {
+	var summary HealthSummary
+	summary.Timestamp = time.Now().Format(time.RFC3339)
+
+	// 1. CloudVault Core
+	summary.CloudVault.Online = true
+	summary.CloudVault.PID = os.Getpid()
+	uptimeDuration := time.Since(serverStartTime).Round(time.Second)
+	summary.CloudVault.Uptime = uptimeDuration.String()
+	summary.CloudVault.UptimeSeconds = int64(uptimeDuration.Seconds())
+	summary.CloudVault.ListenAddr = formatListenAddr(cfg.ListenAddr)
+	summary.CloudVault.StorageDir = cfg.StorageDir
+
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(cfg.StorageDir, &stat); err == nil && stat.Blocks > 0 {
+		total := stat.Blocks * uint64(stat.Bsize)
+		free := stat.Bavail * uint64(stat.Bsize)
+		totGB := float64(total) / (1024 * 1024 * 1024)
+		freeGB := float64(free) / (1024 * 1024 * 1024)
+		summary.CloudVault.DiskTotalGB = math.Round(totGB*10) / 10
+		summary.CloudVault.DiskFreeGB = math.Round(freeGB*10) / 10
+		used := float64(total - free)
+		summary.CloudVault.DiskUsagePercent = math.Round((used/float64(total))*1000) / 10
+	}
+
+	// 2. Tailscale
+	tsInfo := getTailscaleLiveInfo()
+	summary.Tailscale.Enabled = cfg.TailscaleEnabled
+	summary.Tailscale.Connected = tsInfo.Connected
+	summary.Tailscale.Mode = "embedded"
+	summary.Tailscale.Hostname = cfg.TailscaleHostname
+	summary.Tailscale.MagicDNS = tsInfo.MagicDNS
+	summary.Tailscale.IP = tsInfo.IP
+	summary.Tailscale.ServeURL = tsInfo.ServeURL
+	summary.Tailscale.HTTPSEnabled = cfg.TailscaleHTTPS
+	summary.Tailscale.AuthURL = tsInfo.AuthURL
+
+	// 3. Overall Health & Doctor Checks
+	doc := RunCloudVaultDoctor(cfg)
+	summary.Health.Status = string(doc.OverallStatus)
+	summary.Health.Checks = doc.Checks
+	summary.Health.ChecksTotal = len(doc.Checks)
+	passed := 0
+	for _, c := range doc.Checks {
+		if c.Status == "PASS" {
+			passed++
+		}
+	}
+	summary.Health.ChecksPassed = passed
+	if summary.Health.ChecksTotal > 0 {
+		summary.Health.ScorePercent = int(float64(passed) / float64(summary.Health.ChecksTotal) * 100)
+	} else {
+		summary.Health.ScorePercent = 100
+	}
+
+	// 4. Errors & Diagnostics
+	recentErrors := GlobalLogBuffer.GetErrors(10)
+	summary.Errors.Count = len(recentErrors)
+	summary.Errors.Recent = recentErrors
+	for _, errLog := range recentErrors {
+		if errLog.Level == LevelError {
+			summary.Errors.HasCritical = true
+			break
+		}
+	}
+
+	// 5. Lightweight Metrics
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	summary.Metrics.HeapAllocMB = math.Round((float64(mem.HeapAlloc)/(1024*1024))*10) / 10
+	summary.Metrics.SysRAMMB = math.Round((float64(mem.Sys)/(1024*1024))*10) / 10
+	summary.Metrics.Goroutines = runtime.NumGoroutine()
+
+	return summary
+}
+
+// handleSystemHealth serves GET /api/system/health.
+func handleSystemHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	cfg := loadConfig()
+	summary := GetHealthSummary(cfg)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	json.NewEncoder(w).Encode(summary)
 }

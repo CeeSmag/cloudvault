@@ -2,7 +2,7 @@
 
 CloudVault is a lightweight, zero-dependency, self-hosted personal cloud storage and web file manager. It compiles into a single, standalone static binary with an embedded modern Single Page Application (SPA), requiring **no Docker**, external databases, or runtime dependencies.
 
-CloudVault features an interactive `btop`-style terminal management dashboard, a zero-config self-installation wizard, native KDE Plasma / FreeDesktop system tray integration, automated Tailscale HTTPS mesh networking, and a full system uninstaller.
+CloudVault features an interactive `btop`-style terminal management dashboard, a zero-config self-installation wizard, automated embedded Tailscale HTTPS mesh networking, and a full system uninstaller.
 
 ---
 
@@ -74,34 +74,31 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [8]  Enable Tailscale Run on Startup [systemd: YES] ✓                                                              │
 │ [9]  Set Max Upload File Limit & Chunk Size [5000 MB]                                                              │
 │ [10] Trash Bin Auto-Pruning Retention TTL [30 Days]                                                                │
-│ [11] Toggle Desktop System Tray Integration [KDE Plasma: ON] ✓                                                     │
-│ [12] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                    │
-│ [13] Apply Settings & Launch Web Application (or press Enter)                                                      │
+│ [11] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                    │
+│ [12] Apply Settings & Launch Web Application (or press Enter)                                                      │
 │ [99] Uninstall CloudVault & Tailscale (Complete Cleanup)                                                           │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- [1] Start  [2] Stop  [3-13] Settings  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
+ [1] Start  [2] Stop  [3-12] Settings  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
 
-[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [1-13, r, o, 99, q] or [Enter]:
+[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [1-12, r, o, 99, q] or [Enter]:
 ```
 
 ### Dashboard Menu Options
 
 | Key | Action | Description |
 |---|---|---|
-| `[1]` / `[start]` | **Start Services** | Launches `cloudvault.service` & `tailscaled.service`, opens the listening port, and restores the Tailscale HTTPS serve proxy. |
-| `[2]` / `[stop]` | **Stop Services** | Halts `cloudvault.service` & `tailscaled.service`, closes the listening port, and severs remote Tailscale access. |
+| `[1]` / `[start]` | **Start Services** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale HTTPS serve proxy. |
+| `[2]` / `[stop]` | **Stop Services** | Halts `cloudvault.service`, closes the listening port, and severs remote Tailscale access. |
 | `[3]` | **Configure Master Password** | Prompts securely to update the web login authentication password. |
-| `[4]` / `[t]` | **Tailscale Download & Setup** | Installs Tailscale via `pacman` and authenticates node on your Tailnet. |
+| `[4]` / `[t]` | **Tailscale Setup** | Configures embedded Tailscale node and auth key. |
 | `[5]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
 | `[7]` | **CloudVault Autostart** | Toggles `systemctl enable/disable cloudvault.service`. |
-| `[8]` | **Tailscale Autostart** | Toggles `systemctl enable/disable tailscaled.service`. |
-| `[9]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
-| `[10]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
-| `[11]` | **Desktop System Tray** | Toggles KDE Plasma D-Bus StatusNotifierItem integration dynamically. |
-| `[12]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
-| `[13]` / `[0]` | **Apply & Launch Web App** | Applies configuration and opens web application or foreground monitor. |
+| `[8]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
+| `[9]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
+| `[10]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
+| `[11]` / `[0]` | **Apply & Launch Web App** | Applies configuration and opens web application or foreground monitor. |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[o]` | **Open Web UI** | Opens the CloudVault web client in your default web browser (`xdg-open`). |
 | `[99]` | **Complete Uninstaller** | Complete cleanup tool to remove CloudVault, Tailscale, and restore system state. |
@@ -109,38 +106,21 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 
 ---
 
-## 3. Desktop System Tray Integration (KDE Plasma / FreeDesktop)
-
-CloudVault includes a native D-Bus FreeDesktop `StatusNotifierItem` (SNI) implementation built directly into the binary with zero CGo dependencies.
-
-### Features
-- **Dynamic Tray Status**: Displays an icon with live status in KDE Plasma, GNOME (with AppIndicator), XFCE, and other FreeDesktop-compliant system trays.
-- **Context Menu Actions**:
-  - **Open Dashboard**: Spawns your desktop terminal emulator (`konsole`, `alacritty`, `kitty`, `ptyxis`, `gnome-terminal`, `xterm`) running `cloudvault`.
-  - **Open Web UI**: Opens the CloudVault web client in your default web browser (`xdg-open`).
-  - **Restart Server**: Instantly reloads the background service.
-  - **Stop Server**: Halts the web server.
-  - **Exit / Hide Tray**: Unregisters cleanly from D-Bus `StatusNotifierWatcher` without crashing or restarting the desktop shell.
-- **Live In-Memory Sync**: Toggling tray integration from Option `[11]` in the dashboard synchronizes instantly with the running daemon over an internal loopback API (`POST /api/system/tray`) without needing to restart the server.
-
----
-
-## 4. Tailscale HTTPS Mesh Networking
+## 3. Tailscale HTTPS Mesh Networking
 
 CloudVault provides seamless zero-config remote access across your private Tailscale network (Tailnet) with valid HTTPS certificates:
 
-- **First-Time Pacman Installer**: If Tailscale is not detected on Arch Linux / CachyOS systems, the dashboard prompts to download and install it automatically via `pacman -Sy --noconfirm tailscale` with a secure sudo prompt.
-- **Tailscale Serve Proxy**: Automatically runs `tailscale serve` to expose CloudVault over an encrypted, authenticated HTTPS domain (e.g. `https://your-machine.example.ts.net`) with automatic Let's Encrypt certificates managed by Tailscale.
-- **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router ports or exposing your IP address to the public internet.
+- **In-Process tsnet Node**: CloudVault embeds Tailscale directly inside the process without needing root permissions, TUN adapters, or host daemons.
+- **Tailscale HTTPS**: Exposes CloudVault over an encrypted, authenticated HTTPS domain (e.g. `https://cloudvault.example.ts.net`) with automatic Let's Encrypt certificates managed by Tailscale.
+- **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router router ports.
 
 ---
 
-## 5. Complete System Uninstaller (`[99]`)
+## 4. Complete System Uninstaller (`[99]`)
 
-To completely remove CloudVault and all associated components, select Option `[99]` from the dashboard. The uninstaller executes an automated 7-step rollback:
+To completely remove CloudVault and all associated components, select Option `[99]` from the dashboard. The uninstaller executes an automated cleanup:
 
-1. **Desktop System Tray**: Unexports and removes the KDE Plasma `StatusNotifierItem` D-Bus registration.
-2. **Systemd Service**: Stops, disables, and deletes `/etc/systemd/system/cloudvault.service`, followed by `systemctl daemon-reload`.
+1. **Systemd Service**: Stops, disables, and deletes `/etc/systemd/system/cloudvault.service`, followed by `systemctl daemon-reload`.
 3. **Tailscale Proxy**: Resets `tailscale serve` configurations and disconnects the node mesh.
 4. **Tailscale Daemon**: Stops and disables `tailscaled.service`.
 5. **Tailscale Package**: Uninstalls Tailscale via `pacman -Rns --noconfirm tailscale` and cleans `/var/lib/tailscale`.
@@ -204,8 +184,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "storage_dir": "/home/user/cloudvault",
   "trash_dir": "/home/user/cloudvault/.trash",
   "max_upload_mb": 5000,
-  "trash_ttl_days": 30,
-  "tray_enabled": true
+  "trash_ttl_days": 30
 }
 ```
 
@@ -217,11 +196,10 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
-| `tray_enabled` | Boolean | Whether the KDE Plasma / FreeDesktop system tray icon is enabled. |
 
 ---
 
-## 8. Optional CLI Overrides (Headless & Automation)
+## 7. Optional CLI Overrides (Headless & Automation)
 
 While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, Docker containers, and CI/CD pipelines:
 
@@ -243,7 +221,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 
 ---
 
-## 9. REST API Specification
+## 8. REST API Specification
 
 ### Authentication Endpoints
 - `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie.
@@ -269,11 +247,6 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 | `POST` | `/api/fs/content` | Saves text content back to file (`path`, `content`) |
 | `GET` | `/api/fs/search` | Queries file or directory names recursively (`query`, `mode`, `path`, `recursive`) |
 | `GET` | `/api/fs/stats` | Returns total bytes used, file count, directory count, trash count |
-
-### System & Daemon Management API (Protected / Loopback)
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/system/tray` | Toggles or syncs KDE Plasma system tray state in-memory (`{ "enabled": true/false }`) |
 
 ---
 

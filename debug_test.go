@@ -353,4 +353,43 @@ func TestDebugSubsystem(t *testing.T) {
 			t.Fatal("expected non-nil fallback report when daemon is offline")
 		}
 	})
+
+	t.Run("HealthSummaryAPI", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cfg := &Config{
+			ListenAddr:     "127.0.0.1:8080",
+			StorageDir:     tempDir,
+			TrashDir:       filepath.Join(tempDir, ".trash"),
+			MasterPassword: "testpassword",
+		}
+
+		summary := GetHealthSummary(cfg)
+		if !summary.CloudVault.Online {
+			t.Errorf("expected CloudVault.Online to be true")
+		}
+		if summary.CloudVault.PID <= 0 {
+			t.Errorf("expected valid PID, got %d", summary.CloudVault.PID)
+		}
+		if summary.Health.ChecksTotal <= 0 {
+			t.Errorf("expected checks > 0, got %d", summary.Health.ChecksTotal)
+		}
+
+		// Test HTTP endpoint GET /api/system/health
+		req := httptest.NewRequest(http.MethodGet, "/api/system/health", nil)
+		rec := httptest.NewRecorder()
+		handleSystemHealth(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK from /api/system/health, got %d", rec.Code)
+		}
+
+		var parsed HealthSummary
+		if err := json.NewDecoder(rec.Body).Decode(&parsed); err != nil {
+			t.Fatalf("failed to decode health summary response: %v", err)
+		}
+
+		if parsed.CloudVault.ListenAddr == "" {
+			t.Errorf("expected non-empty ListenAddr")
+		}
+	})
 }

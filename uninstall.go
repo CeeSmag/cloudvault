@@ -35,7 +35,6 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		fmt.Sprintf("%sand revert all system modifications:%s", colRed, ansiReset),
 		"",
 		"  • Stop & remove CloudVault systemd service (cloudvault.service)",
-		"  • Unregister and remove KDE Plasma desktop system tray icon",
 		"  • Reset Tailscale HTTPS Serve proxy & disconnect mesh network",
 		"  • Stop & disable Tailscale system daemon (tailscaled.service)",
 		"  • Uninstall Tailscale package via pacman (Arch Linux / CachyOS)",
@@ -89,15 +88,8 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	fmt.Printf("               %sBeginning Full System Cleanup%s\n", ansiBold+colWhite, ansiReset)
 	fmt.Printf("%s==================================================================%s\n\n", colBorder, ansiReset)
 
-	// Step 1: Stop and Unregister KDE Plasma System Tray
-	fmt.Printf("%s[Step 1/7] Removing KDE Plasma Desktop System Tray Integration...%s\n", ansiBold+colCyan, ansiReset)
-	_ = ensureUserTrayService(false)
-	GlobalTrayManager.Stop()
-	time.Sleep(300 * time.Millisecond)
-	fmt.Printf("  %s✓ KDE Plasma StatusNotifierItem tray icon unexported and removed.%s\n\n", colNeonGreen, ansiReset)
-
-	// Step 2: Stop and Remove CloudVault Systemd Service
-	fmt.Printf("%s[Step 2/7] Stopping and Disabling CloudVault Systemd Service...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 1: Stop and Remove CloudVault Systemd Service
+	fmt.Printf("%s[Step 1/6] Stopping and Disabling CloudVault Systemd Service...%s\n", ansiBold+colCyan, ansiReset)
 	_ = exec.Command("sudo", "systemctl", "stop", "cloudvault").Run()
 	_ = exec.Command("sudo", "systemctl", "disable", "cloudvault").Run()
 	_ = exec.Command("sudo", "rm", "-f", "/etc/systemd/system/cloudvault.service").Run()
@@ -106,8 +98,8 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	_ = exec.Command("sudo", "systemctl", "reset-failed").Run()
 	fmt.Printf("  %s✓ cloudvault.service stopped, disabled, and removed from /etc/systemd/system/.%s\n\n", colNeonGreen, ansiReset)
 
-	// Step 3: Reset Tailscale HTTPS Serve and Disconnect
-	fmt.Printf("%s[Step 3/7] Resetting Tailscale HTTPS Serve Proxy & Disconnecting Node...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 2: Reset Tailscale HTTPS Serve and Disconnect
+	fmt.Printf("%s[Step 2/6] Resetting Tailscale HTTPS Serve Proxy & Disconnecting Node...%s\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("tailscale"); err == nil {
 		_ = exec.Command("sudo", "tailscale", "serve", "reset").Run()
 		_ = exec.Command("sudo", "tailscale", "down").Run()
@@ -116,14 +108,14 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		fmt.Printf("  %s✓ Tailscale binary not found (skipped).%s\n\n", ansiDim, ansiReset)
 	}
 
-	// Step 4: Stop and Disable Tailscaled Daemon
-	fmt.Printf("%s[Step 4/7] Stopping and Disabling Tailscale Daemon (tailscaled.service)...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 3: Stop and Disable Tailscaled Daemon
+	fmt.Printf("%s[Step 3/6] Stopping and Disabling Tailscale Daemon (tailscaled.service)...%s\n", ansiBold+colCyan, ansiReset)
 	_ = exec.Command("sudo", "systemctl", "stop", "tailscaled").Run()
 	_ = exec.Command("sudo", "systemctl", "disable", "tailscaled").Run()
 	fmt.Printf("  %s✓ tailscaled.service stopped and disabled on startup.%s\n\n", colNeonGreen, ansiReset)
 
-	// Step 5: Uninstall Tailscale package via pacman (optional)
-	fmt.Printf("%s[Step 5/7] Tailscale Package Cleanup...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 4: Uninstall Tailscale package via pacman (optional)
+	fmt.Printf("%s[Step 4/6] Tailscale Package Cleanup...%s\n", ansiBold+colCyan, ansiReset)
 	if _, err := exec.LookPath("pacman"); err == nil {
 		if err := exec.Command("pacman", "-Qi", "tailscale").Run(); err == nil {
 			fmt.Printf("Do you also want to completely uninstall the Tailscale package from your OS\nand purge all Tailscale configuration and state (/var/lib/tailscale)?\n")
@@ -155,16 +147,16 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		fmt.Printf("  %s✓ Pacman package manager not present (skipped).%s\n\n", ansiDim, ansiReset)
 	}
 
-	// Step 6: Remove Global Command PATH Symlinks
-	fmt.Printf("%s[Step 6/7] Removing Global Command PATH Symlinks...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 5: Remove Global Command PATH Symlinks
+	fmt.Printf("%s[Step 5/6] Removing Global Command PATH Symlinks...%s\n", ansiBold+colCyan, ansiReset)
 	_ = exec.Command("sudo", "rm", "-f", "/usr/local/bin/cloudvault").Run()
 	if homeDir != "" {
 		_ = os.Remove(filepath.Join(homeDir, ".local", "bin", "cloudvault"))
 	}
 	fmt.Printf("  %s✓ Command symlinks removed from /usr/local/bin/cloudvault and ~/.local/bin/cloudvault.%s\n\n", colNeonGreen, ansiReset)
 
-	// Step 7: Configuration and Storage Pool Cleanup
-	fmt.Printf("%s[Step 7/7] Cleaning Configuration & Storage Pool...%s\n", ansiBold+colCyan, ansiReset)
+	// Step 6: Configuration and Storage Pool Cleanup
+	fmt.Printf("%s[Step 6/6] Cleaning Configuration & Storage Pool...%s\n", ansiBold+colCyan, ansiReset)
 	cfgFile := configFilePath()
 	if cfgFile != "" {
 		_ = os.Remove(cfgFile)

@@ -55,7 +55,6 @@ type Config struct {
 	TrashDir          string `json:"trash_dir"`
 	MaxUploadMB       int64  `json:"max_upload_mb"`
 	TrashTTLDays      int    `json:"trash_ttl_days"`
-	TrayEnabled       bool   `json:"tray_enabled"`
 	Debug             bool   `json:"debug"`
 	TailscaleEnabled  bool   `json:"tailscale_enabled"`
 	TailscaleAuthKey  string `json:"tailscale_auth_key"`
@@ -74,7 +73,6 @@ func defaultConfig() *Config {
 		TrashDir:          filepath.Join(storagePath, ".trash"),
 		MaxUploadMB:       5000,
 		TrashTTLDays:      30,
-		TrayEnabled:       true,
 		Debug:             false,
 		TailscaleEnabled:  false,
 		TailscaleAuthKey:  "",

@@ -3,7 +3,6 @@ import type {
   TrashItem,
   FileProperties,
   StorageStats,
-  SystemTrayStatus,
   ConflictResolution,
   VideoMetadata,
   OptimizeJob
@@ -195,18 +194,6 @@ export const api = {
   // System & Stats
   async getStats(): Promise<StorageStats> {
     return request<StorageStats>('/api/fs/stats')
-  },
-
-  async getTrayStatus(): Promise<SystemTrayStatus> {
-    return request<SystemTrayStatus>('/api/system/tray')
-  },
-
-  async setTrayEnabled(enabled: boolean): Promise<SystemTrayStatus> {
-    return request<SystemTrayStatus>('/api/system/tray', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    })
   },
 
   // URL helpers
