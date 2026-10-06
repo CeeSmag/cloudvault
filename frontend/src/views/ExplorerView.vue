@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
 import { api } from '../api/client'
@@ -34,6 +34,12 @@ const renamingItem = ref<FileItem | null>(null)
 const propertiesItem = ref<FileItem | null>(null)
 const deletingItem = ref<FileItem | null>(null)
 const previewingItem = ref<FileItem | null>(null)
+
+watch(() => fileStore.previewItem, (val) => {
+  if (val) {
+    previewingItem.value = val
+  }
+})
 
 // Context Menu State
 const contextMenu = ref<{
@@ -456,7 +462,7 @@ async function handleOptimizeVideo(item: FileItem) {
     <PreviewModal
       v-if="previewingItem"
       :item="previewingItem"
-      @close="previewingItem = null"
+      @close="previewingItem = null; fileStore.closePreview()"
       @change-item="previewingItem = $event"
     />
   </div>

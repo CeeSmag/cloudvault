@@ -95,3 +95,22 @@ export interface VideoMetadata {
   needs_stream: boolean
   recommended: 'direct' | 'stream'
 }
+
+export interface OptimizeJob {
+  src_path: string
+  dest_path: string
+  dest_filename: string
+  status: 'idle' | 'converting' | 'completed' | 'failed' | 'exists' | 'cancelled'
+  already_exists?: boolean
+  progress: number
+  speed?: string
+  eta_seconds?: number
+  error?: string
+  start_time?: string
+  duration?: number
+  target?: string
+  target_path?: string
+  message?: string
+  success?: boolean
+}
+

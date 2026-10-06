@@ -49,6 +49,7 @@ function handleChangeItem(newItem: FileItem) {
       v-else-if="category === 'video'"
       :item="activeItem"
       @close="emit('close')"
+      @change-item="handleChangeItem"
     />
 
     <!-- Audio Player -->

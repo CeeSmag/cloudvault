@@ -311,8 +311,9 @@ type DoctorReport struct {
 	OverallStatus string                 `json:"overall_status"` // HEALTHY, DEGRADED, CRITICAL
 	Checks        []DoctorCheckItem      `json:"checks"`
 	Metrics       map[string]interface{} `json:"metrics"`
-	ActiveStreams []ActiveStreamInfo     `json:"active_streams"`
-	RecentErrors  []LogEntry             `json:"recent_errors"`
+	ActiveStreams       []ActiveStreamInfo     `json:"active_streams"`
+	ActiveOptimizations []ActiveOptimizeInfo   `json:"active_optimizations,omitempty"`
+	RecentErrors        []LogEntry             `json:"recent_errors"`
 	VerboseDebug  bool                   `json:"verbose_debug"`
 }
 
@@ -500,6 +501,7 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 	}
 
 	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
+	report.ActiveOptimizations = GlobalOptimizerTracker.GetActiveSummaries()
 	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
 

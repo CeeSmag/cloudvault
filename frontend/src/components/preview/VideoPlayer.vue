@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import type { FileItem, VideoMetadata } from '../../types'
 import { api } from '../../api/client'
+import { useOptimizeStore } from '../../stores/optimize'
 import { formatBytes } from '../../utils'
 import {
   Download,
@@ -12,7 +13,8 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  Sparkles
+  Sparkles,
+  Loader2
 } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -21,9 +23,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'change-item', item: FileItem): void
 }>()
 
+const optimizeStore = useOptimizeStore()
+
 type StreamMode = 'auto' | 'direct' | 'stream_fast' | 'stream_720p' | 'stream_480p'
+
+// Internal reactive item tracking to keep UI and playback state completely in sync
+const activeItem = ref<FileItem>({ ...props.item })
 
 const currentMode = ref<StreamMode>('auto')
 const metadata = ref<VideoMetadata | null>(null)
@@ -33,16 +41,28 @@ const hasError = ref(false)
 const errorMessage = ref('')
 const isModeDropdownOpen = ref(false)
 
-// Background optimization state
-const isOptimizing = ref(false)
-const optimizeSuccess = ref(false)
-const optimizeMessage = ref('')
-
 const videoRef = ref<HTMLVideoElement | null>(null)
+
+// Check if currently playing file is already web-optimized
+const isCurrentFileWebOptimized = computed(() => {
+  return activeItem.value.name.toLowerCase().endsWith('_web.mp4')
+})
+
+// Background optimization state from store
+const currentJob = computed(() => optimizeStore.getJob(activeItem.value.path))
+const isJobConverting = computed(() => !isCurrentFileWebOptimized.value && currentJob.value?.status === 'converting')
+const isJobReady = computed(() => {
+  if (isCurrentFileWebOptimized.value) return false
+  return (
+    currentJob.value?.status === 'completed' ||
+    currentJob.value?.status === 'exists' ||
+    !!currentJob.value?.already_exists
+  )
+})
 
 // Check if file is non-native format (MKV, AVI, etc.)
 const ext = computed(() => {
-  const parts = props.item.name.toLowerCase().split('.')
+  const parts = activeItem.value.name.toLowerCase().split('.')
   return parts.length > 1 ? parts.pop() || '' : ''
 })
 
@@ -55,21 +75,26 @@ const effectiveMode = computed<StreamMode>(() => {
     return currentMode.value
   }
   // In auto mode:
+  // 1. Web-optimized MP4 files ALWAYS direct play with FastStart native decode
+  if (isCurrentFileWebOptimized.value) {
+    return 'direct'
+  }
+  // 2. Incompatible containers default to fast remux stream
   if (isKnownIncompatibleContainer.value) {
     return 'stream_fast'
   }
   if (metadata.value?.needs_stream) {
     return 'stream_fast'
   }
-  // Large files (>80MB) that aren't faststart start much faster via stream_fast
-  if ((props.item.size || 0) > 80 * 1024 * 1024 && metadata.value && !metadata.value.is_faststart) {
+  // 3. Large non-faststart files start faster via fast stream
+  if ((activeItem.value.size || 0) > 80 * 1024 * 1024 && metadata.value && !metadata.value.is_faststart) {
     return 'stream_fast'
   }
   return 'direct'
 })
 
 const videoSrc = computed(() => {
-  const p = encodeURIComponent(props.item.path)
+  const p = encodeURIComponent(activeItem.value.path)
   switch (effectiveMode.value) {
     case 'stream_fast':
       return `/api/fs/video/stream?path=${p}&quality=original`
@@ -111,16 +136,58 @@ const shortModeLabel = computed(() => {
   }
 })
 
-onMounted(async () => {
+function formatEta(seconds?: number): string {
+  if (!seconds || seconds <= 0) return 'calculating...'
+  if (seconds < 60) return `~${seconds}s left`
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `~${mins}m ${secs}s left`
+}
+
+async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
+  activeItem.value = { ...item }
+  hasError.value = false
+  errorMessage.value = ''
+  isBuffering.value = true
+  currentMode.value = item.name.toLowerCase().endsWith('_web.mp4') ? 'direct' : preferredMode
+  metadata.value = null
+  isLoadingMeta.value = true
+
+  if (!item.name.toLowerCase().endsWith('_web.mp4')) {
+    optimizeStore.checkStatus(item.path).catch(() => {})
+  }
+
   try {
-    isLoadingMeta.value = true
-    const meta = await api.getVideoInfo(props.item.path)
+    const meta = await api.getVideoInfo(item.path)
     metadata.value = meta
   } catch (err) {
     console.warn('Could not probe video metadata:', err)
   } finally {
     isLoadingMeta.value = false
   }
+
+  await nextTick()
+  if (videoRef.value) {
+    videoRef.value.load()
+    videoRef.value.play().catch((e) => {
+      console.info('Autoplay deferred or waiting for user interaction:', e)
+    })
+  }
+}
+
+// Watch for external item changes (e.g. user navigation)
+watch(
+  () => props.item,
+  (newItem) => {
+    if (newItem && newItem.path !== activeItem.value.path) {
+      loadFile(newItem)
+    }
+  },
+  { deep: true }
+)
+
+onMounted(() => {
+  loadFile(props.item)
 })
 
 function setMode(mode: StreamMode) {
@@ -135,13 +202,20 @@ function setMode(mode: StreamMode) {
 }
 
 function handleVideoError() {
-  // 1. If direct play errored on a non-stream mode, automatically switch to fast stream
+  console.warn('Video error on mode:', effectiveMode.value, 'for file:', activeItem.value.name)
+  // 1. If direct play errored on a non-stream mode:
   if (effectiveMode.value === 'direct') {
-    console.info('Direct playback failed, switching to Fast Stream...')
-    setMode('stream_fast')
-    return
+    if (!isCurrentFileWebOptimized.value) {
+      console.info('Direct playback failed, switching to Fast Stream...')
+      setMode('stream_fast')
+      return
+    } else {
+      console.info('Direct MP4 playback failed, fallback to 720p Mobile Stream...')
+      setMode('stream_720p')
+      return
+    }
   }
-  // 2. If fast stream remux errored (e.g. mobile Safari unable to decode raw container timestamps), auto-fallback to 720p transcode!
+  // 2. If fast stream remux errored:
   if (effectiveMode.value === 'stream_fast') {
     console.info('Fast stream remux failed on this device, auto-fallback to 720p Mobile Stream...')
     setMode('stream_720p')
@@ -149,25 +223,66 @@ function handleVideoError() {
   }
   isBuffering.value = false
   hasError.value = true
-  errorMessage.value = 'Playback failed. Your browser cannot decode this format directly. Try 720p mobile transcode below.'
+  errorMessage.value = 'Playback failed. Your browser cannot decode this format directly. Try 720p or 480p mobile stream below.'
+}
+
+async function playOptimizedVersion() {
+  const job = currentJob.value
+  const targetPath = job?.dest_path || job?.target_path
+  const targetName = job?.dest_filename || job?.target || `${activeItem.value.name}_web.mp4`
+  if (!targetPath) return
+
+  // 1. Reset error state immediately so error modal vanishes!
+  hasError.value = false
+  errorMessage.value = ''
+  currentMode.value = 'direct'
+  isBuffering.value = true
+
+  // 2. Fetch real file properties (size) in background
+  let realSize = activeItem.value.size || 0
+  try {
+    const prop = await api.getProperties(targetPath)
+    if (prop && prop.size) realSize = prop.size
+  } catch {}
+
+  const newItem: FileItem = {
+    name: targetName,
+    path: targetPath,
+    is_dir: false,
+    size: realSize,
+    mime_type: 'video/mp4',
+    created_at: Date.now(),
+    modified_at: Date.now(),
+    permissions: '-rw-r--r--'
+  }
+
+  activeItem.value = newItem
+  emit('change-item', newItem)
+
+  // 3. User gesture synchronous play!
+  if (videoRef.value) {
+    videoRef.value.src = `/api/fs/raw?path=${encodeURIComponent(targetPath)}`
+    videoRef.value.load()
+    videoRef.value.play().catch((err) => {
+      console.warn('Direct play catch:', err)
+    })
+  }
+
+  // 4. Update metadata in background
+  api.getVideoInfo(targetPath).then((m) => {
+    metadata.value = m
+  }).catch(() => {})
 }
 
 async function triggerOptimize() {
-  if (isOptimizing.value) return
-  isOptimizing.value = true
-  optimizeSuccess.value = false
-  optimizeMessage.value = ''
+  if (isJobConverting.value) return
   try {
-    const res = await api.optimizeVideo(props.item.path)
-    optimizeSuccess.value = true
-    optimizeMessage.value = `Creating optimized web MP4 (${res.target}) in background...`
-    setTimeout(() => {
-      optimizeMessage.value = ''
-    }, 6000)
+    const job = await optimizeStore.startOptimization(activeItem.value.path)
+    if (job.status === 'exists' || job.already_exists) {
+      playOptimizedVersion()
+    }
   } catch (err: any) {
-    optimizeMessage.value = err?.message || 'Failed to start optimization'
-  } finally {
-    isOptimizing.value = false
+    console.warn('Could not start optimization:', err)
   }
 }
 </script>
@@ -180,11 +295,11 @@ async function triggerOptimize() {
       <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
         <Film :size="18" class="text-purple-400 shrink-0" />
         <div class="flex flex-col min-w-0">
-          <h3 class="text-xs sm:text-sm font-semibold text-white truncate max-w-[140px] sm:max-w-xs md:max-w-md" :title="item.name">
-            {{ item.name }}
+          <h3 class="text-xs sm:text-sm font-semibold text-white truncate max-w-[140px] sm:max-w-xs md:max-w-md" :title="activeItem.name">
+            {{ activeItem.name }}
           </h3>
           <span class="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
-            <span>{{ formatBytes(item.size || 0) }}</span>
+            <span>{{ formatBytes(activeItem.size || 0) }}</span>
             <span v-if="metadata?.duration" class="text-slate-500">• {{ Math.floor(metadata.duration / 60) }}m {{ Math.floor(metadata.duration % 60) }}s</span>
             <span v-if="metadata?.video_codec" class="text-slate-500 hidden sm:inline">• {{ metadata.video_codec.toUpperCase() }}</span>
           </span>
@@ -217,7 +332,7 @@ async function triggerOptimize() {
           <!-- Mode Dropdown Menu -->
           <div
             v-if="isModeDropdownOpen"
-            class="absolute right-0 mt-1.5 w-60 bg-vault-900 border border-vault-700/80 rounded-xl shadow-2xl p-1.5 text-xs text-slate-200 select-none z-50 divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-100"
+            class="absolute right-0 mt-1.5 w-60 bg-vault-900 border border-vault-750 rounded-xl shadow-2xl p-1.5 text-xs text-slate-200 select-none z-50 divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-100"
           >
             <div class="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Playback Quality & Speed
@@ -278,25 +393,41 @@ async function triggerOptimize() {
           </div>
         </div>
 
-        <!-- Optimize Button (Desktop / Tablet) -->
+        <!-- Optimize Button / Status (Desktop / Tablet) -->
         <button
-          v-if="isKnownIncompatibleContainer || (metadata && (!metadata.is_faststart || metadata.needs_stream))"
+          v-if="!isCurrentFileWebOptimized && isJobReady"
+          @click="playOptimizedVersion"
+          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700 text-purple-200 rounded-lg text-xs font-medium transition-colors shadow-sm"
+          title="Play web-optimized MP4"
+        >
+          <Sparkles :size="14" class="text-purple-400" />
+          <span>Play Web MP4</span>
+        </button>
+
+        <div
+          v-else-if="!isCurrentFileWebOptimized && isJobConverting"
+          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-950/70 border border-purple-800 text-purple-300 rounded-lg text-xs font-mono"
+        >
+          <Loader2 :size="14" class="animate-spin text-purple-400" />
+          <span>Converting: {{ currentJob?.progress?.toFixed(0) || 0 }}%</span>
+        </div>
+
+        <button
+          v-else-if="!isCurrentFileWebOptimized && (isKnownIncompatibleContainer || (metadata && (!metadata.is_faststart || metadata.needs_stream)))"
           @click="triggerOptimize"
-          :disabled="isOptimizing"
           class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 text-purple-300 hover:text-purple-200 rounded-lg text-xs font-medium transition-colors"
           title="Create permanent web-optimized MP4"
         >
-          <RefreshCw v-if="isOptimizing" :size="14" class="animate-spin text-purple-400" />
-          <Sparkles v-else :size="14" class="text-purple-400" />
-          <span>{{ isOptimizing ? 'Optimizing...' : 'Optimize Video' }}</span>
+          <Sparkles :size="14" class="text-purple-400" />
+          <span>Optimize Video</span>
         </button>
 
         <!-- Download Original -->
         <a
-          :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
-          :download="item.name"
+          :href="`/api/fs/raw?path=${encodeURIComponent(activeItem.path)}`"
+          :download="activeItem.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
-          title="Download Original Video"
+          title="Download Video File"
         >
           <Download :size="17" />
         </a>
@@ -310,20 +441,6 @@ async function triggerOptimize() {
           <X :size="19" />
         </button>
       </div>
-    </div>
-
-    <!-- Optimization Banner Notification -->
-    <div
-      v-if="optimizeMessage"
-      class="bg-purple-950/90 border-b border-purple-800/80 px-4 py-2 text-xs text-purple-200 flex items-center justify-between z-20 animate-in fade-in"
-    >
-      <div class="flex items-center gap-2">
-        <Sparkles :size="15" class="text-purple-400 shrink-0" />
-        <span>{{ optimizeMessage }}</span>
-      </div>
-      <button @click="optimizeMessage = ''" class="p-1 hover:text-white">
-        <X :size="14" />
-      </button>
     </div>
 
     <!-- Video Stage -->
@@ -362,6 +479,53 @@ async function triggerOptimize() {
             </p>
           </div>
           <div class="flex flex-col gap-2 pt-2">
+            <!-- 1. If Web-Optimized MP4 is already completed or exists -->
+            <button
+              v-if="!isCurrentFileWebOptimized && isJobReady"
+              @click="playOptimizedVersion"
+              class="w-full px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-purple-950/50"
+            >
+              <Sparkles :size="15" />
+              <span>Play Web-Optimized MP4 (Ready)</span>
+            </button>
+
+            <!-- 2. If actively converting: Live In-Modal Progress Bar -->
+            <div
+              v-else-if="!isCurrentFileWebOptimized && isJobConverting"
+              class="w-full bg-vault-950/90 border border-purple-500/50 rounded-xl p-3.5 space-y-2 text-left shadow-inner"
+            >
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-purple-300 flex items-center gap-1.5">
+                  <Loader2 :size="13" class="animate-spin text-purple-400" />
+                  Converting for Web Playback
+                </span>
+                <span class="font-mono text-purple-200 font-bold">
+                  {{ currentJob?.progress?.toFixed(0) || 0 }}%
+                </span>
+              </div>
+              <div class="w-full bg-vault-800 h-2 rounded-full overflow-hidden">
+                <div
+                  class="bg-gradient-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
+                  :style="{ width: `${currentJob?.progress || 0}%` }"
+                />
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                <span>{{ currentJob?.speed || 'encoding' }}</span>
+                <span>{{ formatEta(currentJob?.eta_seconds) }}</span>
+              </div>
+            </div>
+
+            <!-- 3. If idle and not already web-optimized: Convert button -->
+            <button
+              v-else-if="!isCurrentFileWebOptimized"
+              @click="triggerOptimize"
+              class="w-full px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Sparkles :size="15" />
+              <span>Convert to Web-Optimized MP4</span>
+            </button>
+
+            <!-- Transcode Stream buttons -->
             <button
               v-if="effectiveMode !== 'stream_720p'"
               @click="setMode('stream_720p')"
@@ -386,21 +550,14 @@ async function triggerOptimize() {
               <Zap :size="15" />
               <span>Play with Fast Stream</span>
             </button>
-            <button
-              v-if="!isOptimizing && !optimizeSuccess"
-              @click="triggerOptimize"
-              class="w-full px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
-            >
-              <Sparkles :size="15" />
-              <span>Convert to Web-Optimized MP4</span>
-            </button>
+
             <a
-              :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
-              :download="item.name"
+              :href="`/api/fs/raw?path=${encodeURIComponent(activeItem.path)}`"
+              :download="activeItem.name"
               class="w-full px-4 py-2 bg-vault-800 hover:bg-vault-700 text-slate-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
             >
               <Download :size="15" />
-              <span>Download Original</span>
+              <span>Download Video</span>
             </a>
           </div>
         </div>

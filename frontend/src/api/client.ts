@@ -5,7 +5,8 @@ import type {
   StorageStats,
   SystemTrayStatus,
   ConflictResolution,
-  VideoMetadata
+  VideoMetadata,
+  OptimizeJob
 } from '../types'
 
 export class ApiError extends Error {
@@ -287,11 +288,21 @@ export const api = {
     return request<VideoMetadata>(`/api/fs/video/info?path=${encodeURIComponent(path)}`)
   },
 
-  async optimizeVideo(path: string): Promise<{ success: boolean; message: string; target: string }> {
-    return request('/api/fs/video/optimize', {
+  async getOptimizeStatus(path: string): Promise<OptimizeJob> {
+    return request<OptimizeJob>(`/api/fs/video/optimize?path=${encodeURIComponent(path)}`)
+  },
+
+  async optimizeVideo(path: string, force = false): Promise<OptimizeJob> {
+    return request<OptimizeJob>('/api/fs/video/optimize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path })
+      body: JSON.stringify({ path, force })
+    })
+  },
+
+  async cancelOptimize(path: string): Promise<{ success: boolean; cancelled: boolean }> {
+    return request<{ success: boolean; cancelled: boolean }>(`/api/fs/video/optimize?path=${encodeURIComponent(path)}`, {
+      method: 'DELETE'
     })
   }
 }

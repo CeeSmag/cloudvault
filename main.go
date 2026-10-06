@@ -272,8 +272,16 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		handleVideoStream(w, r)
 	case (path == "/video/info" || path == "/video-info") && isGetOrHead:
 		handleVideoInfo(w, r)
-	case (path == "/video/optimize" || path == "/video-optimize") && r.Method == http.MethodPost:
-		handleVideoOptimize(w, r)
+	case (path == "/video/optimize" || path == "/video-optimize"):
+		if isGetOrHead {
+			handleVideoOptimizeStatus(w, r)
+		} else if r.Method == http.MethodPost {
+			handleVideoOptimize(w, r)
+		} else if r.Method == http.MethodDelete {
+			handleVideoOptimizeCancel(w, r)
+		} else {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
 	case path == "/search" && isGetOrHead:
 		handleSearch(w, r)
 	case path == "/stats" && isGetOrHead:

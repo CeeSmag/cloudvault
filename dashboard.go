@@ -2383,7 +2383,7 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 				warnCount++
 			}
 		}
-		activeStreamsCount := len(report.ActiveStreams)
+		activeStreamsCount := len(report.ActiveStreams) + len(report.ActiveOptimizations)
 		goroutines := report.Metrics["goroutines"]
 		heapMB := report.Metrics["heap_alloc_mb"]
 		sysRAM := report.Metrics["sys_ram_mb"]
@@ -2809,8 +2809,10 @@ func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
 
 		report := GetDiagnosticsReport(cfg)
 		streams := report.ActiveStreams
-		badge := fmt.Sprintf("%s● %d In-Flight%s", colBrightCyan, len(streams), ansiReset)
-		if len(streams) == 0 {
+		optimizations := report.ActiveOptimizations
+		totalInFlight := len(streams) + len(optimizations)
+		badge := fmt.Sprintf("%s● %d In-Flight%s", colBrightCyan, totalInFlight, ansiReset)
+		if totalInFlight == 0 {
 			badge = fmt.Sprintf("%s● Idle (0 Active)%s", colNeonGreen, ansiReset)
 		}
 		buf.WriteString(boxTop("Active Streaming & Background Workers", badge, boxWidth) + "\n")
@@ -2837,6 +2839,30 @@ func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
 				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l1, boxWidth-4), colBorder, ansiReset))
 				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l2, boxWidth-4), colBorder, ansiReset))
 				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l3, boxWidth-4), colBorder, ansiReset))
+			}
+		}
+
+		secOpt := fmt.Sprintf(" %sACTIVE VIDEO OPTIMIZATIONS / TRANSCODES (%d in-flight):%s", ansiBold+colBrightCyan, len(optimizations), ansiReset)
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth("", boxWidth-4), colBorder, ansiReset))
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(secOpt, boxWidth-4), colBorder, ansiReset))
+
+		if len(optimizations) == 0 {
+			msgOpt := fmt.Sprintf("   %s• No video optimization or transcoding workers active right now.%s", colMuted, ansiReset)
+			buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(msgOpt, boxWidth-4), colBorder, ansiReset))
+		} else {
+			for idx, opt := range optimizations {
+				l1 := fmt.Sprintf("   %s[%d]%s %s• [%s]%s %s", ansiBold+colWhite, idx+1, ansiReset, colBrightCyan, opt.Status, ansiReset, opt.DestFilename)
+				etaStr := fmt.Sprintf("%ds", opt.ETASeconds)
+				if opt.ETASeconds >= 60 {
+					etaStr = fmt.Sprintf("%dm %ds", opt.ETASeconds/60, opt.ETASeconds%60)
+				}
+				l2 := fmt.Sprintf("       Progress: %s%.1f%%%s │ Speed: %s%s%s │ ETA: ~%s │ Running: %s%s%s",
+					colBrightCyan, opt.Progress, ansiReset,
+					colWhite, opt.Speed, ansiReset,
+					etaStr,
+					colNeonGreen, opt.Duration, ansiReset)
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l1, boxWidth-4), colBorder, ansiReset))
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l2, boxWidth-4), colBorder, ansiReset))
 			}
 		}
 

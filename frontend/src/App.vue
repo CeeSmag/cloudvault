@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import Sidebar from './components/layout/Sidebar.vue'
 import UploadHUD from './components/upload/UploadHUD.vue'
+import OptimizeHUD from './components/video/OptimizeHUD.vue'
 import ConflictModal from './components/upload/ConflictModal.vue'
 
 const route = useRoute()
@@ -29,6 +30,9 @@ const isLoginPage = computed(() => route.path === '/login')
 
     <!-- Global Floating Upload HUD -->
     <UploadHUD />
+
+    <!-- Global Floating Video Optimization HUD -->
+    <OptimizeHUD />
 
     <!-- Global Upload Conflict Modal -->
     <ConflictModal />
