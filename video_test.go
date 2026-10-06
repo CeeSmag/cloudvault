@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVideoFeatures(t *testing.T) {
@@ -62,7 +64,9 @@ func TestVideoFeatures(t *testing.T) {
 
 	// 4. Test Video Stream Endpoint generates fragmented MP4 bytes
 	t.Run("VideoStreamEndpoint", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/fs/video/stream?path=/new/sample.mov&ss=0", nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		defer cancel()
+		req := httptest.NewRequest(http.MethodGet, "/api/fs/video/stream?path=/new/sample.mov&ss=0", nil).WithContext(ctx)
 		w := httptest.NewRecorder()
 		handleVideoStream(w, req)
 
@@ -161,7 +165,7 @@ func TestVideoFeatures(t *testing.T) {
 		handleVideoOptimize(w, postReq)
 
 		var postRes struct {
-			AlreadyActive bool `json:"already_active"`
+			AlreadyActive bool   `json:"already_active"`
 			Status        string `json:"status"`
 		}
 		_ = json.NewDecoder(w.Body).Decode(&postRes)

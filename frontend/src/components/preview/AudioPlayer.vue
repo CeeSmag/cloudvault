@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, onBeforeUnmount } from 'vue'
 import type { FileItem } from '../../types'
 import { Music, Download, X } from 'lucide-vue-next'
 
@@ -9,6 +10,16 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
 }>()
+
+const audioRef = ref<HTMLAudioElement | null>(null)
+
+onBeforeUnmount(() => {
+  if (audioRef.value) {
+    audioRef.value.pause()
+    audioRef.value.src = ''
+    audioRef.value.load()
+  }
+})
 </script>
 
 <template>
@@ -52,6 +63,7 @@ const emit = defineEmits<{
 
       <!-- HTML5 Audio -->
       <audio
+        ref="audioRef"
         controls
         autoplay
         class="w-full rounded-xl bg-vault-950 p-2 border border-vault-800"

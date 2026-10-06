@@ -20,16 +20,16 @@ import (
 )
 
 type VideoMetadata struct {
-	Duration      float64 `json:"duration"`
-	Width         int     `json:"width"`
-	Height        int     `json:"height"`
-	VideoCodec    string  `json:"video_codec"`
-	AudioCodec    string  `json:"audio_codec"`
-	FormatName    string  `json:"format_name"`
-	Bitrate       int64   `json:"bitrate"`
-	IsFastStart   bool    `json:"is_faststart"`
-	NeedsStream   bool    `json:"needs_stream"`
-	Recommended   string  `json:"recommended"` // "direct" or "stream"
+	Duration    float64 `json:"duration"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+	VideoCodec  string  `json:"video_codec"`
+	AudioCodec  string  `json:"audio_codec"`
+	FormatName  string  `json:"format_name"`
+	Bitrate     int64   `json:"bitrate"`
+	IsFastStart bool    `json:"is_faststart"`
+	NeedsStream bool    `json:"needs_stream"`
+	Recommended string  `json:"recommended"` // "direct" or "stream"
 }
 
 // isMP4FastStart reads container atoms to check if 'moov' appears before 'mdat'.
@@ -295,7 +295,8 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to start streaming pipeline", http.StatusInternalServerError)
 		return
 	}
-	cmd.Stderr = os.Stderr
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
 		http.Error(w, "Failed to run video transcoder", http.StatusInternalServerError)
@@ -311,7 +312,11 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.CopyBuffer(w, stdout, buf)
 
 	// Ensure process terminates
-	_ = cmd.Wait()
+	if waitErr := cmd.Wait(); waitErr != nil && ctx.Err() == nil {
+		if stderrBuf.Len() > 0 && IsVerboseDebug() {
+			LogDebug("VIDEO", "ffmpeg streaming error (%v): %s", waitErr, stderrBuf.String())
+		}
+	}
 }
 
 // Active video optimization tracking

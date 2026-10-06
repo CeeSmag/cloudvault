@@ -401,6 +401,9 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	if globalEmbeddedTailscale != nil {
 		return globalEmbeddedTailscale.getStatus()
 	}
+	if globalServerHandler != nil {
+		return getEmbeddedTailscaleStatus()
+	}
 
 	// 2. Query running local CloudVault server for embedded Tailscale status
 	client := http.Client{Timeout: 500 * time.Millisecond}
@@ -2963,5 +2966,3 @@ func syncDebugWithRunningServer(enabled bool) {
 		}
 	}
 }
-
-

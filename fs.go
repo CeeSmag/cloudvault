@@ -619,7 +619,7 @@ func handleCopyInternal(srcPath, destPath string) error {
 // DELETE /api/fs/permanent
 func handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
-	if relPath == "" && r.Method == http.MethodPost || r.Method == http.MethodDelete {
+	if relPath == "" && (r.Method == http.MethodPost || r.Method == http.MethodDelete) {
 		var req struct {
 			Path string `json:"path"`
 		}

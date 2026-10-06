@@ -190,7 +190,25 @@ if [ -f "$TEST_DIR/Documents/uploaded_moved.txt" ]; then
 fi
 echo "PASS: Permanent deletion verified"
 
-echo "=== 17. Test Logout ==="
+echo "=== 17. Test System Health Diagnostics API (/api/system/health) ==="
+HEALTH_RES=$(curl -s "$BASE_URL/api/system/health")
+echo "Health Response: $HEALTH_RES"
+if ! echo "$HEALTH_RES" | grep -q -E '"status":"(HEALTHY|DEGRADED)"'; then
+    echo "FAIL: Health endpoint did not return valid status"
+    exit 1
+fi
+echo "PASS: System Health API verified"
+
+echo "=== 18. Test Tailscale Mesh Status Endpoint (/api/system/tailscale) ==="
+TS_RES=$(curl -s "$BASE_URL/api/system/tailscale")
+echo "Tailscale Response: $TS_RES"
+if ! echo "$TS_RES" | grep -q '"hostname":'; then
+    echo "FAIL: Tailscale endpoint did not return valid JSON"
+    exit 1
+fi
+echo "PASS: Tailscale Status API verified"
+
+echo "=== 19. Test Logout ==="
 LOGOUT_RES=$(curl -s -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/logout")
 echo "Logout Response: $LOGOUT_RES"
 HTTP_AFTER_LOGOUT=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/")
@@ -202,5 +220,5 @@ echo "PASS: Session cleared and access denied with 401 after logout"
 
 echo ""
 echo "========================================="
-echo "ALL TESTS PASSED WITH 100% SUCCESS!"
+echo "ALL 19 TESTS PASSED WITH 100% SUCCESS!"
 echo "========================================="

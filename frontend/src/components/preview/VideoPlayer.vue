@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { FileItem, VideoMetadata } from '../../types'
 import { api } from '../../api/client'
 import { useOptimizeStore } from '../../stores/optimize'
@@ -188,6 +188,14 @@ watch(
 
 onMounted(() => {
   loadFile(props.item)
+})
+
+onBeforeUnmount(() => {
+  if (videoRef.value) {
+    videoRef.value.pause()
+    videoRef.value.src = ''
+    videoRef.value.load()
+  }
 })
 
 function setMode(mode: StreamMode) {

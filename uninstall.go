@@ -40,6 +40,7 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		"  • Uninstall Tailscale package via pacman (Arch Linux / CachyOS)",
 		"  • Remove global command PATH symlinks (/usr/local/bin, ~/.local/bin)",
 		"  • Delete configuration and runtime manifests (~/.config/couldvault-config.json)",
+		"  • Delete embedded Tailscale credentials and node state (~/.config/cloudvault-tsnet)",
 		"",
 		fmt.Sprintf("  • Storage Directory: %s", displayPath),
 	}
@@ -167,6 +168,13 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 		_ = os.Remove(filepath.Join(homeDir, ".config", "cloudvault-config.json"))
 	}
 	_ = os.Remove("config.json")
+
+	// Wipe embedded Tailscale credentials and node state
+	tsStateDir := getTailscaleStateDir()
+	if tsStateDir != "" {
+		_ = os.RemoveAll(tsStateDir)
+		fmt.Printf("  %s✓ Embedded Tailscale credentials and node state removed: %s%s\n", colNeonGreen, tsStateDir, ansiReset)
+	}
 
 	if deleteStorage {
 		if absPath, err := filepath.Abs(cfg.StorageDir); err == nil {

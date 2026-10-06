@@ -308,14 +308,14 @@ type DoctorCheckItem struct {
 
 // DoctorReport aggregates all diagnostic check items and runtime metrics.
 type DoctorReport struct {
-	Timestamp     time.Time              `json:"timestamp"`
-	OverallStatus string                 `json:"overall_status"` // HEALTHY, DEGRADED, CRITICAL
-	Checks        []DoctorCheckItem      `json:"checks"`
-	Metrics       map[string]interface{} `json:"metrics"`
+	Timestamp           time.Time              `json:"timestamp"`
+	OverallStatus       string                 `json:"overall_status"` // HEALTHY, DEGRADED, CRITICAL
+	Checks              []DoctorCheckItem      `json:"checks"`
+	Metrics             map[string]interface{} `json:"metrics"`
 	ActiveStreams       []ActiveStreamInfo     `json:"active_streams"`
 	ActiveOptimizations []ActiveOptimizeInfo   `json:"active_optimizations,omitempty"`
 	RecentErrors        []LogEntry             `json:"recent_errors"`
-	VerboseDebug  bool                   `json:"verbose_debug"`
+	VerboseDebug        bool                   `json:"verbose_debug"`
 }
 
 // getFilesystemType identifies the filesystem format (ext4, btrfs, xfs, zfs) for the given path.
@@ -824,10 +824,10 @@ type HealthSummary struct {
 		AuthURL      string `json:"auth_url,omitempty"`
 	} `json:"tailscale"`
 	Health struct {
-		Status       string  `json:"status"` // "HEALTHY", "DEGRADED", "ERROR"
-		ScorePercent int     `json:"score_percent"`
-		ChecksPassed int     `json:"checks_passed"`
-		ChecksTotal  int     `json:"checks_total"`
+		Status       string            `json:"status"` // "HEALTHY", "DEGRADED", "ERROR"
+		ScorePercent int               `json:"score_percent"`
+		ChecksPassed int               `json:"checks_passed"`
+		ChecksTotal  int               `json:"checks_total"`
 		Checks       []DoctorCheckItem `json:"checks"`
 	} `json:"health"`
 	Errors struct {

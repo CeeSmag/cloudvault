@@ -52,56 +52,48 @@ cloudvault
 Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired terminal user interface (TUI) featuring live telemetry, colored status boxes, and one-key system management:
 
 ```text
-╭── CloudVault System ───────────────────────────────────╮  ╭── Tailscale Mesh & Proxy ──────────────────────────────╮
-│ CPU:  [████████░░░░░░░░░░░░░░░░░░░░░░░░]   24.2%       │  │ Mesh Status:     ● CONNECTED                           │
-│ RAM:  [████████████░░░░░░░░░░░░░░░░░░░░]   31.5%       │  │ Tailscale IP:    100.64.0.10                        │
-│ Disk: [████████████████░░░░░░░░░░░░░░░░]   45.8%       │  │ MagicDNS Domain: my-node.example.ts.net                │
-│ Pool: 48.2 GB used / 512.0 GB total                   │  │ HTTPS Serve URL: https://my-node.example.ts.net        │
-│ Net:  ▲ 14.2 MB/s   ▼ 88.6 KB/s                        │  │ Proxy Target:    127.0.0.1:8080 (Encrypted Proxy)      │
-│ Status:  ● ONLINE                                      │  │ Active Devices:  3 Mesh Peers Connected                │
-│ Systemd Service: Active (running) - PID 146572         │  │                  ● my-node [This PC]                   │
-│ Uptime: 12d:35m:15s                                    │  │                  ● remote-laptop [Online]              │
-│ CloudVault Uptime: 00d:15m:22s                         │  │ Tunnel Traffic:  ⡠⡀⢄⠔⡰⡡⢂⠔⡠⡀⢄⠔ [WireGuard Mesh]       │
-╰────────────────────────────────────────────────────────╯  ╰────────────────────────────────────────────────────────╯
-╭── Configuration & Quick Actions ───────────────────────────────────────────────────────────────────────────────────╮
-│ [1]  Start CloudVault & Tailscale Services [Running: ● ONLINE] ✓                                                   │
-│ [2]  Stop CloudVault & Tailscale Services (Close Port & Sever Access)                                              │
-│ [3]  Set Master Access Password [●●●●●●●●] (Configured) ✓                                                          │
-│ [4]  Download & Setup Tailscale (Pacman) [Installed: YES] ✓                                                        │
-│ [5]  Configure Root Storage Directory [~/cloudvault] (Set) ✓                                                       │
-│ [6]  Configure Ports & Tailscale HTTPS Proxy [127.0.0.1:8080 -> 443] ✓                                             │
-│ [7]  Enable CloudVault Run on Startup [systemd: YES] ✓                                                             │
-│ [8]  Enable Tailscale Run on Startup [systemd: YES] ✓                                                              │
-│ [9]  Set Max Upload File Limit & Chunk Size [5000 MB]                                                              │
-│ [10] Trash Bin Auto-Pruning Retention TTL [30 Days]                                                                │
-│ [11] Provision HTTPS / MagicDNS Certificates [Auto-Renew: ON] ✓                                                    │
-│ [12] Apply Settings & Launch Web Application (or press Enter)                                                      │
-│ [99] Uninstall CloudVault & Tailscale (Complete Cleanup)                                                           │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─┐ CloudVault v1.2.0 │ example-host │ CachyOS (8 Cores) │ Load: 0.27 │ 06:55:20 ┌──────────────────────────────────────────╮
+╭─┐ CloudVault System ┌───┐ ● ONLINE ┌────────────────────╮  ╭─┐ Tailscale Mesh & Proxy ┌───┐ ● CONNECTED ┌────────────╮
+│ CPU     [■■■■■■■■■■■■■■■■■■■■■■■■]    3.4%              │  │ IP Addr  192.0.2.10 (WireGuard)                     │
+│ RAM     [■■■■■■■■■■■■■■■■■■■■■■■■]   26.5% (3.0G)       │  │ Endpoint https://cloudvault.example.ts.net              │
+│ Disk    [■■■■■■■■■■■■■■■■■■■■■■■■]    1.7% (5.7G)       │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
+│ Storage 0.1 / 5.7 GB │ Load 0.27 (8 cores)              │  │ Peers    1 online: cloudvault [Embedded]                │
+│ Net     ▲ 0.0 B/s   ▼ 0.0 B/s                           │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
+│ Daemon  PID 430830 (active) │ Port 127.0.0.1:8080       │  │ Traffic  [              ] (WireGuard Mesh)              │
+│ Uptime  System: 14h 56m 09s │ App: 08m 11s              │  │ Status   Serving Remote HTTPS Mesh                      │
+╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
+╭─┐ Quick Actions & Configuration ┌────────────────────────────────────────────────────────────────────────────────────╮
+│ [1] Start Service       [Running ✓]                      │ [8]  Startup Service     [ON ✓]                           │
+│ [2] Stop Service        [Ready]                          │ [9]  Tailscale Embedded  [ON ✓]                           │
+│ [3] Master Password     [Configured ✓]                   │ [10] Max Upload Limit    [500 MB]                         │
+│ [4] Tailscale Setup     [Disabled ✗]                     │ [11] Trash Retention TTL [30 Days]                        │
+│ [5] Storage Directory   [~/cloudvault]                   │ [12] Tailscale HTTPS     [ON ✓]                           │
+│ [6] Diagnostic Center   [OFF]                            │ [13] Open Web App        [Enter ↵]                        │
+│ [7] Port Configuration  [127.0.0.1:8080]                 │ [99] Full Uninstall      [Danger]                         │
+╰─┘ [1-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
 
- [1] Start  [2] Stop  [3-12] Settings  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
-
-[⠋ LIVE MONITOR ACTIVE] Refreshing 1s • Enter option [1-12, r, o, 99, q] or [Enter]:
+ [1] Start  [2] Stop  [3-13] Settings  [r] Restart  [Enter] Web  [99] Uninstall  [q] Quit 
 ```
 
 ### Dashboard Menu Options
 
 | Key | Action | Description |
 |---|---|---|
-| `[1]` / `[start]` | **Start Services** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale HTTPS serve proxy. |
-| `[2]` / `[stop]` | **Stop Services** | Halts `cloudvault.service`, closes the listening port, and severs remote Tailscale access. |
-| `[3]` | **Configure Master Password** | Prompts securely to update the web login authentication password. |
-| `[4]` / `[t]` | **Tailscale Setup** | Configures embedded Tailscale node and auth key. |
-| `[5]` | **Configure Storage Directory** | Relocates the local folder where all files and trash are stored. |
-| `[6]` | **Configure Listening Port** | Updates the network listening address (e.g. `127.0.0.1:8080`, `:8080`). |
-| `[7]` | **CloudVault Autostart** | Toggles `systemctl enable/disable cloudvault.service`. |
-| `[8]` | **Max Upload Limit** | Configures maximum multipart file upload threshold. |
-| `[9]` | **Trash Bin Retention** | Configures auto-pruning TTL retention days. |
-| `[10]` | **HTTPS / MagicDNS** | Provisions or auto-renews Tailscale HTTPS certificates. |
-| `[11]` / `[0]` | **Apply & Launch Web App** | Applies configuration and opens web application or foreground monitor. |
+| `[1]` / `[start]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
+| `[2]` / `[stop]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
+| `[3]` | **Master Password** | Updates the web access authentication password. |
+| `[4]` / `[t]` | **Tailscale Setup** | Configures Auth Key, Node Hostname, and enables embedded Tailscale. |
+| `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
+| `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
+| `[7]` | **Port Configuration** | Updates the local listening address (e.g. `127.0.0.1:8080`, `:8080`). |
+| `[8]` | **Startup Service** | Toggles `systemctl enable/disable cloudvault.service`. |
+| `[9]` | **Tailscale Embedded** | Enables or disables the in-process `tsnet` node. |
+| `[10]` | **Max Upload Limit** | Configures maximum multipart file upload threshold in megabytes. |
+| `[11]` | **Trash Retention TTL** | Configures auto-pruning TTL retention days (default: 30 days). |
+| `[12]` | **Tailscale HTTPS** | Toggles automatic Let's Encrypt TLS certificates over port 443. |
+| `[13]` / `[Enter]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
-| `[o]` | **Open Web UI** | Opens the CloudVault web client in your default web browser (`xdg-open`). |
-| `[99]` | **Complete Uninstaller** | Complete cleanup tool to remove CloudVault, Tailscale, and restore system state. |
+| `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 
 ---
@@ -112,7 +104,7 @@ CloudVault provides seamless zero-config remote access across your private Tails
 
 - **In-Process tsnet Node**: CloudVault embeds Tailscale directly inside the process without needing root permissions, TUN adapters, or host daemons.
 - **Tailscale HTTPS**: Exposes CloudVault over an encrypted, authenticated HTTPS domain (e.g. `https://cloudvault.example.ts.net`) with automatic Let's Encrypt certificates managed by Tailscale.
-- **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router router ports.
+- **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router ports.
 
 ---
 
@@ -121,17 +113,18 @@ CloudVault provides seamless zero-config remote access across your private Tails
 To completely remove CloudVault and all associated components, select Option `[99]` from the dashboard. The uninstaller executes an automated cleanup:
 
 1. **Systemd Service**: Stops, disables, and deletes `/etc/systemd/system/cloudvault.service`, followed by `systemctl daemon-reload`.
-3. **Tailscale Proxy**: Resets `tailscale serve` configurations and disconnects the node mesh.
-4. **Tailscale Daemon**: Stops and disables `tailscaled.service`.
-5. **Tailscale Package**: Uninstalls Tailscale via `pacman -Rns --noconfirm tailscale` and cleans `/var/lib/tailscale`.
-6. **Command PATH Symlinks**: Removes binaries from `/usr/local/bin/cloudvault` and `~/.local/bin/cloudvault`.
-7. **Configuration & Storage Cleanup**:
+2. **Tailscale Proxy & Mesh**: Disconnects embedded node and resets legacy proxies if present.
+3. **Tailscale Daemon**: Stops and disables `tailscaled.service` if present.
+4. **Tailscale Package**: Uninstalls Tailscale via `pacman -Rns --noconfirm tailscale` (optional prompt).
+5. **Command PATH Symlinks**: Removes binaries from `/usr/local/bin/cloudvault` and `~/.local/bin/cloudvault`.
+6. **Configuration & Tailscale Cleanup**:
    - Removes configuration file (`~/.config/couldvault-config.json`).
+   - Wipes embedded Tailscale credentials and node state (`~/.config/cloudvault-tsnet`).
    - **Storage Safety Guarantee**: The user's storage directory (`~/cloudvault`) is **strictly preserved by default**. To prevent accidental data loss, the user must explicitly type `delete-storage` when prompted; otherwise, all files remain untouched.
 
 ---
 
-## 6. Web Application & Features
+## 5. Web Application & Features
 
 ### Core Runtime & POSIX Metadata
 - **Single Static Binary**: Built with Go and `//go:embed`, bundling HTML, CSS, JavaScript, icons, and PDF worker into one portable executable.
@@ -173,7 +166,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 7. Persistent Configuration (`~/.config/couldvault-config.json`)
+## 6. Persistent Configuration (`~/.config/couldvault-config.json`)
 
 All configuration is stored dynamically in `/home/[user]/.config/couldvault-config.json` and auto-reloaded:
 
@@ -184,7 +177,12 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "storage_dir": "/home/user/cloudvault",
   "trash_dir": "/home/user/cloudvault/.trash",
   "max_upload_mb": 5000,
-  "trash_ttl_days": 30
+  "trash_ttl_days": 30,
+  "tailscale_enabled": true,
+  "tailscale_auth_key": "tskey-auth-...",
+  "tailscale_hostname": "cloudvault",
+  "tailscale_https": true,
+  "debug": false
 }
 ```
 
@@ -196,6 +194,11 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
+| `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
+| `tailscale_auth_key` | String | Tailscale pre-authorized authentication key. |
+| `tailscale_hostname` | String | MagicDNS node hostname in your tailnet (default: `cloudvault`). |
+| `tailscale_https` | Boolean | Whether to expose auto-managed HTTPS certificates on port 443. |
+| `debug` | Boolean | Enables verbose diagnostic logging and telemetry. |
 
 ---
 
@@ -218,6 +221,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 | `--dir` | `~/cloudvault` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
 | `--max-upload` | `5000` | Maximum upload size threshold in megabytes (MB). |
+| `--debug` | `false` | Enable verbose diagnostic logging. |
 
 ---
 
@@ -247,10 +251,24 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 | `POST` | `/api/fs/content` | Saves text content back to file (`path`, `content`) |
 | `GET` | `/api/fs/search` | Queries file or directory names recursively (`query`, `mode`, `path`, `recursive`) |
 | `GET` | `/api/fs/stats` | Returns total bytes used, file count, directory count, trash count |
+| `GET` | `/api/fs/video/info?path=<FILE>` | Probes video stream metadata (duration, codecs, faststart status) |
+| `GET` | `/api/fs/video/stream?path=<FILE>` | High-performance fragmented MP4 stream with hardware copy or transcode |
+| `POST` | `/api/fs/video/optimize` | Asynchronously converts non-streamable video to web FastStart MP4 |
+| `GET` | `/api/fs/video/optimize?path=<FILE>` | Checks background video conversion progress and speed |
+| `DELETE` | `/api/fs/video/optimize?path=<FILE>` | Cancels in-flight video conversion job |
+
+### System & Diagnostics API (Public)
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/system/health` | Comprehensive Doctor health report, scoring, and daemon metrics |
+| `GET` | `/api/system/tailscale` | Embedded user-space Tailscale mesh network status and URLs |
+| `POST` | `/api/system/tailscale` | Dynamically update auth key, hostname, or reset node credentials |
+| `GET` | `/api/system/logs` | Circular in-memory ring buffer diagnostic logs with filtering |
+| `POST` | `/api/system/debug` | Dynamically toggle verbose debugging |
 
 ---
 
-## 10. Building from Source & Testing
+## 9. Building from Source & Testing
 
 ### Build Binary
 Requires Go 1.22+:
@@ -261,7 +279,7 @@ go build -ldflags="-s -w" -o cloudvault .
 ```
 
 ### Run Automated Test Suite
-CloudVault includes a comprehensive 17-point integration test suite testing all endpoints, POSIX timestamp preservation, range streaming, search, and trash lifecycle:
+CloudVault includes a comprehensive 19-point integration test suite testing all endpoints, POSIX timestamp preservation, range streaming, search, and trash lifecycle:
 ```bash
 chmod +x test_server.sh
 ./test_server.sh

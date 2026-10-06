@@ -326,5 +326,3 @@ func TestColorizeLogLineAndReturnKey(t *testing.T) {
 		t.Fatal("waitForReturnKey timed out waiting for 'q'")
 	}
 }
-
-
