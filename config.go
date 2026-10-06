@@ -49,14 +49,18 @@ func resolveStorageDir(p string) string {
 
 // Config represents persistent application settings.
 type Config struct {
-	MasterPassword string `json:"master_password"`
-	ListenAddr     string `json:"listen_addr"`
-	StorageDir     string `json:"storage_dir"`
-	TrashDir       string `json:"trash_dir"`
-	MaxUploadMB    int64  `json:"max_upload_mb"`
-	TrashTTLDays   int    `json:"trash_ttl_days"`
-	TrayEnabled    bool   `json:"tray_enabled"`
-	Debug          bool   `json:"debug"`
+	MasterPassword    string `json:"master_password"`
+	ListenAddr        string `json:"listen_addr"`
+	StorageDir        string `json:"storage_dir"`
+	TrashDir          string `json:"trash_dir"`
+	MaxUploadMB       int64  `json:"max_upload_mb"`
+	TrashTTLDays      int    `json:"trash_ttl_days"`
+	TrayEnabled       bool   `json:"tray_enabled"`
+	Debug             bool   `json:"debug"`
+	TailscaleEnabled  bool   `json:"tailscale_enabled"`
+	TailscaleAuthKey  string `json:"tailscale_auth_key"`
+	TailscaleHostname string `json:"tailscale_hostname"`
+	TailscaleHTTPS    bool   `json:"tailscale_https"`
 }
 
 // defaultConfig returns sensible default configuration values for new users.
@@ -64,14 +68,18 @@ func defaultConfig() *Config {
 	home := getUserHome()
 	storagePath := filepath.Join(home, "cloudvault")
 	return &Config{
-		MasterPassword: "change-me",
-		ListenAddr:     "127.0.0.1:8080",
-		StorageDir:     storagePath,
-		TrashDir:       filepath.Join(storagePath, ".trash"),
-		MaxUploadMB:    5000,
-		TrashTTLDays:   30,
-		TrayEnabled:    true,
-		Debug:          false,
+		MasterPassword:    "change-me",
+		ListenAddr:        "127.0.0.1:8080",
+		StorageDir:        storagePath,
+		TrashDir:          filepath.Join(storagePath, ".trash"),
+		MaxUploadMB:       5000,
+		TrashTTLDays:      30,
+		TrayEnabled:       true,
+		Debug:             false,
+		TailscaleEnabled:  false,
+		TailscaleAuthKey:  "",
+		TailscaleHostname: "cloudvault",
+		TailscaleHTTPS:    true,
 	}
 }
 
@@ -116,6 +124,9 @@ func loadConfig() *Config {
 				cfg.StorageDir = filepath.Join(home, "cloudvault")
 				cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 			}
+		}
+		if cfg.TailscaleHostname == "" {
+			cfg.TailscaleHostname = "cloudvault"
 		}
 	} else if os.IsNotExist(err) {
 		// If legacy local config.json exists, copy password and settings over

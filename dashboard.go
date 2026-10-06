@@ -30,6 +30,7 @@ const (
 	ansiBold         = "\033[1m"
 	ansiDim          = "\033[2m"
 	ansiItalic       = "\033[3m"
+	colUnderline     = "\033[4m"
 	colBorder        = "\033[38;2;0;180;216m" // Electric Cyan / Teal
 	colTitleTag      = "\033[1;38;2;255;255;255;48;2;14;116;144m"
 	colCyan          = "\033[38;2;56;189;248m"
@@ -342,6 +343,7 @@ type TailscaleLiveInfo struct {
 	MagicDNS    string
 	ServeURL    string
 	ServeActive bool
+	AuthURL     string
 	PeersCount  int
 	PeersList   []string
 }
@@ -353,9 +355,70 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 		PeersList: []string{},
 	}
 
+	cfg := loadConfig()
+
+	// 1. Check in-process embedded Tailscale node
+	if globalEmbeddedTailscale != nil {
+		return globalEmbeddedTailscale.getStatus()
+	}
+
+	// 2. Query running local CloudVault server for embedded Tailscale status
+	client := http.Client{Timeout: 500 * time.Millisecond}
+	resp, err := client.Get(fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr)))
+	if err == nil && resp.StatusCode == http.StatusOK {
+		var tsData struct {
+			Enabled      bool   `json:"enabled"`
+			Connected    bool   `json:"connected"`
+			IP           string `json:"ip"`
+			MagicDNS     string `json:"magic_dns"`
+			ServeURL     string `json:"serve_url"`
+			ServeActive  bool   `json:"serve_active"`
+			AuthURL      string `json:"auth_url"`
+			Hostname     string `json:"hostname"`
+			HTTPSEnabled bool   `json:"https_enabled"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&tsData) == nil {
+			_ = resp.Body.Close()
+			if tsData.Enabled || tsData.Connected {
+				info.Connected = tsData.Connected
+				info.IP = tsData.IP
+				if info.IP == "" {
+					if tsData.Connected {
+						info.IP = "Connected"
+					} else {
+						info.IP = "Connecting..."
+					}
+				}
+				info.MagicDNS = tsData.MagicDNS
+				info.ServeURL = tsData.ServeURL
+				info.ServeActive = tsData.ServeActive
+				info.AuthURL = tsData.AuthURL
+				info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Embedded]", tsData.Hostname))
+				info.PeersCount = 1
+				return info
+			}
+		} else {
+			_ = resp.Body.Close()
+		}
+	}
+
+	// 3. If embedded Tailscale is enabled in config but server is stopped
+	if cfg.TailscaleEnabled || cfg.TailscaleAuthKey != "" {
+		info.Connected = false
+		info.IP = "Daemon stopped"
+		info.MagicDNS = cfg.TailscaleHostname
+		if cfg.TailscaleHTTPS {
+			info.ServeURL = "https://" + cfg.TailscaleHostname
+		} else {
+			info.ServeURL = "http://" + cfg.TailscaleHostname
+		}
+		return info
+	}
+
+	// 4. Fallback to host OS Tailscale if installed
 	if _, err := exec.LookPath("tailscale"); err != nil {
-		info.IP = "Tailscale not installed"
-		info.MagicDNS = "Optional (pacman -S tailscale)"
+		info.IP = "Disabled (tsnet)"
+		info.MagicDNS = "Configure via option [4]"
 		return info
 	}
 
@@ -480,15 +543,8 @@ func invalidateTailscaleCache() {
 }
 
 func isTailscaledEnabled() bool {
-	tsEnabledMu.Lock()
-	defer tsEnabledMu.Unlock()
-	if time.Since(lastTSEnabledTime) < 5*time.Second && !lastTSEnabledTime.IsZero() {
-		return cachedTSEnabled
-	}
-	out, err := exec.Command("systemctl", "is-enabled", "tailscaled").Output()
-	cachedTSEnabled = (err == nil && strings.TrimSpace(string(out)) == "enabled")
-	lastTSEnabledTime = time.Now()
-	return cachedTSEnabled
+	cfg := loadConfig()
+	return cfg.TailscaleEnabled
 }
 
 // btopBrailleUp table from btop-1.4.7/src/btop_draw.cpp:63-69
@@ -1441,7 +1497,7 @@ func renderDashboard(cfg *Config) {
 
 	certStr := colRed + "OFF" + ansiReset
 	certMark := fmt.Sprintf("%s✗%s", colRed, ansiReset)
-	if tsInfo.ServeActive {
+	if cfg.TailscaleHTTPS {
 		certStr = colNeonGreen + "ON" + ansiReset
 		certMark = fmt.Sprintf("%s✓%s", colNeonGreen, ansiReset)
 	}
@@ -1455,10 +1511,18 @@ func renderDashboard(cfg *Config) {
 	}
 
 	var tsSetupState string
-	if _, err := exec.LookPath("tailscale"); err == nil {
-		tsSetupState = fmt.Sprintf("%s[Installed ✓]%s", colNeonGreen, ansiReset)
+	if cfg.TailscaleEnabled {
+		if tsInfo.Connected {
+			tsSetupState = fmt.Sprintf("%s[Active ✓]%s", colNeonGreen, ansiReset)
+		} else if cfg.TailscaleAuthKey != "" {
+			tsSetupState = fmt.Sprintf("%s[Connecting]%s", colCyan, ansiReset)
+		} else {
+			tsSetupState = fmt.Sprintf("%s[Key Needed]%s", colYellow, ansiReset)
+		}
+	} else if cfg.TailscaleAuthKey != "" {
+		tsSetupState = fmt.Sprintf("%s[Configured]%s", colCyan, ansiReset)
 	} else {
-		tsSetupState = fmt.Sprintf("%s[Missing ✗]%s", colRed, ansiReset)
+		tsSetupState = fmt.Sprintf("%s[Disabled ✗]%s", colMuted, ansiReset)
 	}
 
 	var startState string
@@ -1492,11 +1556,11 @@ func renderDashboard(cfg *Config) {
 
 	menuRight := []string{
 		fmt.Sprintf("[8]  Startup Service     [%s %s]", cvEnabledStr, cvMark),
-		fmt.Sprintf("[9]  Tailscale Startup   [%s %s]", tsEnabledStr, tsMark),
+		fmt.Sprintf("[9]  Tailscale Embedded  [%s %s]", tsEnabledStr, tsMark),
 		fmt.Sprintf("[10] Max Upload Limit    [%d MB]", cfg.MaxUploadMB),
 		fmt.Sprintf("[11] Trash Retention TTL [%d Days]", cfg.TrashTTLDays),
 		fmt.Sprintf("[12] Desktop System Tray [KDE: %s %s]", trayMenuStr, trayMark),
-		fmt.Sprintf("[13] Provision SSL Certs [Auto-Renew: %s %s]", certStr, certMark),
+		fmt.Sprintf("[13] Tailscale HTTPS     [%s %s]", certStr, certMark),
 		"[14] Open Web App        [Enter ↵]",
 	}
 
@@ -1585,40 +1649,13 @@ func handleStartCloudVault(cfg *Config) {
 		fmt.Printf("  %s⚠ cloudvault.service starting up...%s\n\n", colYellow, ansiReset)
 	}
 
-	// Step 3: Start Tailscale service & restore Tailscale Serve proxy
-	fmt.Printf("%s[2/4]%s Starting tailscaled.service & network mesh...\n", ansiBold+colCyan, ansiReset)
-	if _, err := exec.LookPath("tailscale"); err == nil {
-		_ = exec.Command("sudo", "systemctl", "start", "tailscaled").Run()
-		fmt.Printf("  %s✓ tailscaled.service started.%s\n\n", colNeonGreen, ansiReset)
-
-		fmt.Printf("%s[3/4]%s Configuring Tailscale remote HTTPS proxy (tailscale serve)...\n", ansiBold+colCyan, ansiReset)
-		tsInfo := getTailscaleLiveInfo()
-		if tsInfo.Connected {
-			rawPort := strings.TrimPrefix(cfg.ListenAddr, ":")
-			if strings.Contains(rawPort, ":") {
-				parts := strings.Split(rawPort, ":")
-				rawPort = parts[len(parts)-1]
-			}
-			cmdServe := exec.Command("sudo", "tailscale", "serve", "--bg", rawPort)
-			cmdServe.Stdin = os.Stdin
-			cmdServe.Stdout = os.Stdout
-			cmdServe.Stderr = os.Stderr
-			_ = cmdServe.Run()
-			fmt.Printf("  %s✓ Tailscale HTTPS serve proxy active on: %s%s\n\n", colNeonGreen, tsInfo.MagicDNS, ansiReset)
-		} else {
-			fmt.Printf("  %s✓ Tailscale daemon active; mesh not connected.%s\n\n", ansiDim, ansiReset)
-		}
-	} else {
-		fmt.Printf("%s[3/4]%s Tailscale not installed (run option [4] to install).\n\n", ansiDim, ansiReset)
-	}
-
-	// Step 4: Sync Desktop Tray
-	fmt.Printf("%s[4/4]%s Syncing Desktop System Tray status...\n", ansiBold+colCyan, ansiReset)
+	// Step 2: Sync Desktop Tray
+	fmt.Printf("%s[2/2]%s Syncing Desktop System Tray status...\n", ansiBold+colCyan, ansiReset)
 	_ = syncDesktopSystemTray(cfg.TrayEnabled, cfg.ListenAddr)
 	fmt.Printf("  %s✓ Desktop status notifier updated.%s\n\n", colNeonGreen, ansiReset)
 
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
-	fmt.Printf("  %s✓ CloudVault and Tailscale are completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
+	fmt.Printf("  %s✓ CloudVault is completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
 	fmt.Printf("  Local URL:     http://%s\n", formatListenAddr(cfg.ListenAddr))
 	tsInfo := getTailscaleLiveInfo()
 	if tsInfo.ServeURL != "" {
@@ -1629,16 +1666,16 @@ func handleStartCloudVault(cfg *Config) {
 	time.Sleep(1500 * time.Millisecond)
 }
 
-// handleStopCloudVault completely stops both CloudVault and Tailscale services, closes the port, and severs all outside access.
+// handleStopCloudVault completely stops CloudVault (and embedded Tailscale), closes the port, and severs all outside access.
 func handleStopCloudVault(cfg *Config) {
 	fmt.Print("\033[H\033[2J") // Clear screen
 	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
-	fmt.Printf("%s│         %sStopping CloudVault & Tailscale Services%s            │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
+	fmt.Printf("%s│         %sStopping CloudVault Services%s                        │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
 	fmt.Printf("%s│ Halting daemons, closing ports, and severing all access...     │%s\n", colRed, ansiReset)
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
 
 	// Step 1: Stop CloudVault systemd service
-	fmt.Printf("%s[1/3]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s[1/2]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
 	cmdStop := exec.Command("sudo", "systemctl", "stop", "cloudvault")
 	cmdStop.Stdin = os.Stdin
 	cmdStop.Stdout = os.Stdout
@@ -1647,32 +1684,16 @@ func handleStopCloudVault(cfg *Config) {
 	fmt.Printf("  %s✓ cloudvault.service stopped.%s\n\n", colNeonGreen, ansiReset)
 
 	// Step 2: Terminate any lingering server processes
+	fmt.Printf("%s[2/2]%s Verifying clean shutdown...\n", ansiBold+colCyan, ansiReset)
 	killLingeringServerProcesses()
-
-	// Step 3: Stop Tailscale serve and tailscaled service (sever outside access)
-	fmt.Printf("%s[2/3]%s Resetting Tailscale HTTPS proxy...\n", ansiBold+colCyan, ansiReset)
-	if _, err := exec.LookPath("tailscale"); err == nil {
-		_ = exec.Command("sudo", "tailscale", "serve", "reset").Run()
-		fmt.Printf("  %s✓ Tailscale serve proxy reset.%s\n\n", colNeonGreen, ansiReset)
-
-		fmt.Printf("%s[3/3]%s Halting tailscaled.service (severing mesh network)...\n", ansiBold+colCyan, ansiReset)
-		cmdStopTS := exec.Command("sudo", "systemctl", "stop", "tailscaled")
-		cmdStopTS.Stdin = os.Stdin
-		cmdStopTS.Stdout = os.Stdout
-		cmdStopTS.Stderr = os.Stderr
-		_ = cmdStopTS.Run()
-		fmt.Printf("  %s✓ tailscaled.service stopped. All outside Tailscale access severed.%s\n\n", colNeonGreen, ansiReset)
-	} else {
-		fmt.Printf("%s[3/3]%s Tailscale not present (skipped).\n\n", ansiDim, ansiReset)
-	}
 
 	// Verification
 	closed, _ := checkCloudVaultStatus(cfg.ListenAddr)
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	if !closed {
-		fmt.Printf("  %s✓ CloudVault & Tailscale are completely STOPPED and offline.%s\n", ansiBold+colNeonGreen, ansiReset)
+		fmt.Printf("  %s✓ CloudVault is completely STOPPED and offline.%s\n", ansiBold+colNeonGreen, ansiReset)
 		fmt.Printf("  %s✓ Network port %s is closed. Incoming connections blocked.%s\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
-		fmt.Printf("  %s✓ Remote Tailscale service is stopped. Outside access is severed.%s\n", colNeonGreen, ansiReset)
+		fmt.Printf("  %s✓ Embedded Tailscale node stopped. Outside access is severed.%s\n", colNeonGreen, ansiReset)
 	} else {
 		fmt.Printf("  %s⚠ Services stopped, verifying port closure...%s\n", colYellow, ansiReset)
 	}
@@ -1751,7 +1772,7 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "4", "t", "tailscale":
-			handleTailscaleInstallAndSetup(cfg, reader)
+			handleTailscaleConfiguration(cfg, reader)
 			fmt.Print("\033[H\033[2J")
 
 		case "5":
@@ -1777,7 +1798,7 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "7":
-			fmt.Printf("\n%s[7] Configure Ports & Tailscale HTTPS Proxy%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("\n%s[7] Configure Local Listen Port%s\n", ansiBrightCyan, ansiReset)
 			fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
 			fmt.Print("Enter new listen address/port [default: 127.0.0.1:8080]: ")
 			port, _ := reader.ReadString('\n')
@@ -1785,26 +1806,7 @@ func runInteractiveDashboard(cfg *Config) {
 			if port != "" {
 				cfg.ListenAddr = port
 				_ = saveConfig(cfg)
-			}
-			fmt.Print("Configure Tailscale Serve proxy for this port? [y/N]: ")
-			confirm, _ := reader.ReadString('\n')
-			if strings.ToLower(strings.TrimSpace(confirm)) == "y" {
-				if _, err := exec.LookPath("tailscale"); err != nil {
-					fmt.Printf("%sTailscale is not installed. Run option [4] to install.%s\n", ansiRed, ansiReset)
-					time.Sleep(2 * time.Second)
-					break
-				}
-				fmt.Println("Configuring Tailscale serve...")
-				rawPort := strings.TrimPrefix(cfg.ListenAddr, ":")
-				if strings.Contains(rawPort, ":") {
-					parts := strings.Split(rawPort, ":")
-					rawPort = parts[len(parts)-1]
-				}
-				cmd := exec.Command("sudo", "tailscale", "serve", "--bg", rawPort)
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
-				cmd.Stdin = os.Stdin
-				_ = cmd.Run()
+				fmt.Printf("%s✓ Listen address updated to %s%s\n", ansiBrightGreen, port, ansiReset)
 			}
 			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
@@ -1815,20 +1817,16 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "9":
-			fmt.Printf("\n%s[9] Enable Tailscale Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
-			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
-				time.Sleep(2 * time.Second)
-				break
+			cfg.TailscaleEnabled = !cfg.TailscaleEnabled
+			_ = saveConfig(cfg)
+			syncTailscaleWithRunningServer(cfg, false)
+			state := colRed + "Disabled" + ansiReset
+			if cfg.TailscaleEnabled {
+				state = colNeonGreen + "Enabled" + ansiReset
 			}
-			fmt.Println("Enabling tailscaled.service...")
-			cmd := exec.Command("sudo", "systemctl", "enable", "--now", "tailscaled")
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			cmd.Stdin = os.Stdin
-			_ = cmd.Run()
-			invalidateTailscaleCache()
-			time.Sleep(2 * time.Second)
+			fmt.Printf("\n%s[9] Toggle Embedded Tailscale Mode%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("Embedded Tailscale status updated to: %s\n", state)
+			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
 		case "10":
@@ -1877,24 +1875,16 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "13":
-			fmt.Printf("\n%s[13] Provision HTTPS / MagicDNS Certificates%s\n", ansiBrightCyan, ansiReset)
-			if _, err := exec.LookPath("tailscale"); err != nil {
-				fmt.Printf("%sTailscale is not installed. Run option [4] first.%s\n", ansiRed, ansiReset)
-				time.Sleep(2 * time.Second)
-				break
+			cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
+			_ = saveConfig(cfg)
+			syncTailscaleWithRunningServer(cfg, false)
+			state := colNeonGreen + "Auto Let's Encrypt (port 443)" + ansiReset
+			if !cfg.TailscaleHTTPS {
+				state = colYellow + "HTTP Only (port 80)" + ansiReset
 			}
-			tsInfo := getTailscaleLiveInfo()
-			if tsInfo.MagicDNS != "" {
-				fmt.Printf("Provisioning Let's Encrypt SSL certificate for %s...\n", tsInfo.MagicDNS)
-				cmd := exec.Command("sudo", "tailscale", "cert", tsInfo.MagicDNS)
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
-				cmd.Stdin = os.Stdin
-				_ = cmd.Run()
-			} else {
-				fmt.Println("Tailscale MagicDNS is not connected or enabled.")
-			}
-			time.Sleep(2 * time.Second)
+			fmt.Printf("\n%s[13] Toggle Tailscale HTTPS Mode%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("Tailscale HTTPS mode updated to: %s\n", state)
+			time.Sleep(1 * time.Second)
 			fmt.Print("\033[H\033[2J")
 
 		case "m", "monitor":
@@ -2083,8 +2073,8 @@ func installOrEnableSystemdService(cfg *Config) {
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
-After=network.target network-online.target tailscaled.service
-Wants=network-online.target tailscaled.service
+After=network.target network-online.target
+Wants=network-online.target
 StartLimitIntervalSec=60s
 StartLimitBurst=5
 
@@ -2132,151 +2122,173 @@ WantedBy=multi-user.target
 	time.Sleep(2 * time.Second)
 }
 
-// handleTailscaleInstallAndSetup installs Tailscale via pacman and guides first-time setup.
-func handleTailscaleInstallAndSetup(cfg *Config, reader *bufio.Reader) {
-	fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-	fmt.Printf("   %sTailscale Pacman Installer & First-Time Setup%s\n", ansiBrightCyan, ansiReset)
-	fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
+// handleTailscaleConfiguration manages embedded Tailscale settings including auth key, hostname, and HTTPS.
+func handleTailscaleConfiguration(cfg *Config, reader *bufio.Reader) {
+	for {
+		fmt.Print("\033[H\033[2J") // Clear screen
+		tsInfo := getTailscaleLiveInfo()
 
-	// 1. Check if pacman is available on the system
-	if _, err := exec.LookPath("pacman"); err != nil {
-		fmt.Printf("%sError: 'pacman' was not found on this system.%s\n", ansiRed, ansiReset)
-		fmt.Println("This automatic installer is designed for Arch Linux / CachyOS systems.")
-		fmt.Print("\nPress [Enter] to return to menu...")
-		_, _ = reader.ReadString('\n')
-		return
-	}
-
-	// 2. Check if already installed
-	isInstalled := false
-	if _, err := exec.LookPath("tailscale"); err == nil {
-		isInstalled = true
-	}
-
-	if isInstalled {
-		fmt.Printf("%s✓ Tailscale binary is already installed on your system.%s\n", ansiBrightGreen, ansiReset)
-		fmt.Print("Would you like to re-download or update it via pacman? [y/N]: ")
-		ans, _ := reader.ReadString('\n')
-		if strings.ToLower(strings.TrimSpace(ans)) == "y" {
-			isInstalled = false
-		}
-	}
-
-	if !isInstalled {
-		fmt.Printf("\n%s[Step 1/4] Installing Tailscale using Pacman...%s\n", ansiBrightCyan, ansiReset)
-		fmt.Println("Command: sudo pacman -S --needed --noconfirm tailscale")
-		fmt.Printf("%s(If prompted, please enter your sudo password)%s\n\n", ansiDim, ansiReset)
-
-		cmd := exec.Command("sudo", "pacman", "-S", "--needed", "--noconfirm", "tailscale")
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-		if err := cmd.Run(); err != nil {
-			fmt.Printf("\n%sFailed to install Tailscale via pacman: %v%s\n", ansiRed, err, ansiReset)
-			fmt.Print("\nPress [Enter] to return to menu...")
-			_, _ = reader.ReadString('\n')
-			return
-		}
-		fmt.Printf("\n%s✓ Tailscale package downloaded and installed successfully!%s\n", ansiBrightGreen, ansiReset)
-	}
-
-	// 3. Enable and start tailscaled.service
-	fmt.Printf("\n%s[Step 2/4] Enabling and starting tailscaled.service (systemd)...%s\n", ansiBrightCyan, ansiReset)
-	cmdService := exec.Command("sudo", "systemctl", "enable", "--now", "tailscaled")
-	cmdService.Stdout = os.Stdout
-	cmdService.Stderr = os.Stderr
-	cmdService.Stdin = os.Stdin
-	if err := cmdService.Run(); err != nil {
-		fmt.Printf("%sWarning: Failed to enable tailscaled.service: %v%s\n", ansiYellow, err, ansiReset)
-	} else {
-		fmt.Printf("%s✓ tailscaled.service is active and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
-	}
-	time.Sleep(1 * time.Second)
-
-	// 4. Set operator to current user so subsequent commands do not require root
-	currentUser, _ := user.Current()
-	username := ""
-	if currentUser != nil {
-		username = currentUser.Username
-	} else {
-		username = os.Getenv("USER")
-	}
-
-	if username != "" {
-		fmt.Printf("\n%s[Step 3/4] Setting Tailscale operator to '%s'...%s\n", ansiBrightCyan, username, ansiReset)
-		cmdOp := exec.Command("sudo", "tailscale", "set", fmt.Sprintf("--operator=%s", username))
-		cmdOp.Stdout = os.Stdout
-		cmdOp.Stderr = os.Stderr
-		cmdOp.Stdin = os.Stdin
-		_ = cmdOp.Run()
-		fmt.Printf("%s✓ Operator configured for user '%s'.%s\n", ansiBrightGreen, username, ansiReset)
-	}
-
-	// 5. Connect and authenticate
-	fmt.Printf("\n%s[Step 4/4] Connecting & Authenticating Tailscale...%s\n", ansiBrightCyan, ansiReset)
-	tsInfo := getTailscaleLiveInfo()
-	if tsInfo.Connected {
-		fmt.Printf("%s✓ Tailscale is already connected and online! (IP: %s)%s\n", ansiBrightGreen, tsInfo.IP, ansiReset)
-	} else {
-		fmt.Println("Initiating connection to Tailscale network...")
-		fmt.Println("If this device is not yet authenticated, an authorization link will appear below:")
+		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
+		fmt.Printf("   %sCloudVault Embedded Tailscale Configuration%s\n", ansiBrightCyan, ansiReset)
+		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
+		fmt.Println("Tailscale runs embedded directly inside CloudVault via tsnet.")
+		fmt.Println("No root privileges, no TUN virtual devices, and zero OS changes.")
+		fmt.Println("Works independently from any host Tailscale package.")
 		fmt.Println("")
 
-		var cmdUp *exec.Cmd
-		if username != "" {
-			cmdUp = exec.Command("sudo", "tailscale", "up", fmt.Sprintf("--operator=%s", username))
-		} else {
-			cmdUp = exec.Command("sudo", "tailscale", "up")
+		// Status display
+		statusStr := fmt.Sprintf("%sDisabled ✗%s", colRed, ansiReset)
+		if cfg.TailscaleEnabled {
+			statusStr = fmt.Sprintf("%sEnabled ✓%s", colNeonGreen, ansiReset)
 		}
-		cmdUp.Stdout = os.Stdout
-		cmdUp.Stderr = os.Stderr
-		cmdUp.Stdin = os.Stdin
-		_ = cmdUp.Run()
-	}
+		fmt.Printf("  • Embedded Mode:  %s\n", statusStr)
 
-	// 6. Offer Tailscale Serve proxy setup
-	fmt.Println("")
-	fmt.Printf("Would you like to configure Tailscale Serve HTTPS proxy for CloudVault (%s)? [Y/n]: ", cfg.ListenAddr)
-	serveAns, _ := reader.ReadString('\n')
-	serveAns = strings.TrimSpace(strings.ToLower(serveAns))
-	if serveAns == "" || serveAns == "y" || serveAns == "yes" {
-		rawPort := strings.TrimPrefix(cfg.ListenAddr, ":")
-		if strings.Contains(rawPort, ":") {
-			parts := strings.Split(rawPort, ":")
-			rawPort = parts[len(parts)-1]
+		connStr := fmt.Sprintf("%sOffline / Disconnected%s", colYellow, ansiReset)
+		if tsInfo.Connected {
+			connStr = fmt.Sprintf("%sConnected & Online (IP: %s)%s", colNeonGreen, tsInfo.IP, ansiReset)
+		} else if tsInfo.AuthURL != "" {
+			connStr = fmt.Sprintf("%sPending Login Authorization%s", colOrange, ansiReset)
 		}
-		fmt.Printf("Configuring Tailscale Serve proxy for port %s...\n", rawPort)
-		cmdServe := exec.Command("tailscale", "serve", "--bg", rawPort)
-		cmdServe.Stdout = os.Stdout
-		cmdServe.Stderr = os.Stderr
-		cmdServe.Stdin = os.Stdin
-		if err := cmdServe.Run(); err != nil {
-			cmdServeSudo := exec.Command("sudo", "tailscale", "serve", "--bg", rawPort)
-			cmdServeSudo.Stdout = os.Stdout
-			cmdServeSudo.Stderr = os.Stderr
-			cmdServeSudo.Stdin = os.Stdin
-			_ = cmdServeSudo.Run()
-		}
-	}
+		fmt.Printf("  • Network Status: %s\n", connStr)
 
-	// 7. Summary
-	time.Sleep(1 * time.Second)
-	newStatus := getTailscaleLiveInfo()
-	fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-	fmt.Printf("             %sTailscale Setup Summary%s\n", ansiBrightGreen, ansiReset)
-	if newStatus.Connected {
-		fmt.Printf("  Status:        %sConnected (Online)%s\n", ansiBrightGreen, ansiReset)
-	} else {
-		fmt.Printf("  Status:        %sPending Login / Offline%s\n", ansiYellow, ansiReset)
+		if tsInfo.MagicDNS != "" && tsInfo.MagicDNS != "Not configured" && tsInfo.MagicDNS != "Not enabled" {
+			fmt.Printf("  • MagicDNS Node:  %s%s%s\n", colWhite, tsInfo.MagicDNS, ansiReset)
+		}
+		if tsInfo.ServeURL != "" {
+			fmt.Printf("  • Remote URL:     %s%s%s\n", ansiBrightGreen, tsInfo.ServeURL, ansiReset)
+		}
+
+		keyDisplay := fmt.Sprintf("%s[Not Set]%s", colMuted, ansiReset)
+		if cfg.TailscaleAuthKey != "" {
+			masked := cfg.TailscaleAuthKey
+			if len(masked) > 12 {
+				masked = masked[:8] + "..." + masked[len(masked)-4:]
+			}
+			keyDisplay = fmt.Sprintf("%s%s [Configured ✓]%s", colCyan, masked, ansiReset)
+		}
+		fmt.Printf("  • Auth Key:       %s\n", keyDisplay)
+		fmt.Printf("  • Hostname:       %s%s%s\n", colWhite, cfg.TailscaleHostname, ansiReset)
+
+		httpsStr := fmt.Sprintf("%sEnabled (Let's Encrypt auto-certs)%s", colNeonGreen, ansiReset)
+		if !cfg.TailscaleHTTPS {
+			httpsStr = fmt.Sprintf("%sDisabled (HTTP port 80 only)%s", colYellow, ansiReset)
+		}
+		fmt.Printf("  • HTTPS Mode:     %s\n", httpsStr)
+
+		if tsInfo.AuthURL != "" {
+			fmt.Printf("\n  %sInteractive Login URL:%s\n  %s%s%s\n", colBrightCyan, ansiReset, colUnderline, tsInfo.AuthURL, ansiReset)
+		}
+
+		fmt.Printf("\n%s-------------------------------------------------------%s\n", ansiBorderCol, ansiReset)
+		fmt.Printf("  %s[1]%s Set / Update Tailscale Authentication Key\n", colCyan, ansiReset)
+		fmt.Printf("  %s[2]%s Toggle Embedded Tailscale (Enable / Disable)\n", colCyan, ansiReset)
+		fmt.Printf("  %s[3]%s Change Tailscale Device Hostname\n", colCyan, ansiReset)
+		fmt.Printf("  %s[4]%s Toggle HTTPS Auto-Certificates\n", colCyan, ansiReset)
+		fmt.Printf("  %s[5]%s Reset Node State (Clear saved keys & re-register)\n", colCyan, ansiReset)
+		fmt.Printf("  %s[b]%s Return to Main Dashboard\n", colCyan, ansiReset)
+		fmt.Printf("%s-------------------------------------------------------%s\n", ansiBorderCol, ansiReset)
+		fmt.Print("Select an option [1-5, b]: ")
+
+		choice, _ := reader.ReadString('\n')
+		choice = strings.ToLower(strings.TrimSpace(choice))
+
+		switch choice {
+		case "1":
+			fmt.Printf("\n%s[1] Set Tailscale Authentication Key%s\n", ansiBrightCyan, ansiReset)
+			fmt.Println("Paste your Tailscale Auth Key (e.g. tskey-auth-k...):")
+			fmt.Println("(Generate one at https://login.tailscale.com/admin/settings/keys)")
+			fmt.Print("Enter key (or type 'clear' to remove, leave blank to cancel): ")
+			keyInput, _ := reader.ReadString('\n')
+			keyInput = strings.TrimSpace(keyInput)
+			if keyInput == "clear" {
+				cfg.TailscaleAuthKey = ""
+				_ = saveConfig(cfg)
+				syncTailscaleWithRunningServer(cfg, false)
+				fmt.Printf("%s✓ Auth key cleared.%s\n", ansiBrightGreen, ansiReset)
+				time.Sleep(1 * time.Second)
+			} else if keyInput != "" {
+				cfg.TailscaleAuthKey = keyInput
+				cfg.TailscaleEnabled = true
+				_ = saveConfig(cfg)
+				syncTailscaleWithRunningServer(cfg, false)
+				fmt.Printf("%s✓ Authentication key saved! Embedded Tailscale enabled.%s\n", ansiBrightGreen, ansiReset)
+				time.Sleep(1500 * time.Millisecond)
+			}
+
+		case "2":
+			cfg.TailscaleEnabled = !cfg.TailscaleEnabled
+			_ = saveConfig(cfg)
+			syncTailscaleWithRunningServer(cfg, false)
+			state := "Enabled"
+			if !cfg.TailscaleEnabled {
+				state = "Disabled"
+			}
+			fmt.Printf("\n%s✓ Embedded Tailscale %s.%s\n", ansiBrightGreen, state, ansiReset)
+			time.Sleep(1 * time.Second)
+
+		case "3":
+			fmt.Printf("\n%s[3] Set Tailscale Hostname%s\n", ansiBrightCyan, ansiReset)
+			fmt.Printf("Current hostname: %s\n", cfg.TailscaleHostname)
+			fmt.Print("Enter new hostname (leave blank to keep current): ")
+			hnInput, _ := reader.ReadString('\n')
+			hnInput = strings.TrimSpace(hnInput)
+			if hnInput != "" {
+				cfg.TailscaleHostname = hnInput
+				_ = saveConfig(cfg)
+				syncTailscaleWithRunningServer(cfg, false)
+				fmt.Printf("%s✓ Hostname updated to '%s'.%s\n", ansiBrightGreen, hnInput, ansiReset)
+				time.Sleep(1 * time.Second)
+			}
+
+		case "4":
+			cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
+			_ = saveConfig(cfg)
+			syncTailscaleWithRunningServer(cfg, false)
+			httpsMsg := "HTTPS with auto Let's Encrypt certificates enabled"
+			if !cfg.TailscaleHTTPS {
+				httpsMsg = "HTTP mode (port 80) enabled"
+			}
+			fmt.Printf("\n%s✓ %s.%s\n", ansiBrightGreen, httpsMsg, ansiReset)
+			time.Sleep(1 * time.Second)
+
+		case "5":
+			fmt.Printf("\n%s[5] Reset Tailscale Node State%s\n", ansiBrightCyan, ansiReset)
+			fmt.Print("Are you sure you want to clear stored Tailscale node keys and re-register? [y/N]: ")
+			conf, _ := reader.ReadString('\n')
+			if strings.ToLower(strings.TrimSpace(conf)) == "y" {
+				resetEmbeddedTailscaleState()
+				syncTailscaleWithRunningServer(cfg, true)
+				fmt.Printf("%s✓ Node state wiped. Tailscale will generate new keys on next start.%s\n", ansiBrightGreen, ansiReset)
+				time.Sleep(1500 * time.Millisecond)
+			}
+
+		case "b", "q", "exit", "":
+			invalidateTailscaleCache()
+			return
+		}
 	}
-	fmt.Printf("  Tailscale IP:  %s\n", newStatus.IP)
-	fmt.Printf("  MagicDNS:      %s\n", newStatus.MagicDNS)
-	if newStatus.ServeURL != "" {
-		fmt.Printf("  HTTPS URL:     %s%s%s\n", ansiBrightCyan, newStatus.ServeURL, ansiReset)
+}
+
+// syncTailscaleWithRunningServer sends updated Tailscale settings to the active CloudVault daemon.
+func syncTailscaleWithRunningServer(cfg *Config, resetNode bool) {
+	targetURL := fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr))
+	payload, _ := json.Marshal(map[string]any{
+		"auth_key":   cfg.TailscaleAuthKey,
+		"enabled":    cfg.TailscaleEnabled,
+		"hostname":   cfg.TailscaleHostname,
+		"https":      cfg.TailscaleHTTPS,
+		"reset_node": resetNode,
+	})
+	client := http.Client{Timeout: 1 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		resp, reqErr := client.Do(req)
+		if reqErr == nil {
+			_ = resp.Body.Close()
+		}
 	}
-	fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-	fmt.Print("\nSetup complete! Press [Enter] to return to the dashboard...")
-	_, _ = reader.ReadString('\n')
+	invalidateTailscaleCache()
 }
 
 // syncDesktopSystemTray applies the new tray state to the user systemd service and refreshes KDE Plasma.

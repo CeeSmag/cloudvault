@@ -292,8 +292,39 @@ func checkCloudVaultStatus(addr string) (bool, string) {
 	return true, targetURL
 }
 
-// checkTailscaleStatus queries the Tailscale daemon for connection status.
+// checkTailscaleStatus queries Tailscale status (checking embedded node first, then system daemon).
 func checkTailscaleStatus() (bool, string, string) {
+	// 1. Check embedded in-process node status if running
+	if isOnline, desc, urlStr, ok := checkEmbeddedTailscaleStatus(); ok && isOnline {
+		return isOnline, desc, urlStr
+	}
+
+	// 2. Query running CloudVault server for embedded status
+	cfg := loadConfig()
+	client := http.Client{Timeout: 800 * time.Millisecond}
+	resp, err := client.Get(fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr)))
+	if err == nil && resp.StatusCode == http.StatusOK {
+		var tsData struct {
+			Enabled   bool   `json:"enabled"`
+			Connected bool   `json:"connected"`
+			IP        string `json:"ip"`
+			ServeURL  string `json:"serve_url"`
+			AuthURL   string `json:"auth_url"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&tsData) == nil && tsData.Enabled {
+			_ = resp.Body.Close()
+			desc := "Tailscale is offline"
+			if tsData.Connected {
+				desc = "Tailscale is connected (embedded)"
+			} else if tsData.AuthURL != "" {
+				desc = "Tailscale pending login"
+			}
+			return tsData.Connected, desc, tsData.ServeURL
+		}
+		_ = resp.Body.Close()
+	}
+
+	// 3. Fallback to system-level Tailscale if installed on host OS
 	if _, err := exec.LookPath("tailscale"); err != nil {
 		return false, "Tailscale is not installed", ""
 	}

@@ -151,6 +151,9 @@ func runServer() {
 	mux.HandleFunc("/api/system/logs", handleSystemLogs)
 	mux.HandleFunc("/api/system/logs/clear", handleSystemLogsClear)
 
+	// Embedded Tailscale status and control endpoint
+	mux.HandleFunc("/api/system/tailscale", handleSystemTailscale)
+
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
 
@@ -197,6 +200,27 @@ func runServer() {
 	}
 
 	handler := debugLoggingMiddleware(mux)
+	setGlobalServerHandler(handler)
+
+	// Initialize embedded Tailscale in-process node if configured
+	if cfg.TailscaleEnabled || cfg.TailscaleAuthKey != "" {
+		if err := startEmbeddedTailscale(handler, cfg); err != nil {
+			LogWarn("TSNET", "Could not start embedded Tailscale: %v", err)
+		} else {
+			LogInfo("TSNET", "Embedded Tailscale initialized (Hostname: '%s', HTTPS: %v)", cfg.TailscaleHostname, cfg.TailscaleHTTPS)
+		}
+	}
+
+	// Trap termination signals to ensure clean shutdown of embedded tsnet
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigChan
+		LogInfo("SYSTEM", "Shutting down CloudVault server...")
+		stopEmbeddedTailscale()
+		os.Exit(0)
+	}()
+
 	if err := http.ListenAndServe(listenAddr, handler); err != nil {
 		log.Fatalf("Server terminated: %v", err)
 	}
