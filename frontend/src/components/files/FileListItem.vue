@@ -187,29 +187,29 @@ function openMenu(e: MouseEvent) {
       <!-- Desktop hover actions -->
       <div class="hidden sm:flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
         <button
-          @click="handleDownload"
-          class="p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
+          @click.stop="handleDownload"
+          class="stop-propagation p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
           title="Download"
         >
           <Download :size="15" />
         </button>
         <button
-          @click="emit('rename', item)"
-          class="p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
+          @click.stop="emit('rename', item)"
+          class="stop-propagation p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
           title="Rename"
         >
           <Edit2 :size="15" />
         </button>
         <button
-          @click="emit('delete', item)"
-          class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-vault-800 rounded-lg transition-colors"
+          @click.stop="emit('delete', item)"
+          class="stop-propagation p-1.5 text-slate-400 hover:text-rose-400 hover:bg-vault-800 rounded-lg transition-colors"
           title="Move to Trash"
         >
           <Trash2 :size="15" />
         </button>
         <button
-          @click="openMenu"
-          class="p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
+          @click.stop="openMenu"
+          class="stop-propagation p-1.5 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
           title="More Options"
         >
           <MoreVertical :size="15" />
@@ -217,10 +217,10 @@ function openMenu(e: MouseEvent) {
       </div>
 
       <!-- Mobile: Always visible 3-dot trigger with touch target -->
-      <div class="sm:hidden flex justify-end">
+      <div class="sm:hidden flex justify-end stop-propagation">
         <button
-          @click="openMenu"
-          class="p-2 text-slate-400 active:text-white rounded-lg active:bg-vault-800"
+          @click.stop="openMenu"
+          class="stop-propagation p-2 text-slate-400 active:text-white rounded-lg active:bg-vault-800"
           title="Options"
         >
           <MoreVertical :size="18" />

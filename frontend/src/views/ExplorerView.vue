@@ -89,9 +89,6 @@ function openNewItem(type: 'folder' | 'file') {
 function handleContextMenu(event: MouseEvent, item: FileItem) {
   event.preventDefault()
   event.stopPropagation()
-  if (!fileStore.selectedPaths.has(item.path)) {
-    fileStore.selectSingle(item.path)
-  }
   contextMenu.value = {
     visible: true,
     x: Math.min(event.clientX, window.innerWidth - 220),
@@ -201,6 +198,40 @@ async function handleOptimizeVideo(item: FileItem) {
       optimizeNotification.value = ''
     }, 5000)
   }
+}
+
+function handleContextMenuDownload(item: FileItem) {
+  if (fileStore.selectedPaths.has(item.path) && fileStore.selectedCount > 1) {
+    fileStore.downloadSelected()
+  } else {
+    fileStore.downloadItem(item)
+  }
+}
+
+function handleContextMenuCopy(item: FileItem) {
+  if (fileStore.selectedPaths.has(item.path) && fileStore.selectedCount > 1) {
+    fileStore.copySelected()
+  } else {
+    fileStore.copyItem(item)
+  }
+}
+
+function handleContextMenuCut(item: FileItem) {
+  if (fileStore.selectedPaths.has(item.path) && fileStore.selectedCount > 1) {
+    fileStore.cutSelected()
+  } else {
+    fileStore.cutItem(item)
+  }
+}
+
+async function handleDeleteConfirm() {
+  if (!deletingItem.value) return
+  if (fileStore.selectedPaths.has(deletingItem.value.path) && fileStore.selectedCount > 1) {
+    await fileStore.deleteSelected()
+  } else {
+    await fileStore.deleteItem(deletingItem.value.path)
+  }
+  deletingItem.value = null
 }
 </script>
 
@@ -402,10 +433,10 @@ async function handleOptimizeVideo(item: FileItem) {
       :clipboard-op="fileStore.clipboard.op"
       @close="contextMenu.visible = false"
       @preview="handlePreview"
-      @download="fileStore.downloadSelected"
+      @download="handleContextMenuDownload"
       @rename="renamingItem = $event"
-      @copy="fileStore.copySelected"
-      @cut="fileStore.cutSelected"
+      @copy="handleContextMenuCopy"
+      @cut="handleContextMenuCut"
       @trash="deletingItem = $event"
       @properties="propertiesItem = $event"
       @upload-files="triggerUploadFiles"
@@ -454,7 +485,7 @@ async function handleOptimizeVideo(item: FileItem) {
       :message="`Are you sure you want to move '${deletingItem.name}' to the trash bin?`"
       confirm-text="Move to Trash"
       danger
-      @confirm="fileStore.deleteSelected(); deletingItem = null"
+      @confirm="handleDeleteConfirm"
       @cancel="deletingItem = null"
     />
 

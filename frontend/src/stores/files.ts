@@ -215,6 +215,45 @@ export const useFileStore = defineStore('files', () => {
     lastSelectedPath.value = null
   }
 
+  // Single-item clipboard & file operations (used by context menu without requiring item selection)
+  function copyItem(item: FileItem) {
+    clipboard.value = {
+      op: 'copy',
+      paths: [item.path]
+    }
+  }
+
+  function cutItem(item: FileItem) {
+    clipboard.value = {
+      op: 'cut',
+      paths: [item.path]
+    }
+  }
+
+  function downloadItem(item: FileItem) {
+    if (!item.is_dir) {
+      const a = document.createElement('a')
+      a.href = api.getDownloadUrl(item.path)
+      a.download = item.name
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+    } else {
+      const archiveUrl = api.getArchiveDownloadUrl([item.path])
+      const a = document.createElement('a')
+      a.href = archiveUrl
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+    }
+  }
+
+  async function deleteItem(path: string) {
+    await api.moveToTrash(path)
+    selectedPaths.value.delete(path)
+    await refresh()
+  }
+
   // Clipboard operations
   function copySelected() {
     if (selectedPaths.value.size === 0) return
@@ -319,6 +358,10 @@ export const useFileStore = defineStore('files', () => {
     selectSingle,
     selectAll,
     clearSelection,
+    copyItem,
+    cutItem,
+    downloadItem,
+    deleteItem,
     copySelected,
     cutSelected,
     clearClipboard,
