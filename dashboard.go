@@ -2375,7 +2375,14 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		h1 := boxTop("System Health & Diagnostic Overview", doctorBadge, boxWidth)
 		buf.WriteString(h1 + "\n")
 
-		errorsCount := len(report.RecentErrors)
+		var errCount, warnCount int
+		for _, e := range report.RecentErrors {
+			if e.Level == LevelError {
+				errCount++
+			} else if e.Level == LevelWarn {
+				warnCount++
+			}
+		}
 		activeStreamsCount := len(report.ActiveStreams)
 		goroutines := report.Metrics["goroutines"]
 		heapMB := report.Metrics["heap_alloc_mb"]
@@ -2393,10 +2400,26 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 			logCount = c
 		}
 
+		errStr := fmt.Sprintf("%s0 ✓%s", colNeonGreen, ansiReset)
+		if errCount > 0 {
+			errStr = fmt.Sprintf("%s%d ✗%s", colRed, errCount, ansiReset)
+		}
+		warnStr := fmt.Sprintf("%s0%s", colWhite, ansiReset)
+		if warnCount > 0 {
+			warnStr = fmt.Sprintf("%s%d ⚠%s", colYellow, warnCount, ansiReset)
+		}
+		streamStr := fmt.Sprintf("%s0%s", colWhite, ansiReset)
+		if activeStreamsCount > 0 {
+			streamStr = fmt.Sprintf("%s%d ●%s", colBrightCyan, activeStreamsCount, ansiReset)
+		}
+
 		overviewLines := []string{
 			fmt.Sprintf("%sOverall Health%s   %s", colMuted, ansiReset, doctorBadge),
-			fmt.Sprintf("%sDiagnostics%s      Captured Logs: %s%d%s  %s│%s  Recent Errors: %s%d%s  %s│%s  Streams: %s%d%s",
-				colMuted, ansiReset, colWhite, logCount, ansiReset, colBorder, ansiReset, colWhite, errorsCount, ansiReset, colBorder, ansiReset, colWhite, activeStreamsCount, ansiReset),
+			fmt.Sprintf("%sDiagnostics%s      Logs: %s%d%s  %s│%s  Errors: %s  %s│%s  Warnings: %s  %s│%s  Streams: %s",
+				colMuted, ansiReset, colWhite, logCount, ansiReset,
+				colBorder, ansiReset, errStr,
+				colBorder, ansiReset, warnStr,
+				colBorder, ansiReset, streamStr),
 			fmt.Sprintf("%sRuntime Metrics%s  Goroutines: %s%v%s threads  %s│%s  Heap: %s%.1f MB%s  %s│%s  Sys RAM: %s%.1f MB%s",
 				colMuted, ansiReset, colWhite, goroutines, ansiReset, colBorder, ansiReset, colWhite, heapMB, ansiReset, colBorder, ansiReset, colWhite, sysRAM, ansiReset),
 			fmt.Sprintf("%sDebug Mode%s       %s", colMuted, ansiReset, debugModeTag),
@@ -2411,9 +2434,24 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		h2 := boxTop("Diagnostic Tools & Inspections", "[6 Tools]", boxWidth)
 		buf.WriteString(h2 + "\n")
 
-		errorsBadge := fmt.Sprintf("%s[0 Errors ✓]%s", colNeonGreen, ansiReset)
-		if errorsCount > 0 {
-			errorsBadge = fmt.Sprintf("%s[%d Errors ✗]%s", colRed, errorsCount, ansiReset)
+		var errorsBadge string
+		errPart := fmt.Sprintf("%s[0 Errors ✓]%s", colNeonGreen, ansiReset)
+		if errCount > 0 {
+			errLabel := "Error"
+			if errCount > 1 {
+				errLabel = "Errors"
+			}
+			errPart = fmt.Sprintf("%s[%d %s ✗]%s", colRed, errCount, errLabel, ansiReset)
+		}
+		if warnCount > 0 {
+			warnLabel := "Warning"
+			if warnCount > 1 {
+				warnLabel = "Warnings"
+			}
+			warnPart := fmt.Sprintf("%s[%d %s ⚠]%s", colYellow, warnCount, warnLabel, ansiReset)
+			errorsBadge = fmt.Sprintf("%s  %s", errPart, warnPart)
+		} else {
+			errorsBadge = errPart
 		}
 
 		streamsBadge := fmt.Sprintf("%s[%d Active]%s", colCyan, activeStreamsCount, ansiReset)
@@ -2663,9 +2701,33 @@ func runRecentErrorsView(cfg *Config, reader *bufio.Reader) {
 		errors = GlobalLogBuffer.GetErrors(25)
 	}
 
-	badge := fmt.Sprintf("%s● %d Captured%s", colBrightCyan, len(errors), ansiReset)
+	var errCount, warnCount int
+	for _, e := range errors {
+		if e.Level == LevelError {
+			errCount++
+		} else if e.Level == LevelWarn {
+			warnCount++
+		}
+	}
+
+	var badge string
 	if len(errors) == 0 {
 		badge = fmt.Sprintf("%s● All Clear%s", colNeonGreen, ansiReset)
+	} else {
+		errPart := fmt.Sprintf("%s● 0 Errors%s", colNeonGreen, ansiReset)
+		if errCount > 0 {
+			errLabel := "Error"
+			if errCount > 1 {
+				errLabel = "Errors"
+			}
+			errPart = fmt.Sprintf("%s● %d %s%s", colRed, errCount, errLabel, ansiReset)
+		}
+		warnLabel := "Warning"
+		if warnCount > 1 {
+			warnLabel = "Warnings"
+		}
+		warnPart := fmt.Sprintf("%s● %d %s%s", colYellow, warnCount, warnLabel, ansiReset)
+		badge = fmt.Sprintf("%s │ %s", errPart, warnPart)
 	}
 
 	fmt.Println(boxTop("Recent Errors & Warnings Inspector", badge, boxWidth))
@@ -2680,7 +2742,34 @@ func runRecentErrorsView(cfg *Config, reader *bufio.Reader) {
 				lvlCol = colRed
 			}
 			l1 := fmt.Sprintf(" [%d] %s[%s]%s %s │ Category: %s", idx+1, lvlCol, e.Level, ansiReset, e.Timestamp.Format("15:04:05"), e.Category)
-			l2 := fmt.Sprintf("     Event: %s", e.Message)
+
+			statusDesc := ""
+			if e.StatusCode > 0 {
+				switch e.StatusCode {
+				case 401:
+					statusDesc = " (Unauthorized / Auth Check)"
+				case 403:
+					statusDesc = " (Forbidden / Access Denied)"
+				case 404:
+					statusDesc = " (Not Found)"
+				case 429:
+					statusDesc = " (Rate Limited)"
+				case 500:
+					statusDesc = " (Internal Server Error)"
+				case 502:
+					statusDesc = " (Bad Gateway)"
+				}
+			}
+
+			statusStr := ""
+			if e.StatusCode > 0 {
+				statusStr = fmt.Sprintf(" │ Status: %d%s", e.StatusCode, statusDesc)
+			}
+			clientStr := ""
+			if e.ClientIP != "" {
+				clientStr = fmt.Sprintf(" │ Client: %s", e.ClientIP)
+			}
+			l2 := fmt.Sprintf("     Event: %s%s%s", e.Message, statusStr, clientStr)
 			fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l1, boxWidth-4), colBorder, ansiReset)
 			fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l2, boxWidth-4), colBorder, ansiReset)
 			if e.Details != "" {
