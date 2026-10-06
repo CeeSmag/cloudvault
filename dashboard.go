@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -2016,6 +2017,26 @@ func checkDesktopEnvironmentWithBrowser() DesktopBrowserCheck {
 	}
 }
 
+// getLocalWebURL computes the local browser-accessible HTTP URL dynamically derived from cfg.ListenAddr.
+// It avoids hardcoding addresses and handles ":port", "0.0.0.0:port", "localhost:port", and custom IP bindings.
+func getLocalWebURL(listenAddr string) string {
+	addr := strings.TrimSpace(listenAddr)
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		if strings.HasPrefix(addr, ":") {
+			return "http://127.0.0.1" + addr
+		}
+		return "http://" + addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "localhost" {
+		return fmt.Sprintf("http://127.0.0.1:%s", port)
+	}
+	return fmt.Sprintf("http://%s:%s", host, port)
+}
+
 // handleOpenWebApp checks service health and desktop environment before opening the web client.
 func handleOpenWebApp(cfg *Config) {
 	fmt.Print("\033[H\033[2J") // Clear screen
@@ -2062,7 +2083,7 @@ func handleOpenWebApp(cfg *Config) {
 		fmt.Printf("  • WAYLAND_DISPLAY: %s\n", waylandVal)
 		fmt.Printf("  • Desktop Session: %s\n\n", desktopVal)
 		fmt.Printf("  %sAccess CloudVault remotely or via another machine:%s\n", ansiBold+colCyan, ansiReset)
-		fmt.Printf("  • Local Address:   http://%s\n", formatListenAddr(cfg.ListenAddr))
+		fmt.Printf("  • Local Address:   %s\n", getLocalWebURL(cfg.ListenAddr))
 		if tsInfo.ServeURL != "" {
 			fmt.Printf("  • Tailscale HTTPS: %s%s%s\n", ansiBold+colNeonGreen, tsInfo.ServeURL, ansiReset)
 		} else {
@@ -2077,16 +2098,16 @@ func handleOpenWebApp(cfg *Config) {
 
 	// Step 3: Desktop and browser available: determine target URL and launch
 	tsInfo := getTailscaleLiveInfo()
-	targetURL := fmt.Sprintf("http://%s", formatListenAddr(cfg.ListenAddr))
-	if tsInfo.ServeURL != "" {
-		targetURL = tsInfo.ServeURL
-	}
+	targetURL := getLocalWebURL(cfg.ListenAddr)
 
 	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colCyan, ansiReset)
 	fmt.Printf("%s│                  Opening CloudVault Web App                   │%s\n", ansiBold+colCyan, ansiReset)
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colCyan, ansiReset)
-	fmt.Printf("  %sTarget URL:%s %s%s%s\n", ansiBold+colWhite, ansiReset, colBrightCyan, targetURL, ansiReset)
-	fmt.Printf("  %sOpener:%s     %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Opener)
+	fmt.Printf("  %sTarget URL:%s    %s%s%s\n", ansiBold+colWhite, ansiReset, colBrightCyan, targetURL, ansiReset)
+	if tsInfo.ServeURL != "" {
+		fmt.Printf("  %sTailscale URL:%s %s%s%s (for remote devices)\n", ansiDim, ansiReset, colGreen, tsInfo.ServeURL, ansiReset)
+	}
+	fmt.Printf("  %sOpener:%s        %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Opener)
 	fmt.Printf("  %s✓ Launching default browser...%s\n\n", colNeonGreen, ansiReset)
 
 	launchArgs := append(browserCheck.Args, targetURL)

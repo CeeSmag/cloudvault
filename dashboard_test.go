@@ -363,3 +363,27 @@ func TestDesktopEnvironmentWithBrowser(t *testing.T) {
 	}
 }
 
+func TestGetLocalWebURL(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"127.0.0.1:8080", "http://127.0.0.1:8080"},
+		{":8080", "http://127.0.0.1:8080"},
+		{"0.0.0.0:8080", "http://127.0.0.1:8080"},
+		{"localhost:8080", "http://127.0.0.1:8080"},
+		{"127.0.0.1:9090", "http://127.0.0.1:9090"},
+		{":3000", "http://127.0.0.1:3000"},
+		{"192.168.1.100:8080", "http://192.168.1.100:8080"},
+		{"", "http://127.0.0.1:8080"},
+	}
+
+	for _, tc := range tests {
+		got := getLocalWebURL(tc.input)
+		if got != tc.expected {
+			t.Errorf("getLocalWebURL(%q) = %q, expected %q", tc.input, got, tc.expected)
+		}
+	}
+}
+
+
