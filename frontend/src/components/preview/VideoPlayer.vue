@@ -97,6 +97,20 @@ const modeLabel = computed(() => {
   }
 })
 
+const shortModeLabel = computed(() => {
+  switch (effectiveMode.value) {
+    case 'stream_fast':
+      return 'Fast'
+    case 'stream_720p':
+      return '720p'
+    case 'stream_480p':
+      return '480p'
+    case 'direct':
+    default:
+      return 'Direct'
+  }
+})
+
 onMounted(async () => {
   try {
     isLoadingMeta.value = true
@@ -121,15 +135,21 @@ function setMode(mode: StreamMode) {
 }
 
 function handleVideoError() {
-  // If direct play errored on a non-stream mode, automatically switch to fast stream
+  // 1. If direct play errored on a non-stream mode, automatically switch to fast stream
   if (effectiveMode.value === 'direct') {
     console.info('Direct playback failed, switching to Fast Stream...')
     setMode('stream_fast')
     return
   }
+  // 2. If fast stream remux errored (e.g. mobile Safari unable to decode raw container timestamps), auto-fallback to 720p transcode!
+  if (effectiveMode.value === 'stream_fast') {
+    console.info('Fast stream remux failed on this device, auto-fallback to 720p Mobile Stream...')
+    setMode('stream_720p')
+    return
+  }
   isBuffering.value = false
   hasError.value = true
-  errorMessage.value = 'Playback failed. Your browser cannot decode this format directly.'
+  errorMessage.value = 'Playback failed. Your browser cannot decode this format directly. Try 720p mobile transcode below.'
 }
 
 async function triggerOptimize() {
@@ -160,13 +180,13 @@ async function triggerOptimize() {
       <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
         <Film :size="18" class="text-purple-400 shrink-0" />
         <div class="flex flex-col min-w-0">
-          <h3 class="text-xs sm:text-sm font-semibold text-white truncate max-w-[180px] sm:max-w-xs md:max-w-md" :title="item.name">
+          <h3 class="text-xs sm:text-sm font-semibold text-white truncate max-w-[140px] sm:max-w-xs md:max-w-md" :title="item.name">
             {{ item.name }}
           </h3>
           <span class="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
             <span>{{ formatBytes(item.size || 0) }}</span>
             <span v-if="metadata?.duration" class="text-slate-500">• {{ Math.floor(metadata.duration / 60) }}m {{ Math.floor(metadata.duration % 60) }}s</span>
-            <span v-if="metadata?.video_codec" class="text-slate-500">• {{ metadata.video_codec.toUpperCase() }}</span>
+            <span v-if="metadata?.video_codec" class="text-slate-500 hidden sm:inline">• {{ metadata.video_codec.toUpperCase() }}</span>
           </span>
         </div>
       </div>
@@ -180,11 +200,11 @@ async function triggerOptimize() {
             class="px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 rounded-lg text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 transition-colors shadow-sm"
             title="Change video stream mode"
           >
-            <Zap v-if="effectiveMode.startsWith('stream')" :size="14" class="text-amber-400" />
-            <Film v-else :size="14" class="text-primary-400" />
+            <Zap v-if="effectiveMode.startsWith('stream')" :size="14" class="text-amber-400 shrink-0" />
+            <Film v-else :size="14" class="text-primary-400 shrink-0" />
             <span class="hidden sm:inline">{{ modeLabel }}</span>
-            <span class="sm:hidden">{{ effectiveMode.startsWith('stream') ? 'Fast Stream' : 'Direct' }}</span>
-            <ChevronDown :size="13" class="text-slate-400" />
+            <span class="sm:hidden">{{ shortModeLabel }}</span>
+            <ChevronDown :size="13" class="text-slate-400 shrink-0" />
           </button>
 
           <!-- Mode Dropdown Backdrop -->
@@ -326,36 +346,63 @@ async function triggerOptimize() {
         </div>
       </div>
 
-      <!-- Playback Error Fallback Card -->
+      <!-- Playback Error Fallback Card (Centered Absolute Overlay) -->
       <div
         v-if="hasError"
-        class="z-10 bg-vault-900 border border-vault-750 rounded-2xl p-6 max-w-md text-center shadow-2xl space-y-4"
+        class="absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md"
       >
-        <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border border-amber-800/80 flex items-center justify-center mx-auto text-amber-400">
-          <AlertCircle :size="24" />
-        </div>
-        <div>
-          <h4 class="text-sm font-semibold text-white">Browser Playback Issue</h4>
-          <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
-            {{ errorMessage }}
-          </p>
-        </div>
-        <div class="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
-          <button
-            @click="setMode('stream_fast')"
-            class="w-full sm:w-auto px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
-          >
-            <Zap :size="15" />
-            <span>Play with Fast Stream</span>
-          </button>
-          <a
-            :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
-            :download="item.name"
-            class="w-full sm:w-auto px-4 py-2 bg-vault-800 hover:bg-vault-700 text-slate-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Download :size="15" />
-            <span>Download Original</span>
-          </a>
+        <div class="bg-vault-900 border border-vault-700/80 rounded-2xl p-5 sm:p-6 max-w-sm w-full text-center shadow-2xl space-y-4 mx-auto animate-in fade-in zoom-in-95 duration-150">
+          <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border border-amber-800/80 flex items-center justify-center mx-auto text-amber-400">
+            <AlertCircle :size="24" />
+          </div>
+          <div>
+            <h4 class="text-sm font-semibold text-white">Browser Playback Issue</h4>
+            <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+              {{ errorMessage }}
+            </p>
+          </div>
+          <div class="flex flex-col gap-2 pt-2">
+            <button
+              v-if="effectiveMode !== 'stream_720p'"
+              @click="setMode('stream_720p')"
+              class="w-full px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Zap :size="15" />
+              <span>Play with 720p Mobile Stream</span>
+            </button>
+            <button
+              v-else-if="effectiveMode !== 'stream_480p'"
+              @click="setMode('stream_480p')"
+              class="w-full px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Zap :size="15" />
+              <span>Play with 480p Stream</span>
+            </button>
+            <button
+              v-if="effectiveMode === 'direct'"
+              @click="setMode('stream_fast')"
+              class="w-full px-4 py-2.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Zap :size="15" />
+              <span>Play with Fast Stream</span>
+            </button>
+            <button
+              v-if="!isOptimizing && !optimizeSuccess"
+              @click="triggerOptimize"
+              class="w-full px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Sparkles :size="15" />
+              <span>Convert to Web-Optimized MP4</span>
+            </button>
+            <a
+              :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+              :download="item.name"
+              class="w-full px-4 py-2 bg-vault-800 hover:bg-vault-700 text-slate-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Download :size="15" />
+              <span>Download Original</span>
+            </a>
+          </div>
         </div>
       </div>
 
@@ -367,7 +414,7 @@ async function triggerOptimize() {
         playsinline
         preload="auto"
         class="max-h-[82vh] max-w-full rounded-xl shadow-2xl border border-vault-800/60 bg-black transition-opacity duration-200"
-        :class="{ 'opacity-60': isBuffering && !hasError }"
+        :class="{ 'opacity-60': isBuffering && !hasError, 'invisible': hasError }"
         :src="videoSrc"
         @waiting="isBuffering = true"
         @playing="isBuffering = false; hasError = false"

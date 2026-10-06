@@ -279,9 +279,9 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 	}
 
-	// Fragmented MP4 flags for instant playback streaming
+	// Fragmented MP4 flags for instant playback streaming with iOS Safari compatibility
 	args = append(args,
-		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
+		"-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov+negative_cts_offsets",
 		"-f", "mp4",
 		"pipe:1",
 	)
