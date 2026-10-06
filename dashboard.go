@@ -1854,8 +1854,7 @@ func runInteractiveDashboard(cfg *Config) {
 			fmt.Print("\033[H\033[2J")
 
 		case "8":
-			installOrEnableSystemdService(cfg)
-			time.Sleep(1 * time.Second)
+			toggleStartupService(cfg)
 			fmt.Print("\033[H\033[2J")
 
 		case "9":
@@ -2041,14 +2040,11 @@ func runLiveMonitorHUD(cfg *Config, reader *bufio.Reader) {
 	runInteractiveDashboard(cfg)
 }
 
-// installOrEnableSystemdService dynamically configures and enables systemd service for any user and host.
-func installOrEnableSystemdService(cfg *Config) {
-	fmt.Printf("\n%s[4] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
-
+// createAndInstallSystemdUnit generates and installs the systemd unit file to /etc/systemd/system/cloudvault.service.
+func createAndInstallSystemdUnit(cfg *Config) error {
 	currentUser, err := user.Current()
 	if err != nil {
-		fmt.Printf("Unable to detect current user: %v\n", err)
-		return
+		return fmt.Errorf("unable to detect current user: %w", err)
 	}
 	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
 		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
@@ -2058,8 +2054,7 @@ func installOrEnableSystemdService(cfg *Config) {
 
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Printf("Unable to detect executable path: %v\n", err)
-		return
+		return fmt.Errorf("unable to detect executable path: %w", err)
 	}
 	realExe, err := filepath.EvalSymlinks(exe)
 	if err != nil {
@@ -2111,8 +2106,7 @@ WantedBy=multi-user.target
 
 	tmpFile := filepath.Join(os.TempDir(), "cloudvault.service")
 	if err := os.WriteFile(tmpFile, []byte(serviceContent), 0644); err != nil {
-		fmt.Printf("Error writing temporary service file: %v\n", err)
-		return
+		return fmt.Errorf("error writing temporary service file: %w", err)
 	}
 
 	fmt.Printf("Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
@@ -2121,11 +2115,78 @@ WantedBy=multi-user.target
 	cpCmd.Stderr = os.Stderr
 	cpCmd.Stdin = os.Stdin
 	if err := cpCmd.Run(); err != nil {
-		fmt.Printf("Failed to install service file: %v\n", err)
-		return
+		return fmt.Errorf("failed to install service file: %w", err)
 	}
 
 	_ = exec.Command("sudo", "systemctl", "daemon-reload").Run()
+	return nil
+}
+
+// toggleStartupService toggles CloudVault startup service between enabled and disabled.
+func toggleStartupService(cfg *Config) {
+	fmt.Print("\033[H\033[2J") // Clear screen
+	sysStatus := getCloudVaultServiceStatus()
+	isEnabled := sysStatus.Enabled
+	if !isEnabled {
+		if err := exec.Command("systemctl", "is-enabled", "--quiet", "cloudvault").Run(); err == nil {
+			isEnabled = true
+		}
+	}
+
+	fmt.Printf("\n%s=================================================================%s\n", colBorder, ansiReset)
+	fmt.Printf("         %s[8] Toggle CloudVault Startup Service (systemd)%s\n", ansiBold+colCyan, ansiReset)
+	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
+
+	if isEnabled {
+		fmt.Printf("Startup service is currently: %s[ENABLED / ON ✓]%s\n", colNeonGreen, ansiReset)
+		fmt.Printf("Disabling automatic startup on boot...\n\n")
+
+		cmd := exec.Command("sudo", "systemctl", "disable", "cloudvault")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		cmd.Stdin = os.Stdin
+		if err := cmd.Run(); err != nil {
+			fmt.Printf("\n%s✗ Failed to disable startup service: %v%s\n", colRed, err, ansiReset)
+		} else {
+			fmt.Printf("\n%s✓ CloudVault startup service successfully DISABLED [OFF ✗]%s\n", ansiBold+colNeonGreen, ansiReset)
+			fmt.Printf("  CloudVault will not start automatically on system boot.\n")
+		}
+	} else {
+		fmt.Printf("Startup service is currently: %s[DISABLED / OFF ✗]%s\n", colRed, ansiReset)
+		fmt.Printf("Enabling automatic startup on boot...\n\n")
+
+		if _, err := os.Stat("/etc/systemd/system/cloudvault.service"); err != nil {
+			fmt.Println("Unit file /etc/systemd/system/cloudvault.service not found. Installing unit file...")
+			if err := createAndInstallSystemdUnit(cfg); err != nil {
+				fmt.Printf("\n%s✗ Failed to install service unit: %v%s\n", colRed, err, ansiReset)
+				time.Sleep(2 * time.Second)
+				return
+			}
+		}
+
+		cmd := exec.Command("sudo", "systemctl", "enable", "cloudvault")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		cmd.Stdin = os.Stdin
+		if err := cmd.Run(); err != nil {
+			fmt.Printf("\n%s✗ Failed to enable startup service: %v%s\n", colRed, err, ansiReset)
+		} else {
+			fmt.Printf("\n%s✓ CloudVault startup service successfully ENABLED [ON ✓]%s\n", ansiBold+colNeonGreen, ansiReset)
+			fmt.Printf("  CloudVault will now start automatically whenever the system boots.\n")
+		}
+	}
+
+	time.Sleep(1500 * time.Millisecond)
+}
+
+// installOrEnableSystemdService dynamically configures and enables systemd service for any user and host.
+func installOrEnableSystemdService(cfg *Config) {
+	fmt.Printf("\n%s[8] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+	if err := createAndInstallSystemdUnit(cfg); err != nil {
+		fmt.Printf("Error installing systemd unit: %v\n", err)
+		return
+	}
+
 	enableCmd := exec.Command("sudo", "systemctl", "enable", "--now", "cloudvault")
 	enableCmd.Stdout = os.Stdout
 	enableCmd.Stderr = os.Stderr
