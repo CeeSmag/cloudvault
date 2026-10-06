@@ -500,7 +500,8 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 	}
 
 	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
-	report.RecentErrors = GlobalLogBuffer.GetErrors(20)
+	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
+	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
 
 	if hasFail {
 		report.OverallStatus = "CRITICAL"
@@ -513,9 +514,38 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 	return report
 }
 
+// FetchDaemonDiagnostics queries the running background CloudVault server daemon via HTTP.
+func FetchDaemonDiagnostics(cfg *Config) (*DoctorReport, error) {
+	addr := formatListenAddr(cfg.ListenAddr)
+	targetURL := fmt.Sprintf("http://%s/api/system/debug", addr)
+	client := http.Client{Timeout: 350 * time.Millisecond}
+	resp, err := client.Get(targetURL)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+	}
+	var rep DoctorReport
+	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
+// GetDiagnosticsReport returns diagnostics from the active server daemon, falling back to local analysis if offline.
+func GetDiagnosticsReport(cfg *Config) *DoctorReport {
+	if rep, err := FetchDaemonDiagnostics(cfg); err == nil && rep != nil {
+		return rep
+	}
+	r := RunCloudVaultDoctor(cfg)
+	return &r
+}
+
 // GenerateDiagnosticReport generates an extensive text report of CloudVault system health.
 func GenerateDiagnosticReport(cfg *Config) string {
-	report := RunCloudVaultDoctor(cfg)
+	report := GetDiagnosticsReport(cfg)
 	var b strings.Builder
 
 	b.WriteString("================================================================================\n")

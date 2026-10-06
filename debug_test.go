@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDebugSubsystem(t *testing.T) {
@@ -275,6 +276,81 @@ func TestDebugSubsystem(t *testing.T) {
 		}
 		if GlobalLogBuffer.Count() != 0 {
 			t.Fatalf("expected 0 logs after clear, got %d", GlobalLogBuffer.Count())
+		}
+	})
+
+	t.Run("FetchDaemonDiagnosticsAndLiveStreams", func(t *testing.T) {
+		// 1. Simulate active daemon with in-flight stream
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/system/debug" {
+				rep := DoctorReport{
+					OverallStatus: "HEALTHY",
+					ActiveStreams: []ActiveStreamInfo{
+						{
+							ID:        "stream-test-1",
+							Path:      "/new/movie.mkv",
+							Quality:   "original",
+							ClientIP:  "100.64.0.5:54321",
+							StartTime: time.Now().Add(-10 * time.Minute),
+							Duration:  "10m00s",
+						},
+					},
+					RecentErrors: []LogEntry{
+						{
+							ID:       1,
+							Level:    LevelWarn,
+							Category: "FS",
+							Message:  "Simulated warning",
+						},
+					},
+					Metrics: map[string]interface{}{
+						"goroutines":       18,
+						"heap_alloc_mb":    4.5,
+						"log_buffer_count": 42,
+					},
+					VerboseDebug: true,
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(rep)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer ts.Close()
+
+		cfg := &Config{
+			ListenAddr: strings.TrimPrefix(ts.URL, "http://"),
+		}
+
+		rep, err := FetchDaemonDiagnostics(cfg)
+		if err != nil {
+			t.Fatalf("FetchDaemonDiagnostics failed: %v", err)
+		}
+		if len(rep.ActiveStreams) != 1 {
+			t.Fatalf("expected 1 active stream, got %d", len(rep.ActiveStreams))
+		}
+		if rep.ActiveStreams[0].Path != "/new/movie.mkv" || rep.ActiveStreams[0].Quality != "original" {
+			t.Fatalf("unexpected stream info: %+v", rep.ActiveStreams[0])
+		}
+		if len(rep.RecentErrors) != 1 || rep.RecentErrors[0].Category != "FS" {
+			t.Fatalf("unexpected error info: %+v", rep.RecentErrors)
+		}
+
+		// 2. Test GetDiagnosticsReport with live daemon
+		liveRep := GetDiagnosticsReport(cfg)
+		if len(liveRep.ActiveStreams) != 1 {
+			t.Fatalf("expected GetDiagnosticsReport to return daemon active stream, got %d", len(liveRep.ActiveStreams))
+		}
+
+		// 3. Test fallback when daemon is unreachable
+		offlineCfg := &Config{
+			ListenAddr: "127.0.0.1:59998",
+			StorageDir: t.TempDir(),
+			TrashDir:   filepath.Join(t.TempDir(), ".trash"),
+		}
+		fallbackRep := GetDiagnosticsReport(offlineCfg)
+		if fallbackRep == nil || fallbackRep.OverallStatus == "" {
+			t.Fatal("expected non-nil fallback report when daemon is offline")
 		}
 	})
 }

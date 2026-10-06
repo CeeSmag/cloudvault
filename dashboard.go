@@ -852,9 +852,11 @@ var (
 )
 
 // drainEscapeSequence consumes any remaining bytes of an escape sequence (e.g. touchpad scroll, cursor keys).
-func drainEscapeSequence() {
+// Returns true if following bytes were drained (i.e. it was a multi-byte escape sequence).
+func drainEscapeSequence() bool {
 	fd := int(os.Stdin.Fd())
 	discard := make([]byte, 128)
+	totalDrained := 0
 	for {
 		var rSet unix.FdSet
 		rSet.Zero()
@@ -868,7 +870,9 @@ func drainEscapeSequence() {
 		if nRead <= 0 {
 			break
 		}
+		totalDrained += nRead
 	}
+	return totalDrained > 0
 }
 
 // drainPendingNewline consumes an immediate trailing \r or \n if present within 50ms,
@@ -915,15 +919,17 @@ func readDashboardKey(timeout time.Duration) string {
 		var b [1]byte
 		nRead, err := unix.Read(fd, b[:])
 		if err != nil || nRead <= 0 {
-			return ""
+			return "q"
 		}
 		first = b[0]
 	}
 
-	// 1. Escape sequence (touchpad scroll \x1bOA / \x1bOB, arrows, mouse events)
+	// 1. Escape sequence (touchpad scroll \x1bOA / \x1bOB, arrows, mouse events) vs standalone Esc
 	if first == 0x1b {
-		drainEscapeSequence()
-		return "" // Discard completely, zero screen pollution!
+		if drainEscapeSequence() {
+			return "" // Multi-byte sequence (touchpad scroll / arrow): discard completely!
+		}
+		return "esc" // Standalone Esc key pressed!
 	}
 
 	// 2. Enter / Carriage return
@@ -2358,7 +2364,7 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		buf.WriteString(boxTop(headerTitle, "", boxWidth) + "\n")
 
 		// 2. Health & Diagnostic Overview Box
-		report := RunCloudVaultDoctor(cfg)
+		report := GetDiagnosticsReport(cfg)
 		doctorBadge := fmt.Sprintf("%s● PASS (Healthy)%s", colNeonGreen, ansiReset)
 		if report.OverallStatus == "DEGRADED" {
 			doctorBadge = fmt.Sprintf("%s● WARN (Degraded)%s", colYellow, ansiReset)
@@ -2369,21 +2375,28 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		h1 := boxTop("System Health & Diagnostic Overview", doctorBadge, boxWidth)
 		buf.WriteString(h1 + "\n")
 
-		errorsCount := len(GlobalLogBuffer.GetErrors(10))
-		activeStreamsCount := len(GlobalStreamTracker.GetActiveStreams())
+		errorsCount := len(report.RecentErrors)
+		activeStreamsCount := len(report.ActiveStreams)
 		goroutines := report.Metrics["goroutines"]
 		heapMB := report.Metrics["heap_alloc_mb"]
 		sysRAM := report.Metrics["sys_ram_mb"]
 
 		debugModeTag := colRed + "OFF (Standard Logging)" + ansiReset
-		if cfg.Debug || IsVerboseDebug() {
+		if cfg.Debug || report.VerboseDebug || IsVerboseDebug() {
 			debugModeTag = colNeonGreen + "ON (Verbose Trace & Diagnostics)" + ansiReset
+		}
+
+		logCount := len(GlobalLogBuffer.GetEntries(100, LevelDebug, ""))
+		if c, ok := report.Metrics["log_buffer_count"].(float64); ok && int(c) > 0 {
+			logCount = int(c)
+		} else if c, ok := report.Metrics["log_buffer_count"].(int); ok && c > 0 {
+			logCount = c
 		}
 
 		overviewLines := []string{
 			fmt.Sprintf("%sOverall Health%s   %s", colMuted, ansiReset, doctorBadge),
 			fmt.Sprintf("%sDiagnostics%s      Captured Logs: %s%d%s  %s│%s  Recent Errors: %s%d%s  %s│%s  Streams: %s%d%s",
-				colMuted, ansiReset, colWhite, len(GlobalLogBuffer.GetEntries(100, LevelDebug, "")), ansiReset, colBorder, ansiReset, colWhite, errorsCount, ansiReset, colBorder, ansiReset, colWhite, activeStreamsCount, ansiReset),
+				colMuted, ansiReset, colWhite, logCount, ansiReset, colBorder, ansiReset, colWhite, errorsCount, ansiReset, colBorder, ansiReset, colWhite, activeStreamsCount, ansiReset),
 			fmt.Sprintf("%sRuntime Metrics%s  Goroutines: %s%v%s threads  %s│%s  Heap: %s%.1f MB%s  %s│%s  Sys RAM: %s%.1f MB%s",
 				colMuted, ansiReset, colWhite, goroutines, ansiReset, colBorder, ansiReset, colWhite, heapMB, ansiReset, colBorder, ansiReset, colWhite, sysRAM, ansiReset),
 			fmt.Sprintf("%sDebug Mode%s       %s", colMuted, ansiReset, debugModeTag),
@@ -2409,7 +2422,7 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		}
 
 		debugToggleBadge := fmt.Sprintf("%s[Currently: OFF ✗]%s", colRed, ansiReset)
-		if cfg.Debug || IsVerboseDebug() {
+		if cfg.Debug || report.VerboseDebug || IsVerboseDebug() {
 			debugToggleBadge = fmt.Sprintf("%s[Currently: ON ✓]%s", colNeonGreen, ansiReset)
 		}
 
@@ -2452,7 +2465,7 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 		case "2", "logs", "stream":
 			runLiveLogStreamView(cfg, reader)
 		case "3", "errors":
-			runRecentErrorsView(reader)
+			runRecentErrorsView(cfg, reader)
 		case "4", "jobs", "streams":
 			runActiveStreamsView(cfg, reader)
 		case "5", "toggle":
@@ -2463,7 +2476,7 @@ func handleDebuggingCenter(cfg *Config, reader *bufio.Reader) {
 			syncDebugWithRunningServer(newVal)
 		case "6", "export", "report":
 			runExportReportView(cfg, reader)
-		case "b", "back", "q", "exit", "\x1b":
+		case "b", "back", "q", "exit", "\x1b", "esc":
 			return
 		case "":
 			continue
@@ -2483,7 +2496,7 @@ func runDoctorConsoleView(cfg *Config, reader *bufio.Reader) {
 		boxWidth = 58
 	}
 
-	report := RunCloudVaultDoctor(cfg)
+	report := GetDiagnosticsReport(cfg)
 	overallColor := colNeonGreen
 	if report.OverallStatus == "DEGRADED" {
 		overallColor = colYellow
@@ -2633,7 +2646,7 @@ func runLiveLogStreamView(cfg *Config, reader *bufio.Reader) {
 }
 
 // runRecentErrorsView shows recorded error and warning events inside a btop box with responsive single-key return.
-func runRecentErrorsView(reader *bufio.Reader) {
+func runRecentErrorsView(cfg *Config, reader *bufio.Reader) {
 	fmt.Print("\033[H\033[2J")
 	termWidth, _ := getTerminalSize()
 	boxWidth := termWidth - 4
@@ -2644,7 +2657,12 @@ func runRecentErrorsView(reader *bufio.Reader) {
 		boxWidth = 58
 	}
 
-	errors := GlobalLogBuffer.GetErrors(25)
+	report := GetDiagnosticsReport(cfg)
+	errors := report.RecentErrors
+	if len(errors) == 0 {
+		errors = GlobalLogBuffer.GetErrors(25)
+	}
+
 	badge := fmt.Sprintf("%s● %d Captured%s", colBrightCyan, len(errors), ansiReset)
 	if len(errors) == 0 {
 		badge = fmt.Sprintf("%s● All Clear%s", colNeonGreen, ansiReset)
@@ -2678,7 +2696,9 @@ func runRecentErrorsView(reader *bufio.Reader) {
 
 // runActiveStreamsView shows in-progress video transcoding/remuxing sessions inside a btop box with responsive single-key return.
 func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
-	fmt.Print("\033[H\033[2J")
+	_ = setTerminalRaw(true)
+	defer func() { _ = setTerminalRaw(false) }()
+
 	termWidth, _ := getTerminalSize()
 	boxWidth := termWidth - 4
 	if boxWidth > 96 {
@@ -2688,42 +2708,81 @@ func runActiveStreamsView(cfg *Config, reader *bufio.Reader) {
 		boxWidth = 58
 	}
 
-	streams := GlobalStreamTracker.GetActiveStreams()
-	badge := fmt.Sprintf("%s● %d In-Flight%s", colBrightCyan, len(streams), ansiReset)
-	fmt.Println(boxTop("Active Streaming & Background Workers", badge, boxWidth))
+	streamFrames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	sIdx := 0
 
-	sec1 := fmt.Sprintf(" %sACTIVE VIDEO STREAMS (%d in-flight):%s", ansiBold+colBrightCyan, len(streams), ansiReset)
-	fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(sec1, boxWidth-4), colBorder, ansiReset)
+	for {
+		var buf strings.Builder
+		buf.WriteString("\033[?2026h\033[H\033[2J")
 
-	if len(streams) == 0 {
-		msg := fmt.Sprintf("   %s• No active video streaming sessions right now.%s", colMuted, ansiReset)
-		fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(msg, boxWidth-4), colBorder, ansiReset)
-	} else {
-		for _, s := range streams {
-			l1 := fmt.Sprintf("   %s• [%s]%s File: %s", colBrightCyan, s.ID, ansiReset, s.Path)
-			l2 := fmt.Sprintf("     Quality: %s │ Client IP: %s │ Streamed: %s", s.Quality, s.ClientIP, s.Duration)
-			fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l1, boxWidth-4), colBorder, ansiReset)
-			fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l2, boxWidth-4), colBorder, ansiReset)
+		frame := streamFrames[sIdx%len(streamFrames)]
+		sIdx++
+
+		report := GetDiagnosticsReport(cfg)
+		streams := report.ActiveStreams
+		badge := fmt.Sprintf("%s● %d In-Flight%s", colBrightCyan, len(streams), ansiReset)
+		if len(streams) == 0 {
+			badge = fmt.Sprintf("%s● Idle (0 Active)%s", colNeonGreen, ansiReset)
+		}
+		buf.WriteString(boxTop("Active Streaming & Background Workers", badge, boxWidth) + "\n")
+
+		sec1 := fmt.Sprintf(" %sACTIVE VIDEO STREAMS (%d in-flight):%s", ansiBold+colBrightCyan, len(streams), ansiReset)
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(sec1, boxWidth-4), colBorder, ansiReset))
+
+		if len(streams) == 0 {
+			msg := fmt.Sprintf("   %s• No active video streaming sessions right now.%s", colMuted, ansiReset)
+			buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(msg, boxWidth-4), colBorder, ansiReset))
+		} else {
+			for idx, s := range streams {
+				displayID := s.ID
+				if len(displayID) > 28 {
+					displayID = displayID[:27] + "…"
+				}
+				fileName := filepath.Base(s.Path)
+				l1 := fmt.Sprintf("   %s[%d]%s %s• [%s]%s File: %s", ansiBold+colWhite, idx+1, ansiReset, colBrightCyan, displayID, ansiReset, fileName)
+				l2 := fmt.Sprintf("       Full Path: %s", s.Path)
+				l3 := fmt.Sprintf("       Quality: %s%s%s │ Client IP: %s%s%s │ Streamed: %s%s%s",
+					colBrightCyan, s.Quality, ansiReset,
+					colWhite, s.ClientIP, ansiReset,
+					colNeonGreen, s.Duration, ansiReset)
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l1, boxWidth-4), colBorder, ansiReset))
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l2, boxWidth-4), colBorder, ansiReset))
+				buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l3, boxWidth-4), colBorder, ansiReset))
+			}
+		}
+
+		trashed, _ := listTrashItems()
+		trayStatus := "Disabled"
+		if cfg.TrayEnabled {
+			trayStatus = "Active (KDE Plasma D-Bus)"
+		}
+
+		sec2 := fmt.Sprintf(" %sBACKGROUND WORKERS & DAEMONS:%s", ansiBold+colBrightCyan, ansiReset)
+		w1 := fmt.Sprintf("   • Trash Auto-Cleaner: Active (%d items in bin, %d-day TTL retention)", len(trashed), cfg.TrashTTLDays)
+		w2 := fmt.Sprintf("   • Desktop System Tray: %s", trayStatus)
+
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth("", boxWidth-4), colBorder, ansiReset))
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(sec2, boxWidth-4), colBorder, ansiReset))
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w1, boxWidth-4), colBorder, ansiReset))
+		buf.WriteString(fmt.Sprintf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w2, boxWidth-4), colBorder, ansiReset))
+
+		buf.WriteString(boxBottom(boxWidth, "[q / b / Enter] return to debug menu") + "\n")
+		buf.WriteString("\033[?2026l")
+		os.Stdout.WriteString(buf.String())
+
+		fmt.Printf(" %s%s%s %sSTREAM MONITOR%s │ Press %s[q]%s, %s[b]%s, or %s[Enter]%s to return │ > \033[K",
+			colNeonGreen, frame, ansiReset,
+			colWhite, ansiReset,
+			colBrightCyan, ansiReset,
+			colBrightCyan, ansiReset,
+			colBrightCyan, ansiReset,
+		)
+
+		key := readDashboardKey(1 * time.Second)
+		if key == "q" || key == "b" || key == "enter" || key == " " || key == "back" || key == "exit" || key == "\x1b" || key == "esc" {
+			return
 		}
 	}
-
-	trashed, _ := listTrashItems()
-	trayStatus := "Disabled"
-	if cfg.TrayEnabled {
-		trayStatus = "Active (KDE Plasma D-Bus)"
-	}
-
-	sec2 := fmt.Sprintf(" %sBACKGROUND WORKERS & DAEMONS:%s", ansiBold+colBrightCyan, ansiReset)
-	w1 := fmt.Sprintf("   • Trash Auto-Cleaner: Active (%d items in bin, %d-day TTL retention)", len(trashed), cfg.TrashTTLDays)
-	w2 := fmt.Sprintf("   • Desktop System Tray: %s", trayStatus)
-
-	fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth("", boxWidth-4), colBorder, ansiReset)
-	fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(sec2, boxWidth-4), colBorder, ansiReset)
-	fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w1, boxWidth-4), colBorder, ansiReset)
-	fmt.Printf("%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(w2, boxWidth-4), colBorder, ansiReset)
-
-	fmt.Println(boxBottom(boxWidth, "press [Enter], [b], or [q] to return"))
-	waitForReturnKey()
 }
 
 // runExportReportView saves the diagnostic report and renders completion inside a btop box with responsive single-key return.
