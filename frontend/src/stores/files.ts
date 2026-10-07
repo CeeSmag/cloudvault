@@ -345,21 +345,19 @@ export const useFileStore = defineStore('files', () => {
   }
 
   /**
-   * Download the selection as separate files (no zip). Folders cannot be
-   * downloaded as a single plain file, so each folder comes as its own zip.
+   * Download the selected files as separate files (no zip). Folders are only
+   * downloadable as a zip, so they are left out here (use downloadSelected).
    * Downloads are spaced out so browsers accept several in a row.
    */
-  function downloadSelectedFiles(): { files: number; folders: number } {
-    const items = sortedItems.value.filter((i) => selectedPaths.value.has(i.path))
-    items.forEach((item, idx) => {
-      const start = () =>
-        item.is_dir
-          ? triggerDownload(api.getArchiveDownloadUrl([item.path]))
-          : triggerDownload(api.getDownloadUrl(item.path), item.name)
+  function downloadSelectedFiles(): { files: number; skippedFolders: number } {
+    const selected = sortedItems.value.filter((i) => selectedPaths.value.has(i.path))
+    const files = selected.filter((i) => !i.is_dir)
+    files.forEach((item, idx) => {
+      const start = () => triggerDownload(api.getDownloadUrl(item.path), item.name)
       if (idx === 0) start()
       else setTimeout(start, idx * 400)
     })
-    return { files: items.filter((i) => !i.is_dir).length, folders: items.filter((i) => i.is_dir).length }
+    return { files: files.length, skippedFolders: selected.length - files.length }
   }
 
   /** Download the selection as one zip archive (a single file downloads directly). */

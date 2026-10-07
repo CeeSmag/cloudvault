@@ -15,15 +15,17 @@ import {
 const fileStore = useFileStore()
 const toast = useToastStore()
 
-// A single plain file is already a normal download, so Zip is only offered
-// when it adds something (several items, or a folder).
+// Folders download only as a zip. "Download" handles files; "Zip" is offered
+// whenever it adds something (several items, or any folder).
+const hasFiles = computed(() => fileStore.selectedItems.some((i) => !i.is_dir))
 const showZip = computed(() => fileStore.selectedCount > 1 || fileStore.selectedItems.some((i) => i.is_dir))
 
 function downloadFiles() {
-  const { files, folders } = fileStore.downloadSelectedFiles()
-  if (files + folders > 1) {
-    const parts = [files && `${files} file${files === 1 ? '' : 's'}`, folders && `${folders} folder${folders === 1 ? '' : 's'} as zip`]
-    toast.info(`Downloading ${parts.filter(Boolean).join(' and ')}. Allow multiple downloads if your browser asks.`)
+  const { files, skippedFolders } = fileStore.downloadSelectedFiles()
+  if (skippedFolders) {
+    toast.info(`Downloading ${files} file${files === 1 ? '' : 's'}. Folders download only as a zip — use Zip for ${skippedFolders === 1 ? 'the folder' : `the ${skippedFolders} folders`}.`)
+  } else if (files > 1) {
+    toast.info(`Downloading ${files} files. Allow multiple downloads if your browser asks.`)
   }
 }
 </script>
@@ -53,6 +55,7 @@ function downloadFiles() {
       <!-- Action Buttons -->
       <div class="flex items-center gap-1 sm:gap-1.5 text-xs">
         <button
+          v-if="hasFiles"
           @click="downloadFiles"
           class="flex items-center gap-1.5 p-2.5 sm:px-3 sm:py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl transition-colors font-medium shrink-0"
           title="Download (separate files)"
