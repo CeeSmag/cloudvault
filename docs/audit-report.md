@@ -1,6 +1,6 @@
 # CloudVault audit report
 
-Branch: `chore/audit-cleanup` (18 commits on top of `master` including this report; not pushed).
+Merged into `master` (fast-forward) and deployed. No remote exists, so nothing was pushed.
 Every change is its own commit and can be reverted individually
 (`git revert <sha>`); see [Commits](#commits).
 
@@ -155,7 +155,8 @@ horizontal scroll at any size), plus axe-core.
 ## 6. Decisions made and assumptions taken
 
 - **Layout**: Go stays a single `package main` module in `backend/` (moving it into `cmd/`/`internal/` packages would be a large refactor with no user value). Tests stay colocated (Go convention). Root `go.mod` moved into `backend/`.
-- **Binary path**: `scripts/build.sh` still writes `<repo>/cloudvault`, because your systemd unit and the `/usr/local/bin` + `~/.local/bin` symlinks point there. During this work I built only into a scratch directory, so **your running service and installed binary were not touched**.
+- **Binary path**: `scripts/build.sh` still writes `<repo>/cloudvault`, because your systemd unit and the `/usr/local/bin` + `~/.local/bin` symlinks point there.
+- **Deployment (owner-approved)**: branch fast-forward merged into `master`, `scripts/build.sh` rebuilt `./cloudvault`, `cloudvault.service` restarted with sudo; service active, embedded Tailscale online, live checks passed (UI 200 with CSP, unauthenticated API 401, no directory listings).
 - **Built UI not committed**: `go build` without the UI still works and serves a "web UI not built" page, so a fresh clone never fails to compile.
 - **LICENSE**: MIT, chosen by the owner; copyright line uses "The CloudVault authors" (no personal names in the repo).
 - **CODEOWNERS**: not added - no GitHub handle is known for the repository.
@@ -172,8 +173,8 @@ horizontal scroll at any size), plus axe-core.
 
 ## 7. Left in place / not applied
 
-- **Git history still contains** the personal archives, the old screenshot and earlier personal paths. Removing them needs a history rewrite (`git filter-repo`) and a force-push, which I did not perform. If this repository has ever been pushed, consider it public and rewrite deliberately.
-- **Secrets needing rotation**: none found in the tree. However, a sudo password was shared in the chat that started this work; please change it.
+- **Git history rewritten (owner-approved)** with `git filter-repo`: `Archive.zip`, `Archive01.zip`, `cloudvault_ai_master_prompt.txt` and `terminal dashboard.jpg` removed from every commit; personal paths, hostnames, the Tailscale IP/tailnet name and personal file names in old file versions replaced by placeholders. Repository shrank to ~3 MB. The repository has no remote, so nothing was force-pushed. All commit IDs changed; the IDs in this report are the new ones. Commit author metadata (name/email) was left unchanged.
+- **Secrets needing rotation**: none found in the tree. The sudo password shared in chat was used (with permission) to restart the service; the owner will change it.
 - **Unapplied migrations**: none (no database).
 - **Unclear deletions kept**: the unused API aliases listed above; `scripts/status.sh` (personal helper, still works).
 - **Untracked local folders** `filebrowser-2.63.23/`, `btop-1.4.7/`, `ui_legacy_backup/` were left alone (already git-ignored).
@@ -222,21 +223,24 @@ End to end:
 ## Commits
 
 ```text
-d411399 fix(ui): text previews and editor showed empty files; Esc closes previews
-ab1f31e feat(ui): explorer/trash states, keyboard access and lighter loading
-0353af3 feat(ui): folder in the URL, session-expiry redirect, clearer sign-in
-f7ddba3 feat(ui): toasts, accessible dialogs and inline form validation
-8bc4293 feat(backend): add GET /api/session lightweight auth probe
-f67512d feat(ui): apply the CloudVault colour palette
-5b2a4bd fix(backend): health/doctor endpoints describe the running server
-5afa228 chore(frontend): lint/type-check/test tooling; fix findings and dead code
-ea2bbe4 security(frontend): bundle leak check, no source maps, explicit public env prefix
-9c2d6c5 docs: correct API, security and feature sections
-99df53c security(backend): sandbox user files served inline (stored XSS)
-180f751 security(backend): method enforcement, CSRF guard, local-only system API, generic errors
-96a12d5 refactor(backend): remove dead code found by deadcode/staticcheck
-38e4afb chore: add standard repository files and CI
-b339560 build: stop committing the compiled web UI
-9f08925 refactor: move to backend/ frontend/ scripts/ layout
-701a741 chore: remove personal archives and scratch prompt from the tree
+f921b49 docs: drop stale tailwind.config.js reference
+4644f2f build(frontend): upgrade to Tailwind CSS 4
+73e1fe0 chore: license the project under MIT
+e58a632 docs: audit report and changelog
+f725d30 fix(ui): text previews and editor showed empty files; Esc closes previews
+075f646 feat(ui): explorer/trash states, keyboard access and lighter loading
+1b48ce2 feat(ui): folder in the URL, session-expiry redirect, clearer sign-in
+45d9fdc feat(ui): toasts, accessible dialogs and inline form validation
+8c9231b feat(backend): add GET /api/session lightweight auth probe
+f826157 feat(ui): apply the CloudVault colour palette
+f642695 fix(backend): health/doctor endpoints describe the running server
+e387730 chore(frontend): lint/type-check/test tooling; fix findings and dead code
+473f14d security(frontend): bundle leak check, no source maps, explicit public env prefix
+99a498b docs: correct API, security and feature sections
+a430cfb security(backend): sandbox user files served inline (stored XSS)
+c28515d security(backend): method enforcement, CSRF guard, local-only system API, generic errors
+03413a2 refactor(backend): remove dead code found by deadcode/staticcheck
+edc52fc chore: add standard repository files and CI
+80aab17 build: stop committing the compiled web UI
+5fe33c4 refactor: move to backend/ frontend/ scripts/ layout
 ```
