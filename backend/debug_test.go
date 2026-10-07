@@ -393,3 +393,13 @@ func TestDebugSubsystem(t *testing.T) {
 		}
 	})
 }
+
+func TestRuntimeConfigReflectsRunningServer(t *testing.T) {
+	oldRoot, oldTrash, oldAddr := rootDir, trashDirPath, listenAddr
+	t.Cleanup(func() { rootDir, trashDirPath, listenAddr = oldRoot, oldTrash, oldAddr })
+	rootDir, trashDirPath, listenAddr = "/srv/vault-under-test", "/srv/vault-under-test/.trash", "127.0.0.1:9999"
+	cfg := runtimeConfig()
+	if cfg.StorageDir != rootDir || cfg.TrashDir != trashDirPath || cfg.ListenAddr != listenAddr {
+		t.Fatalf("runtimeConfig must describe the live server, got %+v", cfg)
+	}
+}

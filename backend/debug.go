@@ -729,6 +729,23 @@ func debugLoggingMiddleware(next http.Handler) http.Handler {
 // Debug HTTP API Handlers
 // =========================================================================
 
+// runtimeConfig is the saved configuration overlaid with the settings the
+// running server actually uses (CLI flags such as --dir/--addr win), so
+// health checks describe the live instance rather than the config file.
+func runtimeConfig() *Config {
+	cfg := loadConfig()
+	if rootDir != "" {
+		cfg.StorageDir = rootDir
+	}
+	if trashDirPath != "" {
+		cfg.TrashDir = trashDirPath
+	}
+	if listenAddr != "" {
+		cfg.ListenAddr = listenAddr
+	}
+	return cfg
+}
+
 // handleSystemDebug returns doctor report (GET) or toggles verbose debug (POST).
 func handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
@@ -749,7 +766,7 @@ func handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := loadConfig()
+	cfg := runtimeConfig()
 	report := RunCloudVaultDoctor(cfg)
 	for i := range report.Checks {
 		detail := report.Checks[i].Details
@@ -979,7 +996,7 @@ func handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	cfg := loadConfig()
+	cfg := runtimeConfig()
 	summary := GetHealthSummary(cfg)
 	sanitized := sanitizeHealthSummaryForClient(summary)
 	w.Header().Set("Content-Type", "application/json")

@@ -247,6 +247,34 @@ if ! echo "$TS_RES" | grep -q '"hostname":'; then
 fi
 echo "PASS: Tailscale Status API verified (authenticated)"
 
+echo "=== 18b. Security guarantees ==="
+echo "probe" > "$TEST_DIR/keep.txt"
+GET_DEL=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIE_JAR" "$BASE_URL/api/fs/permanent?path=/keep.txt")
+if [ "$GET_DEL" -ne 405 ] || [ ! -f "$TEST_DIR/keep.txt" ]; then
+    echo "FAIL: GET on a delete route must be rejected (got $GET_DEL)"
+    exit 1
+fi
+echo "PASS: State-changing route rejects GET (CSRF via link)"
+XSITE=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIE_JAR" -H "Origin: https://attacker.example" \
+    -H "Content-Type: application/json" -d '{"path":"/","name":"x","type":"directory"}' "$BASE_URL/api/fs/mkdir")
+if [ "$XSITE" -ne 403 ]; then
+    echo "FAIL: Cross-site write must be rejected with 403 (got $XSITE)"
+    exit 1
+fi
+echo "PASS: Cross-site write rejected"
+HEADERS=$(curl -s -D - -o /dev/null "$BASE_URL/")
+if ! echo "$HEADERS" | grep -qi '^content-security-policy:' || echo "$HEADERS" | grep -qi '^server:\|^x-powered-by:'; then
+    echo "FAIL: Expected CSP and no server-identifying headers"
+    exit 1
+fi
+echo "PASS: Security headers present, no Server/X-Powered-By"
+ERR=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/does-not-exist")
+if ! echo "$ERR" | grep -q '"request_id"' || echo "$ERR" | grep -q "$TEST_DIR"; then
+    echo "FAIL: Errors must be generic JSON with a request_id: $ERR"
+    exit 1
+fi
+echo "PASS: Generic error with request_id, no host path"
+
 echo "=== 19. Test Logout ==="
 LOGOUT_RES=$(curl -s -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/logout")
 echo "Logout Response: $LOGOUT_RES"
@@ -259,5 +287,5 @@ echo "PASS: Session cleared and access denied with 401 after logout"
 
 echo ""
 echo "========================================="
-echo "ALL 19 TESTS PASSED WITH 100% SUCCESS!"
+echo "ALL SMOKE TESTS PASSED"
 echo "========================================="
