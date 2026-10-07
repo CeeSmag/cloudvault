@@ -24,7 +24,7 @@ export default defineConfig({
     }
   },
   build: {
-    outDir: '../ui',
+    outDir: '../backend/ui',
     emptyOutDir: true
   }
 })

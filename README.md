@@ -275,17 +275,30 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 
 ## 9. Building from Source & Testing
 
-### Build Binary
-Requires Go 1.22+:
-```bash
-git clone https://github.com/your-username/cloudvault.git
-cd cloudvault
-go build -ldflags="-s -w" -o cloudvault .
+### Repository layout
+```text
+backend/    Go module: server, terminal dashboard, embedded UI (backend/ui/dist)
+frontend/   Vue 3 + Vite + Tailwind single-page app (builds into backend/ui/dist)
+scripts/    build.sh, smoke-test.sh, status.sh
+docs/       Project documentation and audit report
 ```
 
-### Run Automated Test Suite
-CloudVault includes a comprehensive 19-point integration test suite testing all endpoints, POSIX timestamp preservation, range streaming, search, and trash lifecycle:
+### Build
+Requires Go 1.27+ and Node.js 20+:
 ```bash
-chmod +x test_server.sh
-./test_server.sh
+scripts/build.sh            # builds the UI, then the binary at ./cloudvault
+scripts/build.sh --backend  # rebuild only the Go binary
+```
+
+### Test
+```bash
+(cd backend && go vet ./... && go test -race ./...)     # Go unit/integration tests
+(cd frontend && npm run lint && npm run type-check && npm test)
+scripts/smoke-test.sh                                    # end-to-end HTTP smoke test against ./cloudvault
+```
+
+### Frontend development
+```bash
+(cd backend && go run . --server)   # API on 127.0.0.1:8080
+(cd frontend && npm run dev)        # Vite dev server on :5173, proxies /api and /files
 ```

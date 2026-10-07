@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 set -e
 
-PORT=8765
+# End-to-end smoke test against a freshly started server.
+# Usage: scripts/smoke-test.sh   (expects scripts/build.sh to have run)
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="${CLOUDVAULT_BIN:-$ROOT/cloudvault}"
+PORT="${CLOUDVAULT_TEST_PORT:-8765}"
 PASSWORD="test-password"
-TEST_DIR="./test_storage"
-COOKIE_JAR="/tmp/cv_cookie.txt"
+TEST_DIR="$(mktemp -d)/test_storage"
+COOKIE_JAR="$(mktemp)"
 
 # Clean up previous test storage if exists
 rm -rf "$TEST_DIR" "$COOKIE_JAR"
 
 # Start CloudVault server in background
-./cloudvault --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --max-upload 5000 &
+"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --max-upload 5000 &
 SERVER_PID=$!
 
 cleanup() {
