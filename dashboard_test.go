@@ -127,7 +127,7 @@ func TestRenderDashboardNonPanic(t *testing.T) {
 	}
 
 	// Should execute smoothly without panic
-	renderDashboard(cfg)
+	_ = newDashApp(cfg).render(120, 30)
 }
 
 func TestTerminalSizeAndAltScreenLifecycle(t *testing.T) {

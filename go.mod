@@ -4,6 +4,8 @@ go 1.27.1
 
 require (
 	github.com/godbus/dbus/v5 v5.2.2
+	github.com/clipperhouse/uax29/v2 v2.7.0
+	github.com/mattn/go-runewidth v0.0.30
 	golang.org/x/sys v0.48.0
 	tailscale.com v1.104.0
 )
