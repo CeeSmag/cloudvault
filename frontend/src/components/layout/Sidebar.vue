@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, computed, ref, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSystemStore } from '../../stores/system'
 import { useLayoutStore } from '../../stores/layout'
@@ -23,12 +23,22 @@ const layoutStore = useLayoutStore()
 
 const copiedTs = ref(false)
 
+// Storage stats walk the whole vault on the server, so refresh them slowly
+// and only while the tab is visible; actions refresh them explicitly.
+let statsTimer: ReturnType<typeof setInterval> | null = null
+function refreshIfVisible() {
+  if (!document.hidden) systemStore.fetchStats()
+}
+
 onMounted(async () => {
   await systemStore.init()
-  // Refresh stats every 15 seconds
-  setInterval(() => {
-    systemStore.fetchStats()
-  }, 15000)
+  statsTimer = setInterval(refreshIfVisible, 60000)
+  document.addEventListener('visibilitychange', refreshIfVisible)
+})
+
+onUnmounted(() => {
+  if (statsTimer) clearInterval(statsTimer)
+  document.removeEventListener('visibilitychange', refreshIfVisible)
 })
 
 const isFilesActive = computed(() => route.path === '/')

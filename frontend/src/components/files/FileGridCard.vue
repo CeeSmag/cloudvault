@@ -106,6 +106,7 @@ function handleDoubleClick() {
         <label class="flex items-center justify-center p-1 -m-1 cursor-pointer" @click.stop>
           <input
             type="checkbox"
+            :aria-label="`Select ${item.name}`"
             :checked="isSelected"
             @change="fileStore.toggleSelect(item.path)"
             class="w-4 h-4 rounded border-vault-700 bg-vault-900/90 text-primary-600 focus:ring-primary-500 cursor-pointer shadow-sm pointer-events-auto"
@@ -130,6 +131,7 @@ function handleDoubleClick() {
         :alt="item.name"
         @error="thumbError = true"
         loading="lazy"
+        decoding="async"
         class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
       />
       <FileIcon v-else :item="item" :size="40" />
@@ -138,12 +140,17 @@ function handleDoubleClick() {
     <!-- File Meta -->
     <div class="flex flex-col px-1">
       <span
-        class="font-medium text-xs text-slate-200 group-hover:text-white truncate"
+        class="font-medium text-xs text-slate-200 group-hover:text-white truncate rounded"
         :title="item.name"
+        tabindex="0"
+        role="button"
+        :aria-label="item.is_dir ? `Open folder ${item.name}` : `Open ${item.name}`"
+        @keydown.enter.prevent="handleOpen"
+        @keydown.space.prevent="handleOpen"
       >
         {{ item.name }}
       </span>
-      <div class="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
+      <div class="flex items-center justify-between text-[11px] text-slate-400 mt-0.5">
         <span v-if="item.is_dir">
           {{ item.item_count !== undefined ? `${item.item_count} items` : 'Folder' }}
         </span>

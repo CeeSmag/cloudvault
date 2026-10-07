@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
+import { useToastStore } from '../stores/toast'
 import { api } from '../api/client'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
@@ -14,7 +16,6 @@ import NewItemModal from '../components/modals/NewItemModal.vue'
 import RenameModal from '../components/modals/RenameModal.vue'
 import PropertiesModal from '../components/modals/PropertiesModal.vue'
 import ConfirmModal from '../components/modals/ConfirmModal.vue'
-import PreviewModal from '../components/preview/PreviewModal.vue'
 import {
   ArrowUp,
   ArrowDown,
@@ -22,11 +23,18 @@ import {
   ClipboardPaste,
   X,
   UploadCloud,
-  Sparkles
+  AlertTriangle,
+  RefreshCw,
+  Home
 } from 'lucide-vue-next'
 
+// Previews (video player, markdown, CSV, code editor) load on first use.
+const PreviewModal = defineAsyncComponent(() => import('../components/preview/PreviewModal.vue'))
+
 const fileStore = useFileStore()
+const route = useRoute()
 const uploadStore = useUploadStore()
+const toast = useToastStore()
 
 // Modals State
 const showNewModal = ref(false)
@@ -34,6 +42,8 @@ const newItemType = ref<'folder' | 'file'>('folder')
 const renamingItem = ref<FileItem | null>(null)
 const propertiesItem = ref<FileItem | null>(null)
 const deletingItem = ref<FileItem | null>(null)
+const isDeleting = ref(false)
+const isPasting = ref(false)
 const previewingItem = ref<FileItem | null>(null)
 
 watch(() => fileStore.previewItem, (val) => {
@@ -62,8 +72,15 @@ const folderUploadInput = ref<HTMLInputElement | null>(null)
 // Drag and drop state
 const isDragging = ref(false)
 
-onMounted(async () => {
-  await fileStore.loadPath(fileStore.currentPath)
+// The open folder comes from the URL (#/?path=...), so refresh, Back/Forward
+// and deep links all land in the right place.
+watch(
+  () => route.query.path,
+  (p) => fileStore.fetchDir(typeof p === 'string' ? p : '/'),
+  { immediate: true }
+)
+
+onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
 })
 
@@ -80,6 +97,11 @@ function handleGlobalKeydown(e: KeyboardEvent) {
     e.preventDefault()
     fileStore.selectAll()
   }
+}
+
+function ariaSort(key: string): 'ascending' | 'descending' | 'none' {
+  if (fileStore.sortKey !== key) return 'none'
+  return fileStore.sortOrder === 'asc' ? 'ascending' : 'descending'
 }
 
 function openNewItem(type: 'folder' | 'file') {
@@ -183,24 +205,28 @@ function handleDrop(e: DragEvent) {
   }
 }
 
-const optimizeNotification = ref<string>('')
-
 async function handleOptimizeVideo(item: FileItem) {
   try {
-    const res = await api.optimizeVideo(item.path)
-    optimizeNotification.value = `Web optimization started for '${item.name}' (${res.target})`
-    setTimeout(() => {
-      fileStore.refresh()
-    }, 4000)
-    setTimeout(() => {
-      optimizeNotification.value = ''
-      fileStore.refresh()
-    }, 9000)
+    await api.optimizeVideo(item.path)
+    toast.info(`Converting “${item.name}” to a web-friendly MP4. Progress appears in the corner.`)
+    setTimeout(() => fileStore.refresh(), 4000)
   } catch (err) {
-    optimizeNotification.value = `Failed to optimize: ${errorMessage(err, 'Error')}`
-    setTimeout(() => {
-      optimizeNotification.value = ''
-    }, 5000)
+    toast.error(errorMessage(err, `Couldn't start converting “${item.name}”.`))
+  }
+}
+
+async function handlePaste() {
+  if (isPasting.value) return
+  const count = fileStore.clipboard.paths.length
+  const op = fileStore.clipboard.op
+  isPasting.value = true
+  try {
+    await fileStore.pasteClipboard()
+    toast.success(`${op === 'cut' ? 'Moved' : 'Copied'} ${count} item${count === 1 ? '' : 's'} here`)
+  } catch (err) {
+    toast.error(errorMessage(err, 'Paste failed. Nothing was changed.'))
+  } finally {
+    isPasting.value = false
   }
 }
 
@@ -229,13 +255,24 @@ function handleContextMenuCut(item: FileItem) {
 }
 
 async function handleDeleteConfirm() {
-  if (!deletingItem.value) return
-  if (fileStore.selectedPaths.has(deletingItem.value.path) && fileStore.selectedCount > 1) {
-    await fileStore.deleteSelected()
-  } else {
-    await fileStore.deleteItem(deletingItem.value.path)
+  const item = deletingItem.value
+  if (!item || isDeleting.value) return
+  isDeleting.value = true
+  try {
+    if (fileStore.selectedPaths.has(item.path) && fileStore.selectedCount > 1) {
+      const n = fileStore.selectedCount
+      await fileStore.deleteSelected()
+      toast.success(`Moved ${n} items to the trash`)
+    } else {
+      await fileStore.deleteItem(item.path)
+      toast.success(`Moved “${item.name}” to the trash`)
+    }
+    deletingItem.value = null
+  } catch (err) {
+    toast.error(errorMessage(err, `Couldn't move “${item.name}” to the trash.`))
+  } finally {
+    isDeleting.value = false
   }
-  deletingItem.value = null
 }
 </script>
 
@@ -265,59 +302,109 @@ async function handleDeleteConfirm() {
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button
-          @click="fileStore.pasteClipboard()"
-          class="px-2.5 py-1 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-medium transition-colors shadow-sm text-xs"
+          @click="handlePaste"
+          :disabled="isPasting"
+          :aria-busy="isPasting"
+          class="min-h-[36px] px-3 py-1 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-medium transition-colors shadow-sm text-xs disabled:opacity-60"
         >
-          Paste Here
+          {{ isPasting ? 'Pasting…' : 'Paste here' }}
         </button>
         <button
           @click="fileStore.clearClipboard()"
-          class="p-1 hover:text-white rounded"
-          title="Cancel"
+          class="p-2 hover:text-white rounded"
+          aria-label="Clear clipboard"
+          title="Clear clipboard"
         >
           <X :size="14" />
         </button>
       </div>
     </div>
 
-    <!-- Optimization Notification Banner -->
-    <div
-      v-if="optimizeNotification"
-      class="bg-purple-950/90 border-b border-purple-850 px-4 md:px-6 py-2 flex items-center justify-between text-xs text-purple-200 animate-in fade-in"
-    >
-      <div class="flex items-center gap-2 truncate mr-2">
-        <Sparkles :size="16" class="text-purple-400 shrink-0" />
-        <span class="truncate">{{ optimizeNotification }}</span>
-      </div>
-      <button @click="optimizeNotification = ''" class="p-1 hover:text-white rounded">
-        <X :size="14" />
-      </button>
-    </div>
-
     <!-- Main Content Area -->
     <main
-      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-28 md:pb-24"
+      id="main-content"
+      tabindex="-1"
+      aria-label="Files"
+      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-28 md:pb-24 focus:outline-none"
       @click="handleMainClick"
       @contextmenu.prevent="handleBackgroundContextMenu"
     >
-      <!-- Empty folder message -->
+      <!-- Loading skeleton (first load of a folder) -->
       <div
-        v-if="!fileStore.isLoading && fileStore.sortedItems.length === 0"
-        class="flex flex-col items-center justify-center py-20 text-center select-none"
+        v-if="fileStore.isLoading && fileStore.sortedItems.length === 0"
+        class="bg-vault-900/60 border border-vault-800/80 rounded-2xl overflow-hidden"
+        role="status"
+        aria-label="Loading folder"
       >
-        <div class="w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-vault-900 border border-vault-800 flex items-center justify-center text-slate-500 mb-3 md:mb-4 shadow-inner">
+        <div v-for="n in 6" :key="n" class="flex items-center gap-3 px-4 py-3.5 border-b border-vault-850/50 last:border-0">
+          <div class="w-4 h-4 rounded bg-vault-800 animate-pulse"></div>
+          <div class="w-5 h-5 rounded bg-vault-800 animate-pulse"></div>
+          <div class="h-3 rounded bg-vault-800 animate-pulse" :style="{ width: `${30 + ((n * 17) % 40)}%` }"></div>
+        </div>
+      </div>
+
+      <!-- Load error: say what happened and offer a way forward -->
+      <div
+        v-else-if="fileStore.error"
+        role="alert"
+        class="flex flex-col items-center justify-center py-16 text-center"
+      >
+        <div class="w-14 h-14 rounded-2xl bg-rose-950/60 border border-rose-800/60 flex items-center justify-center text-rose-400 mb-4" aria-hidden="true">
+          <AlertTriangle :size="26" />
+        </div>
+        <h2 class="text-base font-semibold text-slate-100 mb-1">Couldn't open this folder</h2>
+        <p class="text-sm text-slate-400 max-w-sm mb-5">{{ fileStore.error }}</p>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            @click="fileStore.refresh()"
+            class="min-h-[44px] px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-sm font-medium flex items-center gap-2"
+          >
+            <RefreshCw :size="16" aria-hidden="true" /> Try again
+          </button>
+          <button
+            v-if="fileStore.currentPath !== '/'"
+            type="button"
+            @click="fileStore.loadPath('/')"
+            class="min-h-[44px] px-4 py-2 bg-vault-900 hover:bg-vault-800 border border-vault-700 rounded-xl text-sm font-medium text-slate-200 flex items-center gap-2"
+          >
+            <Home :size="16" aria-hidden="true" /> Go to Home
+          </button>
+        </div>
+      </div>
+
+      <!-- Empty folder (or no search results) -->
+      <div
+        v-else-if="!fileStore.isLoading && fileStore.sortedItems.length === 0"
+        class="flex flex-col items-center justify-center py-20 text-center"
+      >
+        <div class="w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-vault-900 border border-vault-800 flex items-center justify-center text-slate-400 mb-3 md:mb-4 shadow-inner" aria-hidden="true">
           <FolderOpen :size="28" class="stroke-[1.5]" />
         </div>
-        <h3 class="text-sm font-semibold text-slate-300 mb-1">This folder is empty</h3>
-        <p class="text-xs text-slate-500 max-w-xs mb-4">
-          Tap Upload in the top bar to add photos, videos, or documents to this directory.
-        </p>
-        <button
-          @click="openNewItem('folder')"
-          class="px-4 py-2 bg-vault-900 hover:bg-vault-800 border border-vault-700/80 rounded-xl text-xs font-medium text-slate-300 hover:text-white transition-colors"
-        >
-          Create Folder
-        </button>
+        <template v-if="fileStore.searchQuery">
+          <h2 class="text-base font-semibold text-slate-200 mb-1">No matches for “{{ fileStore.searchQuery }}”</h2>
+          <p class="text-sm text-slate-400 max-w-xs">Try a shorter or different name. Search looks in this folder and its subfolders.</p>
+        </template>
+        <template v-else>
+          <h2 class="text-base font-semibold text-slate-200 mb-1">This folder is empty</h2>
+          <p class="text-sm text-slate-400 max-w-xs mb-5">Upload photos, videos or documents, or drop files anywhere on this page.</p>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              @click="triggerUploadFiles"
+              class="min-h-[44px] px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-sm font-medium flex items-center gap-2"
+            >
+              <UploadCloud :size="16" aria-hidden="true" /> Upload files
+            </button>
+            <button
+              type="button"
+              @click="openNewItem('folder')"
+              class="min-h-[44px] px-4 py-2 bg-vault-900 hover:bg-vault-800 border border-vault-700/80 rounded-xl text-sm font-medium text-slate-200 hover:text-white transition-colors"
+            >
+              Create folder
+            </button>
+          </div>
+        </template>
       </div>
 
       <!-- List View Mode -->
@@ -334,41 +421,42 @@ async function handleDeleteConfirm() {
               <th class="w-10 px-3 md:px-4 py-3 text-center">
                 <input
                   type="checkbox"
+                  aria-label="Select all items"
                   :checked="fileStore.isAllSelected"
                   @change="fileStore.selectAll"
                   class="w-4 h-4 rounded border-vault-700 bg-vault-900 text-primary-600 focus:ring-primary-500 cursor-pointer"
                 />
               </th>
-              <th class="px-2 md:px-3 py-3 cursor-pointer hover:text-white transition-colors" @click="fileStore.toggleSort('name')">
-                <div class="flex items-center gap-1.5">
+              <th class="px-2 md:px-3 py-3" :aria-sort="ariaSort('name')">
+                <button type="button" @click="fileStore.toggleSort('name')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
                   <span>Name</span>
                   <ArrowUp v-if="fileStore.sortKey === 'name' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'name' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
-                </div>
+                </button>
               </th>
-              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden sm:table-cell" @click="fileStore.toggleSort('size')">
-                <div class="flex items-center gap-1.5">
+              <th class="px-4 py-3 hidden sm:table-cell" :aria-sort="ariaSort('size')">
+                <button type="button" @click="fileStore.toggleSort('size')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
                   <span>Size</span>
                   <ArrowUp v-if="fileStore.sortKey === 'size' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'size' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
-                </div>
+                </button>
               </th>
-              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden md:table-cell" @click="fileStore.toggleSort('created_at')">
-                <div class="flex items-center gap-1.5">
+              <th class="px-4 py-3 hidden md:table-cell" :aria-sort="ariaSort('created_at')">
+                <button type="button" @click="fileStore.toggleSort('created_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
                   <span>Uploaded</span>
                   <ArrowUp v-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
-                </div>
+                </button>
               </th>
-              <th class="px-4 py-3 cursor-pointer hover:text-white transition-colors hidden lg:table-cell" @click="fileStore.toggleSort('modified_at')">
-                <div class="flex items-center gap-1.5">
+              <th class="px-4 py-3 hidden lg:table-cell" :aria-sort="ariaSort('modified_at')">
+                <button type="button" @click="fileStore.toggleSort('modified_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
                   <span>Modified</span>
                   <ArrowUp v-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
-                </div>
+                </button>
               </th>
               <th class="px-4 py-3 hidden xl:table-cell">Permissions</th>
-              <th class="px-2 md:px-4 py-3 text-right">Actions</th>
+              <th class="px-2 md:px-4 py-3 text-right"><span class="sr-only md:not-sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-vault-850/50">
@@ -447,7 +535,7 @@ async function handleDeleteConfirm() {
       @upload-folder="triggerUploadFolder"
       @new-folder="openNewItem('folder')"
       @new-file="openNewItem('file')"
-      @paste="fileStore.pasteClipboard()"
+      @paste="handlePaste"
       @properties-current="handleCurrentFolderProperties"
       @optimize-video="handleOptimizeVideo"
       @refresh="fileStore.refresh()"
@@ -489,6 +577,8 @@ async function handleDeleteConfirm() {
       :message="`Are you sure you want to move '${deletingItem.name}' to the trash bin?`"
       confirm-text="Move to Trash"
       danger
+      :busy="isDeleting"
+      busy-text="Moving…"
       @confirm="handleDeleteConfirm"
       @cancel="deletingItem = null"
     />

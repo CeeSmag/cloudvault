@@ -145,14 +145,16 @@ function navigateUp() {
         v-model="searchInput"
         @input="onSearch"
         @keydown.esc="clearSearch"
-        type="text"
-        placeholder="Search files in vault..."
+        type="search"
+        aria-label="Search files"
+        placeholder="Search files in vault…"
         autofocus
         class="flex-1 bg-vault-950 border border-vault-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-primary-500"
       />
       <button
         @click="clearSearch"
-        class="p-1.5 text-slate-400 hover:text-white rounded-lg"
+        aria-label="Close search"
+        class="p-2 text-slate-400 hover:text-white rounded-lg"
       >
         <X :size="18" />
       </button>
@@ -163,8 +165,9 @@ function navigateUp() {
       <!-- Hamburger Menu Button on Mobile -->
       <button
         @click="layoutStore.toggleMobileSidebar"
-        class="p-1.5 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors shrink-0"
-        title="Open Navigation Menu"
+        class="p-2 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors shrink-0"
+        title="Open navigation menu"
+        aria-label="Open navigation menu"
       >
         <Menu :size="20" />
       </button>
@@ -173,47 +176,52 @@ function navigateUp() {
       <button
         v-if="fileStore.currentPath !== '/' && fileStore.currentPath !== ''"
         @click="navigateUp"
-        class="p-1 md:hidden text-slate-400 hover:text-white rounded-md shrink-0"
-        title="Go Up"
+        class="p-2 md:hidden text-slate-400 hover:text-white rounded-md shrink-0"
+        title="Go up one folder"
+        aria-label="Go up one folder"
       >
         <ChevronLeft :size="18" />
       </button>
 
       <!-- Breadcrumbs Path -->
-      <div class="flex items-center text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
+      <nav aria-label="Folder path" class="flex items-center min-w-[5.5rem] text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
         <template v-for="(crumb, idx) in fileStore.breadcrumbs" :key="crumb.path">
           <button
             @click="fileStore.loadPath(crumb.path)"
             class="flex items-center gap-1 px-1.5 md:px-2 py-1 rounded-md hover:bg-vault-800 hover:text-white transition-colors shrink-0"
             :class="{ 'text-primary-400 font-semibold': idx === fileStore.breadcrumbs.length - 1 }"
+            :aria-current="idx === fileStore.breadcrumbs.length - 1 ? 'location' : undefined"
           >
-            <Home v-if="idx === 0" :size="15" class="text-primary-400 shrink-0" />
+            <Home v-if="idx === 0" :size="15" class="text-primary-400 shrink-0" aria-hidden="true" />
             <span class="max-w-[120px] md:max-w-none truncate">{{ crumb.name }}</span>
           </button>
           <ChevronRight
             v-if="idx < fileStore.breadcrumbs.length - 1"
             :size="13"
-            class="text-slate-600 shrink-0 mx-0.5"
+            class="text-slate-500 shrink-0 mx-0.5"
+            aria-hidden="true"
           />
         </template>
-      </div>
+      </nav>
     </div>
 
     <!-- Center: Desktop Search Input -->
-    <div class="hidden md:block relative w-64 lg:w-80 shrink-0">
+    <div class="hidden md:block relative w-44 lg:w-56 xl:w-80 shrink">
       <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
       <input
         v-model="searchInput"
         @input="onSearch"
         @keydown.esc="clearSearch"
-        type="text"
-        placeholder="Search files (Esc to clear)..."
+        type="search"
+        aria-label="Search files"
+        placeholder="Search files…"
         class="w-full bg-vault-950/80 border border-vault-700/80 rounded-lg pl-9 pr-8 py-1.5 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all"
       />
       <button
         v-if="searchInput"
         @click="clearSearch"
-        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+        aria-label="Clear search"
+        class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
       >
         <X :size="14" />
       </button>
@@ -226,6 +234,7 @@ function navigateUp() {
         @click="isMobileSearchOpen = true"
         class="p-2 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
         title="Search"
+        aria-label="Search"
       >
         <Search :size="18" />
       </button>
@@ -269,6 +278,9 @@ function navigateUp() {
         <div class="relative">
           <button
             @click="isDesktopSortOpen = !isDesktopSortOpen"
+            :aria-expanded="isDesktopSortOpen"
+            aria-haspopup="menu"
+            aria-label="Sort files"
             class="px-2.5 py-1.5 bg-vault-950/70 hover:bg-vault-800 border border-vault-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors"
             title="Sort files"
           >
@@ -315,7 +327,9 @@ function navigateUp() {
             @click="fileStore.setViewMode('list')"
             :class="fileStore.viewMode === 'list' ? 'bg-vault-800 text-white' : 'text-slate-400 hover:text-slate-200'"
             class="p-1.5 rounded-md transition-colors"
-            title="List View"
+            title="List view"
+            aria-label="List view"
+            :aria-pressed="fileStore.viewMode === 'list'"
           >
             <List :size="16" />
           </button>
@@ -323,16 +337,19 @@ function navigateUp() {
             @click="fileStore.setViewMode('grid')"
             :class="fileStore.viewMode === 'grid' ? 'bg-vault-800 text-white' : 'text-slate-400 hover:text-slate-200'"
             class="p-1.5 rounded-md transition-colors"
-            title="Grid View"
+            title="Grid view"
+            aria-label="Grid view"
+            :aria-pressed="fileStore.viewMode === 'grid'"
           >
             <LayoutGrid :size="16" />
           </button>
         </div>
 
         <button
-          @click="fileStore.refresh"
+          @click="fileStore.refresh()"
           :class="{ 'animate-spin': fileStore.isLoading }"
-          title="Refresh Directory"
+          title="Refresh folder"
+          aria-label="Refresh folder"
           class="p-2 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
         >
           <RefreshCw :size="16" />
@@ -342,7 +359,8 @@ function navigateUp() {
 
         <button
           @click="handleLogout"
-          title="Lock & Logout"
+          title="Lock & sign out"
+          aria-label="Lock and sign out"
           class="p-2 text-slate-400 hover:text-rose-400 hover:bg-vault-800 rounded-lg transition-colors"
         >
           <LogOut :size="16" />
@@ -356,6 +374,8 @@ function navigateUp() {
           class="p-2 text-slate-300 hover:text-white hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
           title="More options"
           aria-label="More options"
+          :aria-expanded="isMobileMenuOpen"
+          aria-haspopup="menu"
         >
           <MoreVertical :size="18" />
         </button>

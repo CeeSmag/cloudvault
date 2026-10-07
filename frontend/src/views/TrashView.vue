@@ -7,6 +7,8 @@ import { useLayoutStore } from '../stores/layout'
 import type { TrashItem } from '../types'
 import { formatBytes, formatDate } from '../utils'
 import ConfirmModal from '../components/modals/ConfirmModal.vue'
+import BaseDialog from '../components/common/BaseDialog.vue'
+import { useToastStore } from '../stores/toast'
 import {
   Trash2,
   RotateCcw,
@@ -16,7 +18,8 @@ import {
   FileText,
   Menu,
   Info,
-  X
+  X,
+  AlertTriangle
 } from 'lucide-vue-next'
 
 const systemStore = useSystemStore()
@@ -28,6 +31,9 @@ const error = ref<string | null>(null)
 const showEmptyModal = ref(false)
 const itemToDelete = ref<TrashItem | null>(null)
 const itemInfo = ref<TrashItem | null>(null)
+const toast = useToastStore()
+const busyId = ref<string | null>(null)
+const isEmptying = ref(false)
 
 onMounted(async () => {
   await loadTrash()
@@ -45,34 +51,52 @@ async function loadTrash() {
   }
 }
 
-async function restore(id: string) {
+async function restore(item: TrashItem) {
+  if (busyId.value) return
+  busyId.value = item.id
   try {
-    await api.restoreTrash(id)
+    await api.restoreTrash(item.id)
+    toast.success(`Restored “${item.name}” to ${item.original_path.replace(/\/[^/]*$/, '') || '/'}`)
     await loadTrash()
     await systemStore.fetchStats()
   } catch (err) {
-    alert(errorMessage(err, 'Restore failed'))
+    toast.error(errorMessage(err, `Couldn't restore “${item.name}”. A file with the same name may already exist there.`))
+  } finally {
+    busyId.value = null
   }
 }
 
-async function deletePermanently(id: string) {
+async function deletePermanently() {
+  const item = itemToDelete.value
+  if (!item || busyId.value) return
+  busyId.value = item.id
   try {
-    await api.deleteTrashPermanently(id)
+    await api.deleteTrashPermanently(item.id)
+    toast.success(`Deleted “${item.name}” permanently`)
+    itemToDelete.value = null
     await loadTrash()
     await systemStore.fetchStats()
   } catch (err) {
-    alert(errorMessage(err, 'Deletion failed'))
+    toast.error(errorMessage(err, `Couldn't delete “${item.name}”.`))
+  } finally {
+    busyId.value = null
   }
 }
 
 async function emptyTrash() {
+  if (isEmptying.value) return
+  isEmptying.value = true
   try {
+    const n = items.value.length
     await api.emptyTrash()
+    showEmptyModal.value = false
+    toast.success(`Emptied the trash (${n} item${n === 1 ? '' : 's'})`)
     await loadTrash()
     await systemStore.fetchStats()
-    showEmptyModal.value = false
   } catch (err) {
-    alert(errorMessage(err, 'Failed to empty trash'))
+    toast.error(errorMessage(err, "Couldn't empty the trash."))
+  } finally {
+    isEmptying.value = false
   }
 }
 
@@ -92,8 +116,9 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
         <!-- Mobile Drawer Toggle -->
         <button
           @click="layoutStore.toggleMobileSidebar"
-          class="p-1.5 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg shrink-0"
-          title="Open Menu"
+          class="p-2 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg shrink-0"
+          title="Open navigation menu"
+          aria-label="Open navigation menu"
         >
           <Menu :size="20" />
         </button>
@@ -118,6 +143,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
           :class="{ 'animate-spin': isLoading }"
           class="p-2 text-slate-400 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
           title="Refresh"
+          aria-label="Refresh trash"
         >
           <RefreshCw :size="16" />
         </button>
@@ -135,17 +161,37 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
     </header>
 
     <!-- Main Table / List -->
-    <main class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12">
+    <main id="main-content" tabindex="-1" aria-label="Trash" class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12 focus:outline-none">
+      <!-- Loading -->
+      <div v-if="isLoading && items.length === 0" role="status" aria-label="Loading trash" class="bg-vault-900/60 border border-vault-800/80 rounded-2xl overflow-hidden">
+        <div v-for="n in 4" :key="n" class="flex items-center gap-3 px-4 py-3.5 border-b border-vault-850/50 last:border-0">
+          <div class="w-5 h-5 rounded bg-vault-800 animate-pulse"></div>
+          <div class="h-3 rounded bg-vault-800 animate-pulse" :style="{ width: `${35 + n * 9}%` }"></div>
+        </div>
+      </div>
+
+      <!-- Load error -->
+      <div v-else-if="error" role="alert" class="flex flex-col items-center justify-center py-16 text-center">
+        <div class="w-14 h-14 rounded-2xl bg-rose-950/60 border border-rose-800/60 flex items-center justify-center text-rose-400 mb-4" aria-hidden="true">
+          <AlertTriangle :size="26" />
+        </div>
+        <h2 class="text-base font-semibold text-slate-100 mb-1">Couldn't load the trash</h2>
+        <p class="text-sm text-slate-400 max-w-sm mb-5">{{ error }}</p>
+        <button type="button" @click="loadTrash" class="min-h-[44px] px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-sm font-medium flex items-center gap-2">
+          <RefreshCw :size="16" aria-hidden="true" /> Try again
+        </button>
+      </div>
+
       <!-- Empty Trash State -->
       <div
-        v-if="!isLoading && items.length === 0"
+        v-else-if="!isLoading && items.length === 0"
         class="flex flex-col items-center justify-center py-24 text-center select-none"
       >
         <div class="w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-vault-900 border border-vault-800 flex items-center justify-center text-slate-500 mb-3 md:mb-4 shadow-inner">
           <Trash2 :size="28" class="stroke-[1.5]" />
         </div>
-        <h3 class="text-sm font-semibold text-slate-300 mb-1">Trash is empty</h3>
-        <p class="text-xs text-slate-500 max-w-xs">
+        <h2 class="text-base font-semibold text-slate-200 mb-1">Trash is empty</h2>
+        <p class="text-sm text-slate-400 max-w-xs">
           Items deleted from CloudVault remain safe here for 30 days before permanent purging.
         </p>
       </div>
@@ -216,14 +262,18 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
                   <!-- Info icon left of Restore -->
                   <button
                     @click="itemInfo = item"
-                    class="p-1.5 text-slate-400 hover:text-sky-400 hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
+                    :aria-label="`Details for ${item.name}`"
+                    class="p-2 text-slate-400 hover:text-sky-400 hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
                     title="File Information"
                   >
                     <Info :size="15" />
                   </button>
 
                   <button
-                    @click="restore(item.id)"
+                    @click="restore(item)"
+                    :disabled="busyId === item.id"
+                    :aria-busy="busyId === item.id"
+                    :aria-label="`Restore ${item.name}`"
                     class="px-2 sm:px-3 py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-lg transition-colors text-xs font-medium flex items-center gap-1 sm:gap-1.5 shadow-sm"
                     title="Restore to original location"
                   >
@@ -233,6 +283,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
 
                   <button
                     @click="itemToDelete = item"
+                    :aria-label="`Delete ${item.name} permanently`"
                     class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-vault-800 active:bg-vault-800 rounded-lg transition-colors"
                     title="Delete permanently"
                   >
@@ -247,17 +298,8 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
     </main>
 
     <!-- Trashed File Information Modal -->
-    <Teleport to="body">
-      <div
-        v-if="itemInfo"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm select-none"
-        @click="itemInfo = null"
-        @touchstart.self.prevent="itemInfo = null"
-      >
-        <div
-          @click.stop
-          class="w-full max-w-sm sm:max-w-md bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-5 sm:p-6 text-slate-200 animate-in fade-in zoom-in-95 duration-150"
-        >
+    <BaseDialog v-if="itemInfo" width-class="max-w-sm sm:max-w-md" @close="itemInfo = null">
+      <template #default="{ titleId }">
           <!-- Header -->
           <div class="flex items-center justify-between mb-4 pb-3 border-b border-vault-800">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -265,13 +307,14 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
                 <Info :size="20" />
               </div>
               <div class="min-w-0">
-                <h3 class="text-sm sm:text-base font-semibold text-white truncate">File Information</h3>
+                <h2 :id="titleId" class="text-sm sm:text-base font-semibold text-white truncate">File information</h2>
                 <p class="text-[11px] text-slate-400">Trash Details</p>
               </div>
             </div>
             <button
               @click="itemInfo = null"
-              class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
+              aria-label="Close"
+              class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
             >
               <X :size="16" />
             </button>
@@ -330,7 +373,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
           <!-- Actions -->
           <div class="mt-5 pt-3 border-t border-vault-800 flex items-center justify-end gap-2">
             <button
-              @click="restore(itemInfo.id); itemInfo = null"
+              @click="restore(itemInfo); itemInfo = null"
               class="px-3 py-2 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
             >
               <RotateCcw :size="13" class="text-primary-400" />
@@ -343,9 +386,8 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
               Close
             </button>
           </div>
-        </div>
-      </div>
-    </Teleport>
+      </template>
+    </BaseDialog>
 
     <!-- Empty Trash Confirmation Modal -->
     <ConfirmModal
@@ -354,6 +396,8 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
       message="Are you sure you want to permanently delete all items in the trash bin? This action cannot be reversed."
       confirm-text="Empty Trash"
       danger
+      :busy="isEmptying"
+      busy-text="Emptying…"
       @confirm="emptyTrash"
       @cancel="showEmptyModal = false"
     />
@@ -365,7 +409,9 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
       :message="`Permanently delete '${itemToDelete.name}'? This file will be erased forever.`"
       confirm-text="Delete Forever"
       danger
-      @confirm="deletePermanently(itemToDelete.id); itemToDelete = null"
+      :busy="busyId === itemToDelete.id"
+      busy-text="Deleting…"
+      @confirm="deletePermanently"
       @cancel="itemToDelete = null"
     />
   </div>
