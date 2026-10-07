@@ -29,6 +29,7 @@ var (
 	forceDashboard bool
 	forceServer    bool
 	forceDebug     bool
+	forceTray      bool
 )
 
 func main() {
@@ -44,7 +45,13 @@ func main() {
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
+	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
 	flag.Parse()
+
+	if forceTray {
+		runTray()
+		return
+	}
 
 	// Handle explicit install flag
 	if forceInstall {

@@ -101,6 +101,14 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 
+### System tray icon
+
+On a Linux desktop, CloudVault shows a tray icon with a **green dot** while the server answers and a **red dot** while it does not (checked every 3 seconds). Clicking the icon opens this dashboard in a terminal window (Konsole on KDE, Console or GNOME Terminal on GNOME); right-click for *Open web app* and *Quit tray icon*.
+
+- Installing the systemd service adds `~/.config/autostart/cloudvault-tray.desktop`, so the tray starts at every login (`cloudvault --tray` starts it by hand). The full uninstaller removes it.
+- **KDE Plasma** shows it out of the box. **GNOME** needs the *AppIndicator and KStatusNotifierItem Support* extension (enabled by default on Ubuntu).
+- With no desktop session or no tray available, the tray exits quietly and is not retried until it is launched again.
+
 ---
 
 ## 3. Tailscale HTTPS Mesh Networking
@@ -222,6 +230,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 |---|---|---|
 | `--dashboard` | `false` | Force open the interactive terminal dashboard. |
 | `--server` | `false` | Run directly in headless web server mode (bypasses dashboard). |
+| `--tray` | `false` | Show the server status icon in the desktop system tray. |
 | `--install` | `false` | Force execute the PATH self-installation wizard. |
 | `--no-install` | `false` | Skip self-installation checks. |
 | `--password` | `~/.config/couldvault-config.json` | Master password override for single-gate web access. |

@@ -1451,6 +1451,16 @@ WantedBy=multi-user.target
 	}
 
 	_ = exec.Command("sudo", "systemctl", "daemon-reload").Run()
+
+	// Desktop users get a tray icon showing whether the server is running.
+	uid, gid := -1, -1
+	if os.Geteuid() == 0 {
+		uid, _ = strconv.Atoi(currentUser.Uid)
+		gid, _ = strconv.Atoi(currentUser.Gid)
+	}
+	if err := installTrayAutostart(currentUser.HomeDir, realExe, uid, gid); err == nil && os.Geteuid() != 0 {
+		startTrayNow(realExe)
+	}
 	return nil
 }
 

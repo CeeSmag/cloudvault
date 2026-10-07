@@ -3,7 +3,9 @@ module cloudvault
 go 1.27.1
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/clipperhouse/uax29/v2 v2.7.0
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/mattn/go-runewidth v0.0.30
 	golang.org/x/sys v0.48.0
 	tailscale.com v1.104.0
@@ -19,7 +21,6 @@ require (
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/gaissmai/bart v0.29.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect

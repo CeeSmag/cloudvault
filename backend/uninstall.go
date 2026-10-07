@@ -97,6 +97,9 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	_ = exec.Command("sudo", "rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service").Run()
 	_ = exec.Command("sudo", "systemctl", "daemon-reload").Run()
 	_ = exec.Command("sudo", "systemctl", "reset-failed").Run()
+	if homeDir != "" {
+		removeTrayAutostart(homeDir)
+	}
 	fmt.Printf("  %s✓ cloudvault.service stopped, disabled, and removed from /etc/systemd/system/.%s\n\n", colNeonGreen, ansiReset)
 
 	// Step 2: Reset Tailscale HTTPS Serve and Disconnect
