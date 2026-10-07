@@ -235,9 +235,13 @@ export const api = {
     return `/api/fs/thumbnail?path=${encodeURIComponent(path)}`
   },
 
-  // Upload with Progress and Cancellation via XHR
-  uploadFile(
-    file: File,
+  /**
+   * Upload one or more files into the same folder in a single request, with
+   * progress and cancellation (XHR). Small files are batched by the upload
+   * store so a folder of many tiny files doesn't pay one round trip each.
+   */
+  uploadFiles(
+    files: File[],
     targetPath: string,
     conflictMode: ConflictResolution = 'overwrite',
     onProgress?: (loaded: number, total: number) => void
@@ -247,8 +251,10 @@ export const api = {
 
     formData.append('path', targetPath)
     formData.append('conflict', conflictMode)
-    formData.append('files', file)
-    formData.append('mtimes', String(file.lastModified || Date.now()))
+    for (const file of files) {
+      formData.append('files', file)
+      formData.append('mtimes', String(file.lastModified || Date.now()))
+    }
 
     const promise = new Promise<{ success: boolean; uploaded?: string[] }>((resolve, reject) => {
       xhr.upload.addEventListener('progress', (e) => {
@@ -260,8 +266,7 @@ export const api = {
       xhr.addEventListener('load', () => {
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
-            const data = JSON.parse(xhr.responseText)
-            resolve(data)
+            resolve(JSON.parse(xhr.responseText))
           } catch {
             resolve({ success: true })
           }

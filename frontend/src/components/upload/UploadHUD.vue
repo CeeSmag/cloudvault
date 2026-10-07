@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useUploadStore } from '../../stores/upload'
 import { formatBytes } from '../../utils'
 import {
@@ -13,6 +13,15 @@ import {
 
 const uploadStore = useUploadStore()
 const isExpanded = ref(true)
+
+// Big folder uploads can queue thousands of files; render only the most
+// relevant rows (active and failed first) to keep the page responsive.
+const MAX_ROWS = 100
+const order: Record<string, number> = { uploading: 0, failed: 1, pending: 2, skipped: 3, completed: 4 }
+const visibleTasks = computed(() =>
+  [...uploadStore.queue].sort((a, b) => order[a.status] - order[b.status]).slice(0, MAX_ROWS)
+)
+const hiddenCount = computed(() => Math.max(0, uploadStore.queue.length - MAX_ROWS))
 
 function formatEta(seconds: number): string {
   if (seconds <= 0) return 'calculating...'
@@ -56,15 +65,26 @@ function formatEta(seconds: number): string {
           />
 
           <span class="font-semibold text-slate-200">
-            {{ uploadStore.isUploading ? `Uploading (${uploadStore.completedCount}/${uploadStore.totalCount})` : 'Uploads Finished' }}
+            {{ uploadStore.isUploading ? `Uploading (${uploadStore.completedCount}/${uploadStore.totalCount})` : uploadStore.failedCount ? `Finished · ${uploadStore.failedCount} not uploaded` : 'Uploads Finished' }}
           </span>
         </div>
 
         <div class="flex items-center gap-1">
           <button
+            v-if="uploadStore.pendingCount > 0"
+            @click="uploadStore.abortAll"
+            class="px-2.5 py-1.5 text-rose-300 hover:text-white hover:bg-rose-600 rounded-lg transition-colors font-medium"
+            title="Cancel all uploads"
+            aria-label="Cancel all uploads"
+          >
+            Cancel all
+          </button>
+          <button
             @click="isExpanded = !isExpanded"
             class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
             title="Expand/Collapse"
+            :aria-label="isExpanded ? 'Collapse upload list' : 'Expand upload list'"
+            :aria-expanded="isExpanded"
           >
             <ChevronDown v-if="isExpanded" :size="15" />
             <ChevronUp v-else :size="15" />
@@ -73,6 +93,7 @@ function formatEta(seconds: number): string {
             @click="uploadStore.clearCompleted"
             class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
             title="Dismiss"
+            aria-label="Dismiss finished uploads"
           >
             <X :size="15" />
           </button>
@@ -100,7 +121,7 @@ function formatEta(seconds: number): string {
       <!-- Detailed File List (Expandable) -->
       <div v-if="isExpanded" class="max-h-48 sm:max-h-56 overflow-y-auto divide-y divide-vault-850/60 p-1">
         <div
-          v-for="task in uploadStore.queue"
+          v-for="task in visibleTasks"
           :key="task.id"
           class="px-3 py-2 flex items-center justify-between gap-2 hover:bg-vault-850/40 rounded-lg group"
         >
@@ -134,10 +155,14 @@ function formatEta(seconds: number): string {
             @click="uploadStore.abortTask(task.id)"
             class="p-1.5 text-slate-400 hover:text-rose-400 rounded-sm transition-colors"
             title="Cancel this file"
+            :aria-label="`Cancel ${task.name}`"
           >
             <X :size="13" />
           </button>
         </div>
+        <p v-if="hiddenCount" class="px-3 py-2 text-[11px] text-slate-400">
+          + {{ hiddenCount }} more files
+        </p>
       </div>
     </div>
   </transition>

@@ -202,82 +202,140 @@ export const useUploadStore = defineStore('upload', () => {
     }
   }
 
+  // Parallel workers; small files for the same folder share one request.
+  const MAX_PARALLEL = 4
+  const BATCH_MAX_FILES = 25
+  const BATCH_SMALL_FILE = 2 * 1024 * 1024
+  const BATCH_MAX_BYTES = 8 * 1024 * 1024
+
+  let runGeneration = 0
+  // Conflict prompts are shown one at a time even with parallel workers.
+  let promptChain: Promise<unknown> = Promise.resolve()
+
+  function existingNamesFor(path: string): Map<string, FileItem> {
+    const fileStore = useFileStore()
+    const map = new Map<string, FileItem>()
+    if (normalizePath(fileStore.currentPath) === path) {
+      fileStore.rawItems.forEach((item) => map.set(item.name.toLowerCase(), item))
+    }
+    return map
+  }
+
+  /** Claim the next unit of work: one task, or a batch of small ones. */
+  async function claimNext(gen: number): Promise<{ tasks: UploadTask[]; mode: ConflictResolution } | null> {
+    for (;;) {
+      if (gen !== runGeneration) return null
+      const first = queue.value.find((t) => t.status === 'pending')
+      if (!first) return null
+      first.status = 'uploading' // claimed: no other worker takes it
+
+      const existing = existingNamesFor(first.path).get(first.name.toLowerCase())
+      let mode: ConflictResolution = 'overwrite'
+      if (existing) {
+        if (globalConflictChoice) {
+          mode = globalConflictChoice
+        } else {
+          const ask = promptChain.then(() =>
+            globalConflictChoice ??
+            promptConflictResolution({
+              file: first.file,
+              targetPath: first.path,
+              name: first.name,
+              size: first.file.size,
+              lastModified: first.file.lastModified,
+              existingItem: existing
+            })
+          )
+          promptChain = ask.catch(() => undefined)
+          mode = await ask
+        }
+        if (gen !== runGeneration || first.status !== 'uploading') return null
+        if (mode === 'skip') {
+          first.status = 'skipped'
+          first.sentBytes = first.totalBytes
+          first.progress = 100
+          continue
+        }
+        return { tasks: [first], mode }
+      }
+
+      const tasks = [first]
+      if (first.totalBytes <= BATCH_SMALL_FILE) {
+        const names = existingNamesFor(first.path)
+        let bytes = first.totalBytes
+        for (const t of queue.value) {
+          if (tasks.length >= BATCH_MAX_FILES) break
+          if (t.status !== 'pending' || t.path !== first.path || t.totalBytes > BATCH_SMALL_FILE) continue
+          if (names.has(t.name.toLowerCase()) || bytes + t.totalBytes > BATCH_MAX_BYTES) continue
+          t.status = 'uploading'
+          tasks.push(t)
+          bytes += t.totalBytes
+        }
+      }
+      return { tasks, mode }
+    }
+  }
+
+  async function uploadBatch(tasks: UploadTask[], mode: ConflictResolution) {
+    const total = tasks.reduce((n, t) => n + t.totalBytes, 0) || 1
+    const { promise, abort } = api.uploadFiles(
+      tasks.map((t) => t.file),
+      tasks[0].path,
+      mode,
+      (loaded, sent) => {
+        const fraction = Math.min(1, loaded / (sent || total))
+        for (const t of tasks) {
+          t.sentBytes = Math.round(t.totalBytes * fraction)
+          t.progress = Math.round(fraction * 100)
+        }
+      }
+    )
+    for (const t of tasks) t.xhr = { abort }
+    try {
+      await promise
+      for (const t of tasks) {
+        t.status = 'completed'
+        t.progress = 100
+        t.sentBytes = t.totalBytes
+      }
+    } catch (err) {
+      const cancelled = err instanceof ApiError && err.message.includes('aborted')
+      for (const t of tasks) {
+        if (cancelled && !t.cancelRequested) {
+          // Aborted because another file in the same batch was cancelled: retry it.
+          t.status = 'pending'
+          t.sentBytes = 0
+          t.progress = 0
+        } else {
+          t.status = 'failed'
+          t.error = cancelled ? 'Cancelled' : errorMessage(err, 'Upload failed')
+        }
+      }
+    } finally {
+      for (const t of tasks) t.xhr = undefined
+    }
+  }
+
   async function processQueue() {
     if (isUploading.value) return
     isUploading.value = true
     startSpeedTracker()
+    const gen = ++runGeneration
 
-    const fileStore = useFileStore()
-
-    while (true) {
-      const nextTask = queue.value.find((t) => t.status === 'pending')
-      if (!nextTask) break
-
-      const existingMap = new Map<string, FileItem>()
-      if (normalizePath(fileStore.currentPath) === nextTask.path) {
-        fileStore.rawItems.forEach((item) => existingMap.set(item.name.toLowerCase(), item))
-      }
-
-      // Check conflict
-      let conflictChoice: ConflictResolution = 'overwrite'
-      const existing = existingMap.get(nextTask.name.toLowerCase())
-
-      if (existing) {
-        if (globalConflictChoice) {
-          conflictChoice = globalConflictChoice
-        } else {
-          // Pause queue and prompt user
-          conflictChoice = await promptConflictResolution({
-            file: nextTask.file,
-            targetPath: nextTask.path,
-            name: nextTask.name,
-            size: nextTask.file.size,
-            lastModified: nextTask.file.lastModified,
-            existingItem: existing
-          })
-        }
-      }
-
-      if (conflictChoice === 'skip') {
-        nextTask.status = 'skipped'
-        nextTask.sentBytes = nextTask.totalBytes
-        nextTask.progress = 100
-        continue
-      }
-
-      // Upload via XHR
-      nextTask.status = 'uploading'
-      try {
-        const { promise, abort } = api.uploadFile(
-          nextTask.file,
-          nextTask.path,
-          conflictChoice,
-          (loaded, total) => {
-            nextTask.sentBytes = loaded
-            nextTask.totalBytes = total
-            nextTask.progress = Math.min(100, Math.round((loaded / total) * 100))
-          }
-        )
-
-        nextTask.xhr = { abort }
-        await promise
-        nextTask.status = 'completed'
-        nextTask.progress = 100
-        nextTask.sentBytes = nextTask.totalBytes
-      } catch (err) {
-        if (err instanceof ApiError && err.message.includes('aborted')) {
-          nextTask.status = 'failed'
-          nextTask.error = 'Cancelled'
-        } else {
-          nextTask.status = 'failed'
-          nextTask.error = errorMessage(err, 'Upload failed')
-        }
+    const worker = async () => {
+      for (;;) {
+        const job = await claimNext(gen)
+        if (!job) return
+        await uploadBatch(job.tasks, job.mode)
       }
     }
+    await Promise.all(Array.from({ length: MAX_PARALLEL }, worker))
 
-    isUploading.value = false
-    stopSpeedTracker()
-    await fileStore.refresh()
+    if (gen === runGeneration) {
+      isUploading.value = false
+      stopSpeedTracker()
+    }
+    await useFileStore().refresh()
   }
 
   function promptConflictResolution(
@@ -305,27 +363,35 @@ export const useUploadStore = defineStore('upload', () => {
 
   function abortTask(id: string) {
     const task = queue.value.find((t) => t.id === id)
-    if (task) {
-      if (task.status === 'uploading' && task.xhr) {
-        task.xhr.abort()
-      } else if (task.status === 'pending') {
+    if (!task) return
+    if (task.status === 'uploading') {
+      task.cancelRequested = true
+      task.xhr?.abort()
+      if (!task.xhr) {
         task.status = 'failed'
         task.error = 'Cancelled'
       }
+    } else if (task.status === 'pending') {
+      task.status = 'failed'
+      task.error = 'Cancelled'
     }
   }
 
+  /** Stop everything: in-flight requests are aborted, waiting files dropped. */
   function abortAll() {
+    runGeneration++ // workers stop claiming new files
+    if (activeConflict.value) activeConflict.value.resolve('skip', true)
     queue.value.forEach((t) => {
-      if (t.status === 'uploading' && t.xhr) {
-        t.xhr.abort()
-      } else if (t.status === 'pending') {
+      if (t.status === 'uploading' || t.status === 'pending') {
+        t.cancelRequested = true
+        t.xhr?.abort()
         t.status = 'failed'
         t.error = 'Cancelled'
       }
     })
     isUploading.value = false
     stopSpeedTracker()
+    void useFileStore().refresh()
   }
 
   function clearCompleted() {

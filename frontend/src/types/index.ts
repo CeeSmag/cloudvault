@@ -64,6 +64,8 @@ export interface UploadTask {
   error?: string
   progress: number // 0-100
   xhr?: { abort: () => void }
+  /** Set when the user cancelled this file (vs. a batch-mate being cancelled). */
+  cancelRequested?: boolean
 }
 
 export interface ConflictItem {

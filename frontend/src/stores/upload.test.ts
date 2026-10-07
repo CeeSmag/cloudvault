@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import { useUploadStore } from './upload'
 import { useFileStore } from './files'
 import type { FileItem } from '../types'
 
 const sent: { path: string; name: string }[] = []
+const requests: string[][] = []
 function src(rel: string) {
   return { file: new File(['data'], rel.split('/').pop()!), relativePath: rel }
 }
@@ -15,8 +16,10 @@ describe('folder uploads keep their structure', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     sent.length = 0
-    vi.spyOn(api, 'uploadFile').mockImplementation((file: File, path: string) => {
-      sent.push({ path, name: file.name })
+    requests.length = 0
+    vi.spyOn(api, 'uploadFiles').mockImplementation((files: File[], path: string) => {
+      requests.push(files.map((f) => f.name))
+      for (const f of files) sent.push({ path, name: f.name })
       return { promise: Promise.resolve({ success: true }), abort: () => {} }
     })
     vi.spyOn(api, 'listFiles').mockResolvedValue([])
@@ -29,11 +32,12 @@ describe('folder uploads keep their structure', () => {
     useFileStore().currentPath = '/Backups'
     await store.enqueueSources([src('Proj/main.go'), src('Proj/.git/objects/ab/cdef'), src('Proj/.git/HEAD')], '/Backups')
     await flushPromises()
-    expect(sent).toEqual([
+    expect(sent).toHaveLength(3)
+    expect(sent).toEqual(expect.arrayContaining([
       { path: '/Backups/Proj', name: 'main.go' },
-      { path: '/Backups/Proj/.git/objects/ab', name: 'cdef' },
-      { path: '/Backups/Proj/.git', name: 'HEAD' }
-    ])
+      { path: '/Backups/Proj/.git', name: 'HEAD' },
+      { path: '/Backups/Proj/.git/objects/ab', name: 'cdef' }
+    ]))
   })
 
   it('asks once for a clashing folder; "keep both" uploads into "Name (1)"', async () => {
@@ -48,7 +52,7 @@ describe('folder uploads keep their structure', () => {
     store.activeConflict!.resolve('rename', false)
     await p
     await flushPromises()
-    expect(sent.map((s) => s.path)).toEqual(['/Proj (1)', '/Proj (1)/sub'])
+    expect(sent.map((s) => s.path).sort()).toEqual(['/Proj (1)', '/Proj (1)/sub'])
   })
 
   it('"skip" leaves the existing folder alone', async () => {
@@ -67,5 +71,86 @@ describe('folder uploads keep their structure', () => {
     const store = useUploadStore()
     await store.enqueueSources([src('Proj/a.txt')], '/Docs', ['Proj/empty'])
     expect(api.createFolder).toHaveBeenCalledWith('/Docs/Proj', 'empty')
+  })
+})
+
+describe('upload speed and cancelling', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    vi.spyOn(api, 'getStats').mockResolvedValue({} as never)
+  })
+
+  it('batches many small files for the same folder into few requests', async () => {
+    const calls: number[] = []
+    vi.spyOn(api, 'uploadFiles').mockImplementation((files: File[]) => {
+      calls.push(files.length)
+      return { promise: Promise.resolve({ success: true }), abort: () => {} }
+    })
+    const store = useUploadStore()
+    const sources = Array.from({ length: 100 }, (_, i) => src(`Proj/.git/objects/ab/obj${i}`))
+    await store.enqueueSources(sources, '/')
+    await flushPromises()
+    expect(calls.reduce((a, b) => a + b, 0)).toBe(100)
+    expect(calls.length).toBeLessThanOrEqual(5) // was 100 sequential requests
+    expect(store.completedCount).toBe(100)
+  })
+
+  it('uploads large files in parallel (up to 4 at once)', async () => {
+    let inFlight = 0
+    let peak = 0
+    const releases: (() => void)[] = []
+    vi.spyOn(api, 'uploadFiles').mockImplementation(() => {
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      const promise = new Promise<{ success: boolean }>((resolve) => releases.push(() => { inFlight--; resolve({ success: true }) }))
+      return { promise, abort: () => {} }
+    })
+    const store = useUploadStore()
+    const big = (n: number) => ({ file: new File([new Uint8Array(3 * 1024 * 1024)], `big${n}.mov`), relativePath: `big${n}.mov` })
+    await store.enqueueSources([1, 2, 3, 4, 5, 6].map(big), '/')
+    await flushPromises()
+    expect(peak).toBe(4)
+    while (releases.length) { releases.shift()!(); await flushPromises() }
+    expect(store.completedCount).toBe(6)
+  })
+
+  it('cancel all stops in-flight and waiting uploads', async () => {
+    const aborts: (() => void)[] = []
+    vi.spyOn(api, 'uploadFiles').mockImplementation(() => {
+      let reject!: (e: unknown) => void
+      const promise = new Promise<{ success: boolean }>((_, rj) => (reject = rj))
+      const abort = () => reject(new ApiError('Upload aborted by user', 0))
+      aborts.push(abort)
+      return { promise, abort }
+    })
+    const store = useUploadStore()
+    const big = (n: number) => ({ file: new File([new Uint8Array(3 * 1024 * 1024)], `v${n}.mp4`), relativePath: `v${n}.mp4` })
+    await store.enqueueSources([1, 2, 3, 4, 5, 6, 7, 8].map(big), '/')
+    await flushPromises()
+    store.abortAll()
+    await flushPromises()
+    expect(store.isUploading).toBe(false)
+    expect(store.queue.every((t) => t.status === 'failed' && t.error === 'Cancelled')).toBe(true)
+    expect(aborts.length).toBe(4) // only the 4 in flight were ever started
+  })
+
+  it('cancelling one file in a batch retries the others', async () => {
+    let first = true
+    vi.spyOn(api, 'uploadFiles').mockImplementation(() => {
+      if (first) {
+        first = false
+        let reject!: (e: unknown) => void
+        const promise = new Promise<{ success: boolean }>((_, rj) => (reject = rj))
+        return { promise, abort: () => reject(new ApiError('Upload aborted by user', 0)) }
+      }
+      return { promise: Promise.resolve({ success: true }), abort: () => {} }
+    })
+    const store = useUploadStore()
+    await store.enqueueSources([src('a.txt'), src('b.txt'), src('c.txt')], '/')
+    await flushPromises()
+    store.abortTask(store.queue[1].id)
+    await flushPromises()
+    expect(store.queue.map((t) => t.status)).toEqual(['completed', 'failed', 'completed'])
   })
 })
