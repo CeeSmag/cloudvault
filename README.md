@@ -132,17 +132,20 @@ To completely remove CloudVault and all associated components, select Option `[9
 ## 5. Web Application & Features
 
 ### Core Runtime & POSIX Metadata
-- **Single Static Binary**: Built with Go and `//go:embed`, bundling HTML, CSS, JavaScript, icons, and PDF worker into one portable executable.
+- **Single Static Binary**: Built with Go and `//go:embed`, bundling the HTML, CSS, JavaScript and icons of the web UI into one portable executable.
 - **POSIX Metadata Preservation**:
   - File uploads accept client-side timestamps (`mtime`) and apply them directly via `os.Chtimes`.
   - Copy and cut operations replicate original file permissions (`os.Chmod`) and timestamps.
   - Linux `syscall.Stat_t` extracts accurate `ctime`, `mtime`, and permission masks (`-rw-r--r-- (0644)`).
 
 ### Security & Authentication
-- **Single-Password Gate**: Clean, centered login card with instant visual validation.
-- **Cryptographic Session Cookies**: Issues `SameSite=Lax`, `HttpOnly` session cookies signed with HMAC-SHA256 (32-byte cryptographically random secret generated per server lifecycle).
-- **Strict Path Sandboxing**: All file paths are sanitized against directory traversal attacks (`..`).
-- **Logout Support**: One-click logout button clearing session cookies.
+- **Single-Password Gate**: one master password; failed logins are rate limited per client.
+- **Signed Session Cookies**: `HttpOnly`, `SameSite=Lax` (`Secure` over HTTPS) cookies signed with HMAC-SHA256; the 32-byte key is stored with `0600` permissions.
+- **Strict Path Sandboxing**: every path is resolved inside the storage root; `..`, NUL bytes and symlinks escaping the root are rejected.
+- **Method & CSRF protection**: each route accepts only its intended HTTP methods, and cross-site state-changing requests are refused.
+- **No host disclosure**: generic JSON errors with a request ID, no server-identifying headers, no directory listings, no source maps; diagnostics endpoints are local-only.
+- **Browser hardening**: strict Content-Security-Policy; user files opened directly are served in a sandbox so uploaded HTML/SVG cannot run scripts.
+- See [`SECURITY.md`](SECURITY.md) for the security model and how to report issues.
 
 ### 30-Day Trash Lifecycle
 - Trashing an item relocates it to `.trash/` alongside a `<id>.meta.json` manifest recording original path, deletion timestamp, and 30-day expiration timestamp.
@@ -165,7 +168,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 - **Integrated Viewers & Editors**:
   - **Image Lightbox**: PNG, JPEG, GIF, WebP, SVG with zoom in/out, 90° rotation, keyboard arrow navigation, and sibling cycling.
   - **Video Player**: Streamable HTML5 player with byte-range HTTP streaming (`206 Partial Content`), timeline scrubber, volume, and playback speed controls (MP4, WebM, MKV).
-  - **Embedded PDF.js Reader**: Page-by-page navigation, direct page jump, zoom controls (fit-to-width, fit-to-page, manual %), and in-document text search with match highlighting.
+  - **PDF Preview**: PDFs open in the browser's built-in viewer inside the preview window.
   - **Text & Code Editor**: Monospace editor for `.txt`, `.md`, `.json`, `.log`, `.js`, `.py`, `.sh`, `.yml`, etc., with word-wrap toggle and `Ctrl+S` save support.
   - **Trash Bin Inspector**: Review deleted items, days remaining until auto-purge, restore items to original paths, or empty trash.
 
@@ -262,14 +265,25 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 | `GET` | `/api/fs/video/optimize?path=<FILE>` | Checks background video conversion progress and speed |
 | `DELETE` | `/api/fs/video/optimize?path=<FILE>` | Cancels in-flight video conversion job |
 
-### System & Diagnostics API (Public)
+### System & Diagnostics API (local only)
+These endpoints serve the terminal dashboard. They require authentication **and** a direct request from the
+same machine (loopback, no proxy headers); requests through Tailscale, a reverse proxy or the network get `404`.
+
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/system/health` | Comprehensive Doctor health report, scoring, and daemon metrics |
-| `GET` | `/api/system/tailscale` | Embedded user-space Tailscale mesh network status and URLs |
-| `POST` | `/api/system/tailscale` | Dynamically update auth key, hostname, or reset node credentials |
-| `GET` | `/api/system/logs` | Circular in-memory ring buffer diagnostic logs with filtering |
-| `POST` | `/api/system/debug` | Dynamically toggle verbose debugging |
+| `GET` | `/api/system/health` | Health summary for local monitoring |
+| `GET` | `/api/system/debug` | Doctor report (sanitised) |
+| `POST` | `/api/system/debug` | Toggle verbose debugging (`{"verbose": true}`) |
+| `GET` | `/api/system/logs` | In-memory ring buffer of recent log entries |
+| `POST` | `/api/system/logs/clear` | Clear the log buffer |
+| `GET` / `POST` | `/api/system/tailscale` | Embedded Tailscale status / update auth key, hostname, HTTPS, reset node |
+
+### Errors
+Every response carries an `X-Request-ID` header. Errors are JSON:
+```json
+{ "error": "Failed to read directory", "request_id": "3f9c2a7e1b0d4c55" }
+```
+Messages are generic by design; the server log holds the details under the same request ID.
 
 ---
 
