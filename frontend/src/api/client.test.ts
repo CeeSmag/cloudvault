@@ -25,3 +25,22 @@ describe('request error handling', () => {
     expect(err.status).toBe(401)
   })
 })
+
+describe('session expiry', () => {
+  it('notifies the app once a request comes back 401', async () => {
+    const { setUnauthorizedHandler } = await import('./client')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401 })))
+    await api.listFiles('/').catch(() => {})
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+  it('does not treat a blocked cross-site request (403) as logged out', async () => {
+    const { setUnauthorizedHandler } = await import('./client')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Cross-site request blocked' }), { status: 403 })))
+    await expect(api.listFiles('/')).rejects.toMatchObject({ status: 403 })
+    expect(handler).not.toHaveBeenCalled()
+  })
+})

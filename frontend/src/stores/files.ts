@@ -4,6 +4,16 @@ import { api } from '../api/client'
 import type { FileItem, ViewMode, SortKey, SortOrder } from '../types'
 import { getFileCategory } from '../utils'
 import { errorMessage } from '@/utils'
+import { router } from '../router'
+import { useSystemStore } from './system'
+
+/** Canonical folder path: leading slash, no duplicate or trailing slashes. */
+export function normalizePath(p: unknown): string {
+  if (typeof p !== 'string' || p === '') return '/'
+  let s = ('/' + p).replace(/\/+/g, '/')
+  if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1)
+  return s
+}
 
 export const useFileStore = defineStore('files', () => {
   const currentPath = ref<string>('/')
@@ -96,28 +106,57 @@ export const useFileStore = defineStore('files', () => {
   const isServerSearching = ref<boolean>(false)
 
   // Actions
-  async function loadPath(path: string = '/') {
+  let loadSeq = 0
+
+  /**
+   * Load a folder's contents. Only the response to the most recent request
+   * is applied, so clicking through folders quickly never shows a stale one.
+   */
+  async function fetchDir(path: string = '/') {
+    path = normalizePath(path)
+    const seq = ++loadSeq
     isLoading.value = true
     error.value = null
     selectedPaths.value.clear()
     lastSelectedPath.value = null
-
-    // Ensure path has leading slash
-    if (!path.startsWith('/')) path = '/' + path
+    if (path !== currentPath.value) {
+      searchQuery.value = ''
+      isServerSearching.value = false
+    }
     currentPath.value = path
 
     try {
-      rawItems.value = await api.listFiles(path)
+      const items = await api.listFiles(path)
+      if (seq !== loadSeq) return
+      rawItems.value = items
     } catch (err) {
-      error.value = errorMessage(err, 'Failed to load directory')
+      if (seq !== loadSeq) return
+      error.value = errorMessage(err, 'This folder could not be loaded.')
       rawItems.value = []
     } finally {
-      isLoading.value = false
+      if (seq === loadSeq) isLoading.value = false
     }
   }
 
+  /**
+   * Navigate to a folder. The folder lives in the URL (#/?path=/a/b) so
+   * refresh, Back/Forward and shared links work; ExplorerView loads the
+   * folder whenever that query changes.
+   */
+  async function loadPath(path: string = '/') {
+    path = normalizePath(path)
+    const route = router.currentRoute.value
+    if (route.name === 'explorer' && normalizePath(route.query.path) !== path) {
+      await router.push({ name: 'explorer', query: path === '/' ? {} : { path } })
+      return
+    }
+    await fetchDir(path)
+  }
+
+  /** Reload the open folder (and the storage summary) after a change. */
   async function refresh() {
-    await loadPath(currentPath.value)
+    void useSystemStore().fetchStats()
+    await fetchDir(currentPath.value)
   }
 
   async function performServerSearch(query: string) {
@@ -350,6 +389,7 @@ export const useFileStore = defineStore('files', () => {
     previewItem,
     breadcrumbs,
     loadPath,
+    fetchDir,
     refresh,
     performServerSearch,
     setViewMode,

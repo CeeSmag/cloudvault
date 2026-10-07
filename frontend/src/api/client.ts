@@ -17,6 +17,13 @@ export class ApiError extends Error {
   }
 }
 
+// Called when an authenticated request comes back 401 (session expired
+// or revoked). main.ts wires it to "go to the login page".
+let onUnauthorized: (() => void) | null = null
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -26,8 +33,9 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     }
   })
 
-  if (res.status === 401 || res.status === 403) {
-    throw new ApiError('Authentication required or session expired', res.status)
+  if (res.status === 401) {
+    onUnauthorized?.()
+    throw new ApiError('Your session has expired. Please sign in again.', res.status)
   }
 
   if (!res.ok) {
@@ -79,8 +87,9 @@ export const api = {
 
   async checkAuth(): Promise<boolean> {
     try {
-      const res = await fetch('/api/fs/stats')
-      return res.status !== 401 && res.status !== 403
+      // Lightweight probe: /api/fs/stats walks the whole vault.
+      const res = await fetch('/api/session')
+      return res.ok
     } catch {
       return false
     }
@@ -247,6 +256,7 @@ export const api = {
             resolve({ success: true })
           }
         } else {
+          if (xhr.status === 401) onUnauthorized?.()
           let msg = `Upload failed with status ${xhr.status}`
           try {
             const data = JSON.parse(xhr.responseText)
