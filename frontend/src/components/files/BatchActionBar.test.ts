@@ -21,45 +21,43 @@ describe('selection download options', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('Download gets the files only; folders are left to Zip', () => {
+  it('only files: offers normal Download (each file) and Zip', () => {
     const store = useFileStore()
-    store.rawItems = [item('a.jpg'), item('b.pdf'), item('Docs', true)]
+    store.rawItems = [item('a.jpg'), item('b.pdf')]
     store.selectAll()
     const w = mount(BatchActionBar)
+    expect(w.find('[aria-label="Download selection as one zip file"]').exists()).toBe(true)
     w.get('[aria-label="Download selected files"]').trigger('click')
     vi.advanceTimersByTime(2000)
     expect(clicked).toEqual([
       { href: '/api/fs/raw?path=%2Fa.jpg', download: 'a.jpg' },
       { href: '/api/fs/raw?path=%2Fb.pdf', download: 'b.pdf' }
     ])
-    expect(w.find('[aria-label="Download selection as one zip file"]').exists()).toBe(true)
   })
 
-  it('a selection of only folders offers Zip only', () => {
-    const store = useFileStore()
-    store.rawItems = [item('Docs', true), item('Photos', true)]
-    store.selectAll()
-    const w = mount(BatchActionBar)
-    expect(w.find('[aria-label="Download selected files"]').exists()).toBe(false)
-    w.get('[aria-label="Download selection as one zip file"]').trigger('click')
-    expect(clicked).toEqual([{ href: '/api/fs/download?paths=%2FDocs&paths=%2FPhotos', download: '' }])
-  })
-
-  it('still offers one zip for the whole selection', () => {
-    const store = useFileStore()
-    store.rawItems = [item('a.jpg'), item('b.pdf')]
-    store.selectAll()
-    const w = mount(BatchActionBar)
-    w.get('[aria-label="Download selection as one zip file"]').trigger('click')
-    expect(clicked).toEqual([{ href: '/api/fs/download?paths=%2Fa.jpg&paths=%2Fb.pdf', download: '' }])
-  })
-
-  it('hides Zip for a single plain file (Download is already direct)', () => {
+  it('a single file also offers both, and Zip really zips it', () => {
     const store = useFileStore()
     store.rawItems = [item('a.jpg'), item('b.pdf')]
     store.selectSingle('/a.jpg')
     const w = mount(BatchActionBar)
-    expect(w.find('[aria-label="Download selection as one zip file"]').exists()).toBe(false)
     expect(w.find('[aria-label="Download selected files"]').exists()).toBe(true)
+    w.get('[aria-label="Download selection as one zip file"]').trigger('click')
+    expect(clicked).toEqual([{ href: '/api/fs/download?paths=%2Fa.jpg&zip=1', download: '' }])
+  })
+
+  it('folders, or files and folders: Zip only', () => {
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg'), item('Docs', true)]
+    store.selectAll()
+    let w = mount(BatchActionBar)
+    expect(w.find('[aria-label="Download selected files"]').exists()).toBe(false)
+    w.get('[aria-label="Download selection as one zip file"]').trigger('click')
+    expect(clicked).toEqual([{ href: '/api/fs/download?paths=%2FDocs&paths=%2Fa.jpg&zip=1', download: '' }])
+    w.unmount()
+    store.clearSelection()
+    store.selectSingle('/Docs')
+    w = mount(BatchActionBar)
+    expect(w.find('[aria-label="Download selected files"]').exists()).toBe(false)
+    expect(w.find('[aria-label="Download selection as one zip file"]').exists()).toBe(true)
   })
 })

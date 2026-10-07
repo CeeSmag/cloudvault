@@ -7,7 +7,7 @@ describe('api URL helpers', () => {
     expect(api.getThumbnailUrl('/p.png')).toBe('/api/fs/thumbnail?path=%2Fp.png')
   })
   it('sends one paths parameter per item so commas survive', () => {
-    expect(api.getArchiveDownloadUrl(['/a,b.txt', '/c.txt'])).toBe('/api/fs/download?paths=%2Fa%2Cb.txt&paths=%2Fc.txt')
+    expect(api.getArchiveDownloadUrl(['/a,b.txt', '/c.txt'])).toBe('/api/fs/download?paths=%2Fa%2Cb.txt&paths=%2Fc.txt&zip=1')
   })
 })
 

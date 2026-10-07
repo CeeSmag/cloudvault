@@ -1135,8 +1135,8 @@ func handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Single file download directly
-	if len(targetPaths) == 1 {
+	// Single file download directly (unless the client explicitly asked for a zip)
+	if len(targetPaths) == 1 && r.URL.Query().Get("zip") != "1" {
 		fullPath, err := safePath(targetPaths[0])
 		if err == nil {
 			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {

@@ -263,3 +263,16 @@ func TestCancelledVideoStreamIsNotAnError(t *testing.T) {
 		t.Fatalf("cancelled request logged %d error(s)", after-before)
 	}
 }
+
+func TestArchiveDownloadCanForceZipForOneFile(t *testing.T) {
+	h, cookie := newSecTestServer(t)
+	_ = os.WriteFile(filepath.Join(rootDir, "one.txt"), []byte("hello"), 0o644)
+	rec := do(h, http.MethodGet, "/api/fs/download?paths=%2Fone.txt", cookie, nil, "")
+	if rec.Body.String() != "hello" {
+		t.Fatalf("plain single-file download changed: %q", rec.Body.String())
+	}
+	rec = do(h, http.MethodGet, "/api/fs/download?paths=%2Fone.txt&zip=1", cookie, nil, "")
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "one.txt.zip") || !strings.HasPrefix(rec.Body.String(), "PK") {
+		t.Fatalf("zip=1 must return a zip archive, got %v", rec.Header())
+	}
+}

@@ -360,26 +360,12 @@ export const useFileStore = defineStore('files', () => {
     return { files: files.length, skippedFolders: selected.length - files.length }
   }
 
-  /** Download the selection as one zip archive (a single file downloads directly). */
+  /** Download the selection as one zip archive (always a zip, even for one file). */
   function downloadSelected() {
     const paths = Array.from(selectedPaths.value)
     if (paths.length === 0) return
 
-    if (paths.length === 1) {
-      const item = rawItems.value.find((i) => i.path === paths[0])
-      if (item && !item.is_dir) {
-        // Direct single file download
-        const a = document.createElement('a')
-        a.href = api.getDownloadUrl(item.path)
-        a.download = item.name
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        return
-      }
-    }
-
-    // Multiple files or folder download -> On-the-fly streaming zip archive!
+    // On-the-fly streaming zip archive
     const archiveUrl = api.getArchiveDownloadUrl(paths)
     const a = document.createElement('a')
     a.href = archiveUrl

@@ -223,8 +223,9 @@ export const api = {
   },
 
   getArchiveDownloadUrl(paths: string[]): string {
-    // One `paths` parameter per item so names containing commas survive.
-    return `/api/fs/download?${paths.map((p) => `paths=${encodeURIComponent(p)}`).join('&')}`
+    // One `paths` parameter per item so names containing commas survive;
+    // zip=1 makes even a single file come back as a .zip.
+    return `/api/fs/download?${paths.map((p) => `paths=${encodeURIComponent(p)}`).join('&')}&zip=1`
   },
 
   getRawUrl(path: string): string {
