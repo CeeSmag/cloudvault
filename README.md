@@ -52,35 +52,40 @@ cloudvault
 Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired terminal user interface (TUI) featuring live telemetry, colored status boxes, and one-key system management:
 
 ```text
-╭─┐ CloudVault v1.2.0 │ example-host │ CachyOS (8 Cores) │ Load: 0.27 │ 06:55:20 ┌──────────────────────────────────────────╮
+╭─┐ CloudVault v1.2.0 │ cloudvault-host │ Linux (8 Cores) │ Load: 0.27 │ 15:04:05 ┌────────────────────────────────────╮
 ╭─┐ CloudVault System ┌───┐ ● ONLINE ┌────────────────────╮  ╭─┐ Tailscale Mesh & Proxy ┌───┐ ● CONNECTED ┌────────────╮
-│ CPU     [■■■■■■■■■■■■■■■■■■■■■■■■]    3.4%              │  │ IP Addr  192.0.2.10 (WireGuard)                     │
-│ RAM     [■■■■■■■■■■■■■■■■■■■■■■■■]   26.5% (3.0G)       │  │ Endpoint https://cloudvault.example.ts.net              │
-│ Disk    [■■■■■■■■■■■■■■■■■■■■■■■■]    1.7% (5.7G)       │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
-│ Storage 0.1 / 5.7 GB │ Load 0.27 (8 cores)              │  │ Peers    1 online: cloudvault [Embedded]                │
-│ Net     ▲ 0.0 B/s   ▼ 0.0 B/s                           │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
-│ Daemon  PID 430830 (active) │ Port 127.0.0.1:8080       │  │ Traffic  [              ] (WireGuard Mesh)              │
-│ Uptime  System: 14h 56m 09s │ App: 08m 11s              │  │ Status   Serving Remote HTTPS Mesh                      │
+│ CPU     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   12.5%           │  │ IP Addr  192.0.2.10 (WireGuard)                         │
+│ RAM     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   39.7% (12.4G)   │  │ Endpoint https://cloudvault.example.ts.net              │
+│ Disk    [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   44.3% (931.5G)  │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
+│ Storage 412.3 / 931.5 GB │ Load 0.27 (8 cores)          │  │ Peers    1 online: cloudvault [Embedded]                │
+│ Net     ▲ 340.0 KB/s   ▼ 1.2 MB/s                       │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
+│ Daemon  PID 4242 (active) │ Port 127.0.0.1:8080         │  │ Traffic  ≤5M/s · 120s (WireGuard Mesh)                  │
+│ Uptime  System: 3d 04h 05m │ App: 01h 02m 03s           │  │                                                         │
+│                                                         │  │                                   ⣤⣤⡄                   │
+│                                                         │  │                                   ⣿⣿⡇                   │
+│                                                         │  │ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣿⣿⣇⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
+│                                                         │  │ Status   Serving Remote HTTPS Mesh                      │
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
 ╭─┐ Quick Actions & Configuration ┌────────────────────────────────────────────────────────────────────────────────────╮
-│ [1] Start Service       [Running ✓]                      │ [8]  Startup Service     [ON ✓]                           │
-│ [2] Stop Service        [Ready]                          │ [9]  Tailscale Embedded  [ON ✓]                           │
-│ [3] Master Password     [Configured ✓]                   │ [10] Max Upload Limit    [500 MB]                         │
-│ [4] Tailscale Setup     [Disabled ✗]                     │ [11] Trash Retention TTL [30 Days]                        │
-│ [5] Storage Directory   [~/cloudvault]                   │ [12] Tailscale HTTPS     [ON ✓]                           │
-│ [6] Diagnostic Center   [OFF]                            │ [13] Open Web App        [o]                              │
-│ [7] Port Configuration  [127.0.0.1:8080]                 │ [99] Full Uninstall      [Danger]                         │
+│ [1] Start Service       [Running ✓]                         │ [8]  Startup Service      [ON ✓]                       │
+│ [2] Stop Service        [Ready]                             │ [9]  Tailscale Embedded   [ON ✓]                       │
+│ [3] Master Password     [Configured ✓]                      │ [10] Max Upload Limit     [500 MB]                     │
+│ [4] Tailscale Setup     [Active ✓]                          │ [11] Trash Retention TTL  [30 Days]                    │
+│ [5] Storage Directory   [~/cloudvault]                      │ [12] Tailscale HTTPS      [ON ✓]                       │
+│ [6] Diagnostic Center   [OFF]                               │ [13] Open Web App         [o]                          │
+│ [7] Port Configuration  [127.0.0.1:8080]                    │ [99] Full Uninstall       [Danger]                     │
 ╰─┘ [1-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
-
- [1] Start  [2] Stop  [3-13] Settings  [r] Restart  [o] Web  [99] Uninstall  [q] Quit 
+ ⠋ LIVE 1s │ [o] Web [r] Restart [d] Debug [q] Quit                                                                │ > ▏
 ```
+
+The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). Type a number at the `>` prompt: `1` and `9` wait briefly for a second digit (`10`–`13`, `99`), and `Enter` runs the number immediately. The traffic graph always shows the last 120 seconds, with its scale shown next to it (for example `≤5M/s · 120s`).
 
 ### Dashboard Menu Options
 
 | Key | Action | Description |
 |---|---|---|
-| `[1]` / `[start]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
-| `[2]` / `[stop]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
+| `[1]` / `[s]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
+| `[2]` / `[x]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
 | `[3]` | **Master Password** | Updates the web access authentication password. |
 | `[4]` / `[t]` | **Tailscale Setup** | Configures Auth Key, Node Hostname, and enables embedded Tailscale. |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |

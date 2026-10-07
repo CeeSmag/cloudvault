@@ -6,17 +6,24 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestVideoFeatures(t *testing.T) {
-	rootDir = "/home/user/cloudvault"
-	testFile := "/home/user/cloudvault/new/sample.mov"
+	// Point CLOUDVAULT_TEST_VIDEO_DIR at a storage root containing
+	// new/sample.mov (and optionally new/sample.mkv) to run these tests.
+	videoRoot := os.Getenv("CLOUDVAULT_TEST_VIDEO_DIR")
+	if videoRoot == "" {
+		t.Skip("CLOUDVAULT_TEST_VIDEO_DIR not set, skipping")
+	}
+	testFile := filepath.Join(videoRoot, "new", "sample.mov")
 	if _, err := os.Stat(testFile); os.IsNotExist(err) {
 		t.Skip("Test video file not present, skipping")
 	}
+	rootDir = videoRoot
 
 	// 1. Test isMP4FastStart detection
 	t.Run("FastStartDetection", func(t *testing.T) {
@@ -83,7 +90,7 @@ func TestVideoFeatures(t *testing.T) {
 
 	// 5. Test MKV needs_stream detection
 	t.Run("MKVStreamingDetection", func(t *testing.T) {
-		mkvFile := "/home/user/cloudvault/new/sample.mkv"
+		mkvFile := filepath.Join(videoRoot, "new", "sample.mkv")
 		if _, err := os.Stat(mkvFile); err != nil {
 			return
 		}
@@ -101,7 +108,7 @@ func TestVideoFeatures(t *testing.T) {
 
 	// 6. Test Video Optimize Status Endpoint
 	t.Run("VideoOptimizeStatusExists", func(t *testing.T) {
-		webPath := "/home/user/cloudvault/new/sample_web.mp4"
+		webPath := filepath.Join(videoRoot, "new", "sample_web.mp4")
 		createdTemp := false
 		if _, err := os.Stat(webPath); os.IsNotExist(err) {
 			_ = os.WriteFile(webPath, []byte("dummy mp4"), 0644)

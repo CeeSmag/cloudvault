@@ -290,7 +290,7 @@ func TestDebugSubsystem(t *testing.T) {
 							ID:        "stream-test-1",
 							Path:      "/new/movie.mkv",
 							Quality:   "original",
-							ClientIP:  "100.64.0.5:54321",
+							ClientIP:  "192.0.2.5:54321",
 							StartTime: time.Now().Add(-10 * time.Minute),
 							Duration:  "10m00s",
 						},
