@@ -5,7 +5,6 @@ import type { StorageStats } from '../types'
 
 export const useSystemStore = defineStore('system', () => {
   const stats = ref<StorageStats | null>(null)
-  const isLoading = ref<boolean>(false)
 
   async function fetchStats() {
     try {
@@ -21,7 +20,6 @@ export const useSystemStore = defineStore('system', () => {
 
   return {
     stats,
-    isLoading,
     fetchStats,
     init
   }

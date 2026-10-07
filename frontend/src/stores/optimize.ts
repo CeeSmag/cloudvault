@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api } from '../api/client'
 import type { OptimizeJob } from '../types'
+import { errorMessage } from '@/utils'
 
 function normalizePath(p: string): string {
   return p.replace(/^\/+/, '')
@@ -52,7 +53,7 @@ export const useOptimizeStore = defineStore('optimize', () => {
         startPolling()
       }
       return job
-    } catch (err: any) {
+    } catch (err) {
       console.warn('Failed to query optimize status:', err)
       return {
         src_path: norm,
@@ -88,14 +89,14 @@ export const useOptimizeStore = defineStore('optimize', () => {
       }
 
       return job
-    } catch (err: any) {
+    } catch (err) {
       const failedJob: OptimizeJob = {
         src_path: norm,
         dest_path: '',
         dest_filename: '',
         status: 'failed',
         progress: 0,
-        error: err?.message || 'Failed to start optimization'
+        error: errorMessage(err, 'Failed to start optimization')
       }
       jobs.value[norm] = failedJob
       isHUDVisible.value = true

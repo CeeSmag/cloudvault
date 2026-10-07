@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { api } from '@/api/client'
 import { ref, onBeforeUnmount } from 'vue'
 import type { FileItem } from '../../types'
 import { Music, Download, X } from 'lucide-vue-next'
@@ -44,7 +45,7 @@ onBeforeUnmount(() => {
 
         <div class="flex items-center gap-1">
           <a
-            :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+            :href="api.getRawUrl(item.path)"
             :download="item.name"
             class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
             title="Download Audio"
@@ -67,7 +68,7 @@ onBeforeUnmount(() => {
         controls
         autoplay
         class="w-full rounded-xl bg-vault-950 p-2 border border-vault-800"
-        :src="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+        :src="api.getRawUrl(item.path)"
       >
         Your browser does not support the audio element.
       </audio>

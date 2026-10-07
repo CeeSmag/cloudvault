@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref, onMounted } from 'vue'
 import { api } from '../api/client'
 import { useSystemStore } from '../stores/system'
@@ -37,8 +38,8 @@ async function loadTrash() {
   error.value = null
   try {
     items.value = await api.listTrash()
-  } catch (err: any) {
-    error.value = err.message || 'Failed to load trash items'
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to load trash items')
   } finally {
     isLoading.value = false
   }
@@ -49,8 +50,8 @@ async function restore(id: string) {
     await api.restoreTrash(id)
     await loadTrash()
     await systemStore.fetchStats()
-  } catch (err: any) {
-    alert(err.message || 'Restore failed')
+  } catch (err) {
+    alert(errorMessage(err, 'Restore failed'))
   }
 }
 
@@ -59,8 +60,8 @@ async function deletePermanently(id: string) {
     await api.deleteTrashPermanently(id)
     await loadTrash()
     await systemStore.fetchStats()
-  } catch (err: any) {
-    alert(err.message || 'Deletion failed')
+  } catch (err) {
+    alert(errorMessage(err, 'Deletion failed'))
   }
 }
 
@@ -70,8 +71,8 @@ async function emptyTrash() {
     await loadTrash()
     await systemStore.fetchStats()
     showEmptyModal.value = false
-  } catch (err: any) {
-    alert(err.message || 'Failed to empty trash')
+  } catch (err) {
+    alert(errorMessage(err, 'Failed to empty trash'))
   }
 }
 

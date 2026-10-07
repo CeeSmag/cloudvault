@@ -4,7 +4,6 @@ import { useUploadStore } from '../../stores/upload'
 import { formatBytes, formatDate } from '../../utils'
 import {
   AlertTriangle,
-  FileCheck,
   FileDiff,
   Copy,
   ArrowRight,

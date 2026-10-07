@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref, onMounted, computed } from 'vue'
 import { marked } from 'marked'
+import DOMPurify from 'dompurify'
 import { api } from '../../api/client'
 import type { FileItem } from '../../types'
 import { FileText, Edit2, Code, Eye, Download, X } from 'lucide-vue-next'
@@ -23,20 +25,24 @@ onMounted(async () => {
   try {
     const res = await api.getContent(props.item.path)
     rawContent.value = res.content || ''
-  } catch (err: any) {
-    error.value = err.message || 'Failed to load markdown content'
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to load markdown content')
   } finally {
     isLoading.value = false
   }
 })
 
+// Markdown comes from user files: always sanitise the generated HTML so a
+// stored document can never inject scripts or event handlers.
 const renderedHtml = computed(() => {
   if (!rawContent.value) return ''
+  let html: string
   try {
-    return marked.parse(rawContent.value)
+    html = marked.parse(rawContent.value, { async: false }) as string
   } catch {
-    return rawContent.value
+    return ''
   }
+  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
 })
 </script>
 
@@ -81,7 +87,7 @@ const renderedHtml = computed(() => {
         </button>
 
         <a
-          :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+          :href="api.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download Markdown"
@@ -108,12 +114,14 @@ const renderedHtml = computed(() => {
         {{ error }}
       </div>
       <div v-else class="w-full max-w-4xl">
-        <!-- Rendered HTML -->
+        <!-- Rendered HTML (sanitised with DOMPurify in renderedHtml) -->
+        <!-- eslint-disable vue/no-v-html -->
         <article
           v-if="viewMode === 'rendered'"
           class="prose prose-invert prose-slate max-w-none prose-headings:text-slate-100 prose-a:text-primary-400 prose-code:text-primary-300 prose-code:bg-vault-900 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-pre:bg-vault-900 prose-pre:border prose-pre:border-vault-800 leading-relaxed"
           v-html="renderedHtml"
         ></article>
+        <!-- eslint-enable vue/no-v-html -->
 
         <!-- Raw Text -->
         <pre

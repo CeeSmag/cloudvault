@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, X } from 'lucide-vue-next'
+import { AlertCircle } from 'lucide-vue-next'
 
 defineProps<{
   title: string

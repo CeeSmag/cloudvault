@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '../api/client'
+import { errorMessage } from '@/utils'
 
 export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = ref<boolean>(false)
@@ -27,8 +28,8 @@ export const useAuthStore = defineStore('auth', () => {
       await api.login(password)
       isAuthenticated.value = true
       return true
-    } catch (err: any) {
-      authError.value = err.message || 'Login failed'
+    } catch (err) {
+      authError.value = errorMessage(err, 'Login failed')
       isAuthenticated.value = false
       throw err
     }

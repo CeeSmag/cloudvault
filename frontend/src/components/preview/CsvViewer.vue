@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref, onMounted, computed } from 'vue'
 import { api } from '../../api/client'
 import type { FileItem } from '../../types'
@@ -22,8 +23,8 @@ onMounted(async () => {
   try {
     const res = await api.getContent(props.item.path)
     parseCsv(res.content || '')
-  } catch (err: any) {
-    error.value = err.message || 'Failed to load CSV file'
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to load CSV file')
   } finally {
     isLoading.value = false
   }
@@ -97,7 +98,7 @@ const filteredRows = computed(() => {
         </div>
 
         <a
-          :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+          :href="api.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download CSV"

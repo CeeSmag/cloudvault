@@ -65,7 +65,9 @@ export const api = {
       try {
         const j = await res.json()
         if (j.error) errMsg = j.error
-      } catch {}
+      } catch {
+        // non-JSON error body: keep the default message
+      }
       throw new ApiError(errMsg, res.status)
     }
     return res.json()
@@ -202,7 +204,8 @@ export const api = {
   },
 
   getArchiveDownloadUrl(paths: string[]): string {
-    return `/api/fs/download?paths=${encodeURIComponent(paths.join(','))}`
+    // One `paths` parameter per item so names containing commas survive.
+    return `/api/fs/download?${paths.map((p) => `paths=${encodeURIComponent(p)}`).join('&')}`
   },
 
   getRawUrl(path: string): string {
@@ -248,7 +251,9 @@ export const api = {
           try {
             const data = JSON.parse(xhr.responseText)
             if (data.error) msg = data.error
-          } catch {}
+          } catch {
+            // non-JSON error body: keep the default message
+          }
           reject(new ApiError(msg, xhr.status))
         }
       })

@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import { useFileStore } from './files'
 import type { UploadTask, ConflictResolution, ConflictItem, FileItem } from '../types'
+import { errorMessage } from '@/utils'
 
 export const useUploadStore = defineStore('upload', () => {
   const queue = ref<UploadTask[]>([])
@@ -13,7 +14,7 @@ export const useUploadStore = defineStore('upload', () => {
   // Speed and ETA calculation
   const speed = ref<number>(0) // bytes / sec
   const eta = ref<number>(0) // seconds
-  let speedInterval: any = null
+  let speedInterval: ReturnType<typeof setInterval> | null = null
   let lastBytesTransferred = 0
   let lastTimestamp = 0
 
@@ -166,18 +167,18 @@ export const useUploadStore = defineStore('upload', () => {
           }
         )
 
-        nextTask.xhr = { abort } as any
+        nextTask.xhr = { abort }
         await promise
         nextTask.status = 'completed'
         nextTask.progress = 100
         nextTask.sentBytes = nextTask.totalBytes
-      } catch (err: any) {
-        if (err.name === 'ApiError' && err.message.includes('aborted')) {
+      } catch (err) {
+        if (err instanceof ApiError && err.message.includes('aborted')) {
           nextTask.status = 'failed'
           nextTask.error = 'Cancelled'
         } else {
           nextTask.status = 'failed'
-          nextTask.error = err.message || 'Upload failed'
+          nextTask.error = errorMessage(err, 'Upload failed')
         }
       }
     }

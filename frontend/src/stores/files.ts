@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { api } from '../api/client'
 import type { FileItem, ViewMode, SortKey, SortOrder } from '../types'
 import { getFileCategory } from '../utils'
+import { errorMessage } from '@/utils'
 
 export const useFileStore = defineStore('files', () => {
   const currentPath = ref<string>('/')
@@ -107,8 +108,8 @@ export const useFileStore = defineStore('files', () => {
 
     try {
       rawItems.value = await api.listFiles(path)
-    } catch (err: any) {
-      error.value = err.message || 'Failed to load directory'
+    } catch (err) {
+      error.value = errorMessage(err, 'Failed to load directory')
       rawItems.value = []
     } finally {
       isLoading.value = false
@@ -129,8 +130,8 @@ export const useFileStore = defineStore('files', () => {
     error.value = null
     try {
       rawItems.value = await api.searchFiles(query, currentPath.value)
-    } catch (err: any) {
-      error.value = err.message || 'Search failed'
+    } catch (err) {
+      error.value = errorMessage(err, 'Search failed')
     } finally {
       isLoading.value = false
     }

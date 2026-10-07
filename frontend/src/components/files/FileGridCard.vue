@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { api } from '@/api/client'
 import { ref, computed } from 'vue'
 import type { FileItem } from '../../types'
 import { useFileStore } from '../../stores/files'
@@ -35,7 +36,7 @@ function handleOpen() {
   } else {
     // Non-previewable file: direct download on double-click
     const a = document.createElement('a')
-    a.href = `/api/fs/raw?path=${encodeURIComponent(props.item.path)}`
+    a.href = api.getRawUrl(props.item.path)
     a.download = props.item.name
     document.body.appendChild(a)
     a.click()
@@ -125,7 +126,7 @@ function handleDoubleClick() {
     <div class="h-28 sm:h-32 w-full rounded-xl bg-vault-950/60 flex items-center justify-center overflow-hidden mb-2 border border-vault-850/50">
       <img
         v-if="isImage && !thumbError"
-        :src="`/api/fs/thumbnail?path=${encodeURIComponent(item.path)}`"
+        :src="api.getThumbnailUrl(item.path)"
         :alt="item.name"
         @error="thumbError = true"
         loading="lazy"

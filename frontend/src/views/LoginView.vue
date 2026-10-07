@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
@@ -26,8 +27,8 @@ async function handleLogin() {
     await authStore.login(password.value)
     const redirect = (route.query.redirect as string) || '/'
     router.push(redirect)
-  } catch (err: any) {
-    error.value = err.message || 'Incorrect master password'
+  } catch (err) {
+    error.value = errorMessage(err, 'Incorrect master password')
   } finally {
     isLoading.value = false
   }

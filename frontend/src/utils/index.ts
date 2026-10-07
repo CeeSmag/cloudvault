@@ -1,8 +1,5 @@
 import dayjs from 'dayjs'
-import relativeTime from 'dayjs/plugin/relativeTime'
 import type { FileItem } from '../types'
-
-dayjs.extend(relativeTime)
 
 export function formatBytes(bytes: number = 0, decimals: number = 1): string {
   if (bytes === 0) return '0 B'
@@ -20,18 +17,13 @@ export function formatDate(dateInput: string | number): string {
   return dayjs(dateInput).format('YYYY-MM-DD HH:mm')
 }
 
-export function formatRelative(dateInput: string | number): string {
-  if (!dateInput) return '-'
-  return dayjs(dateInput).fromNow()
-}
-
-export function getFileExtension(filename: string): string {
+function getFileExtension(filename: string): string {
   if (!filename) return ''
   const dot = filename.lastIndexOf('.')
   return dot > -1 ? filename.slice(dot + 1).toLowerCase() : ''
 }
 
-export type FileCategory =
+type FileCategory =
   | 'folder'
   | 'image'
   | 'video'
@@ -94,4 +86,16 @@ export function isPreviewable(item: FileItem): boolean {
   if (item.is_dir) return false
   const cat = getFileCategory(item)
   return ['image', 'video', 'audio', 'markdown', 'csv', 'code', 'text', 'pdf'].includes(cat)
+}
+
+/**
+ * A user-facing message for a caught error: the server's message when there
+ * is one, a connection hint for network failures, otherwise `fallback`.
+ */
+export function errorMessage(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  if (err instanceof TypeError) {
+    return "Can't reach CloudVault. Check your connection and try again."
+  }
+  if (err instanceof Error && err.message) return err.message
+  return fallback
 }

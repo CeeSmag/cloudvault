@@ -63,7 +63,7 @@ export interface UploadTask {
   status: 'pending' | 'uploading' | 'completed' | 'failed' | 'skipped'
   error?: string
   progress: number // 0-100
-  xhr?: XMLHttpRequest
+  xhr?: { abort: () => void }
 }
 
 export interface ConflictItem {

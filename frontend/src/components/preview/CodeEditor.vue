@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { errorMessage } from '@/utils'
+import { ref, onMounted, computed } from 'vue'
 import { api } from '../../api/client'
 import type { FileItem } from '../../types'
 import { FileCode, Save, Download, X, WrapText, Check } from 'lucide-vue-next'
@@ -20,7 +21,6 @@ const isSaving = ref(false)
 const savedSuccess = ref(false)
 const wordWrap = ref(true)
 const error = ref<string | null>(null)
-const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
 const isDirty = computed(() => content.value !== initialContent.value)
 
@@ -29,8 +29,8 @@ onMounted(async () => {
     const res = await api.getContent(props.item.path)
     content.value = res.content || ''
     initialContent.value = content.value
-  } catch (err: any) {
-    error.value = err.message || 'Failed to load file content'
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to load file content')
   } finally {
     isLoading.value = false
   }
@@ -57,8 +57,8 @@ async function save() {
     setTimeout(() => {
       savedSuccess.value = false
     }, 2000)
-  } catch (err: any) {
-    error.value = err.message || 'Failed to save changes'
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to save changes')
   } finally {
     isSaving.value = false
   }
@@ -114,7 +114,7 @@ const lineCount = computed(() => {
         </button>
 
         <a
-          :href="`/api/fs/raw?path=${encodeURIComponent(item.path)}`"
+          :href="api.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download File"
@@ -144,7 +144,6 @@ const lineCount = computed(() => {
       </div>
       <div v-else class="flex-1 flex overflow-hidden">
         <textarea
-          ref="textareaRef"
           v-model="content"
           :wrap="wordWrap ? 'soft' : 'off'"
           spellcheck="false"

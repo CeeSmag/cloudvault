@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref, onMounted, nextTick } from 'vue'
 import { api } from '../../api/client'
 import { useFileStore } from '../../stores/files'
@@ -53,8 +54,8 @@ async function submit() {
     await fileStore.refresh()
     emit('renamed', trimmed)
     emit('close')
-  } catch (err: any) {
-    error.value = err.message || 'Rename failed'
+  } catch (err) {
+    error.value = errorMessage(err, 'Rename failed')
   } finally {
     isSubmitting.value = false
   }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { api } from '@/api/client'
 import type { FileItem } from '../../types'
 import { useFileStore } from '../../stores/files'
 import { useLayoutStore } from '../../stores/layout'
@@ -38,7 +38,7 @@ function handleOpen() {
   } else {
     // Non-previewable file: direct download on double-click
     const a = document.createElement('a')
-    a.href = `/api/fs/raw?path=${encodeURIComponent(props.item.path)}`
+    a.href = api.getRawUrl(props.item.path)
     a.download = props.item.name
     document.body.appendChild(a)
     a.click()
@@ -92,13 +92,13 @@ function handleDownload(e: MouseEvent) {
   e.stopPropagation()
   if (props.item.is_dir) {
     const a = document.createElement('a')
-    a.href = `/api/fs/download?paths=${encodeURIComponent(props.item.path)}`
+    a.href = api.getArchiveDownloadUrl([props.item.path])
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
   } else {
     const a = document.createElement('a')
-    a.href = `/api/fs/raw?path=${encodeURIComponent(props.item.path)}`
+    a.href = api.getRawUrl(props.item.path)
     a.download = props.item.name
     document.body.appendChild(a)
     a.click()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
@@ -149,7 +150,10 @@ function handleCurrentFolderProperties() {
     path: currentPath,
     is_dir: true,
     size: 0,
-    modified_at: new Date().toISOString()
+    mime_type: 'inode/directory',
+    created_at: '',
+    modified_at: new Date().toISOString(),
+    permissions: ''
   }
 }
 
@@ -192,8 +196,8 @@ async function handleOptimizeVideo(item: FileItem) {
       optimizeNotification.value = ''
       fileStore.refresh()
     }, 9000)
-  } catch (err: any) {
-    optimizeNotification.value = `Failed to optimize: ${err?.message || 'Error'}`
+  } catch (err) {
+    optimizeNotification.value = `Failed to optimize: ${errorMessage(err, 'Error')}`
     setTimeout(() => {
       optimizeNotification.value = ''
     }, 5000)

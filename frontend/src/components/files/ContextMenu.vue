@@ -10,7 +10,6 @@ import {
   Scissors,
   Trash2,
   Info,
-  X,
   Upload,
   FolderPlus,
   FilePlus,

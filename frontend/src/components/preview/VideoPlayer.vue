@@ -9,7 +9,6 @@ import {
   X,
   Film,
   Zap,
-  RefreshCw,
   AlertCircle,
   Check,
   ChevronDown,
@@ -169,8 +168,8 @@ async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
   await nextTick()
   if (videoRef.value) {
     videoRef.value.load()
-    videoRef.value.play().catch((e) => {
-      console.info('Autoplay deferred or waiting for user interaction:', e)
+    videoRef.value.play().catch(() => {
+      // Autoplay blocked: the user starts playback with the controls.
     })
   }
 }
@@ -214,18 +213,15 @@ function handleVideoError() {
   // 1. If direct play errored on a non-stream mode:
   if (effectiveMode.value === 'direct') {
     if (!isCurrentFileWebOptimized.value) {
-      console.info('Direct playback failed, switching to Fast Stream...')
       setMode('stream_fast')
       return
     } else {
-      console.info('Direct MP4 playback failed, fallback to 720p Mobile Stream...')
       setMode('stream_720p')
       return
     }
   }
   // 2. If fast stream remux errored:
   if (effectiveMode.value === 'stream_fast') {
-    console.info('Fast stream remux failed on this device, auto-fallback to 720p Mobile Stream...')
     setMode('stream_720p')
     return
   }
@@ -251,7 +247,9 @@ async function playOptimizedVersion() {
   try {
     const prop = await api.getProperties(targetPath)
     if (prop && prop.size) realSize = prop.size
-  } catch {}
+  } catch {
+    // keep the size we already have
+  }
 
   const newItem: FileItem = {
     name: targetName,
@@ -269,7 +267,7 @@ async function playOptimizedVersion() {
 
   // 3. User gesture synchronous play!
   if (videoRef.value) {
-    videoRef.value.src = `/api/fs/raw?path=${encodeURIComponent(targetPath)}`
+    videoRef.value.src = api.getRawUrl(targetPath)
     videoRef.value.load()
     videoRef.value.play().catch((err) => {
       console.warn('Direct play catch:', err)
@@ -289,7 +287,7 @@ async function triggerOptimize() {
     if (job.status === 'exists' || job.already_exists) {
       playOptimizedVersion()
     }
-  } catch (err: any) {
+  } catch (err) {
     console.warn('Could not start optimization:', err)
   }
 }
@@ -432,7 +430,7 @@ async function triggerOptimize() {
 
         <!-- Download Original -->
         <a
-          :href="`/api/fs/raw?path=${encodeURIComponent(activeItem.path)}`"
+          :href="api.getRawUrl(activeItem.path)"
           :download="activeItem.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download Video File"
@@ -543,7 +541,7 @@ async function triggerOptimize() {
               <span>Play with 720p Mobile Stream</span>
             </button>
             <button
-              v-else-if="effectiveMode !== 'stream_480p'"
+              v-else
               @click="setMode('stream_480p')"
               class="w-full px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
             >
@@ -560,7 +558,7 @@ async function triggerOptimize() {
             </button>
 
             <a
-              :href="`/api/fs/raw?path=${encodeURIComponent(activeItem.path)}`"
+              :href="api.getRawUrl(activeItem.path)"
               :download="activeItem.name"
               class="w-full px-4 py-2 bg-vault-800 hover:bg-vault-700 text-slate-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
             >
