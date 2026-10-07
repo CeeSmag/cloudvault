@@ -445,7 +445,8 @@ func TestCommandLineDispatch(t *testing.T) {
 		{keys: "m"},
 		{keys: "\n"},
 		{keys: "15", flash: true},
-		{keys: "14", flash: true},
+		{keys: "14", action: "drive-access"},
+		{keys: "16", flash: true},
 		{keys: "0", flash: true},
 		{keys: "z", flash: true},
 		{keys: "1\x7f2", action: "stop"}, // backspace edits the command line

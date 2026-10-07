@@ -60,6 +60,8 @@ type Config struct {
 	TailscaleAuthKey  string `json:"tailscale_auth_key"`
 	TailscaleHostname string `json:"tailscale_hostname"`
 	TailscaleHTTPS    bool   `json:"tailscale_https"`
+	// Credentials for the drive app / WebDAV (hashed; see apppass.go).
+	AppPasswords []AppPassword `json:"app_passwords,omitempty"`
 }
 
 // defaultConfig returns sensible default configuration values for new users.

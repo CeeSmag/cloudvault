@@ -386,6 +386,8 @@ func (a *dashApp) dispatch(key string) {
 		a.runAction("trash-ttl", func(r *bufio.Reader) { actionSetTrashTTL(cfg, r) })
 	case "12":
 		a.runAction("tailscale-https", func(*bufio.Reader) { actionToggleTailscaleHTTPS(cfg) })
+	case "14", "drive", "webdav":
+		a.runAction("drive-access", func(r *bufio.Reader) { actionDriveAccess(cfg, r) })
 	case "m", "monitor":
 		a.needClear = true
 		a.data.Refresh()

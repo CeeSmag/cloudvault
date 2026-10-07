@@ -200,6 +200,11 @@ func newRouter() *http.ServeMux {
 	mux.Handle("/api/system/logs/clear", system(allowMethods(handleSystemLogsClear, http.MethodPost)))
 	mux.Handle("/api/system/tailscale", system(allowMethods(handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
 
+	// WebDAV for the drive app and other WebDAV clients (app-password auth)
+	dav := newDAVHandler()
+	mux.Handle(davPrefix, dav)
+	mux.Handle(davPrefix+"/", dav)
+
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(allowMethods(handleRawFile, http.MethodGet, http.MethodHead)))
 

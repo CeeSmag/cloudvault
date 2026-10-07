@@ -293,6 +293,7 @@ func menuItems(s dashSnapshot, cfg *Config) (left, right []menuItem) {
 		{"[11] Trash Retention TTL", fmt.Sprintf("[%d Days]", cfg.TrashTTLDays)},
 		{"[12] Tailscale HTTPS", fmt.Sprintf("[%s %s]", certOn, certMark)},
 		{"[13] Open Web App", "[o]"},
+		{"[14] Drive Access", fmt.Sprintf("[%d app passwords]", len(cfg.AppPasswords))},
 		{"[99] Full Uninstall", fmt.Sprintf("[%sDanger%s]", colRed, ansiReset)},
 	}
 	return left, right
