@@ -6,9 +6,10 @@ const toastStore = useToastStore()
 </script>
 
 <template>
-  <!-- Polite region for confirmations; errors use role="alert" to interrupt. -->
+  <!-- Polite region for confirmations; errors use role="alert" to interrupt.
+       Shown at the top so they never cover the upload / conversion windows. -->
   <div
-    class="fixed z-70 top-[max(0.75rem,env(safe-area-inset-top))] md:top-auto md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:right-6 md:translate-x-0 w-[calc(100%-1.5rem)] max-w-sm flex flex-col gap-2 pointer-events-none"
+    class="fixed z-70 top-[max(0.75rem,env(safe-area-inset-top))] md:top-20 left-1/2 -translate-x-1/2 md:left-auto md:right-6 md:translate-x-0 w-[calc(100%-1.5rem)] max-w-sm flex flex-col gap-2 pointer-events-none"
     aria-live="polite"
     aria-relevant="additions"
   >
