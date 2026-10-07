@@ -94,14 +94,20 @@ func recoverMiddleware(next http.Handler) http.Handler {
 // Inline styles are allowed because Vue/Tailwind set style attributes.
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; " +
-	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
+// rawFileCSP is sent with user files served inline (/api/fs/raw, /files/).
+// `sandbox` gives an uploaded HTML/SVG file an opaque origin with scripts
+// disabled, so a stored file can never run code as the CloudVault app.
+const rawFileCSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; " +
+	"style-src 'unsafe-inline'; frame-ancestors 'self'"
 
 func securityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Frame-Options", "SAMEORIGIN") // PDFs are previewed in a same-origin iframe
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")

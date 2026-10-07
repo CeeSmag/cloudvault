@@ -796,6 +796,11 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 	mimeType := resolveMimeType(info.Name())
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Disposition", "inline")
+	// Sandbox everything except PDFs (the browser's PDF viewer needs plugins,
+	// which sandbox disables; it already runs isolated from the page).
+	if mimeType != "application/pdf" {
+		w.Header().Set("Content-Security-Policy", rawFileCSP)
+	}
 	w.Header().Set("Accept-Ranges", "bytes")
 
 	crs := &contextReadSeeker{

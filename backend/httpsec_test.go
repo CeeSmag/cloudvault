@@ -214,3 +214,22 @@ func TestArchiveDownloadHandlesCommasInNames(t *testing.T) {
 		t.Errorf("multi download: %d %v", rec.Code, rec.Header())
 	}
 }
+
+func TestRawUserFilesAreSandboxed(t *testing.T) {
+	h, cookie := newSecTestServer(t)
+	_ = os.WriteFile(filepath.Join(rootDir, "evil.html"), []byte("<script>alert(1)</script>"), 0o644)
+	_ = os.WriteFile(filepath.Join(rootDir, "doc.pdf"), []byte("%PDF-1.4"), 0o644)
+	for _, p := range []string{"/api/fs/raw?path=/evil.html", "/files/evil.html"} {
+		rec := do(h, http.MethodGet, p, cookie, nil, "")
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.HasPrefix(csp, "sandbox") {
+			t.Errorf("GET %s: user HTML served without sandbox CSP (%q)", p, csp)
+		}
+	}
+	rec := do(h, http.MethodGet, "/api/fs/raw?path=/doc.pdf", cookie, nil, "")
+	if strings.Contains(rec.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Error("PDFs must not be sandboxed (breaks the browser PDF viewer)")
+	}
+	if xfo := rec.Header().Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+		t.Errorf("PDF preview iframe needs SAMEORIGIN framing, got %q", xfo)
+	}
+}
