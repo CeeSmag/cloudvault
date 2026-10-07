@@ -335,6 +335,34 @@ export const useFileStore = defineStore('files', () => {
     await refresh()
   }
 
+  function triggerDownload(href: string, filename?: string) {
+    const a = document.createElement('a')
+    a.href = href
+    if (filename) a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+  }
+
+  /**
+   * Download the selection as separate files (no zip). Folders cannot be
+   * downloaded as a single plain file, so each folder comes as its own zip.
+   * Downloads are spaced out so browsers accept several in a row.
+   */
+  function downloadSelectedFiles(): { files: number; folders: number } {
+    const items = sortedItems.value.filter((i) => selectedPaths.value.has(i.path))
+    items.forEach((item, idx) => {
+      const start = () =>
+        item.is_dir
+          ? triggerDownload(api.getArchiveDownloadUrl([item.path]))
+          : triggerDownload(api.getDownloadUrl(item.path), item.name)
+      if (idx === 0) start()
+      else setTimeout(start, idx * 400)
+    })
+    return { files: items.filter((i) => !i.is_dir).length, folders: items.filter((i) => i.is_dir).length }
+  }
+
+  /** Download the selection as one zip archive (a single file downloads directly). */
   function downloadSelected() {
     const paths = Array.from(selectedPaths.value)
     if (paths.length === 0) return
@@ -409,6 +437,7 @@ export const useFileStore = defineStore('files', () => {
     pasteClipboard,
     deleteSelected,
     downloadSelected,
+    downloadSelectedFiles,
     openPreview,
     closePreview
   }

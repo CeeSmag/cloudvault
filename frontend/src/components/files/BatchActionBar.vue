@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useFileStore } from '../../stores/files'
+import { useToastStore } from '../../stores/toast'
 import { formatBytes } from '../../utils'
 import {
   Download,
+  FileArchive,
   Trash2,
   Copy,
   Scissors,
@@ -10,6 +13,19 @@ import {
 } from 'lucide-vue-next'
 
 const fileStore = useFileStore()
+const toast = useToastStore()
+
+// A single plain file is already a normal download, so Zip is only offered
+// when it adds something (several items, or a folder).
+const showZip = computed(() => fileStore.selectedCount > 1 || fileStore.selectedItems.some((i) => i.is_dir))
+
+function downloadFiles() {
+  const { files, folders } = fileStore.downloadSelectedFiles()
+  if (files + folders > 1) {
+    const parts = [files && `${files} file${files === 1 ? '' : 's'}`, folders && `${folders} folder${folders === 1 ? '' : 's'} as zip`]
+    toast.info(`Downloading ${parts.filter(Boolean).join(' and ')}. Allow multiple downloads if your browser asks.`)
+  }
+}
 </script>
 
 <template>
@@ -37,12 +53,24 @@ const fileStore = useFileStore()
       <!-- Action Buttons -->
       <div class="flex items-center gap-1 sm:gap-1.5 text-xs">
         <button
-          @click="fileStore.downloadSelected"
-          class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl transition-colors font-medium shrink-0"
-          title="Download as Zip"
+          @click="downloadFiles"
+          class="flex items-center gap-1.5 p-2.5 sm:px-3 sm:py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl transition-colors font-medium shrink-0"
+          title="Download (separate files)"
+          aria-label="Download selected files"
         >
-          <Download :size="15" class="text-primary-400" />
-          <span class="hidden md:inline">Download Zip</span>
+          <Download :size="15" class="text-primary-400" aria-hidden="true" />
+          <span class="hidden md:inline">Download</span>
+        </button>
+
+        <button
+          v-if="showZip"
+          @click="fileStore.downloadSelected"
+          class="flex items-center gap-1.5 p-2.5 sm:px-3 sm:py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl transition-colors font-medium shrink-0"
+          title="Download as one Zip"
+          aria-label="Download selection as one zip file"
+        >
+          <FileArchive :size="15" class="text-amber-400" aria-hidden="true" />
+          <span class="hidden md:inline">Zip</span>
         </button>
 
         <button

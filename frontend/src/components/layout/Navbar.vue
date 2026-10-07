@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFileStore } from '../../stores/files'
 import { useAuthStore } from '../../stores/auth'
@@ -30,6 +30,17 @@ const authStore = useAuthStore()
 const uploadStore = useUploadStore()
 const layoutStore = useLayoutStore()
 const router = useRouter()
+
+// Keep the current folder visible when the path is longer than the space.
+const crumbsEl = ref<HTMLElement | null>(null)
+watch(
+  () => fileStore.currentPath,
+  async () => {
+    await nextTick()
+    if (crumbsEl.value) crumbsEl.value.scrollLeft = crumbsEl.value.scrollWidth
+  },
+  { immediate: true }
+)
 
 const searchInput = ref<string>('')
 const isMobileSearchOpen = ref<boolean>(false)
@@ -184,7 +195,7 @@ function navigateUp() {
       </button>
 
       <!-- Breadcrumbs Path -->
-      <nav aria-label="Folder path" class="flex items-center min-w-22 text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
+      <nav ref="crumbsEl" aria-label="Folder path" class="flex items-center min-w-32 text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
         <template v-for="(crumb, idx) in fileStore.breadcrumbs" :key="crumb.path">
           <button
             @click="fileStore.loadPath(crumb.path)"
@@ -206,7 +217,7 @@ function navigateUp() {
     </div>
 
     <!-- Center: Desktop Search Input -->
-    <div class="hidden md:block relative w-44 lg:w-56 xl:w-80 shrink">
+    <div class="hidden md:block relative w-40 lg:w-48 xl:w-60 2xl:w-80 shrink">
       <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
       <input
         v-model="searchInput"
