@@ -6,7 +6,7 @@ import { useFileStore } from '../../stores/files'
 import { useLayoutStore } from '../../stores/layout'
 import { formatBytes, getFileCategory, isPreviewable } from '../../utils'
 import FileIcon from '../common/FileIcon.vue'
-import { MoreVertical } from 'lucide-vue-next'
+import { MoreVertical, Play } from 'lucide-vue-next'
 
 const props = defineProps<{
   item: FileItem
@@ -24,7 +24,9 @@ const layoutStore = useLayoutStore()
 const thumbError = ref(false)
 
 const category = computed(() => getFileCategory(props.item))
-const isImage = computed(() => category.value === 'image')
+// Categories the server can make a thumbnail for (video frame, PDF first
+// page, audio cover art); anything without one falls back to the icon.
+const hasThumb = computed(() => ['image', 'video', 'pdf', 'audio'].includes(category.value))
 
 let lastTapTime = 0
 
@@ -124,16 +126,30 @@ function handleDoubleClick() {
     </div>
 
     <!-- Preview / Thumbnail Area -->
-    <div class="h-28 sm:h-32 w-full rounded-xl bg-vault-950/60 flex items-center justify-center overflow-hidden mb-2 border border-vault-850/50">
-      <img
-        v-if="isImage && !thumbError"
-        :src="api.getThumbnailUrl(item.path)"
-        :alt="item.name"
-        @error="thumbError = true"
-        loading="lazy"
-        decoding="async"
-        class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-      />
+    <div class="relative h-28 sm:h-32 w-full rounded-xl bg-vault-950/60 flex items-center justify-center overflow-hidden mb-2 border border-vault-850/50">
+      <template v-if="hasThumb && !thumbError">
+        <img
+          :src="api.getThumbnailUrl(item.path)"
+          :alt="item.name"
+          @error="thumbError = true"
+          loading="lazy"
+          decoding="async"
+          class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+          :class="category === 'pdf' ? 'object-top bg-white' : ''"
+        />
+        <span
+          v-if="category === 'video'"
+          class="absolute inset-0 m-auto w-10 h-10 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center text-white pointer-events-none"
+          aria-hidden="true"
+        >
+          <Play :size="18" class="fill-current ml-0.5" />
+        </span>
+        <span
+          v-else-if="category === 'pdf'"
+          class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold tracking-wide pointer-events-none"
+          aria-hidden="true"
+        >PDF</span>
+      </template>
       <FileIcon v-else :item="item" :size="40" />
     </div>
 

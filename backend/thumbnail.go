@@ -11,17 +11,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
-
-// Supported image extensions
-func isImageFile(ext string) bool {
-	ext = strings.ToLower(ext)
-	return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".gif" || ext == ".webp"
-}
 
 // Resizes image keeping aspect ratio using smooth box-filter area averaging.
 func resizeImage(src image.Image, maxW, maxH int) image.Image {
@@ -115,9 +110,14 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ext := strings.ToLower(filepath.Ext(fullPath))
-	if !isImageFile(ext) {
-		// Non-image files: return SVG icon representation or 404
-		http.Redirect(w, r, "/api/fs/raw?path="+r.URL.Query().Get("path"), http.StatusTemporaryRedirect)
+	kind := thumbKindFor(ext)
+	if kind == thumbNone {
+		if ext == ".svg" {
+			// Vector images are already small; the browser draws them in <img> (no scripts run there).
+			http.Redirect(w, r, "/api/fs/raw?path="+url.QueryEscape(relPath), http.StatusTemporaryRedirect)
+			return
+		}
+		writeError(w, r, http.StatusNotFound, "No preview for this file type")
 		return
 	}
 
@@ -127,11 +127,22 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	cacheKey := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s_%d_%d", fullPath, info.ModTime().Unix(), info.Size()))))
 	thumbFile := filepath.Join(cacheDir, cacheKey+".jpg")
+	noneFile := filepath.Join(cacheDir, cacheKey+".none")
 
 	// Check if already cached
 	if thumbInfo, err := os.Stat(thumbFile); err == nil && thumbInfo.Size() > 0 {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.ServeFile(w, r, thumbFile)
+		return
+	}
+	// A previous attempt found nothing to show (e.g. audio without cover art).
+	if _, err := os.Stat(noneFile); err == nil {
+		writeError(w, r, http.StatusNotFound, "No preview available")
+		return
+	}
+
+	if kind != thumbImage {
+		serveExternalThumb(w, r, kind, fullPath, thumbFile, noneFile)
 		return
 	}
 
@@ -148,7 +159,13 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	if configErr == nil {
 		// Enforce maximum dimension limit of 25 megapixels (e.g. 5000x5000)
 		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
-			// Oversized image: avoid loading gigabytes into RAM; serve original safely
+			// Oversized image: avoid loading it into RAM here; ffmpeg scales it
+			// in a separate process, else the original is served.
+			if generateExternalThumb(r.Context(), thumbImage, fullPath, thumbFile) == nil {
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+				http.ServeFile(w, r, thumbFile)
+				return
+			}
 			w.Header().Set("Cache-Control", "public, max-age=86400")
 			http.ServeFile(w, r, fullPath)
 			return
@@ -174,6 +191,12 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
+		// Formats Go cannot decode (WebP, BMP, AVIF, HEIC, TIFF...): try ffmpeg.
+		if generateExternalThumb(r.Context(), thumbImage, fullPath, thumbFile) == nil {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			http.ServeFile(w, r, thumbFile)
+			return
+		}
 		// Fallback: serve original file
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.ServeFile(w, r, fullPath)
