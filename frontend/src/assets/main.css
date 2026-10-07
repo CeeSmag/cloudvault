@@ -1,3 +1,5 @@
+@import './palette.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -16,6 +18,24 @@
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+  }
+
+  /* Visible keyboard focus everywhere (WCAG 2.4.7); mouse clicks stay clean. */
+  :focus-visible {
+    outline: 2px solid var(--brand-indian-red);
+    outline-offset: 2px;
+  }
+
+  /* Respect the OS "reduce motion" setting (WCAG 2.3.3). */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   /* Custom scrollbars */

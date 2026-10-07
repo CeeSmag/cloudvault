@@ -1,0 +1,250 @@
+/*
+ * CloudVault colour palette (source of truth for the UI colours).
+ * tailwind.config.js maps these values onto the colour scales the components
+ * use (vault, slate, primary, rose, emerald, amber, sky, purple); see
+ * docs/design-tokens.md for the mapping and the contrast rationale.
+ * The original file used names with spaces (e.g. "--Indian Red"), which are
+ * not valid CSS custom properties; those are renamed to kebab-case below.
+ */
+:root {
+/* blue */
+--blue-100: #00f;
+/* gray */
+--gray-100: #808080;
+--gray-200: #797979;
+--gray-300: #888;
+--gray-400: #86868b;
+--gray-500: #7b7974;
+--gray-600: #898781;
+--gray-700: #91908a;
+/* peru */
+--peru-100: #cc7832;
+/* pink */
+--pink-100: #f7c1c1;
+/* snow */
+--snow-100: #fffbfb;
+--snow-200: #fefbfa;
+--snow-300: #fef7f7;
+--snow-400: #fdf7f5;
+--snow-500: #fef3f3;
+/* black */
+--black-100: #000;
+--black-200: #000000;
+--black-300: #0b0b0b;
+--black-400: #0d0d0d;
+--black-500: #110c0b;
+--black-600: #0f0f0f;
+--black-700: #111;
+--black-800: #131313;
+--black-900: #170c0b;
+--black-1000: #141413;
+/* brown */
+--brown-100: #a32c2c;
+--brown-200: #b93535;
+--brown-300: #8e2626;
+--brown-400: #8d2525;
+--brown-500: #791e1e;
+/* coral */
+--coral-100: #eb6834;
+--coral-200: #db6843;
+/* linen */
+--linen-100: #f9ece7;
+--linen-200: #f8e9e2;
+--linen-300: #f0eee6;
+--linen-400: #e8e6dc;
+/* white */
+--white-100: #fff;
+--white-200: #ffffff;
+--white-300: #fcfcfb;
+--white-400: #fafafa;
+/* maroon */
+--maroon-100: #641919;
+--maroon-200: #511212;
+/* orchid */
+--orchid-100: #c678dd;
+/* salmon */
+--salmon-100: #ed6a5e;
+--salmon-200: #d97757;
+/* sienna */
+--sienna-100: #993d19;
+--sienna-200: #c6613f;
+--sienna-300: #ae461c;
+/* silver */
+--silver-100: #c3c2b7;
+/* tomato */
+--tomato-100: #f85149;
+--tomato-200: #ff5f57;
+/* crimson */
+--crimson-100: #e34948;
+/* dimgray */
+--dimgray-100: #666;
+--dimgray-200: #6d6b67;
+--dimgray-300: #77716d;
+--dimgray-400: #5f5e5a;
+--dimgray-500: #5c6370;
+--dimgray-600: #52514e;
+/* darkgray */
+--darkgray-100: #afafaf;
+--darkgray-200: #a5a49a;
+--darkgray-300: #adb5bd;
+--darkgray-400: #a29f95;
+--darkgray-500: #98989d;
+--darkgray-600: #b4b3a8;
+--darkgray-700: #abb2bf;
+--darkgray-800: #97958d;
+/* honeydew */
+--honeydew-100: #effbef;
+--honeydew-200: #dcf6dc;
+/* seagreen */
+--seagreen-100: #36884a;
+--seagreen-200: #107c41;
+--seagreen-300: #1a5c3a;
+/* seashell */
+--seashell-100: #fcf4f0;
+--seashell-200: #faf0ec;
+/* aliceblue */
+--aliceblue-100: #e6edf3;
+/* burlywood */
+--burlywood-100: #e6c07b;
+--burlywood-200: #d19a66;
+/* cadetblue */
+--cadetblue-100: #629987;
+--cadetblue-200: #56b6c2;
+/* chocolate */
+--chocolate-100: #d95926;
+--chocolate-200: #c25124;
+/* firebrick */
+--firebrick-100: #d03b3b;
+/* gainsboro */
+--gainsboro-100: #ddd;
+--gainsboro-200: #e0e0e0;
+--gainsboro-300: #dee1e6;
+--gainsboro-400: #e1e0d9;
+--gainsboro-500: #e4e3dd;
+--gainsboro-600: #e8e8e8;
+--gainsboro-700: #e7e6e1;
+/* goldenrod */
+--goldenrod-100: #febc2e;
+--goldenrod-200: #f5be4f;
+/* indianred */
+--indianred-100: #cc6666;
+--indianred-200: #c66;
+--indianred-300: #e66767;
+/* lightgray */
+--lightgray-100: #d4d4d4;
+--lightgray-200: #d5d3d1;
+--lightgray-300: #ccc;
+--lightgray-400: #d2d1c7;
+--lightgray-500: #bcd1ca;
+/* lightpink */
+--lightpink-100: #f4abab;
+--lightpink-200: #f4a9a9;
+/* limegreen */
+--limegreen-100: #28c840;
+/* mistyrose */
+--mistyrose-100: #ffe5e5;
+--mistyrose-200: #fae3e3;
+--mistyrose-300: #fadfdf;
+--mistyrose-400: #fae7e7;
+--mistyrose-500: #fadada;
+--mistyrose-600: #f7e5dd;
+--mistyrose-700: #f7e1d7;
+--mistyrose-800: #f7dcd1;
+--mistyrose-900: #fad6d6;
+--mistyrose-1000: #f7d8cb;
+/* peachpuff */
+--peachpuff-100: #f3c5b2;
+/* royalblue */
+--royalblue-100: #007aff;
+/* slategray */
+--slategray-100: #6e7681;
+/* darksalmon */
+--darksalmon-100: #f09978;
+--darksalmon-200: #f4ae94;
+/* dodgerblue */
+--dodgerblue-100: #3b82f6;
+--dodgerblue-200: #0a84ff;
+/* lightcoral */
+--lightcoral-100: #ec7e7e;
+--lightcoral-200: #e06c75;
+--lightcoral-300: #f09595;
+/* lightgreen */
+--lightgreen-100: #7ee787;
+--lightgreen-200: #61c454;
+/* whitesmoke */
+--whitesmoke-100: #f5f5f5;
+--whitesmoke-200: #f5f5f7;
+--whitesmoke-300: #f6f6f4;
+--whitesmoke-400: #f1f3f4;
+--whitesmoke-500: #f9f9f7;
+--whitesmoke-600: #f3f3f0;
+--whitesmoke-700: #faf9f5;
+--whitesmoke-800: #f0efec;
+--whitesmoke-900: #f6f5ef;
+--whitesmoke-1000: #ececec;
+/* deepskyblue */
+--deepskyblue-100: #61aeee;
+/* floralwhite */
+--floralwhite-100: #f5f4ed;
+/* forestgreen */
+--forestgreen-100: #3fb950;
+/* lightsalmon */
+--lightsalmon-100: #ec835a;
+/* navajowhite */
+--navajowhite-100: #f5db9a;
+/* saddlebrown */
+--saddlebrown-100: #863311;
+--saddlebrown-200: #712b0f;
+--saddlebrown-300: #5d230b;
+--saddlebrown-400: #4b1b08;
+/* darkseagreen */
+--darkseagreen-100: #98c379;
+/* lightskyblue */
+--lightskyblue-100: #9fc5f4;
+/* darkslateblue */
+--darkslateblue-100: #184e95;
+/* darkslategray */
+--darkslategray-100: #454442;
+--darkslategray-200: #3a3a3c;
+--darkslategray-300: #43403c;
+--darkslategray-400: #383835;
+--darkslategray-500: #333;
+--darkslategray-600: #323232;
+--darkslategray-700: #30302e;
+--darkslategray-800: #2d2d2d;
+--darkslategray-900: #282c34;
+/* lavenderblush */
+--lavenderblush-100: #fff0f0;
+--lavenderblush-200: #fdefef;
+--lavenderblush-300: #fbebeb;
+/* cornflowerblue */
+--cornflowerblue-100: #5599e7;
+--cornflowerblue-200: #3f9fff;
+--cornflowerblue-300: #2680d9;
+--cornflowerblue-400: #256bc1;
+--cornflowerblue-500: #827dbd;
+/* darkolivegreen */
+--darkolivegreen-100: #6a8759;
+--darkolivegreen-200: #788c5d;
+/* lightslategray */
+--lightslategray-100: #8b949e;
+--lightslategray-200: #9198a2;
+/* lightsteelblue */
+--lightsteelblue-100: #a9b7c6;
+--lightsteelblue-200: #cbcadb;
+/* mediumslateblue */
+--mediumslateblue-100: #8250df;
+/* Brand Colors */
+--brand-indian-red: #D97757;
+--brand-dark-gray: #B1ADA1;
+--brand-white-smoke: #F4F3EE;
+--brand-white: #FFFFFF;
+--brand-dark-slate-gray: #373734;
+/* Homepage Colors */
+--home-snow-100: #FCFCFA;
+--home-snow-200: #FBFCF9;
+--home-snow-300: #FDFCFA;
+--home-snow-400: #FCFCF9;
+--home-light-gray: #D7D7D5;
+--home-white: #FEFEFC;
+}
