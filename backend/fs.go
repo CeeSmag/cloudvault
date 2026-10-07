@@ -43,19 +43,49 @@ func safePath(relPath string) (string, error) {
 	clean := filepath.Clean("/" + relPath)
 	target := filepath.Join(rootDir, filepath.FromSlash(clean))
 	cleanRoot := filepath.Clean(rootDir)
-	if target != cleanRoot && !strings.HasPrefix(target, cleanRoot+string(filepath.Separator)) {
+	if !isWithin(target, cleanRoot) {
 		return "", fmt.Errorf("path escapes root directory")
 	}
 
-	// Symlink containment check: if path exists, ensure resolved link does not escape rootDir
-	if realPath, err := filepath.EvalSymlinks(target); err == nil {
-		cleanReal := filepath.Clean(realPath)
-		if cleanReal != cleanRoot && !strings.HasPrefix(cleanReal, cleanRoot+string(filepath.Separator)) {
-			return "", fmt.Errorf("symbolic link escapes root directory")
+	// Symlink containment: resolve the deepest existing ancestor of target (the
+	// target itself when it exists) and require it to stay inside the resolved
+	// root, so neither an existing link nor a new file under a linked directory
+	// can escape.
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		realRoot = cleanRoot
+	}
+	existing := target
+	for {
+		if real, err := filepath.EvalSymlinks(existing); err == nil {
+			if !isWithin(filepath.Clean(real), realRoot) {
+				return "", fmt.Errorf("symbolic link escapes root directory")
+			}
+			break
 		}
+		parent := filepath.Dir(existing)
+		if parent == existing || !isWithin(parent, cleanRoot) {
+			break
+		}
+		existing = parent
 	}
 
 	return target, nil
+}
+
+// itemExists reports whether relPath names an existing item inside the root.
+func itemExists(relPath string) bool {
+	full, err := safePath(relPath)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(full)
+	return err == nil
+}
+
+// isWithin reports whether p is dir or inside dir (both cleaned).
+func isWithin(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }
 
 func toRelPath(fullPath string) string {
@@ -165,13 +195,13 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 
 	fullPath, err := safePath(targetRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid directory path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid directory path")
 		return
 	}
 
 	entries, err := os.ReadDir(fullPath)
 	if err != nil {
-		http.Error(w, `{"error":"Failed to read directory"}`, http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to read directory")
 		return
 	}
 
@@ -209,14 +239,14 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	// Check max upload size
 	maxBytes := maxUploadMB * 1024 * 1024
 	if r.ContentLength > maxBytes {
-		http.Error(w, fmt.Sprintf(`{"error":"Upload exceeds max-upload limit of %d MB"}`, maxUploadMB), http.StatusRequestEntityTooLarge)
+		writeError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload exceeds the %d MB limit", maxUploadMB))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 
 	// Buffer up to 32MB in RAM, rest in temp files
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		http.Error(w, `{"error":"Failed to parse upload payload"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Failed to parse upload payload")
 		return
 	}
 
@@ -227,12 +257,12 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	destDir, err := safePath(targetPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid destination path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
 		return
 	}
 
 	if err := os.MkdirAll(destDir, 0755); err != nil {
-		http.Error(w, `{"error":"Failed to create destination directory"}`, http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
 		return
 	}
 
@@ -249,7 +279,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	for i, fileHeader := range files {
 		file, err := fileHeader.Open()
 		if err != nil {
-			http.Error(w, `{"error":"Failed to read uploaded file"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to read uploaded file")
 			return
 		}
 
@@ -263,14 +293,14 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		out, err := os.OpenFile(destFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 		if err != nil {
 			file.Close()
-			http.Error(w, `{"error":"Failed to write uploaded file"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to write uploaded file")
 			return
 		}
 
 		if _, err := io.Copy(out, file); err != nil {
 			out.Close()
 			file.Close()
-			http.Error(w, `{"error":"Failed to save uploaded file content"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to save uploaded file content")
 			return
 		}
 		out.Close()
@@ -334,7 +364,7 @@ func handleNewItem(w http.ResponseWriter, r *http.Request) {
 		Content string `json:"content,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request payload"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
@@ -350,19 +380,19 @@ func handleNewItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if targetRel == "" || targetRel == "/" {
-		http.Error(w, `{"error":"Item name is required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Item name is required")
 		return
 	}
 
 	destPath, err := safePath(targetRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid path traversal"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path traversal")
 		return
 	}
 
 	// Check if already exists
 	if _, err := os.Stat(destPath); err == nil {
-		http.Error(w, `{"error":"A file or directory with this name already exists"}`, http.StatusConflict)
+		writeError(w, r, http.StatusConflict, "A file or directory with this name already exists")
 		return
 	}
 
@@ -374,17 +404,17 @@ func handleNewItem(w http.ResponseWriter, r *http.Request) {
 
 	if isDir {
 		if err := os.MkdirAll(destPath, 0755); err != nil {
-			http.Error(w, `{"error":"Failed to create directory"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to create directory")
 			return
 		}
 	} else {
 		// Ensure parent directory exists
 		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-			http.Error(w, `{"error":"Failed to create parent directory"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to create parent directory")
 			return
 		}
 		if err := os.WriteFile(destPath, []byte(req.Content), 0644); err != nil {
-			http.Error(w, `{"error":"Failed to create file"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to create file")
 			return
 		}
 	}
@@ -407,7 +437,7 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		NewName string `json:"new_name"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request payload"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
@@ -421,29 +451,29 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if srcRel == "" || destRel == "" {
-		http.Error(w, `{"error":"Source path and new name required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Source path and new name required")
 		return
 	}
 
 	srcPath, err := safePath(srcRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid source path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid source path")
 		return
 	}
 
 	destPath, err := safePath(destRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid destination path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
 		return
 	}
 
 	if _, err := os.Stat(destPath); err == nil {
-		http.Error(w, `{"error":"An item with that name already exists"}`, http.StatusConflict)
+		writeError(w, r, http.StatusConflict, "An item with that name already exists")
 		return
 	}
 
 	if err := os.Rename(srcPath, destPath); err != nil {
-		http.Error(w, `{"error":"Failed to rename item"}`, http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to rename item")
 		return
 	}
 
@@ -459,25 +489,25 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		Paths []string `json:"paths"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request payload"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
 	destRel := req.Dest
 	if destRel == "" {
-		http.Error(w, `{"error":"Destination path required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Destination path required")
 		return
 	}
 	destPath, err := safePath(destRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid destination path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
 		return
 	}
 
 	if req.Src != "" {
 		srcPath, err := safePath(req.Src)
 		if err != nil {
-			http.Error(w, `{"error":"Invalid source path"}`, http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid source path")
 			return
 		}
 		finalDest := destPath
@@ -485,7 +515,7 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 		}
 		if err := handleCopyInternal(srcPath, finalDest); err != nil {
-			http.Error(w, `{"error":"Failed to copy item"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to copy item")
 			return
 		}
 	}
@@ -511,25 +541,25 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		Paths []string `json:"paths"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request payload"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
 	destRel := req.Dest
 	if destRel == "" {
-		http.Error(w, `{"error":"Destination path required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Destination path required")
 		return
 	}
 	destPath, err := safePath(destRel)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid destination path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
 		return
 	}
 
 	if req.Src != "" {
 		srcPath, err := safePath(req.Src)
 		if err != nil {
-			http.Error(w, `{"error":"Invalid source path"}`, http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid source path")
 			return
 		}
 		finalDest := destPath
@@ -538,7 +568,7 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := os.Rename(srcPath, finalDest); err != nil {
 			if copyErr := handleCopyInternal(srcPath, finalDest); copyErr != nil {
-				http.Error(w, `{"error":"Failed to move item"}`, http.StatusInternalServerError)
+				writeError(w, r, http.StatusInternalServerError, "Failed to move item")
 				return
 			}
 			_ = os.RemoveAll(srcPath)
@@ -638,24 +668,24 @@ func handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if relPath == "" {
-		http.Error(w, `{"error":"path parameter required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "path parameter required")
 		return
 	}
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid file path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid file path")
 		return
 	}
 
 	// Never allow deleting rootDir itself
 	if filepath.Clean(fullPath) == filepath.Clean(rootDir) {
-		http.Error(w, `{"error":"Cannot delete root storage directory"}`, http.StatusForbidden)
+		writeError(w, r, http.StatusForbidden, "Cannot delete root storage directory")
 		return
 	}
 
 	if err := os.RemoveAll(fullPath); err != nil {
-		http.Error(w, `{"error":"Failed to delete item"}`, http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to delete item")
 		return
 	}
 
@@ -737,7 +767,7 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
@@ -846,13 +876,13 @@ func handleProperties(w http.ResponseWriter, r *http.Request) {
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid file path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid file path")
 		return
 	}
 
 	fi, err := getFileInfo(fullPath, relPath)
 	if err != nil {
-		http.Error(w, `{"error":"File not found"}`, http.StatusNotFound)
+		writeError(w, r, http.StatusNotFound, "File not found")
 		return
 	}
 
@@ -878,31 +908,31 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		relPath := r.URL.Query().Get("path")
 		if relPath == "" {
-			http.Error(w, "path required", http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "path required")
 			return
 		}
 		fullPath, err := safePath(relPath)
 		if err != nil {
-			http.Error(w, "Invalid path", http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid path")
 			return
 		}
 		info, err := os.Stat(fullPath)
 		if err != nil {
-			http.Error(w, "File not found", http.StatusNotFound)
+			writeError(w, r, http.StatusNotFound, "File not found")
 			return
 		}
 		if info.IsDir() {
-			http.Error(w, "Cannot view directory as text file", http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Cannot view directory as text file")
 			return
 		}
 		const maxEditorBytes = 5 * 1024 * 1024 // 5 MB max for text editor
 		if info.Size() > maxEditorBytes {
-			http.Error(w, "File exceeds maximum editable size (5 MB)", http.StatusRequestEntityTooLarge)
+			writeError(w, r, http.StatusRequestEntityTooLarge, "File exceeds maximum editable size (5 MB)")
 			return
 		}
 		data, err := os.ReadFile(fullPath)
 		if err != nil {
-			http.Error(w, "Failed to read file", http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to read file")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -918,24 +948,24 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 			Content string `json:"content"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
-			http.Error(w, `{"error":"Invalid request payload"}`, http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 			return
 		}
 		fullPath, err := safePath(req.Path)
 		if err != nil {
-			http.Error(w, `{"error":"Invalid file path"}`, http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid file path")
 			return
 		}
 
 		// Atomic write to temporary file and rename
 		tmpPath := fullPath + ".tmp"
 		if err := os.WriteFile(tmpPath, []byte(req.Content), 0644); err != nil {
-			http.Error(w, `{"error":"Failed to save file"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to save file")
 			return
 		}
 		if err := os.Rename(tmpPath, fullPath); err != nil {
 			_ = os.Remove(tmpPath)
-			http.Error(w, `{"error":"Failed to commit file update"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to commit file update")
 			return
 		}
 
@@ -944,7 +974,7 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 }
 
 // GET /api/fs/search?query=...&mode=file|dir&path=/&recursive=true
@@ -958,7 +988,7 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	fullStart, err := safePath(startPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid search path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid search path")
 		return
 	}
 
@@ -1077,18 +1107,26 @@ func handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Preferred form: one `paths` parameter per item (names may contain
+	// commas). Legacy form: a single comma-joined value, used only when that
+	// value is not itself an existing item.
 	var targetPaths []string
-	for _, rp := range rawPaths {
-		for _, part := range strings.Split(rp, ",") {
-			part = strings.TrimSpace(part)
-			if part != "" {
+	if len(rawPaths) == 1 && !itemExists(rawPaths[0]) {
+		for _, part := range strings.Split(rawPaths[0], ",") {
+			if part = strings.TrimSpace(part); part != "" {
 				targetPaths = append(targetPaths, part)
+			}
+		}
+	} else {
+		for _, rp := range rawPaths {
+			if rp != "" {
+				targetPaths = append(targetPaths, rp)
 			}
 		}
 	}
 
 	if len(targetPaths) == 0 {
-		http.Error(w, "No files or directories specified", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "No files or directories specified")
 		return
 	}
 

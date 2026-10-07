@@ -125,53 +125,7 @@ func runServer() {
 	// Start 30-day trash cleanup background worker
 	startTrashCleanerBackgroundWorker()
 
-	// Setup HTTP routing
-	mux := http.NewServeMux()
-
-	// Public Auth endpoints
-	mux.HandleFunc("/api/login", handleLogin)
-	mux.HandleFunc("/api/logout", handleLogout)
-
-	// Protected File System API dispatcher
-	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
-	mux.Handle("/api/fs/", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
-
-	// System Diagnostics & Debug endpoints (protected by authentication)
-	mux.Handle("/api/system/health", authMiddleware(http.HandlerFunc(handleSystemHealth)))
-	mux.Handle("/api/system/debug", authMiddleware(http.HandlerFunc(handleSystemDebug)))
-	mux.Handle("/api/system/logs", authMiddleware(http.HandlerFunc(handleSystemLogs)))
-	mux.Handle("/api/system/logs/clear", authMiddleware(http.HandlerFunc(handleSystemLogsClear)))
-
-	// Embedded Tailscale status and control endpoint (protected by authentication)
-	mux.Handle("/api/system/tailscale", authMiddleware(http.HandlerFunc(handleSystemTailscale)))
-
-	// Direct raw file access endpoint (with byte range streaming)
-	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
-
-	// Static UI assets from embedded filesystem
-	uiRoot, err := fs.Sub(uiFS, "ui/dist")
-	if err == nil {
-		_, err = fs.Stat(uiRoot, "index.html")
-	}
-	if err != nil {
-		LogWarn("SYSTEM", "Web UI is not built into this binary; run scripts/build.sh")
-		uiRoot, _ = fs.Sub(uiFS, "ui/fallback")
-	}
-	fileServer := http.FileServer(http.FS(uiRoot))
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		cleanPath := strings.TrimPrefix(filepath.Clean(r.URL.Path), "/")
-		if cleanPath == "" || cleanPath == "." {
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-		if f, err := uiRoot.Open(cleanPath); err == nil {
-			_ = f.Close()
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-		r.URL.Path = "/"
-		fileServer.ServeHTTP(w, r)
-	})
+	mux := newRouter()
 
 	cfg := loadConfig()
 	ttlDays := cfg.TrashTTLDays
@@ -189,7 +143,7 @@ func runServer() {
 
 	LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, IsVerboseDebug())
 
-	handler := securityHeadersMiddleware(debugLoggingMiddleware(mux))
+	handler := newHTTPHandler(mux)
 	setGlobalServerHandler(handler)
 
 	// Initialize embedded Tailscale in-process node if configured
@@ -216,14 +170,53 @@ func runServer() {
 	}
 }
 
-func securityHeadersMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "CloudVault")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		next.ServeHTTP(w, r)
+// newRouter declares every route. Methods are enforced per route, the file
+// API requires a session, and /api/system/* is additionally local-only.
+func newRouter() *http.ServeMux {
+	mux := http.NewServeMux()
+
+	// Public auth endpoints
+	mux.HandleFunc("/api/login", allowMethods(handleLogin, http.MethodPost))
+	mux.HandleFunc("/api/logout", allowMethods(handleLogout, http.MethodPost))
+
+	// Protected file system API dispatcher (methods enforced per route)
+	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
+	mux.Handle("/api/fs/", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
+
+	// System diagnostics, logs, debug toggle and Tailscale control: used by the
+	// terminal dashboard on this machine only, never exposed remotely.
+	system := func(h http.HandlerFunc) http.Handler { return localOnly(authMiddleware(h)) }
+	mux.Handle("/api/system/health", system(allowMethods(handleSystemHealth, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/debug", system(allowMethods(handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/logs", system(allowMethods(handleSystemLogs, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/logs/clear", system(allowMethods(handleSystemLogsClear, http.MethodPost)))
+	mux.Handle("/api/system/tailscale", system(allowMethods(handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
+
+	// Direct raw file access endpoint (with byte range streaming)
+	mux.Handle("/files/", authMiddleware(allowMethods(handleRawFile, http.MethodGet, http.MethodHead)))
+
+	// Unknown API paths are JSON 404s, not the SPA shell.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, http.StatusNotFound, "Not found")
 	})
+
+	// Static UI assets from the embedded filesystem (no directory listings)
+	uiRoot, err := fs.Sub(uiFS, "ui/dist")
+	if err == nil {
+		_, err = fs.Stat(uiRoot, "index.html")
+	}
+	if err != nil {
+		LogWarn("SYSTEM", "Web UI is not built into this binary; run scripts/build.sh")
+		uiRoot, _ = fs.Sub(uiFS, "ui/fallback")
+	}
+	mux.Handle("/", spaHandler(uiRoot))
+	return mux
+}
+
+// newHTTPHandler wraps the router with the hardening middleware chain.
+func newHTTPHandler(mux http.Handler) http.Handler {
+	return requestIDMiddleware(securityHeadersMiddleware(debugLoggingMiddleware(
+		recoverMiddleware(sameOriginWritesMiddleware(mux)))))
 }
 
 func formatListenAddr(addr string) string {
@@ -242,7 +235,7 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 			handleListDir(w, r)
 			return
 		}
-		http.NotFound(w, r)
+		writeError(w, r, http.StatusNotFound, "Not found")
 		return
 	}
 
@@ -260,11 +253,11 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/cut" && r.Method == http.MethodPost:
 		handleCut(w, r)
 	case strings.HasPrefix(path, "/trash"):
-		handleTrashAPI(w, r)
+		allowMethods(handleTrashAPI, http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)(w, r)
 	case (path == "/permanent" || path == "/delete"):
-		handlePermanentDelete(w, r)
+		allowMethods(handlePermanentDelete, http.MethodPost, http.MethodDelete)(w, r)
 	case (path == "/abort-stream" || path == "/cancel-stream"):
-		handleAbortStream(w, r)
+		allowMethods(handleAbortStream, http.MethodPost, http.MethodDelete)(w, r)
 	case (path == "/download" || path == "/archive") && isGetOrHead:
 		handleDownloadArchive(w, r)
 	case path == "/raw" && isGetOrHead:
@@ -274,7 +267,7 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/properties" && isGetOrHead:
 		handleProperties(w, r)
 	case path == "/content":
-		handleFileContent(w, r)
+		allowMethods(handleFileContent, http.MethodGet, http.MethodPost)(w, r)
 	case (path == "/video/stream" || path == "/stream") && isGetOrHead:
 		handleVideoStream(w, r)
 	case (path == "/video/info" || path == "/video-info") && isGetOrHead:
@@ -287,13 +280,13 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		} else if r.Method == http.MethodDelete {
 			handleVideoOptimizeCancel(w, r)
 		} else {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		}
 	case path == "/search" && isGetOrHead:
 		handleSearch(w, r)
 	case path == "/stats" && isGetOrHead:
 		handleStats(w, r)
 	default:
-		http.NotFound(w, r)
+		writeError(w, r, http.StatusNotFound, "Not found")
 	}
 }

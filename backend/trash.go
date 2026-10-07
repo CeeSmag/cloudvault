@@ -282,7 +282,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		items, err := listTrashItems()
 		if err != nil {
-			http.Error(w, `{"error":"Failed to list trash items"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to list trash items")
 			return
 		}
 		if items == nil {
@@ -298,11 +298,11 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 				ID string `json:"id"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-				http.Error(w, `{"error":"Invalid request, id required"}`, http.StatusBadRequest)
+				writeError(w, r, http.StatusBadRequest, "Invalid request, id required")
 				return
 			}
 			if err := restoreTrashItem(req.ID); err != nil {
-				http.Error(w, `{"error":"Failed to restore item from trash"}`, http.StatusInternalServerError)
+				writeError(w, r, http.StatusInternalServerError, "Failed to restore item from trash")
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Restored successfully"})
@@ -314,12 +314,12 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			Path string `json:"path"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
-			http.Error(w, `{"error":"Invalid request, path required"}`, http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid request, path required")
 			return
 		}
 		item, err := moveToTrash(req.Path)
 		if err != nil {
-			http.Error(w, `{"error":"Failed to move item to trash"}`, http.StatusInternalServerError)
+			writeError(w, r, http.StatusInternalServerError, "Failed to move item to trash")
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "item": item})
@@ -329,7 +329,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		all := r.URL.Query().Get("all")
 		if all == "true" {
 			if err := emptyAllTrash(); err != nil {
-				http.Error(w, `{"error":"Failed to empty trash"}`, http.StatusInternalServerError)
+				writeError(w, r, http.StatusInternalServerError, "Failed to empty trash")
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Trash emptied"})
@@ -337,15 +337,15 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if id != "" {
 			if err := deletePermanentlyFromTrash(id); err != nil {
-				http.Error(w, `{"error":"Failed to delete item from trash"}`, http.StatusInternalServerError)
+				writeError(w, r, http.StatusInternalServerError, "Failed to delete item from trash")
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Item deleted permanently"})
 			return
 		}
-		http.Error(w, `{"error":"Provide id or all=true"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Provide id or all=true")
 
 	default:
-		http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 	}
 }

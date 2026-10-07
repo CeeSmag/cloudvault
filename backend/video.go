@@ -169,25 +169,25 @@ func getVideoMetadata(fullPath string) (VideoMetadata, error) {
 func handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
-		http.Error(w, `{"error":"Path is required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Path is required")
 		return
 	}
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		http.Error(w, `{"error":"File not found"}`, http.StatusNotFound)
+		writeError(w, r, http.StatusNotFound, "File not found")
 		return
 	}
 
 	meta, err := getVideoMetadata(fullPath)
 	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"Failed to probe video: %v"}`, err), http.StatusInternalServerError)
+		serverError(w, r, "Could not read this video's details", err)
 		return
 	}
 
@@ -199,13 +199,13 @@ func handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
-		http.Error(w, "Path is required", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Path is required")
 		return
 	}
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
@@ -292,14 +292,14 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		http.Error(w, "Failed to start streaming pipeline", http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to start streaming pipeline")
 		return
 	}
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		http.Error(w, "Failed to run video transcoder", http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to run video transcoder")
 		return
 	}
 
@@ -513,7 +513,7 @@ func handleVideoOptimize(w http.ResponseWriter, r *http.Request) {
 		Force  bool   `json:"force,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
-		http.Error(w, `{"error":"Valid path is required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Valid path is required")
 		return
 	}
 
@@ -548,13 +548,13 @@ func handleVideoOptimize(w http.ResponseWriter, r *http.Request) {
 
 	fullPath, err := safePath(normPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
 	fi, err := os.Stat(fullPath)
 	if err != nil || fi.IsDir() {
-		http.Error(w, `{"error":"File not found"}`, http.StatusNotFound)
+		writeError(w, r, http.StatusNotFound, "File not found")
 		return
 	}
 
@@ -613,7 +613,7 @@ func handleVideoOptimize(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.Command("ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		http.Error(w, `{"error":"Failed to create ffmpeg stdout pipe"}`, http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to create ffmpeg stdout pipe")
 		return
 	}
 
@@ -621,7 +621,7 @@ func handleVideoOptimize(w http.ResponseWriter, r *http.Request) {
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"Failed to start ffmpeg: %v"}`, err), http.StatusInternalServerError)
+		serverError(w, r, "Could not start video conversion", err)
 		return
 	}
 
@@ -655,7 +655,8 @@ func handleVideoOptimize(w http.ResponseWriter, r *http.Request) {
 			if errMsg == "" {
 				errMsg = err.Error()
 			}
-			GlobalOptimizerTracker.FailJob(relPath, errMsg)
+			// The ffmpeg output contains host paths: log it, show the client a generic message.
+			GlobalOptimizerTracker.FailJob(relPath, "Video conversion failed. The file may be damaged or in an unsupported format.")
 			LogWarn("VIDEO", "Failed video optimization for %s: %s", relPath, errMsg)
 			return
 		}
@@ -701,7 +702,7 @@ func handleVideoOptimizeStatus(w http.ResponseWriter, r *http.Request) {
 	// 2. Check if already exists on disk
 	fullPath, err := safePath(normPath)
 	if err != nil {
-		http.Error(w, `{"error":"Invalid path"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
@@ -742,7 +743,7 @@ func handleVideoOptimizeStatus(w http.ResponseWriter, r *http.Request) {
 func handleVideoOptimizeCancel(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
-		http.Error(w, `{"error":"Path is required"}`, http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Path is required")
 		return
 	}
 

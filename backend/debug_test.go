@@ -188,7 +188,7 @@ func TestDebugSubsystem(t *testing.T) {
 			panic("simulated critical crash")
 		})
 
-		handler := debugLoggingMiddleware(mux)
+		handler := debugLoggingMiddleware(recoverMiddleware(mux))
 
 		// Test normal request
 		reqOK := httptest.NewRequest(http.MethodGet, "/ok", nil)
@@ -207,7 +207,7 @@ func TestDebugSubsystem(t *testing.T) {
 		if recPanic.Code != http.StatusInternalServerError {
 			t.Fatalf("expected status 500 on panic, got %d", recPanic.Code)
 		}
-		if !strings.Contains(recPanic.Body.String(), "Debugger") {
+		if !strings.Contains(recPanic.Body.String(), "request_id") || strings.Contains(recPanic.Body.String(), "simulated") {
 			t.Fatalf("expected panic JSON response, got %s", recPanic.Body.String())
 		}
 

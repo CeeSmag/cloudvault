@@ -61,7 +61,11 @@ func checkLoginRateLimit(ip string) bool {
 			valid = append(valid, t)
 		}
 	}
-	failedLogins[ip] = valid
+	if len(valid) == 0 {
+		delete(failedLogins, ip) // keep the map from growing without bound
+	} else {
+		failedLogins[ip] = valid
+	}
 	// Allow up to 10 failed attempts per minute per IP
 	return len(valid) < 10
 }
@@ -106,7 +110,7 @@ func verifySessionToken(token string) bool {
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
@@ -116,7 +120,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !checkLoginRateLimit(clientIP) {
-		http.Error(w, "Too many failed login attempts. Please wait 1 minute before retrying.", http.StatusTooManyRequests)
+		writeError(w, r, http.StatusTooManyRequests, "Too many failed login attempts. Please wait 1 minute before retrying.")
 		return
 	}
 
@@ -126,7 +130,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request payload", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
@@ -134,7 +138,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(masterPassword)) != 1 {
 		recordFailedLogin(clientIP)
 		time.Sleep(300 * time.Millisecond) // Throttle rapid brute-force dictionary attempts
-		http.Error(w, "Invalid password", http.StatusUnauthorized)
+		writeError(w, r, http.StatusUnauthorized, "Invalid password")
 		return
 	}
 
@@ -177,7 +181,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 func authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hasValidSession(r) {
-			http.Error(w, "Unauthorized: authentication required", http.StatusUnauthorized)
+			writeError(w, r, http.StatusUnauthorized, "Unauthorized: authentication required")
 			return
 		}
 		next.ServeHTTP(w, r)

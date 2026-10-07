@@ -257,8 +257,13 @@ func TestFixes(t *testing.T) {
 
 		securityHeadersMiddleware(dummyHandler).ServeHTTP(rec, req)
 
-		if rec.Header().Get("Server") != "CloudVault" {
-			t.Errorf("expected Server header 'CloudVault', got: %q", rec.Header().Get("Server"))
+		if rec.Header().Get("Server") != "" || rec.Header().Get("X-Powered-By") != "" {
+			t.Errorf("server-identifying headers must not be sent, got Server=%q", rec.Header().Get("Server"))
+		}
+		for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"} {
+			if rec.Header().Get(h) == "" {
+				t.Errorf("missing security header %s", h)
+			}
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("expected X-Content-Type-Options: nosniff, got: %q", rec.Header().Get("X-Content-Type-Options"))

@@ -378,7 +378,7 @@ func handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 			ResetNode bool    `json:"reset_node"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 			return
 		}
 
@@ -435,5 +435,5 @@ func handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 }

@@ -524,7 +524,14 @@ func FetchDaemonDiagnostics(cfg *Config) (*DoctorReport, error) {
 	addr := formatListenAddr(cfg.ListenAddr)
 	targetURL := fmt.Sprintf("http://%s/api/system/debug", addr)
 	client := http.Client{Timeout: 350 * time.Millisecond}
-	resp, err := client.Get(targetURL)
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.MasterPassword != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -658,7 +665,8 @@ func (rec *responseRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// debugLoggingMiddleware logs every incoming HTTP request, measures latency, and recovers from panics.
+// debugLoggingMiddleware logs every incoming HTTP request and measures latency.
+// Panics are recovered by recoverMiddleware, which runs inside it.
 func debugLoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -669,18 +677,6 @@ func debugLoggingMiddleware(next http.Handler) http.Handler {
 		}
 
 		defer func() {
-			if recErr := recover(); recErr != nil {
-				buf := make([]byte, 2048)
-				n := runtime.Stack(buf, false)
-				stackStr := string(buf[:n])
-
-				LogError("PANIC", fmt.Errorf("%v", recErr), "HTTP Panic recovered on %s %s\n%s", r.Method, r.URL.Path, stackStr)
-
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"Internal server panic intercepted by CloudVault Debugger"}`))
-			}
-
 			latency := time.Since(start).Milliseconds()
 			clientIP, _, _ := net.SplitHostPort(r.RemoteAddr)
 			if clientIP == "" {
@@ -802,7 +798,7 @@ func handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 // handleSystemLogsClear clears the in-memory log buffer.
 func handleSystemLogsClear(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 	GlobalLogBuffer.Clear()
@@ -980,7 +976,7 @@ func sanitizeHealthSummaryForClient(s HealthSummary) HealthSummary {
 // handleSystemHealth serves GET /api/system/health.
 func handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 	cfg := loadConfig()

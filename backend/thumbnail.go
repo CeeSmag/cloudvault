@@ -98,13 +98,13 @@ func resizeImage(src image.Image, maxW, maxH int) image.Image {
 func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
-		http.Error(w, "path parameter required", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "path parameter required")
 		return
 	}
 
 	fullPath, err := safePath(relPath)
 	if err != nil {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
+		writeError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
 
@@ -138,7 +138,7 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	// Open original image
 	file, err := os.Open(fullPath)
 	if err != nil {
-		http.Error(w, "Failed to open image", http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to open image")
 		return
 	}
 	defer file.Close()
@@ -156,7 +156,7 @@ func handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	}
 	// Rewind file pointer after DecodeConfig
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		http.Error(w, "Failed to inspect image", http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Failed to inspect image")
 		return
 	}
 
