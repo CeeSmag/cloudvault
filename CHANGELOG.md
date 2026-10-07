@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Web UI uses the CloudVault colour palette (`frontend/src/assets/palette.css`).
+- Notifications for every action, loading/error/empty states, session-expiry
+  redirect, folder in the URL (refresh, Back and links work), keyboard access,
+  accessible dialogs; 0 axe-core WCAG 2.1 AA violations.
+- `GET /api/session` lightweight session check.
+- Lint, type-check, unit tests and a bundle leak check for the frontend; CI.
+
+### Fixed
+- Text/Markdown/CSV previews and the editor showed empty files.
+- Health/diagnostics described the config file instead of the running server.
+- Archive downloads of files with commas in their names.
+
 ### Changed
 - Repository reorganised into `backend/`, `frontend/`, `scripts/` and `docs/`;
   the compiled web UI is no longer committed (`scripts/build.sh` builds it).
@@ -12,7 +25,9 @@ All notable changes to this project are documented here. The format follows
   responsive layouts, fixed-window traffic graphs.
 
 ### Security
-- See `docs/audit-report.md` for the full audit.
+- Fixed CSRF file deletion via GET, stored XSS via uploaded HTML/SVG and via
+  Markdown, remote access to diagnostics/Tailscale control, host-path leaks in
+  errors, symlink escape for new files. See `docs/audit-report.md`.
 
 ### Removed
 - Personal archives, an AI prompt scratch file and an obsolete git setup script.
