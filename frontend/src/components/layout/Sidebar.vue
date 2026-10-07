@@ -81,14 +81,14 @@ function copyTailscaleUrl() {
         v-if="layoutStore.isMobileSidebarOpen"
         @click="layoutStore.closeMobileSidebar"
         @touchstart.self.prevent="layoutStore.closeMobileSidebar"
-        class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm md:hidden"
+        class="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs md:hidden"
       ></div>
     </transition>
 
     <!-- Sidebar Element (Desktop static, Mobile slide-over) -->
     <aside
       @click.stop
-      class="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-vault-900 border-r border-vault-800 shadow-2xl flex flex-col justify-between select-none transition-transform duration-300 ease-in-out md:static md:w-64 md:h-[100dvh] md:translate-x-0 md:bg-vault-900/60 md:backdrop-blur-md md:shadow-none shrink-0"
+      class="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-vault-900 border-r border-vault-800 shadow-2xl flex flex-col justify-between select-none transition-transform duration-300 ease-in-out md:static md:w-64 md:h-dvh md:translate-x-0 md:bg-vault-900/60 md:backdrop-blur-md md:shadow-none shrink-0"
       :class="layoutStore.isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
     >
       <!-- Top: Logo & Main Navigation -->
@@ -96,13 +96,13 @@ function copyTailscaleUrl() {
         <!-- App Brand Header -->
         <div class="h-16 px-5 border-b border-vault-800 flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-primary-600 to-indigo-400 flex items-center justify-center shadow-lg shadow-primary-900/40 text-white shrink-0">
+            <div class="w-9 h-9 rounded-xl bg-linear-to-tr from-primary-600 to-indigo-400 flex items-center justify-center shadow-lg shadow-primary-900/40 text-white shrink-0">
               <Box :size="22" class="stroke-[2.2]" />
             </div>
             <div>
               <h1 class="text-base font-bold tracking-tight text-white flex items-center gap-1.5">
                 CloudVault
-                <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary-950 text-primary-300 border border-primary-800/60">
+                <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-primary-950 text-primary-300 border border-primary-800/60">
                   v2.0
                 </span>
               </h1>
@@ -170,7 +170,7 @@ function copyTailscaleUrl() {
           </div>
           <div class="w-full bg-vault-800 h-1.5 rounded-full overflow-hidden mb-1">
             <div
-              class="bg-gradient-to-r from-primary-500 to-indigo-400 h-full rounded-full transition-all duration-500"
+              class="bg-linear-to-r from-primary-500 to-indigo-400 h-full rounded-full transition-all duration-500"
               :style="{ width: `${diskUsagePercent || 15}%` }"
             ></div>
           </div>
@@ -196,12 +196,12 @@ function copyTailscaleUrl() {
             </div>
             <span
               :class="systemStore.stats?.tailscale?.online ? 'bg-emerald-950 text-emerald-400 border-emerald-800/60' : 'bg-amber-950 text-amber-400 border-amber-800/60'"
-              class="text-[10px] font-semibold px-1.5 py-0.2 rounded border"
+              class="text-[10px] font-semibold px-1.5 py-0.2 rounded-sm border"
             >
               {{ systemStore.stats?.tailscale?.online ? 'Connected' : 'Offline' }}
             </span>
           </div>
-          <div v-if="systemStore.stats?.tailscale?.url" class="flex items-center justify-between text-[11px] text-slate-400 bg-vault-900 px-2 py-1 rounded border border-vault-800 mt-2">
+          <div v-if="systemStore.stats?.tailscale?.url" class="flex items-center justify-between text-[11px] text-slate-400 bg-vault-900 px-2 py-1 rounded-sm border border-vault-800 mt-2">
             <span class="truncate mr-2 font-mono text-[10px]">{{ systemStore.stats.tailscale.url }}</span>
             <button
               @click="copyTailscaleUrl"

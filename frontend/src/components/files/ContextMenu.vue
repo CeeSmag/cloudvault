@@ -266,7 +266,7 @@ onUnmounted(() => {
     >
       <div
         v-if="visible"
-        class="sm:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex flex-col justify-end"
+        class="sm:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end"
         @click="emit('close')"
         @touchstart.self.prevent="emit('close')"
       >

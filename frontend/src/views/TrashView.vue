@@ -109,7 +109,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col h-[100dvh] overflow-hidden bg-vault-950">
+  <div class="flex-1 flex flex-col h-dvh overflow-hidden bg-vault-950">
     <!-- Header -->
     <header class="h-14 md:h-16 border-b border-vault-800 bg-vault-900/90 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 select-none pt-[env(safe-area-inset-top)]">
       <div class="flex items-center gap-2 sm:gap-3">
@@ -161,12 +161,12 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
     </header>
 
     <!-- Main Table / List -->
-    <main id="main-content" tabindex="-1" aria-label="Trash" class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12 focus:outline-none">
+    <main id="main-content" tabindex="-1" aria-label="Trash" class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12 focus:outline-hidden">
       <!-- Loading -->
       <div v-if="isLoading && items.length === 0" role="status" aria-label="Loading trash" class="bg-vault-900/60 border border-vault-800/80 rounded-2xl overflow-hidden">
         <div v-for="n in 4" :key="n" class="flex items-center gap-3 px-4 py-3.5 border-b border-vault-850/50 last:border-0">
-          <div class="w-5 h-5 rounded bg-vault-800 animate-pulse"></div>
-          <div class="h-3 rounded bg-vault-800 animate-pulse" :style="{ width: `${35 + n * 9}%` }"></div>
+          <div class="w-5 h-5 rounded-sm bg-vault-800 animate-pulse"></div>
+          <div class="h-3 rounded-sm bg-vault-800 animate-pulse" :style="{ width: `${35 + n * 9}%` }"></div>
         </div>
       </div>
 
@@ -274,7 +274,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
                     :disabled="busyId === item.id"
                     :aria-busy="busyId === item.id"
                     :aria-label="`Restore ${item.name}`"
-                    class="px-2 sm:px-3 py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-lg transition-colors text-xs font-medium flex items-center gap-1 sm:gap-1.5 shadow-sm"
+                    class="px-2 sm:px-3 py-1.5 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-lg transition-colors text-xs font-medium flex items-center gap-1 sm:gap-1.5 shadow-xs"
                     title="Restore to original location"
                   >
                     <RotateCcw :size="13" class="text-primary-400" />
@@ -374,14 +374,14 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
           <div class="mt-5 pt-3 border-t border-vault-800 flex items-center justify-end gap-2">
             <button
               @click="restore(itemInfo); itemInfo = null"
-              class="px-3 py-2 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
+              class="px-3 py-2 bg-vault-800 hover:bg-vault-700 active:bg-vault-700 text-slate-200 hover:text-white rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <RotateCcw :size="13" class="text-primary-400" />
               <span>Restore</span>
             </button>
             <button
               @click="itemInfo = null"
-              class="px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-medium transition-colors shadow-sm"
+              class="px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-medium transition-colors shadow-xs"
             >
               Close
             </button>

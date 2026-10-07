@@ -109,7 +109,7 @@ function handleDoubleClick() {
             :aria-label="`Select ${item.name}`"
             :checked="isSelected"
             @change="fileStore.toggleSelect(item.path)"
-            class="w-4 h-4 rounded border-vault-700 bg-vault-900/90 text-primary-600 focus:ring-primary-500 cursor-pointer shadow-sm pointer-events-auto"
+            class="w-4 h-4 rounded-sm border-vault-700 bg-vault-900/90 text-primary-600 focus:ring-primary-500 cursor-pointer shadow-xs pointer-events-auto"
           />
         </label>
       </div>
@@ -140,7 +140,7 @@ function handleDoubleClick() {
     <!-- File Meta -->
     <div class="flex flex-col px-1">
       <span
-        class="font-medium text-xs text-slate-200 group-hover:text-white truncate rounded"
+        class="font-medium text-xs text-slate-200 group-hover:text-white truncate rounded-sm"
         :title="item.name"
         tabindex="0"
         role="button"

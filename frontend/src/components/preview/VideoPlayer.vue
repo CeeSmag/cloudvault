@@ -318,7 +318,7 @@ async function triggerOptimize() {
         <div class="relative">
           <button
             @click="isModeDropdownOpen = !isModeDropdownOpen"
-            class="px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 rounded-lg text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 transition-colors shadow-sm"
+            class="px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 rounded-lg text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 transition-colors shadow-xs"
             title="Change video stream mode"
           >
             <Zap v-if="effectiveMode.startsWith('stream')" :size="14" class="text-amber-400 shrink-0" />
@@ -403,7 +403,7 @@ async function triggerOptimize() {
         <button
           v-if="!isCurrentFileWebOptimized && isJobReady"
           @click="playOptimizedVersion"
-          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700 text-purple-200 rounded-lg text-xs font-medium transition-colors shadow-sm"
+          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700 text-purple-200 rounded-lg text-xs font-medium transition-colors shadow-xs"
           title="Play web-optimized MP4"
         >
           <Sparkles :size="14" class="text-purple-400" />
@@ -489,7 +489,7 @@ async function triggerOptimize() {
             <button
               v-if="!isCurrentFileWebOptimized && isJobReady"
               @click="playOptimizedVersion"
-              class="w-full px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-purple-950/50"
+              class="w-full px-4 py-2.5 bg-linear-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-purple-950/50"
             >
               <Sparkles :size="15" />
               <span>Play Web-Optimized MP4 (Ready)</span>
@@ -511,7 +511,7 @@ async function triggerOptimize() {
               </div>
               <div class="w-full bg-vault-800 h-2 rounded-full overflow-hidden">
                 <div
-                  class="bg-gradient-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
+                  class="bg-linear-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
                   :style="{ width: `${currentJob?.progress || 0}%` }"
                 />
               </div>

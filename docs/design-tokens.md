@@ -1,9 +1,9 @@
 # Design tokens
 
 The web UI's colours come from one palette, `frontend/src/assets/palette.css`.
-`frontend/tailwind.config.js` maps palette values onto the Tailwind colour
+The `@theme` block in `frontend/src/assets/main.css` (Tailwind 4) maps palette values onto the Tailwind colour
 scales the components use, so every component follows the palette without
-per-component overrides. Shades marked "derived" in the config are blends
+per-component overrides. A few shades are blends
 between two palette colours where the palette has no value of its own.
 
 ## Roles

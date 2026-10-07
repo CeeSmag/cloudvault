@@ -64,7 +64,7 @@ defineExpose({ titleId })
 <template>
   <Teleport to="body">
     <div
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
       @click.self="requestClose"
       @keydown="onKeydown"
     >
@@ -74,7 +74,7 @@ defineExpose({ titleId })
         aria-modal="true"
         :aria-labelledby="titleId"
         tabindex="-1"
-        class="w-full bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-6 text-slate-200 focus:outline-none"
+        class="w-full bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-6 text-slate-200 focus:outline-hidden"
         :class="widthClass"
       >
         <slot :title-id="titleId" />

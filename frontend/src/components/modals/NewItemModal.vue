@@ -98,7 +98,7 @@ async function submit() {
             autocomplete="off"
             spellcheck="false"
             placeholder="Enter name..."
-            class="w-full bg-vault-950 border border-vault-700 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+            class="w-full bg-vault-950 border border-vault-700 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-hidden focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
           />
           <p v-if="error" :id="errId" role="alert" class="text-sm text-rose-400 mt-1.5">{{ error }}</p>
         </div>

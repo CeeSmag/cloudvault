@@ -37,7 +37,7 @@ function confirm() {
         <h2 :id="titleId" class="text-base font-semibold text-white">{{ title }}</h2>
       </div>
 
-      <p class="text-sm text-slate-300 mb-6 leading-relaxed break-words">
+      <p class="text-sm text-slate-300 mb-6 leading-relaxed wrap-break-word">
         {{ message }}
       </p>
 

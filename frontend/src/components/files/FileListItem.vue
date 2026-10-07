@@ -132,7 +132,7 @@ function openMenu(e: MouseEvent) {
           :aria-label="`Select ${item.name}`"
           :checked="isSelected"
           @change="fileStore.toggleSelect(item.path)"
-          class="w-4 h-4 rounded border-vault-700 bg-vault-900 text-primary-600 focus:ring-primary-500 focus:ring-offset-vault-950 cursor-pointer pointer-events-auto"
+          class="w-4 h-4 rounded-sm border-vault-700 bg-vault-900 text-primary-600 focus:ring-primary-500 focus:ring-offset-vault-950 cursor-pointer pointer-events-auto"
         />
       </label>
     </td>
@@ -143,7 +143,7 @@ function openMenu(e: MouseEvent) {
         <FileIcon :item="item" :size="20" class="shrink-0" />
         <div class="flex flex-col min-w-0 flex-1">
           <span
-            class="font-medium text-xs md:text-sm text-slate-200 group-hover:text-white truncate max-w-[200px] sm:max-w-sm md:max-w-md rounded"
+            class="font-medium text-xs md:text-sm text-slate-200 group-hover:text-white truncate max-w-[200px] sm:max-w-sm md:max-w-md rounded-sm"
             :title="item.name"
             tabindex="0"
             role="button"

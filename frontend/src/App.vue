@@ -22,10 +22,10 @@ function focusMain() {
 <template>
   <a
     href="#main-content"
-    class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-primary-600 focus:text-white"
+    class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-80 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-primary-600 focus:text-white"
     @click.prevent="focusMain"
   >Skip to content</a>
-  <div class="h-[100dvh] w-full overflow-hidden flex bg-vault-950 font-sans text-slate-100">
+  <div class="h-dvh w-full overflow-hidden flex bg-vault-950 font-sans text-slate-100">
     <!-- Main App Layout with Sidebar -->
     <template v-if="authStore.isAuthenticated && !isLoginPage">
       <Sidebar />

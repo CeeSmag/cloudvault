@@ -32,7 +32,7 @@ Every change is its own commit and can be reverted individually
 │   │   ├── api/ assets/ router/ stores/ types/ utils/ views/
 │   │   ├── assets/palette.css    your colour palette (source of truth)
 │   │   └── components/{common,files,layout,modals,preview,upload,video}/
-│   ├── eslint.config.js vitest.config.ts vite.config.ts tailwind.config.js
+│   ├── eslint.config.js vitest.config.ts vite.config.ts postcss.config.js
 │   └── package.json package-lock.json
 ├── scripts/
 │   ├── build.sh                  UI + binary -> ./cloudvault (path used by systemd)
@@ -83,13 +83,14 @@ Markdown, YAML/CI, config) including string references.
 - Dev: `eslint@9`, `@eslint/js`, `typescript-eslint@8`, `eslint-plugin-vue@10`, `vue-eslint-parser@10`, `globals`, `vue-tsc@2`, `vitest@5`, `@vue/test-utils@2`, `jsdom@25`.
 - Go (added earlier for the dashboard, kept): `github.com/mattn/go-runewidth`, `github.com/clipperhouse/uax29/v2`.
 
-**Upgraded (non-breaking)**
+**Upgraded**
 - `vite` 6.2 → 6.4 (minor; required by Vitest 5).
+- `tailwindcss` 3 → 4 with `@tailwindcss/postcss` (owner-approved major upgrade; removes all remaining `npm audit` findings); `autoprefixer` removed (built into Tailwind 4); theme moved from `tailwind.config.js` to `@theme` in `main.css`. Screens, axe and all flows re-verified.
 
 **Vulnerability audit**
 - `govulncheck`: 0 vulnerabilities reachable from the code.
 - `npm audit --omit=dev` (what ships to users): **0 vulnerabilities**.
-- Remaining open (dev/build-time only, not shipped): see §4 "Still open".
+- `npm audit` (including dev tools): **0 vulnerabilities** after the Tailwind 4 upgrade.
 
 ---
 
@@ -120,7 +121,6 @@ route in `TestEveryFileEndpointRequiresAuth`).
 
 | Severity | Item | Why not fixed |
 |---|---|---|
-| High (dev only) | `npm audit`: `braces`/`micromatch`/`chokidar`/`fast-glob` (ReDoS) and `postcss-selector-parser` (CPU) via **Tailwind CSS 3** | Fix requires Tailwind 4, a breaking major upgrade (config and class changes). Build-time only with trusted inputs; nothing is shipped to browsers. |
 | Info | `govulncheck`: `golang.org/x/crypto/openpgp` unmaintained (GO-2026-5932) | Not imported by CloudVault (reached only through module graph); no fixed version exists. |
 | Low | Master password can be passed as `Bearer`/`X-API-Key` (used by the dashboard and desktop clients) | Changing the API auth scheme would break existing clients; constant-time compared and rate-limited logins. |
 | Low | `/api/fs/stats` reports disk capacity of the storage volume | Shown in the UI's storage meter (product feature); no paths or OS details. |
@@ -177,7 +177,6 @@ horizontal scroll at any size), plus axe-core.
 - **Unapplied migrations**: none (no database).
 - **Unclear deletions kept**: the unused API aliases listed above; `scripts/status.sh` (personal helper, still works).
 - **Untracked local folders** `filebrowser-2.63.23/`, `btop-1.4.7/`, `ui_legacy_backup/` were left alone (already git-ignored).
-- **Tailwind 4 upgrade** (fixes the remaining dev-only audit findings) - breaking, not applied.
 
 ---
 
@@ -205,7 +204,7 @@ Frontend (`frontend/`):
 | `npm run check:bundle` | passed: 9 files, no server details, secrets or source maps |
 | `knip` (unused files/exports/deps) | exit 0, nothing unused |
 | `npm audit --omit=dev` | 0 vulnerabilities |
-| `npm audit` | 7 (2 moderate, 5 high) - all via Tailwind 3, dev-only (§4) |
+| `npm audit` | 0 vulnerabilities (after the Tailwind 4 upgrade) |
 
 End to end:
 

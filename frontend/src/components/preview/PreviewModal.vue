@@ -59,7 +59,7 @@ function handleChangeItem(newItem: FileItem) {
 </script>
 
 <template>
-  <div ref="root" role="dialog" aria-modal="true" :aria-label="`Preview of ${activeItem.name}`" tabindex="-1" class="focus:outline-none">
+  <div ref="root" role="dialog" aria-modal="true" :aria-label="`Preview of ${activeItem.name}`" tabindex="-1" class="focus:outline-hidden">
     <!-- Image Lightbox -->
     <ImageLightbox
       v-if="category === 'image'"

@@ -42,7 +42,7 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="min-h-[100dvh] w-full flex items-center justify-center p-4 bg-vault-950 relative overflow-hidden select-none">
+  <div class="min-h-dvh w-full flex items-center justify-center p-4 bg-vault-950 relative overflow-hidden select-none">
     <!-- Ambient glowing backgrounds -->
     <div class="absolute -top-40 -left-40 w-96 h-96 bg-primary-600/10 rounded-full blur-3xl pointer-events-none"></div>
     <div class="absolute -bottom-40 -right-40 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -51,7 +51,7 @@ async function handleLogin() {
     <div class="w-full max-w-sm bg-vault-900/90 backdrop-blur-xl border border-vault-800 rounded-3xl shadow-2xl p-6 sm:p-8 text-slate-200 z-10">
       <!-- Brand Logo Header -->
       <div class="flex flex-col items-center text-center mb-8">
-        <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-primary-600 to-primary-400 flex items-center justify-center shadow-xl shadow-primary-900/50 text-white mb-4">
+        <div class="w-14 h-14 rounded-2xl bg-linear-to-tr from-primary-600 to-primary-400 flex items-center justify-center shadow-xl shadow-primary-900/50 text-white mb-4">
           <Box :size="32" class="stroke-[2.2]" />
         </div>
         <h1 class="text-xl font-bold tracking-tight text-white">CloudVault</h1>
@@ -82,7 +82,7 @@ async function handleLogin() {
               :type="showPassword ? 'text' : 'password'"
               placeholder="Enter master password"
               autofocus
-              class="w-full bg-vault-950 border border-vault-700/80 rounded-xl pl-10 pr-10 py-2.5 text-base sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all font-mono"
+              class="w-full bg-vault-950 border border-vault-700/80 rounded-xl pl-10 pr-10 py-2.5 text-base sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all font-mono"
             />
             <button
               type="button"

@@ -93,7 +93,7 @@ const filteredRows = computed(() => {
             v-model="filterQuery"
             type="text"
             placeholder="Filter table rows..."
-            class="w-full bg-vault-950 border border-vault-800 rounded-lg pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500"
+            class="w-full bg-vault-950 border border-vault-800 rounded-lg pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-hidden focus:border-teal-500"
           />
         </div>
 

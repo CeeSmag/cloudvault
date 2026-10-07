@@ -1,6 +1,6 @@
 /*
  * CloudVault colour palette (source of truth for the UI colours).
- * tailwind.config.js maps these values onto the colour scales the components
+ * The @theme block in main.css maps these values onto the colour scales the components
  * use (vault, slate, primary, rose, emerald, amber, sky, purple); see
  * docs/design-tokens.md for the mapping and the contrast rationale.
  * The original file used names with spaces (e.g. "--Indian Red"), which are

@@ -149,7 +149,7 @@ function navigateUp() {
         aria-label="Search files"
         placeholder="Search files in vault…"
         autofocus
-        class="flex-1 bg-vault-950 border border-vault-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-primary-500"
+        class="flex-1 bg-vault-950 border border-vault-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-primary-500"
       />
       <button
         @click="clearSearch"
@@ -184,7 +184,7 @@ function navigateUp() {
       </button>
 
       <!-- Breadcrumbs Path -->
-      <nav aria-label="Folder path" class="flex items-center min-w-[5.5rem] text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
+      <nav aria-label="Folder path" class="flex items-center min-w-22 text-xs md:text-sm font-medium text-slate-300 overflow-x-auto no-scrollbar py-1">
         <template v-for="(crumb, idx) in fileStore.breadcrumbs" :key="crumb.path">
           <button
             @click="fileStore.loadPath(crumb.path)"
@@ -215,7 +215,7 @@ function navigateUp() {
         type="search"
         aria-label="Search files"
         placeholder="Search files…"
-        class="w-full bg-vault-950/80 border border-vault-700/80 rounded-lg pl-9 pr-8 py-1.5 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all"
+        class="w-full bg-vault-950/80 border border-vault-700/80 rounded-lg pl-9 pr-8 py-1.5 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-hidden focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all"
       />
       <button
         v-if="searchInput"
@@ -392,7 +392,7 @@ function navigateUp() {
           >
             <div
               v-if="isMobileMenuOpen"
-              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm md:hidden"
+              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs md:hidden"
               @click="isMobileMenuOpen = false"
               @touchstart.self.prevent="isMobileMenuOpen = false"
             >
@@ -481,7 +481,7 @@ function navigateUp() {
           >
             <div
               v-if="isSortModalOpen"
-              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
               @click="isSortModalOpen = false"
               @touchstart.self.prevent="isSortModalOpen = false"
             >
@@ -509,7 +509,7 @@ function navigateUp() {
                     :key="`mobile-${opt.key}-${opt.order}`"
                     @click="applySort(opt.key, opt.order)"
                     class="w-full flex items-center justify-between px-3.5 py-3 rounded-xl transition-colors text-left"
-                    :class="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order ? 'bg-primary-950/80 border border-primary-800/80 text-primary-200 font-semibold shadow-sm' : 'hover:bg-vault-800 active:bg-vault-800 text-slate-300'"
+                    :class="fileStore.sortKey === opt.key && fileStore.sortOrder === opt.order ? 'bg-primary-950/80 border border-primary-800/80 text-primary-200 font-semibold shadow-xs' : 'hover:bg-vault-800 active:bg-vault-800 text-slate-300'"
                   >
                     <span class="text-xs sm:text-sm">{{ opt.label }}</span>
                     <Check

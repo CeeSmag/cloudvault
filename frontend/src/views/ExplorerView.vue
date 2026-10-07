@@ -278,7 +278,7 @@ async function handleDeleteConfirm() {
 
 <template>
   <div
-    class="flex-1 flex flex-col h-[100dvh] overflow-hidden bg-vault-950 relative select-none"
+    class="flex-1 flex flex-col h-dvh overflow-hidden bg-vault-950 relative select-none"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
     @drop="handleDrop"
@@ -305,13 +305,13 @@ async function handleDeleteConfirm() {
           @click="handlePaste"
           :disabled="isPasting"
           :aria-busy="isPasting"
-          class="min-h-[36px] px-3 py-1 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-medium transition-colors shadow-sm text-xs disabled:opacity-60"
+          class="min-h-[36px] px-3 py-1 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-medium transition-colors shadow-xs text-xs disabled:opacity-60"
         >
           {{ isPasting ? 'Pasting…' : 'Paste here' }}
         </button>
         <button
           @click="fileStore.clearClipboard()"
-          class="p-2 hover:text-white rounded"
+          class="p-2 hover:text-white rounded-sm"
           aria-label="Clear clipboard"
           title="Clear clipboard"
         >
@@ -325,7 +325,7 @@ async function handleDeleteConfirm() {
       id="main-content"
       tabindex="-1"
       aria-label="Files"
-      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-28 md:pb-24 focus:outline-none"
+      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-28 md:pb-24 focus:outline-hidden"
       @click="handleMainClick"
       @contextmenu.prevent="handleBackgroundContextMenu"
     >
@@ -337,9 +337,9 @@ async function handleDeleteConfirm() {
         aria-label="Loading folder"
       >
         <div v-for="n in 6" :key="n" class="flex items-center gap-3 px-4 py-3.5 border-b border-vault-850/50 last:border-0">
-          <div class="w-4 h-4 rounded bg-vault-800 animate-pulse"></div>
-          <div class="w-5 h-5 rounded bg-vault-800 animate-pulse"></div>
-          <div class="h-3 rounded bg-vault-800 animate-pulse" :style="{ width: `${30 + ((n * 17) % 40)}%` }"></div>
+          <div class="w-4 h-4 rounded-sm bg-vault-800 animate-pulse"></div>
+          <div class="w-5 h-5 rounded-sm bg-vault-800 animate-pulse"></div>
+          <div class="h-3 rounded-sm bg-vault-800 animate-pulse" :style="{ width: `${30 + ((n * 17) % 40)}%` }"></div>
         </div>
       </div>
 
@@ -424,32 +424,32 @@ async function handleDeleteConfirm() {
                   aria-label="Select all items"
                   :checked="fileStore.isAllSelected"
                   @change="fileStore.selectAll"
-                  class="w-4 h-4 rounded border-vault-700 bg-vault-900 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                  class="w-4 h-4 rounded-sm border-vault-700 bg-vault-900 text-primary-600 focus:ring-primary-500 cursor-pointer"
                 />
               </th>
               <th class="px-2 md:px-3 py-3" :aria-sort="ariaSort('name')">
-                <button type="button" @click="fileStore.toggleSort('name')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
+                <button type="button" @click="fileStore.toggleSort('name')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded-sm">
                   <span>Name</span>
                   <ArrowUp v-if="fileStore.sortKey === 'name' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'name' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
                 </button>
               </th>
               <th class="px-4 py-3 hidden sm:table-cell" :aria-sort="ariaSort('size')">
-                <button type="button" @click="fileStore.toggleSort('size')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
+                <button type="button" @click="fileStore.toggleSort('size')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded-sm">
                   <span>Size</span>
                   <ArrowUp v-if="fileStore.sortKey === 'size' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'size' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
                 </button>
               </th>
               <th class="px-4 py-3 hidden md:table-cell" :aria-sort="ariaSort('created_at')">
-                <button type="button" @click="fileStore.toggleSort('created_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
+                <button type="button" @click="fileStore.toggleSort('created_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded-sm">
                   <span>Uploaded</span>
                   <ArrowUp v-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'created_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />
                 </button>
               </th>
               <th class="px-4 py-3 hidden lg:table-cell" :aria-sort="ariaSort('modified_at')">
-                <button type="button" @click="fileStore.toggleSort('modified_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded">
+                <button type="button" @click="fileStore.toggleSort('modified_at')" class="flex items-center gap-1.5 hover:text-white transition-colors rounded-sm">
                   <span>Modified</span>
                   <ArrowUp v-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'asc'" :size="12" class="text-primary-400" />
                   <ArrowDown v-else-if="fileStore.sortKey === 'modified_at' && fileStore.sortOrder === 'desc'" :size="12" class="text-primary-400" />

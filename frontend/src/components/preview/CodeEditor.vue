@@ -147,7 +147,7 @@ const lineCount = computed(() => {
           v-model="content"
           :wrap="wordWrap ? 'soft' : 'off'"
           spellcheck="false"
-          class="w-full h-full p-4 bg-vault-950 text-slate-200 resize-none focus:outline-none leading-relaxed border-none font-mono text-xs selection:bg-primary-600/40"
+          class="w-full h-full p-4 bg-vault-950 text-slate-200 resize-none focus:outline-hidden leading-relaxed border-none font-mono text-xs selection:bg-primary-600/40"
         ></textarea>
       </div>
     </div>

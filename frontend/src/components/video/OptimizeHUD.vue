@@ -121,7 +121,7 @@ function handlePlayConverted(job: OptimizeJob) {
 
         <div class="w-full bg-vault-800 h-2 rounded-full overflow-hidden">
           <div
-            class="bg-gradient-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
+            class="bg-linear-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
             :style="{ width: `${optimizeStore.overallProgress}%` }"
           ></div>
         </div>
@@ -175,7 +175,7 @@ function handlePlayConverted(job: OptimizeJob) {
             <button
               v-if="job.status === 'completed' && job.dest_path"
               @click="handlePlayConverted(job)"
-              class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors shadow-sm"
+              class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors shadow-xs"
               title="Play converted MP4"
             >
               <Play :size="12" class="fill-current" />
@@ -186,7 +186,7 @@ function handlePlayConverted(job: OptimizeJob) {
             <button
               v-if="job.status === 'converting'"
               @click="optimizeStore.cancelJob(job.src_path)"
-              class="p-1.5 text-slate-400 hover:text-rose-400 rounded transition-colors"
+              class="p-1.5 text-slate-400 hover:text-rose-400 rounded-sm transition-colors"
               title="Cancel optimization"
             >
               <X :size="13" />
@@ -196,7 +196,7 @@ function handlePlayConverted(job: OptimizeJob) {
             <button
               v-else
               @click="optimizeStore.dismissJob(job.src_path)"
-              class="p-1.5 text-slate-400 hover:text-white rounded transition-colors"
+              class="p-1.5 text-slate-400 hover:text-white rounded-sm transition-colors"
               title="Dismiss"
             >
               <X :size="13" />

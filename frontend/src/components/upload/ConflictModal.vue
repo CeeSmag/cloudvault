@@ -29,7 +29,7 @@ function cancel() {
   <Teleport to="body">
     <div
       v-if="uploadStore.activeConflict"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm select-none"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs select-none"
     >
     <div class="w-full max-w-md bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-6 text-slate-200">
       <!-- Title -->
@@ -85,7 +85,7 @@ function cancel() {
         <input
           v-model="applyToAll"
           type="checkbox"
-          class="w-4 h-4 rounded border-vault-700 bg-vault-950 text-primary-600 focus:ring-primary-500 cursor-pointer"
+          class="w-4 h-4 rounded-sm border-vault-700 bg-vault-950 text-primary-600 focus:ring-primary-500 cursor-pointer"
         />
         <span>Apply to all remaining conflicts ({{ uploadStore.activeConflict.remainingCount }} files)</span>
       </label>
