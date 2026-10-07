@@ -42,3 +42,19 @@ describe('errorMessage', () => {
     expect(errorMessage(undefined)).toMatch(/Something went wrong/)
   })
 })
+
+describe('validateItemName', () => {
+  it('accepts normal names', async () => {
+    const { validateItemName } = await import('./index')
+    expect(validateItemName('Invoices 2026')).toBeNull()
+    expect(validateItemName('notes.v2.txt')).toBeNull()
+  })
+  it('explains what is wrong', async () => {
+    const { validateItemName } = await import('./index')
+    expect(validateItemName('   ')).toMatch(/Enter a name/)
+    expect(validateItemName('a/b')).toMatch(/“\/”/)
+    expect(validateItemName('a\\b')).toMatch(/“\/”/)
+    expect(validateItemName('..')).toMatch(/“\.\.”/)
+    expect(validateItemName('x'.repeat(256))).toMatch(/too long/)
+  })
+})

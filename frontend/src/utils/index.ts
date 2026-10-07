@@ -99,3 +99,16 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong. Ple
   if (err instanceof Error && err.message) return err.message
   return fallback
 }
+
+/**
+ * Inline validation for file/folder names, mirroring what the server
+ * accepts. Returns a message to show next to the field, or null when valid.
+ */
+export function validateItemName(raw: string): string | null {
+  const name = raw.trim()
+  if (!name) return 'Enter a name.'
+  if (name === '.' || name.includes('..')) return 'Names can\'t contain “..”.'
+  if (/[/\\\0]/.test(name)) return 'Names can\'t contain “/” or “\\”.'
+  if (new TextEncoder().encode(name).length > 255) return 'That name is too long (255 bytes max).'
+  return null
+}

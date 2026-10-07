@@ -6,15 +6,26 @@ import Sidebar from './components/layout/Sidebar.vue'
 import UploadHUD from './components/upload/UploadHUD.vue'
 import OptimizeHUD from './components/video/OptimizeHUD.vue'
 import ConflictModal from './components/upload/ConflictModal.vue'
+import ToastHost from './components/common/ToastHost.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
 
 const isLoginPage = computed(() => route.path === '/login')
+
+function focusMain() {
+  const main = document.getElementById('main-content')
+  main?.focus()
+}
 </script>
 
 <template>
-  <div class="h-screen w-screen overflow-hidden flex bg-vault-950 font-sans text-slate-100">
+  <a
+    href="#main-content"
+    class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-primary-600 focus:text-white"
+    @click.prevent="focusMain"
+  >Skip to content</a>
+  <div class="h-[100dvh] w-full overflow-hidden flex bg-vault-950 font-sans text-slate-100">
     <!-- Main App Layout with Sidebar -->
     <template v-if="authStore.isAuthenticated && !isLoginPage">
       <Sidebar />
@@ -36,5 +47,8 @@ const isLoginPage = computed(() => route.path === '/login')
 
     <!-- Global Upload Conflict Modal -->
     <ConflictModal />
+
+    <!-- Notifications (success / error feedback for every action) -->
+    <ToastHost />
   </div>
 </template>

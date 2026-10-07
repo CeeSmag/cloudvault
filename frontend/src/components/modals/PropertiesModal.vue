@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BaseDialog from '../common/BaseDialog.vue'
 import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
 import type { FileItem, FileProperties } from '../../types'
@@ -50,26 +51,19 @@ function copySha() {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm select-none"
-      @click="emit('close')"
-      @touchstart.self.prevent="emit('close')"
-    >
-      <div
-        @click.stop
-        class="w-full max-w-md bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-6 text-slate-200"
-      >
+  <BaseDialog width-class="max-w-md" @close="emit('close')">
+    <template #default="{ titleId }">
       <!-- Title -->
       <div class="flex items-center justify-between mb-5">
         <div class="flex items-center gap-3">
           <div class="p-2 rounded-xl bg-primary-600/15 text-primary-400">
             <Info :size="20" />
           </div>
-          <h3 class="text-base font-semibold text-white">Item Properties</h3>
+          <h2 :id="titleId" class="text-base font-semibold text-white">Item Properties</h2>
         </div>
         <button
           @click="emit('close')"
+          aria-label="Close"
           class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
         >
           <X :size="16" />
@@ -140,7 +134,6 @@ function copySha() {
           Close
         </button>
       </div>
-    </div>
-  </div>
-</Teleport>
+    </template>
+  </BaseDialog>
 </template>
