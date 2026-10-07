@@ -1,0 +1,34 @@
+# Contributing to CloudVault
+
+## Layout
+| Path | What lives there |
+|---|---|
+| `backend/` | Go module: HTTP server, file API, terminal dashboard, embedded UI |
+| `frontend/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
+| `scripts/` | `build.sh`, `smoke-test.sh`, `status.sh` |
+| `docs/` | Documentation and the audit report |
+
+## Setup
+- Go (version in `backend/go.mod`) and Node.js 20+.
+- `cd frontend && npm ci`
+
+## Everyday commands
+```bash
+scripts/build.sh                                   # UI + binary -> ./cloudvault
+(cd backend && go vet ./... && go test -race ./...)
+(cd frontend && npm run lint && npm run type-check && npm test && npm run build)
+scripts/smoke-test.sh                              # end-to-end against ./cloudvault
+```
+Run the app against a throwaway home directory while developing so your real
+configuration and Tailscale identity are never touched:
+```bash
+HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8080
+```
+
+## Rules
+- Never commit secrets, real hostnames, IP addresses or personal paths. Use
+  placeholders such as `192.0.2.x`, `example.ts.net` and `test-password`.
+- The browser must never learn anything about the host: no absolute paths,
+  OS details or raw error messages in API responses (see `SECURITY.md`).
+- Keep commits small, one concern each, with a descriptive message.
+- Add or update tests with every behaviour change; CI must stay green.
