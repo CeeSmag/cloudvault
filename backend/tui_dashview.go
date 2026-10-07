@@ -347,7 +347,7 @@ func splitColumns(left, right []menuItem, total int) int {
 // twoCol, otherwise one; h is the panel height. Items that don't fit are
 // replaced by an "enlarge" hint (the numbers keep working).
 func menuPanel(left, right []menuItem, w, h int, twoCol bool) []string {
-	const title, sub = "Quick Actions & Configuration", "[1-13] select • [99] uninstall"
+	const title, sub = "Quick Actions & Configuration", "[1-14] select • [99] uninstall"
 	inner := w - 4
 	var body []string
 	if twoCol {

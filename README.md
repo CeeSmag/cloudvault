@@ -74,7 +74,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [5] Storage Directory   [~/cloudvault]                      │ [12] Tailscale HTTPS      [ON ✓]                       │
 │ [6] Diagnostic Center   [OFF]                               │ [13] Open Web App         [o]                          │
 │ [7] Port Configuration  [127.0.0.1:8080]                    │ [99] Full Uninstall       [Danger]                     │
-╰─┘ [1-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
+╰─┘ [1-14] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [o] Web [r] Restart [d] Debug [q] Quit                                                                │ > ▏
 ```
 
@@ -97,6 +97,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[11]` | **Trash Retention TTL** | Configures auto-pruning TTL retention days (default: 30 days). |
 | `[12]` | **Tailscale HTTPS** | Toggles automatic Let's Encrypt TLS certificates over port 443. |
 | `[13]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
+| `[14]` | **Drive Access** | Shows the address for the Windows drive app / WebDAV and creates or revokes app passwords. |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
@@ -121,7 +122,14 @@ CloudVault provides seamless zero-config remote access across your private Tails
 
 ---
 
-## 4. Complete System Uninstaller (`[99]`)
+## 4. Drive Access (WebDAV)
+
+CloudVault serves the storage over WebDAV at `/dav/` (e.g. `https://cloudvault.example.ts.net/dav/`) for the **CloudVault Drive** Windows app, which mounts it as a drive letter, and for any WebDAV client (macOS Finder, Linux file managers, rclone).
+
+- Sign in with an **app password** from dashboard option `[14]` (any user name). App passwords are random, shown once, stored only as a hash, and can be revoked individually; the master password is not accepted here.
+- Same path sandbox as the web app; the trash and cache folders are hidden; deleting moves items to the CloudVault trash; uploads keep their modification time and respect the upload size limit; failed sign-ins are rate limited.
+
+## 5. Complete System Uninstaller (`[99]`)
 
 To completely remove CloudVault and all associated components, select Option `[99]` from the dashboard. The uninstaller executes an automated cleanup:
 
@@ -137,7 +145,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 5. Web Application & Features
+## 6. Web Application & Features
 
 ### Core Runtime & POSIX Metadata
 - **Single Static Binary**: Built with Go and `//go:embed`, bundling the HTML, CSS, JavaScript and icons of the web UI into one portable executable.
@@ -182,7 +190,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 6. Persistent Configuration (`~/.config/couldvault-config.json`)
+## 7. Persistent Configuration (`~/.config/couldvault-config.json`)
 
 All configuration is stored dynamically in `/home/[user]/.config/couldvault-config.json` and auto-reloaded:
 
@@ -218,7 +226,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 
 ---
 
-## 7. Optional CLI Overrides (Headless & Automation)
+## 8. Optional CLI Overrides (Headless & Automation)
 
 While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, Docker containers, and CI/CD pipelines:
 
@@ -242,7 +250,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 
 ---
 
-## 8. REST API Specification
+## 9. REST API Specification
 
 ### Authentication Endpoints
 - `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie.
@@ -297,7 +305,7 @@ Messages are generic by design; the server log holds the details under the same 
 
 ---
 
-## 9. Building from Source & Testing
+## 10. Building from Source & Testing
 
 ### Repository layout
 ```text

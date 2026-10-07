@@ -49,13 +49,13 @@ const (
 	frameInterval  = 250 * time.Millisecond // ~4 fps
 	cmdWait        = 350 * time.Millisecond // wait for a 2nd digit after "1" / "9"
 	flashDuration  = 2500 * time.Millisecond
-	invalidOptHint = "Enter [1-13], [d], [r], [o], [99], or [q]."
+	invalidOptHint = "Enter [1-14], [d], [r], [o], [99], or [q]."
 )
 
-// dashCommands are the numbers the "[1-13] select" command line accepts.
+// dashCommands are the numbers the "[1-14] select" command line accepts.
 var dashCommands = map[string]bool{
 	"1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true,
-	"8": true, "9": true, "10": true, "11": true, "12": true, "13": true, "99": true,
+	"8": true, "9": true, "10": true, "11": true, "12": true, "13": true, "14": true, "99": true,
 }
 
 type dashApp struct {

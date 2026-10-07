@@ -189,7 +189,7 @@ func TestDashboardElementsPreserved(t *testing.T) {
 		"CloudVault System", "● ONLINE", "cloudvault.service", "CPU", "RAM", "Disk", "Storage", "Net", "Daemon", "Uptime",
 		"Tailscale Mesh & Proxy", "● CONNECTED", "wireguard mesh", "IP Addr", "Endpoint", "Proxy", "Peers", "SSL Cert", "Traffic", "Status",
 		"≤5M/s · 120s",
-		"Quick Actions & Configuration", "[1-13] select • [99] uninstall",
+		"Quick Actions & Configuration", "[1-14] select • [99] uninstall",
 		"[1] Start Service", "[2] Stop Service", "[3] Master Password", "[4] Tailscale Setup", "[5] Storage Directory",
 		"[6] Diagnostic Center", "[7] Port Configuration", "[8]  Startup Service", "[9]  Tailscale Embedded",
 		"[10] Max Upload Limit", "[11] Trash Retention TTL", "[12] Tailscale HTTPS", "[13] Open Web App", "[99] Full Uninstall",
