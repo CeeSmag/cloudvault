@@ -312,7 +312,7 @@ func renderMenuItems(items []menuItem, w int) []string {
 		switch {
 		case tw+1+sw <= w: // full label + state: align states, shift left if needed
 			lw = max(min(labelW+2, w-sw), tw+1)
-		case w-sw >= 6: // keep the state, truncate the label
+		case w-sw >= min(tw+1, w*3/5): // keep the state, truncate the label a little
 			lw = w - sw
 		default: // too narrow for both: label first
 			out[i] = FitWidth(it.label+" "+it.state, w)

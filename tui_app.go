@@ -183,15 +183,7 @@ func (a *dashApp) run() {
 			a.export = res
 			dirty = true
 		case <-tick.C:
-			now := a.now()
-			if a.parser.hasPending() && now.After(a.escAt) {
-				for _, ev := range a.parser.flush() {
-					a.handleKey(ev)
-				}
-				dirty = true
-			}
-			if a.cmd != "" && !a.cmdDeadline.IsZero() && now.After(a.cmdDeadline) {
-				a.submitCommand()
+			if a.onTick(a.now()) {
 				dirty = true
 			}
 		}
@@ -199,6 +191,23 @@ func (a *dashApp) run() {
 
 	restoreTerminal()
 	fmt.Println("\nExiting CloudVault dashboard.")
+}
+
+// onTick resolves timeouts: a lone Esc after escapeTimeout and a pending
+// "1"/"9" command after cmdWait. It reports whether anything changed.
+func (a *dashApp) onTick(now time.Time) bool {
+	changed := false
+	if a.parser.hasPending() && now.After(a.escAt) {
+		for _, ev := range a.parser.flush() {
+			a.handleKey(ev)
+		}
+		changed = true
+	}
+	if a.cmd != "" && !a.cmdDeadline.IsZero() && now.After(a.cmdDeadline) {
+		a.submitCommand()
+		changed = true
+	}
+	return changed
 }
 
 // draw renders the current view at the current terminal size and writes it
