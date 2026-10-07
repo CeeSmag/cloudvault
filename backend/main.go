@@ -14,7 +14,10 @@ import (
 	"syscall"
 )
 
-//go:embed ui/*
+// uiFS holds the web UI. scripts/build.sh (or `npm run build` in frontend/)
+// writes the production bundle to backend/ui/dist before `go build`.
+//
+//go:embed all:ui
 var uiFS embed.FS
 
 var (
@@ -146,9 +149,13 @@ func runServer() {
 	mux.Handle("/files/", authMiddleware(http.HandlerFunc(handleRawFile)))
 
 	// Static UI assets from embedded filesystem
-	uiRoot, err := fs.Sub(uiFS, "ui")
+	uiRoot, err := fs.Sub(uiFS, "ui/dist")
+	if err == nil {
+		_, err = fs.Stat(uiRoot, "index.html")
+	}
 	if err != nil {
-		log.Fatalf("Failed to locate embedded UI assets: %v", err)
+		LogWarn("SYSTEM", "Web UI is not built into this binary; run scripts/build.sh")
+		uiRoot, _ = fs.Sub(uiFS, "ui/fallback")
 	}
 	fileServer := http.FileServer(http.FS(uiRoot))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

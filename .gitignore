@@ -1,5 +1,11 @@
 # Binaries and build artifacts
-cloudvault
+/cloudvault
+backend/cloudvault
+backend/ui/dist/
+frontend/dist/
+coverage/
+*.test
+*.out
 cloudvault.exe
 *.exe
 *.dll
@@ -29,6 +35,12 @@ cloudvault-config.json
 *.swp
 *~
 .DS_Store
+.idea/
+.vscode/
+*.code-workspace
+.env
+.env.*
+!.env.example
 
 # Frontend dependencies and references
 node_modules/
