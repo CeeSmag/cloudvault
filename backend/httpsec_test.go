@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -241,5 +242,24 @@ func TestSessionProbe(t *testing.T) {
 	}
 	if rec := do(h, http.MethodGet, "/api/session", nil, nil, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no session: %d", rec.Code)
+	}
+}
+
+func TestCancelledVideoStreamIsNotAnError(t *testing.T) {
+	_, _ = newSecTestServer(t)
+	_ = os.WriteFile(filepath.Join(rootDir, "clip.mkv"), []byte("not really a video"), 0o644)
+	before := len(GlobalLogBuffer.GetErrors(1000))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the browser dropped the request before ffmpeg started
+	req := httptest.NewRequest(http.MethodGet, "/api/fs/video/stream?path=/clip.mkv", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	handleVideoStream(rec, req)
+
+	if rec.Code == http.StatusInternalServerError {
+		t.Fatalf("cancelled request answered with 500")
+	}
+	if after := len(GlobalLogBuffer.GetErrors(1000)); after != before {
+		t.Fatalf("cancelled request logged %d error(s)", after-before)
 	}
 }

@@ -299,7 +299,12 @@ func handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "Failed to run video transcoder")
+		// Players often open a duplicate request and cancel it at once; if the
+		// client is already gone this is not a server error.
+		if r.Context().Err() != nil {
+			return
+		}
+		serverError(w, r, "Failed to run video transcoder", err)
 		return
 	}
 
