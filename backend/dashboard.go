@@ -75,18 +75,6 @@ func getTerminalSize() (int, int) {
 	return 120, 24
 }
 
-// getTerminalWidth queries the terminal column count via kernel ioctl (zero subprocess forks).
-func getTerminalWidth() int {
-	w, _ := getTerminalSize()
-	return w
-}
-
-// getTerminalHeight queries the terminal row count via kernel ioctl (zero subprocess forks).
-func getTerminalHeight() int {
-	_, h := getTerminalSize()
-	return h
-}
-
 var (
 	termInitMu    sync.Mutex
 	isAltScreenOn bool
@@ -497,12 +485,9 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 }
 
 var (
-	tsCacheMu         sync.Mutex
-	cachedTS          TailscaleLiveInfo
-	lastTSCheck       time.Time
-	tsEnabledMu       sync.Mutex
-	cachedTSEnabled   bool
-	lastTSEnabledTime time.Time
+	tsCacheMu   sync.Mutex
+	cachedTS    TailscaleLiveInfo
+	lastTSCheck time.Time
 )
 
 func getTailscaleLiveInfoCached() TailscaleLiveInfo {
@@ -520,10 +505,6 @@ func invalidateTailscaleCache() {
 	tsCacheMu.Lock()
 	lastTSCheck = time.Time{}
 	tsCacheMu.Unlock()
-
-	tsEnabledMu.Lock()
-	lastTSEnabledTime = time.Time{}
-	tsEnabledMu.Unlock()
 }
 
 func isTailscaledEnabled() bool {
@@ -606,18 +587,6 @@ func renderGradientMeter(pct float64, width int) string {
 	sb.WriteString(ansiReset)
 	sb.WriteString("]")
 	return sb.String()
-}
-
-// boxTop renders a btop-styled panel header (╭─┐ Title ┌──╮), exactly width columns.
-func boxTop(title, badge string, width int) string { return panelTop(title, badge, width) }
-
-// boxBottom renders a btop-styled panel bottom border (╰─┘ Sub └───╯), exactly width columns.
-func boxBottom(width int, subTitle ...string) string {
-	sub := ""
-	if len(subTitle) > 0 {
-		sub = subTitle[0]
-	}
-	return panelBottom(sub, width)
 }
 
 // SystemMetrics holds Linux system-wide resource metrics for btop headers.
@@ -763,17 +732,6 @@ var (
 	lastCPUPct    float64
 	spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
-
-// waitForStdin blocks for up to timeout waiting for data on standard input.
-func waitForStdin(timeout time.Duration) bool {
-	fd := int(os.Stdin.Fd())
-	var rSet unix.FdSet
-	rSet.Zero()
-	rSet.Set(fd)
-	tv := unix.NsecToTimeval(timeout.Nanoseconds())
-	n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-	return err == nil && n > 0
-}
 
 var (
 	unreadKey    byte

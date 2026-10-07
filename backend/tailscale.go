@@ -347,23 +347,6 @@ func getEmbeddedTailscaleStatus() TailscaleLiveInfo {
 	}
 }
 
-// checkEmbeddedTailscaleStatus returns status information for dashboard, health API, and stats if embedded TS is in use.
-func checkEmbeddedTailscaleStatus() (bool, string, string, bool) {
-	cfg := loadConfig()
-	if !cfg.TailscaleEnabled && cfg.TailscaleAuthKey == "" {
-		return false, "", "", false
-	}
-
-	info := getEmbeddedTailscaleStatus()
-	desc := "Tailscale is offline"
-	if info.Connected {
-		desc = "Tailscale is connected (embedded)"
-	} else if info.AuthURL != "" {
-		desc = "Tailscale pending login"
-	}
-	return info.Connected, desc, info.ServeURL, true
-}
-
 // handleSystemTailscale serves /api/system/tailscale for diagnostics, web UI, and dashboard control.
 func handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")

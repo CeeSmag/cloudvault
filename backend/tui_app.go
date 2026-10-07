@@ -105,11 +105,6 @@ func runInteractiveDashboard(cfg *Config) {
 	newDashApp(cfg).run()
 }
 
-// runLiveMonitorHUD provides an explicit entry point to live monitoring.
-func runLiveMonitorHUD(cfg *Config, reader *bufio.Reader) {
-	runInteractiveDashboard(cfg)
-}
-
 func (a *dashApp) run() {
 	restoreLog := redirectLogging()
 	defer restoreLog()

@@ -14,7 +14,7 @@ func TestBtopInvertedTabBoxes(t *testing.T) {
 
 	for _, w := range widths {
 		// 1. Plain boxTop
-		top := boxTop("CloudVault System", "", w)
+		top := panelTop("CloudVault System", "", w)
 		visTop := utf8.RuneCountInString(stripANSI(top))
 		if visTop != w {
 			t.Errorf("boxTop plain width %d: expected visual width %d, got %d (str: %q)", w, w, visTop, top)
@@ -25,7 +25,7 @@ func TestBtopInvertedTabBoxes(t *testing.T) {
 
 		// 2. boxTop with Badge
 		badge := "\033[1;38;2;34;197;94m● ONLINE\033[0m"
-		topBadge := boxTop("CloudVault System", badge, w)
+		topBadge := panelTop("CloudVault System", badge, w)
 		visTopBadge := utf8.RuneCountInString(stripANSI(topBadge))
 		if visTopBadge != w {
 			t.Errorf("boxTop with badge width %d: expected visual width %d, got %d (str: %q)", w, w, visTopBadge, topBadge)
@@ -35,7 +35,7 @@ func TestBtopInvertedTabBoxes(t *testing.T) {
 		}
 
 		// 3. Plain boxBottom
-		bot := boxBottom(w)
+		bot := panelBottom("", w)
 		visBot := utf8.RuneCountInString(stripANSI(bot))
 		if visBot != w {
 			t.Errorf("boxBottom plain width %d: expected visual width %d, got %d (str: %q)", w, w, visBot, bot)
@@ -45,7 +45,7 @@ func TestBtopInvertedTabBoxes(t *testing.T) {
 		}
 
 		// 4. boxBottom with Subtitle
-		botSub := boxBottom(w, "cloudvault.service")
+		botSub := panelBottom("cloudvault.service", w)
 		visBotSub := utf8.RuneCountInString(stripANSI(botSub))
 		if visBotSub != w {
 			t.Errorf("boxBottom with subtitle width %d: expected visual width %d, got %d (str: %q)", w, w, visBotSub, botSub)
@@ -56,7 +56,7 @@ func TestBtopInvertedTabBoxes(t *testing.T) {
 	}
 
 	// 5. Extremely narrow width clamped title test
-	narrowTop := boxTop("A Very Extremely Long Title That Exceeds Total Column Width", "", 30)
+	narrowTop := panelTop("A Very Extremely Long Title That Exceeds Total Column Width", "", 30)
 	visNarrow := utf8.RuneCountInString(stripANSI(narrowTop))
 	if visNarrow != 30 {
 		t.Errorf("boxTop narrow clamp: expected visual width 30, got %d (str: %q)", visNarrow, narrowTop)
@@ -87,7 +87,7 @@ func TestBtopBrailleDotMatrix(t *testing.T) {
 	}
 
 	for _, wave := range waveforms {
-		spark := renderBrailleSparkline(wave, 14)
+		spark := brailleGraph(wave, 1, 14, 1)[0]
 		visLen := utf8.RuneCountInString(stripANSI(spark))
 		if visLen != 14 {
 			t.Errorf("renderBrailleSparkline expected visual width 14, got %d (wave len %d)", visLen, len(wave))
@@ -134,14 +134,6 @@ func TestTerminalSizeAndAltScreenLifecycle(t *testing.T) {
 	w, h := getTerminalSize()
 	if w <= 0 || h <= 0 {
 		t.Errorf("getTerminalSize returned non-positive dimensions: %dx%d", w, h)
-	}
-
-	if getTerminalWidth() != w {
-		t.Errorf("getTerminalWidth() %d != getTerminalSize() width %d", getTerminalWidth(), w)
-	}
-
-	if getTerminalHeight() != h {
-		t.Errorf("getTerminalHeight() %d != getTerminalSize() height %d", getTerminalHeight(), h)
 	}
 
 	// Test alternate screen state transitions
@@ -385,5 +377,3 @@ func TestGetLocalWebURL(t *testing.T) {
 		}
 	}
 }
-
-

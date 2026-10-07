@@ -178,12 +178,6 @@ func nanZero(v float64) float64 {
 	return v
 }
 
-// renderBrailleSparkline renders already-normalised values (0..1) as a
-// one-row braille sparkline of exactly width cells.
-func renderBrailleSparkline(history []float64, width int) string {
-	return brailleGraph(history, 1, width, 1)[0]
-}
-
 // graphRows is how many graph rows a panel of width w gets: about w/12
 // (2–10), limited to the `spare` rows the layout can give. Below 2 rows the
 // traffic stays an inline sparkline.

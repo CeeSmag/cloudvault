@@ -193,7 +193,7 @@ func TestFixes(t *testing.T) {
 		}
 
 		// Test rename
-		target, finalName, ok := resolveConflictFilename(cDir, "photo.jpg", "rename")
+		_, finalName, ok := resolveConflictFilename(cDir, "photo.jpg", "rename")
 		if !ok || finalName != "photo (1).jpg" {
 			t.Fatalf("Expected rename to produce 'photo (1).jpg', got %s", finalName)
 		}
