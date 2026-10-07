@@ -30,7 +30,7 @@ type stripSeg struct {
 func fitSegments(segs []stripSeg, sep string, width int) string {
 	keep := make([]bool, len(segs))
 	for i := range keep {
-		keep[i] = true
+		keep[i] = segs[i].text != ""
 	}
 	join := func() string {
 		var parts []string
@@ -71,11 +71,18 @@ func (a *dashApp) renderHeader(s dashSnapshot, cols int) string {
 	segs := []stripSeg{
 		{"CloudVault v1.2.0", 100},
 		{s.Met.Hostname, 60},
-		{fmt.Sprintf("%s (%d Cores)", s.Met.OSName, runtime.NumCPU()), 20},
+		{osSegment(s.Met.OSName), 20},
 		{fmt.Sprintf("Load: %.2f", s.Met.Load1m), 40},
 		{a.now().Format("15:04:05"), 80},
 	}
 	return panelTop(fitSegments(segs, " │ ", cols-8), "", cols)
+}
+
+func osSegment(name string) string {
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (%d Cores)", name, runtime.NumCPU())
 }
 
 // renderFooter draws the LIVE / hints / command-prompt line. Quit and the
@@ -300,15 +307,39 @@ func renderMenuItems(items []menuItem, w int) []string {
 	}
 	out := make([]string, len(items))
 	for i, it := range items {
-		sw := TextWidth(it.state)
-		lw := min(labelW+2, w-sw-1)
-		if lw < 6 { // too narrow for both: label first
+		sw, tw := TextWidth(it.state), TextWidth(it.label)
+		var lw int
+		switch {
+		case tw+1+sw <= w: // full label + state: align states, shift left if needed
+			lw = max(min(labelW+2, w-sw), tw+1)
+		case w-sw >= 6: // keep the state, truncate the label
+			lw = w - sw
+		default: // too narrow for both: label first
 			out[i] = FitWidth(it.label+" "+it.state, w)
 			continue
 		}
 		out[i] = FitWidth(FitWidth(it.label, lw)+it.state, w)
 	}
 	return out
+}
+
+// menuNeed is the width a column needs to show every label and state in full.
+func menuNeed(items []menuItem) int {
+	n := 0
+	for _, it := range items {
+		n = max(n, TextWidth(it.label)+1+TextWidth(it.state))
+	}
+	return n
+}
+
+// splitColumns returns the left column width for a two-column menu whose
+// columns share total columns: content-proportional, spare split evenly.
+func splitColumns(left, right []menuItem, total int) int {
+	nl, nr := menuNeed(left), menuNeed(right)
+	if nl+nr <= total {
+		return nl + (total-nl-nr)/2
+	}
+	return total * nl / (nl + nr)
 }
 
 // menuPanel renders Quick Actions & Configuration with two columns when
@@ -319,7 +350,7 @@ func menuPanel(left, right []menuItem, w, h int, twoCol bool) []string {
 	inner := w - 4
 	var body []string
 	if twoCol {
-		colL := (w - 7) / 2
+		colL := splitColumns(left, right, w-7)
 		colR := w - 7 - colL
 		l, r := renderMenuItems(left, colL), renderMenuItems(right, colR)
 		for i := 0; i < max(len(l), len(r)); i++ {
@@ -356,21 +387,99 @@ func (a *dashApp) renderDashboard(cols, rows int) []string {
 	return VStack([]string{header}, body, []string{footer})
 }
 
-// dashBody arranges the two status panels and the menu in h rows.
+// Layout heights.
+const (
+	statusPanelH = 9  // 7 rows + borders
+	menuH2       = 9  // two-column menu: 7 rows + borders
+	menuH1       = 16 // one-column menu: 14 rows + borders
+	wideCols     = 100
+	tightCols    = 80 // side by side even below wideCols when stacking can't fit
+	menu2Cols    = 76 // two-column menu needs this many columns
+	summaryMinH  = 5
+)
+
+type dashLayout int
+
+const (
+	layoutWide    dashLayout = iota // panels side by side + 2-col menu
+	layoutStacked                   // panels stacked + 1/2-col menu
+	layoutCompact                   // summary panel + menu
+)
+
+// chooseLayout picks the richest layout that fits cols × h (h excludes the
+// header and footer rows).
+func chooseLayout(cols, h int) dashLayout {
+	stackMenu := menuH1
+	if cols >= menu2Cols {
+		stackMenu = menuH2
+	}
+	switch {
+	case cols >= wideCols && h >= statusPanelH+menuH2:
+		return layoutWide
+	case h >= 2*statusPanelH+stackMenu:
+		return layoutStacked
+	case cols >= tightCols && h >= statusPanelH+menuH2:
+		return layoutWide
+	}
+	return layoutCompact
+}
+
+// dashBody arranges the status panels and the menu in exactly h rows.
 func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 	left, right := menuItems(s, a.cfg)
-	if cols >= 80 {
+	twoCol := cols >= menu2Cols
+	switch chooseLayout(cols, h) {
+	case layoutWide:
 		lw := (cols - 2) / 2
 		rw := cols - 2 - lw
+		extra := a.graphRows(rw, h-statusPanelH-menuH2)
+		ph := statusPanelH + extra
 		top := HJoin(2,
-			Panel("CloudVault System", badgeOnline(s), "cloudvault.service", lw, 9, cvLines(s, a.cfg, lw-4)),
-			Panel("Tailscale Mesh & Proxy", badgeTailscale(s), "wireguard mesh", rw, 9, tsLines(s, a.cfg, a.inlineTraffic(14))))
-		return VStack(top, menuPanel(left, right, cols, max(h-9, 0), true))
+			Panel("CloudVault System", badgeOnline(s), "cloudvault.service", lw, ph, cvLines(s, a.cfg, lw-4)),
+			a.tsPanel(s, rw, extra))
+		return VStack(top, menuPanel(left, right, cols, h-ph, true))
+	case layoutStacked:
+		mh := menuH1
+		if twoCol {
+			mh = menuH2
+		}
+		extra := a.graphRows(cols, h-2*statusPanelH-mh)
+		cv := Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, statusPanelH, cvLines(s, a.cfg, cols-4))
+		return VStack(cv, a.tsPanel(s, cols, extra), menuPanel(left, right, cols, h-2*statusPanelH-extra, twoCol))
 	}
-	cv := Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, 9, cvLines(s, a.cfg, cols-4))
-	ts := Panel("Tailscale Mesh & Proxy", badgeTailscale(s), "wireguard mesh", cols, 9, tsLines(s, a.cfg, a.inlineTraffic(14)))
-	return VStack(cv, ts, menuPanel(left, right, cols, max(h-18, 0), false))
+	// Compact: one summary panel plus as much of the menu as fits.
+	mh := menuH1
+	if twoCol {
+		mh = menuH2
+	}
+	mh = min(mh, max(h-summaryMinH, 3))
+	sh := h - mh
+	if sh < summaryMinH { // not even a summary fits: give everything to the menu
+		return menuPanel(left, right, cols, h, twoCol)
+	}
+	return VStack(Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, sh, a.summaryLines(s, cols-4)),
+		menuPanel(left, right, cols, mh, twoCol))
 }
+
+// summaryLines is the compact panel body: the most important fields of both
+// status panels, in priority order (the panel keeps as many as fit).
+func (a *dashApp) summaryLines(s dashSnapshot, inner int) []string {
+	cv := cvLines(s, a.cfg, inner)
+	ts := tsLines(s, a.cfg, a.inlineTraffic(max(inner-30, 4)))
+	mesh := fmt.Sprintf("%sMesh%s    %s %s%s%s", colMuted, ansiReset, badgeTailscale(s), colWhite, s.TS.IP, ansiReset)
+	// cv: CPU RAM Disk Storage Net Daemon Uptime; ts: IP Endpoint Proxy Peers SSL Traffic Status
+	return []string{cv[0], cv[1], cv[2], mesh, cv[5], cv[4], ts[1], ts[5], cv[6], cv[3], ts[6], ts[3], ts[2], ts[4]}
+}
+
+// tsPanel renders the Tailscale panel with `extra` graph rows under Traffic.
+func (a *dashApp) tsPanel(s dashSnapshot, w, extra int) []string {
+	lines := tsLines(s, a.cfg, a.inlineTraffic(14))
+	return Panel("Tailscale Mesh & Proxy", badgeTailscale(s), "wireguard mesh", w, statusPanelH+extra, lines)
+}
+
+// graphRows is how many extra rows the traffic graph may use in a panel of
+// width w given `spare` free rows.
+func (a *dashApp) graphRows(w, spare int) int { return 0 }
 
 // inlineTraffic renders the one-row traffic sparkline.
 func (a *dashApp) inlineTraffic(width int) string {

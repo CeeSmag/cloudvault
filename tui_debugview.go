@@ -263,7 +263,7 @@ const modalReturnHint = "press [Enter], [b], or [q] to return"
 // exceeds cols-2 × rows-2 and scrolls when the content is taller.
 func (a *dashApp) renderModal(cols, rows int) []string {
 	title, badge, body := a.modalContent()
-	w := min(cols-2, 96)
+	w := min(cols-4, 96)
 	maxH := rows - 2
 	h := min(len(body)+2, maxH)
 	room := h - 2
@@ -411,4 +411,3 @@ func exportModal(res exportResult) (string, string, []string) {
 		fmt.Sprintf(" Quick command: cat \"%s\"", res.path),
 	}
 }
-
