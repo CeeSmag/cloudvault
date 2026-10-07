@@ -178,6 +178,13 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleSession is a cheap "am I signed in?" probe for the web UI. It sits
+// behind authMiddleware, so reaching it means the session is valid.
+func handleSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"authenticated":true}`))
+}
+
 func authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hasValidSession(r) {

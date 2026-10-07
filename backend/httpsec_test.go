@@ -110,7 +110,7 @@ func TestSystemEndpointsAreLocalOnly(t *testing.T) {
 
 func TestEveryFileEndpointRequiresAuth(t *testing.T) {
 	h, _ := newSecTestServer(t)
-	for _, p := range []string{"/api/fs", "/api/fs/list?path=/", "/api/fs/raw?path=/x", "/api/fs/stats",
+	for _, p := range []string{"/api/session", "/api/fs", "/api/fs/list?path=/", "/api/fs/raw?path=/x", "/api/fs/stats",
 		"/api/fs/trash", "/api/fs/search?query=a", "/api/fs/properties?path=/", "/api/fs/download?paths=/x",
 		"/api/fs/thumbnail?path=/x", "/api/fs/video/info?path=/x", "/files/x"} {
 		if rec := do(h, http.MethodGet, p, nil, nil, ""); rec.Code != http.StatusUnauthorized {
@@ -231,5 +231,15 @@ func TestRawUserFilesAreSandboxed(t *testing.T) {
 	}
 	if xfo := rec.Header().Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
 		t.Errorf("PDF preview iframe needs SAMEORIGIN framing, got %q", xfo)
+	}
+}
+
+func TestSessionProbe(t *testing.T) {
+	h, cookie := newSecTestServer(t)
+	if rec := do(h, http.MethodGet, "/api/session", cookie, nil, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authenticated":true`) {
+		t.Fatalf("valid session: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(h, http.MethodGet, "/api/session", nil, nil, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no session: %d", rec.Code)
 	}
 }

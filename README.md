@@ -238,6 +238,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 ### Authentication Endpoints
 - `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie.
 - `POST /api/logout`: Clears session cookie.
+- `GET /api/session`: `200 {"authenticated":true}` with a valid session, `401` otherwise (cheap check used by the web UI).
 
 ### File System API (Protected)
 | Method | Endpoint | Description |

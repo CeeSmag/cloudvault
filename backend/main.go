@@ -178,6 +178,7 @@ func newRouter() *http.ServeMux {
 	// Public auth endpoints
 	mux.HandleFunc("/api/login", allowMethods(handleLogin, http.MethodPost))
 	mux.HandleFunc("/api/logout", allowMethods(handleLogout, http.MethodPost))
+	mux.Handle("/api/session", authMiddleware(allowMethods(handleSession, http.MethodGet, http.MethodHead)))
 
 	// Protected file system API dispatcher (methods enforced per route)
 	mux.Handle("/api/fs", authMiddleware(http.HandlerFunc(dispatchFSAPI)))
