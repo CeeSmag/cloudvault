@@ -4,6 +4,15 @@ import { api, ApiError } from '../api/client'
 import { useFileStore } from './files'
 import type { UploadTask, ConflictResolution, ConflictItem, FileItem } from '../types'
 import { errorMessage } from '@/utils'
+import {
+  type UploadSource,
+  sourcesFromFiles,
+  joinPath,
+  splitRelative,
+  topFolder,
+  uniqueName
+} from '@/utils/uploadSources'
+import { normalizePath } from './files'
 
 export const useUploadStore = defineStore('upload', () => {
   const queue = ref<UploadTask[]>([])
@@ -83,27 +92,110 @@ export const useUploadStore = defineStore('upload', () => {
     eta.value = 0
   }
 
+  /** Files from a file/folder picker (folders keep their structure). */
   async function enqueueFiles(files: File[], targetPath: string = '/') {
+    await enqueueSources(sourcesFromFiles(files), targetPath)
+  }
+
+  /**
+   * Queue files for upload, recreating their folder structure under
+   * targetPath. When an uploaded folder's name already exists here the user
+   * chooses once per folder: merge into it, keep both (new "Name (1)"
+   * folder) or skip it.
+   */
+  async function enqueueSources(sources: UploadSource[], targetPath: string = '/', emptyDirs: string[] = []) {
     const fileStore = useFileStore()
-    const existingMap = new Map<string, FileItem>()
-    fileStore.rawItems.forEach((item) => existingMap.set(item.name.toLowerCase(), item))
+    targetPath = normalizePath(targetPath)
+    const existing = new Map<string, FileItem>()
+    if (normalizePath(fileStore.currentPath) === targetPath) {
+      fileStore.rawItems.forEach((item) => existing.set(item.name.toLowerCase(), item))
+    }
+    const taken = new Set(existing.keys())
 
     globalConflictChoice = null
     isVisible.value = true
     isMinimized.value = false
 
-    const newTasks: UploadTask[] = files.map((file) => ({
-      id: Math.random().toString(36).substring(2, 9),
-      name: file.name,
-      file,
-      path: targetPath,
-      totalBytes: file.size,
-      sentBytes: 0,
-      status: 'pending',
-      progress: 0
-    }))
+    // Resolve top-level folder clashes before anything is uploaded.
+    const tops = new Map<string, UploadSource[]>()
+    for (const s of sources) {
+      const top = topFolder(s.relativePath)
+      if (top) tops.set(top, [...(tops.get(top) ?? []), s])
+    }
+    for (const d of emptyDirs) {
+      const top = topFolder(d) ?? d
+      if (!tops.has(top)) tops.set(top, [])
+    }
+    const rename = new Map<string, string | null>() // null = skip
+    const applyAll: { choice: ConflictResolution | null } = { choice: null }
+    const clashing = [...tops.keys()].filter((t) => existing.has(t.toLowerCase()))
+    for (const [i, top] of clashing.entries()) {
+      const files = tops.get(top) ?? []
+      let choice = applyAll.choice
+      if (!choice) {
+        choice = await promptConflictResolution(
+          {
+            isFolder: true,
+            fileCount: files.length,
+            file: files[0]?.file ?? new File([], top),
+            targetPath,
+            name: top,
+            size: files.reduce((n, s) => n + s.file.size, 0),
+            lastModified: Math.max(0, ...files.map((s) => s.file.lastModified)),
+            existingItem: existing.get(top.toLowerCase())
+          },
+          clashing.length - i,
+          (c) => (applyAll.choice = c)
+        )
+      }
+      if (choice === 'skip') {
+        rename.set(top, null)
+      } else if (choice === 'rename') {
+        const fresh = uniqueName(top, taken)
+        taken.add(fresh.toLowerCase())
+        rename.set(top, fresh)
+      }
+    }
+
+    const mapRel = (rel: string): string | null => {
+      const top = topFolder(rel) ?? rel
+      if (!rename.has(top)) return rel
+      const to = rename.get(top)
+      return to === null || to === undefined ? null : to + rel.slice(top.length)
+    }
+
+    // Folders without files are created explicitly (uploads create the rest).
+    for (const dir of emptyDirs) {
+      const rel = mapRel(dir)
+      if (rel === null) continue
+      const { dir: parent, name } = splitRelative(rel)
+      await api.createFolder(joinPath(targetPath, parent), name).catch(() => {
+        // already exists: nothing to do
+      })
+    }
+
+    const newTasks: UploadTask[] = []
+    for (const s of sources) {
+      const rel = mapRel(s.relativePath)
+      if (rel === null) continue
+      const { dir, name } = splitRelative(rel)
+      newTasks.push({
+        id: Math.random().toString(36).substring(2, 9),
+        name,
+        file: s.file,
+        path: joinPath(targetPath, dir),
+        totalBytes: s.file.size,
+        sentBytes: 0,
+        status: 'pending',
+        progress: 0
+      })
+    }
 
     queue.value.push(...newTasks)
+    if (newTasks.length === 0 && !isUploading.value) {
+      if (emptyDirs.length) await fileStore.refresh()
+      return
+    }
 
     if (!isUploading.value) {
       processQueue()
@@ -122,7 +214,7 @@ export const useUploadStore = defineStore('upload', () => {
       if (!nextTask) break
 
       const existingMap = new Map<string, FileItem>()
-      if (fileStore.currentPath === nextTask.path) {
+      if (normalizePath(fileStore.currentPath) === nextTask.path) {
         fileStore.rawItems.forEach((item) => existingMap.set(item.name.toLowerCase(), item))
       }
 
@@ -188,18 +280,21 @@ export const useUploadStore = defineStore('upload', () => {
     await fileStore.refresh()
   }
 
-  function promptConflictResolution(item: ConflictItem): Promise<ConflictResolution> {
+  function promptConflictResolution(
+    item: ConflictItem,
+    remaining?: number,
+    onApplyToAll?: (choice: ConflictResolution) => void
+  ): Promise<ConflictResolution> {
     return new Promise((resolve) => {
-      const remainingConflicts = queue.value.filter(
-        (t) => t.status === 'pending'
-      ).length
+      const remainingConflicts = remaining ?? queue.value.filter((t) => t.status === 'pending').length
 
       activeConflict.value = {
         item,
         remainingCount: remainingConflicts,
         resolve: (choice: ConflictResolution, applyToAll: boolean) => {
           if (applyToAll) {
-            globalConflictChoice = choice
+            if (onApplyToAll) onApplyToAll(choice)
+            else globalConflictChoice = choice
           }
           activeConflict.value = null
           resolve(choice)
@@ -257,6 +352,7 @@ export const useUploadStore = defineStore('upload', () => {
     overallProgress,
     activeConflict,
     enqueueFiles,
+    enqueueSources,
     abortTask,
     abortAll,
     clearCompleted

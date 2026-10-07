@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
 import { useToastStore } from '../stores/toast'
+import { collectDropped } from '../utils/uploadSources'
 import { api } from '../api/client'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
@@ -197,11 +198,14 @@ function handleDragLeave(e: DragEvent) {
   isDragging.value = false
 }
 
-function handleDrop(e: DragEvent) {
+async function handleDrop(e: DragEvent) {
   e.preventDefault()
   isDragging.value = false
-  if (e.dataTransfer && e.dataTransfer.files.length > 0) {
-    uploadStore.enqueueFiles(Array.from(e.dataTransfer.files), fileStore.currentPath)
+  if (!e.dataTransfer) return
+  // Dropped folders are walked so their subfolders are kept.
+  const { sources, emptyDirs } = await collectDropped(e.dataTransfer)
+  if (sources.length || emptyDirs.length) {
+    uploadStore.enqueueSources(sources, fileStore.currentPath, emptyDirs)
   }
 }
 

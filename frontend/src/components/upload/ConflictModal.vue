@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useUploadStore } from '../../stores/upload'
 import { formatBytes, formatDate } from '../../utils'
 import {
@@ -13,6 +13,7 @@ import type { ConflictResolution } from '../../types'
 
 const uploadStore = useUploadStore()
 const applyToAll = ref(false)
+const isFolder = computed(() => !!uploadStore.activeConflict?.item.isFolder)
 
 function resolve(choice: ConflictResolution) {
   if (uploadStore.activeConflict) {
@@ -38,8 +39,8 @@ function cancel() {
           <AlertTriangle :size="22" />
         </div>
         <div>
-          <h3 class="text-base font-semibold text-white">File Already Exists</h3>
-          <p class="text-xs text-slate-400">Choose how to resolve this duplicate</p>
+          <h3 class="text-base font-semibold text-white">{{ isFolder ? 'Folder Already Exists' : 'File Already Exists' }}</h3>
+          <p class="text-xs text-slate-400">{{ isFolder ? 'A folder with this name is already here' : 'Choose how to resolve this duplicate' }}</p>
         </div>
       </div>
 
@@ -55,7 +56,8 @@ function cancel() {
           <span class="text-[10px] uppercase font-semibold text-slate-500 mb-1">Existing in Vault</span>
           <div class="space-y-1">
             <div class="font-medium text-slate-300">
-              {{ formatBytes(uploadStore.activeConflict.item.existingItem?.size || 0) }}
+              <template v-if="isFolder">{{ uploadStore.activeConflict.item.existingItem?.item_count ?? 0 }} items</template>
+              <template v-else>{{ formatBytes(uploadStore.activeConflict.item.existingItem?.size || 0) }}</template>
             </div>
             <div class="text-[11px] text-slate-500">
               {{ formatDate(uploadStore.activeConflict.item.existingItem?.modified_at || '') }}
@@ -68,7 +70,7 @@ function cancel() {
           <span class="text-[10px] uppercase font-semibold text-primary-400 mb-1">Uploading</span>
           <div class="space-y-1">
             <div class="font-medium text-white">
-              {{ formatBytes(uploadStore.activeConflict.item.size) }}
+              <template v-if="isFolder">{{ uploadStore.activeConflict.item.fileCount }} files · </template>{{ formatBytes(uploadStore.activeConflict.item.size) }}
             </div>
             <div class="text-[11px] text-slate-400">
               {{ formatDate(uploadStore.activeConflict.item.lastModified) }}
@@ -87,7 +89,7 @@ function cancel() {
           type="checkbox"
           class="w-4 h-4 rounded-sm border-vault-700 bg-vault-950 text-primary-600 focus:ring-primary-500 cursor-pointer"
         />
-        <span>Apply to all remaining conflicts ({{ uploadStore.activeConflict.remainingCount }} files)</span>
+        <span>Apply to all remaining conflicts ({{ uploadStore.activeConflict.remainingCount }} {{ isFolder ? 'folders' : 'files' }})</span>
       </label>
 
       <!-- Action Buttons -->
@@ -98,7 +100,7 @@ function cancel() {
         >
           <div class="flex items-center gap-2.5">
             <FileDiff :size="16" class="text-amber-400" />
-            <span>Overwrite existing file</span>
+            <span>{{ isFolder ? 'Merge into existing folder (overwrite same names)' : 'Overwrite existing file' }}</span>
           </div>
           <ArrowRight :size="14" class="text-slate-500" />
         </button>
@@ -109,7 +111,7 @@ function cancel() {
         >
           <div class="flex items-center gap-2.5">
             <Copy :size="16" />
-            <span>Auto-rename (Keep both)</span>
+            <span>{{ isFolder ? `Keep both (upload as a new folder)` : 'Auto-rename (Keep both)' }}</span>
           </div>
           <ArrowRight :size="14" />
         </button>
@@ -120,7 +122,7 @@ function cancel() {
         >
           <div class="flex items-center gap-2.5">
             <X :size="16" class="text-slate-400" />
-            <span>Skip this file</span>
+            <span>{{ isFolder ? 'Skip this folder' : 'Skip this file' }}</span>
           </div>
           <ArrowRight :size="14" class="text-slate-500" />
         </button>

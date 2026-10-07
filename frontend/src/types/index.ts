@@ -67,6 +67,10 @@ export interface UploadTask {
 }
 
 export interface ConflictItem {
+  /** True when a whole uploaded folder clashes with an existing folder/file. */
+  isFolder?: boolean
+  /** Number of files inside the uploaded folder (folder conflicts only). */
+  fileCount?: number
   file: File
   targetPath: string
   name: string
