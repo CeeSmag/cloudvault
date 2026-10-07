@@ -92,7 +92,9 @@ func recoverMiddleware(next http.Handler) http.Handler {
 
 // contentSecurityPolicy only allows the app's own scripts and connections.
 // Inline styles are allowed because Vue/Tailwind set style attributes.
-const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+// 'wasm-unsafe-eval' lets the PDF reader compile its bundled WebAssembly
+// image decoders (scanned PDFs); it does not allow JavaScript eval.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 

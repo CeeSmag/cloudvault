@@ -179,8 +179,9 @@ func TestNoDirectoryListingAndSPAFallback(t *testing.T) {
 	if rec.Header().Get("Server") != "" || rec.Header().Get("X-Powered-By") != "" {
 		t.Error("server-identifying header sent")
 	}
-	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
-		t.Error("missing CSP")
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "'unsafe-eval'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Errorf("CSP must allow only own scripts (no JS eval/inline), got %q", csp)
 	}
 }
 

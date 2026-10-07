@@ -168,7 +168,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 - **Integrated Viewers & Editors**:
   - **Image Lightbox**: PNG, JPEG, GIF, WebP, SVG with zoom in/out, 90° rotation, keyboard arrow navigation, and sibling cycling.
   - **Video Player**: Streamable HTML5 player with byte-range HTTP streaming (`206 Partial Content`), timeline scrubber, volume, and playback speed controls (MP4, WebM, MKV).
-  - **PDF Preview**: PDFs open in the browser's built-in viewer inside the preview window.
+  - **PDF Reader** (PDF.js, works on phones): all pages with continuous scrolling, page number / previous / next, search inside the document with highlighted matches, zoom (buttons, fit width/page, pinch), rotate, selectable text and links, password-protected PDFs, and it reopens at the last page read.
   - **Text & Code Editor**: Monospace editor for `.txt`, `.md`, `.json`, `.log`, `.js`, `.py`, `.sh`, `.yml`, etc., with word-wrap toggle and `Ctrl+S` save support.
   - **Trash Bin Inspector**: Review deleted items, days remaining until auto-purge, restore items to original paths, or empty trash.
 

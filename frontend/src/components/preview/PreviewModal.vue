@@ -9,7 +9,9 @@ import AudioPlayer from './AudioPlayer.vue'
 import MarkdownViewer from './MarkdownViewer.vue'
 import CsvViewer from './CsvViewer.vue'
 import CodeEditor from './CodeEditor.vue'
-import { X, Download } from 'lucide-vue-next'
+import { defineAsyncComponent } from 'vue'
+// PDF.js is large: load it only when a PDF is opened.
+const PdfViewer = defineAsyncComponent(() => import('./PdfViewer.vue'))
 
 const props = defineProps<{
   item: FileItem
@@ -98,40 +100,12 @@ function handleChangeItem(newItem: FileItem) {
       @close="emit('close')"
     />
 
-    <!-- PDF Viewer -->
-    <div
+    <!-- PDF reader (PDF.js): works on phones, where an <iframe> shows only page 1 -->
+    <PdfViewer
       v-else-if="category === 'pdf'"
-      class="fixed inset-0 z-50 flex flex-col bg-black/95 backdrop-blur-xl select-none"
-    >
-      <div class="h-16 px-6 flex items-center justify-between border-b border-vault-850/80 bg-vault-950/60 z-20">
-        <h3 class="text-sm font-semibold text-white truncate max-w-md" :title="activeItem.name">
-          {{ activeItem.name }}
-        </h3>
-        <div class="flex items-center gap-2">
-          <a
-            :href="api.getRawUrl(activeItem.path)"
-            :download="activeItem.name"
-            class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
-            title="Download PDF"
-          >
-            <Download :size="18" />
-          </a>
-          <button
-            @click="emit('close')"
-            class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
-            title="Close (Esc)"
-          >
-            <X :size="20" />
-          </button>
-        </div>
-      </div>
-      <div class="flex-1 p-4">
-        <iframe
-          :src="api.getRawUrl(activeItem.path)"
-          class="w-full h-full rounded-xl border border-vault-800 bg-white"
-        ></iframe>
-      </div>
-    </div>
+      :item="activeItem"
+      @close="emit('close')"
+    />
 
     <!-- Code / Text Editor -->
     <CodeEditor

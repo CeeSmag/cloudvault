@@ -21,6 +21,7 @@ Only the latest commit on the default branch is supported.
   (used by the terminal dashboard); proxied or remote requests get `404`.
 - Errors returned to clients are generic and carry a request ID; details are
   logged on the server only.
-- Responses carry a strict Content-Security-Policy and related headers; no
+- Responses carry a strict Content-Security-Policy (own scripts only, no JavaScript eval;
+  WebAssembly compilation is allowed for the PDF reader's bundled decoders) and related headers; no
   server-identifying headers, directory listings or source maps are served.
 - Cross-origin requests are not allowed (no CORS headers are emitted).

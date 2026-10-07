@@ -10,7 +10,9 @@ const dist = fileURLToPath(new URL('../../backend/ui/dist', import.meta.url))
 const rules = [
   ['source map file', (f) => f.endsWith('.map')],
   ['sourceMappingURL comment', (_, s) => /sourceMappingURL=/.test(s)],
-  ['absolute home/root path', (_, s) => /(?<![\w.])\/(home|Users|root)\/[\w.-]+/.test(s)],
+  // "/home/web_user" is Emscripten's built-in virtual-filesystem home in the
+  // PDF.js image decoders - a fixed constant, not a path on this server.
+  ['absolute home/root path', (_, s) => /(?<![\w.])\/(home|Users|root)\/(?!web_user\b)[\w.-]+/.test(s)],
   ['private IPv4 address', (_, s) => /\b(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/.test(s)],
   ['tailnet hostname', (_, s) => /[\w-]+\.[\w-]+\.ts\.net\b/.test(s)],
   ['Tailscale auth key', (_, s) => /tskey-(auth|api|client)-[A-Za-z0-9]{6,}/.test(s)],
