@@ -157,7 +157,7 @@ horizontal scroll at any size), plus axe-core.
 - **Layout**: Go stays a single `package main` module in `backend/` (moving it into `cmd/`/`internal/` packages would be a large refactor with no user value). Tests stay colocated (Go convention). Root `go.mod` moved into `backend/`.
 - **Binary path**: `scripts/build.sh` still writes `<repo>/cloudvault`, because your systemd unit and the `/usr/local/bin` + `~/.local/bin` symlinks point there. During this work I built only into a scratch directory, so **your running service and installed binary were not touched**.
 - **Built UI not committed**: `go build` without the UI still works and serves a "web UI not built" page, so a fresh clone never fails to compile.
-- **LICENSE**: no license was present; I added an "all rights reserved" notice rather than choosing an open-source license on your behalf. Pick one and replace the file.
+- **LICENSE**: MIT, chosen by the owner; copyright line uses "The CloudVault authors" (no personal names in the repo).
 - **CODEOWNERS**: not added - no GitHub handle is known for the repository.
 - **Config file name** `couldvault-config.json` (sic) kept: renaming would orphan existing installs. Documented.
 - **System API** made local-only rather than removed: the terminal dashboard needs it.

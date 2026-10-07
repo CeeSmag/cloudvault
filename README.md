@@ -317,3 +317,7 @@ scripts/smoke-test.sh                                    # end-to-end HTTP smoke
 (cd backend && go run . --server)   # API on 127.0.0.1:8080
 (cd frontend && npm run dev)        # Vite dev server on :5173, proxies /api and /files
 ```
+
+## License
+
+[MIT](LICENSE)
