@@ -5,6 +5,8 @@ import { fileURLToPath, URL } from 'node:url'
 export default defineConfig({
   plugins: [vue()],
   base: './',
+  // Only variables with this prefix may ever reach the browser bundle.
+  envPrefix: 'VITE_PUBLIC_',
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
@@ -25,6 +27,8 @@ export default defineConfig({
   },
   build: {
     outDir: '../backend/ui/dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    // Never ship source maps: they would expose the original sources.
+    sourcemap: false
   }
 })
