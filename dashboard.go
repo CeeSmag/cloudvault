@@ -576,59 +576,6 @@ func gradientColor(val float64) string {
 	return fmt.Sprintf("\033[38;2;%d;%d;%dm", r, g, b)
 }
 
-// renderBrailleSparkline renders a single-row braille waveform using btop's 2x4 dot matrix
-func renderBrailleSparkline(history []float64, width int) string {
-	if len(history) < width*2 {
-		pad := make([]float64, width*2-len(history))
-		history = append(pad, history...)
-	} else if len(history) > width*2 {
-		history = history[len(history)-width*2:]
-	}
-
-	var sb strings.Builder
-	for i := 0; i < len(history); i += 2 {
-		v1 := history[i]
-		v2 := history[i]
-		if i+1 < len(history) {
-			v2 = history[i+1]
-		}
-		if v1 < 0 {
-			v1 = 0
-		}
-		if v1 > 1 {
-			v1 = 1
-		}
-		if v2 < 0 {
-			v2 = 0
-		}
-		if v2 > 1 {
-			v2 = 1
-		}
-
-		h1 := int(math.Round(v1 * 4.0))
-		h2 := int(math.Round(v2 * 4.0))
-		if h1 < 0 {
-			h1 = 0
-		}
-		if h1 > 4 {
-			h1 = 4
-		}
-		if h2 < 0 {
-			h2 = 0
-		}
-		if h2 > 4 {
-			h2 = 4
-		}
-
-		sym := btopBrailleUp[h1*5+h2]
-		peak := math.Max(v1, v2)
-		sb.WriteString(gradientColor(peak))
-		sb.WriteString(sym)
-	}
-	sb.WriteString(ansiReset)
-	return sb.String()
-}
-
 // renderGradientMeter renders a btop-grade TrueColor gradient meter bar using '■' blocks
 func renderGradientMeter(pct float64, width int) string {
 	if width < 1 {
@@ -806,9 +753,6 @@ func getSystemMetrics(servicePID int) SystemMetrics {
 
 var (
 	historyMu     sync.Mutex
-	coreHistory   []float64
-	netHistory    []float64
-	spinnerIdx    int
 	lastRxBytes   uint64
 	lastTxBytes   uint64
 	lastNetCheck  time.Time

@@ -432,7 +432,7 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 	case layoutWide:
 		lw := (cols - 2) / 2
 		rw := cols - 2 - lw
-		extra := a.graphRows(rw, h-statusPanelH-menuH2)
+		extra := graphRows(rw, h-statusPanelH-menuH2)
 		ph := statusPanelH + extra
 		top := HJoin(2,
 			Panel("CloudVault System", badgeOnline(s), "cloudvault.service", lw, ph, cvLines(s, a.cfg, lw-4)),
@@ -443,7 +443,7 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 		if twoCol {
 			mh = menuH2
 		}
-		extra := a.graphRows(cols, h-2*statusPanelH-mh)
+		extra := graphRows(cols, h-2*statusPanelH-mh)
 		cv := Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, statusPanelH, cvLines(s, a.cfg, cols-4))
 		return VStack(cv, a.tsPanel(s, cols, extra), menuPanel(left, right, cols, h-2*statusPanelH-extra, twoCol))
 	}
@@ -465,7 +465,7 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 // status panels, in priority order (the panel keeps as many as fit).
 func (a *dashApp) summaryLines(s dashSnapshot, inner int) []string {
 	cv := cvLines(s, a.cfg, inner)
-	ts := tsLines(s, a.cfg, a.inlineTraffic(max(inner-30, 4)))
+	ts := tsLines(s, a.cfg, a.inlineTraffic(inner))
 	mesh := fmt.Sprintf("%sMesh%s    %s %s%s%s", colMuted, ansiReset, badgeTailscale(s), colWhite, s.TS.IP, ansiReset)
 	// cv: CPU RAM Disk Storage Net Daemon Uptime; ts: IP Endpoint Proxy Peers SSL Traffic Status
 	return []string{cv[0], cv[1], cv[2], mesh, cv[5], cv[4], ts[1], ts[5], cv[6], cv[3], ts[6], ts[3], ts[2], ts[4]}
@@ -473,22 +473,18 @@ func (a *dashApp) summaryLines(s dashSnapshot, inner int) []string {
 
 // tsPanel renders the Tailscale panel with `extra` graph rows under Traffic.
 func (a *dashApp) tsPanel(s dashSnapshot, w, extra int) []string {
-	lines := tsLines(s, a.cfg, a.inlineTraffic(14))
-	return Panel("Tailscale Mesh & Proxy", badgeTailscale(s), "wireguard mesh", w, statusPanelH+extra, lines)
-}
-
-// graphRows is how many extra rows the traffic graph may use in a panel of
-// width w given `spare` free rows.
-func (a *dashApp) graphRows(w, spare int) int { return 0 }
-
-// inlineTraffic renders the one-row traffic sparkline.
-func (a *dashApp) inlineTraffic(width int) string {
-	samples := a.data.NetSamples()
-	vals := make([]float64, 0, len(samples))
-	for _, s := range samples {
-		vals = append(vals, min(max(s.V/(1024*1024), 0.05), 1.0))
+	inner := w - 4
+	var lines []string
+	if extra >= 2 {
+		t := a.traffic(inner)
+		base := tsLines(s, a.cfg, fmt.Sprintf("%s %s(WireGuard Mesh)%s", t.label(), colMuted, ansiReset))
+		lines = append(lines, base[:6]...) // ... Traffic
+		lines = append(lines, brailleGraph(t.vals, t.scale, inner, extra)...)
+		lines = append(lines, base[6:]...) // Status
+	} else {
+		lines = tsLines(s, a.cfg, a.inlineTraffic(inner))
 	}
-	return fmt.Sprintf("[%s] %s(WireGuard Mesh)%s", renderBrailleSparkline(vals, width), colMuted, ansiReset)
+	return Panel("Tailscale Mesh & Proxy", badgeTailscale(s), "wireguard mesh", w, statusPanelH+extra, lines)
 }
 
 // tooSmall is the centred notice shown when the terminal is below minCols×minRows.
