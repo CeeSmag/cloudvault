@@ -154,3 +154,55 @@ describe('upload speed and cancelling', () => {
     expect(store.queue.map((t) => t.status)).toEqual(['completed', 'failed', 'completed'])
   })
 })
+
+describe('pause and resume', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    vi.spyOn(api, 'getStats').mockResolvedValue({} as never)
+  })
+
+  it('pause stops new uploads and returns in-flight files to the queue; resume finishes them', async () => {
+    let hold = true
+    const started: string[] = []
+    vi.spyOn(api, 'uploadFiles').mockImplementation((files: File[]) => {
+      started.push(files[0].name)
+      if (!hold) return { promise: Promise.resolve({ success: true }), abort: () => {} }
+      let reject!: (e: unknown) => void
+      const promise = new Promise<{ success: boolean }>((_, rj) => (reject = rj))
+      return { promise, abort: () => reject(new ApiError('Upload aborted by user', 0)) }
+    })
+    const store = useUploadStore()
+    const big = (n: number) => ({ file: new File([new Uint8Array(3 * 1024 * 1024)], `v${n}.mp4`), relativePath: `v${n}.mp4` })
+    await store.enqueueSources([1, 2, 3, 4, 5, 6].map(big), '/')
+    await flushPromises()
+    expect(started).toHaveLength(4)
+
+    store.pause()
+    await flushPromises()
+    expect(store.isPaused).toBe(true)
+    expect(store.isUploading).toBe(false)
+    expect(store.queue.every((t) => t.status === 'pending')).toBe(true) // nothing lost, nothing cancelled
+
+    // Files added while paused wait too.
+    await store.enqueueSources([big(7)], '/')
+    await flushPromises()
+    expect(started).toHaveLength(4)
+
+    hold = false
+    store.resume()
+    await flushPromises()
+    expect(store.completedCount).toBe(7)
+    expect(store.isPaused).toBe(false)
+  })
+
+  it('cancel all while paused clears the queue and the paused state', async () => {
+    vi.spyOn(api, 'uploadFiles').mockImplementation(() => ({ promise: new Promise(() => {}), abort: () => {} }))
+    const store = useUploadStore()
+    store.pause()
+    await store.enqueueSources([src('a.txt')], '/')
+    store.abortAll()
+    expect(store.isPaused).toBe(false)
+    expect(store.queue[0].status).toBe('failed')
+  })
+})

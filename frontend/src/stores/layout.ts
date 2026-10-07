@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref } from 'vue'
 
 export const useLayoutStore = defineStore('layout', () => {
   const isMobileSidebarOpen = ref<boolean>(false)
@@ -20,13 +20,10 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
-  onMounted(() => {
-    window.addEventListener('resize', handleResize)
-  })
-
-  onUnmounted(() => {
-    window.removeEventListener('resize', handleResize)
-  })
+  // Stores live for the whole app; component lifecycle hooks never run here,
+  // so the listener is registered directly (it previously never was, and
+  // isMobile stayed at its page-load value after resizing or rotating).
+  window.addEventListener('resize', handleResize)
 
   return {
     isMobileSidebarOpen,

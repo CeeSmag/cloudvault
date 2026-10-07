@@ -19,6 +19,8 @@ export const useUploadStore = defineStore('upload', () => {
   const isUploading = ref<boolean>(false)
   const isMinimized = ref<boolean>(false)
   const isVisible = ref<boolean>(false)
+  /** Paused by the user: nothing new starts until resume(). */
+  const isPaused = ref<boolean>(false)
 
   // Speed and ETA calculation
   const speed = ref<number>(0) // bytes / sec
@@ -197,7 +199,7 @@ export const useUploadStore = defineStore('upload', () => {
       return
     }
 
-    if (!isUploading.value) {
+    if (!isUploading.value && !isPaused.value) {
       processQueue()
     }
   }
@@ -249,7 +251,12 @@ export const useUploadStore = defineStore('upload', () => {
           promptChain = ask.catch(() => undefined)
           mode = await ask
         }
-        if (gen !== runGeneration || first.status !== 'uploading') return null
+        if (gen !== runGeneration) {
+          // Paused or cancelled while the question was open: put it back.
+          if (first.status === 'uploading') first.status = 'pending'
+          return null
+        }
+        if (first.status !== 'uploading') return null
         if (mode === 'skip') {
           first.status = 'skipped'
           first.sentBytes = first.totalBytes
@@ -317,7 +324,7 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   async function processQueue() {
-    if (isUploading.value) return
+    if (isUploading.value || isPaused.value) return
     isUploading.value = true
     startSpeedTracker()
     const gen = ++runGeneration
@@ -377,8 +384,31 @@ export const useUploadStore = defineStore('upload', () => {
     }
   }
 
+  /**
+   * Pause: nothing new starts and in-flight requests are stopped. The server
+   * cannot continue a half-sent file, so those files start over on resume;
+   * finished files are never sent again.
+   */
+  function pause() {
+    if (isPaused.value) return
+    isPaused.value = true
+    runGeneration++
+    for (const t of queue.value) {
+      if (t.status === 'uploading') t.xhr?.abort() // returns to 'pending' (not cancelled)
+    }
+    isUploading.value = false
+    stopSpeedTracker()
+  }
+
+  function resume() {
+    if (!isPaused.value) return
+    isPaused.value = false
+    if (queue.value.some((t) => t.status === 'pending')) processQueue()
+  }
+
   /** Stop everything: in-flight requests are aborted, waiting files dropped. */
   function abortAll() {
+    isPaused.value = false
     runGeneration++ // workers stop claiming new files
     if (activeConflict.value) activeConflict.value.resolve('skip', true)
     queue.value.forEach((t) => {
@@ -406,6 +436,9 @@ export const useUploadStore = defineStore('upload', () => {
     isUploading,
     isMinimized,
     isVisible,
+    isPaused,
+    pause,
+    resume,
     speed,
     eta,
     activeTask,
