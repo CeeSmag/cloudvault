@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { api } from '@/api/client'
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import type { FileItem } from '../../types'
 import { getFileCategory } from '../../utils'
 import ImageLightbox from './ImageLightbox.vue'
@@ -28,6 +28,29 @@ const category = computed(() => {
   return getFileCategory(activeItem.value)
 })
 
+// Every preview closes with Esc (the image lightbox handles its own keys).
+// While typing in the editor, Esc is left alone so edits are never lost.
+const root = ref<HTMLElement | null>(null)
+let returnFocusTo: HTMLElement | null = null
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || category.value === 'image') return
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) return
+  emit('close')
+}
+
+onMounted(() => {
+  returnFocusTo = document.activeElement as HTMLElement | null
+  root.value?.focus()
+  window.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  returnFocusTo?.focus?.()
+})
+
 function handleChangeItem(newItem: FileItem) {
   activeItem.value = newItem
   forceEditor.value = false
@@ -36,7 +59,7 @@ function handleChangeItem(newItem: FileItem) {
 </script>
 
 <template>
-  <div>
+  <div ref="root" role="dialog" aria-modal="true" :aria-label="`Preview of ${activeItem.name}`" tabindex="-1" class="focus:outline-none">
     <!-- Image Lightbox -->
     <ImageLightbox
       v-if="category === 'image'"

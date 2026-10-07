@@ -24,14 +24,9 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Accept': 'application/json',
-      ...(options.headers || {})
-    }
-  })
+/** fetch() that turns HTTP errors into ApiError (server message when given). */
+async function send(url: string, options: RequestInit = {}): Promise<Response> {
+  const res = await fetch(url, options)
 
   if (res.status === 401) {
     onUnauthorized?.()
@@ -50,6 +45,17 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(errMsg, res.status)
   }
+  return res
+}
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const res = await send(url, {
+    ...options,
+    headers: {
+      'Accept': 'application/json',
+      ...(options.headers || {})
+    }
+  })
 
   // Handle empty responses
   const contentType = res.headers.get('content-type') || ''
@@ -190,8 +196,12 @@ export const api = {
     return request<FileProperties>(`/api/fs/properties?path=${encodeURIComponent(path)}`)
   },
 
+  // The server returns the file as plain text (not JSON).
   async getContent(path: string): Promise<{ content: string }> {
-    return request<{ content: string }>(`/api/fs/content?path=${encodeURIComponent(path)}`)
+    const res = await send(`/api/fs/content?path=${encodeURIComponent(path)}`, {
+      headers: { Accept: 'text/plain' }
+    })
+    return { content: await res.text() }
   },
 
   async saveContent(path: string, content: string): Promise<{ success: boolean }> {

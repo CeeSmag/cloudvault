@@ -44,3 +44,16 @@ describe('session expiry', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 })
+
+describe('getContent', () => {
+  it('reads the plain-text body the server sends (viewers/editor used to get "")', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('# Title\nbody', {
+      status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+    })))
+    await expect(api.getContent('/notes.md')).resolves.toEqual({ content: '# Title\nbody' })
+  })
+  it('reports server errors', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'File not found' }), { status: 404 })))
+    await expect(api.getContent('/x.md')).rejects.toMatchObject({ message: 'File not found', status: 404 })
+  })
+})

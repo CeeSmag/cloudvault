@@ -62,6 +62,32 @@
   bottom: max(1rem, env(safe-area-inset-bottom, 0px));
 }
 
+/* Rendered Markdown (the @tailwindcss/typography "prose" classes used before
+   were never installed, so documents rendered unstyled). Palette tokens only. */
+@layer components {
+  .markdown-body {
+    @apply text-slate-200 text-base leading-relaxed break-words;
+  }
+  .markdown-body > * + * { @apply mt-4; }
+  .markdown-body h1 { @apply text-3xl font-bold text-slate-50 mt-2 pb-2 border-b border-vault-800; }
+  .markdown-body h2 { @apply text-2xl font-semibold text-slate-50 mt-8 pb-1.5 border-b border-vault-800; }
+  .markdown-body h3 { @apply text-xl font-semibold text-slate-100 mt-6; }
+  .markdown-body h4, .markdown-body h5, .markdown-body h6 { @apply text-base font-semibold text-slate-100 mt-5; }
+  .markdown-body a { @apply text-primary-300 underline underline-offset-2 hover:text-primary-200; }
+  .markdown-body strong { @apply font-semibold text-slate-50; }
+  .markdown-body ul { @apply list-disc pl-6 space-y-1; }
+  .markdown-body ol { @apply list-decimal pl-6 space-y-1; }
+  .markdown-body blockquote { @apply border-l-4 border-primary-600 pl-4 text-slate-300 italic; }
+  .markdown-body code { @apply font-mono text-[0.9em] text-primary-200 bg-vault-900 px-1.5 py-0.5 rounded; }
+  .markdown-body pre { @apply bg-vault-900 border border-vault-800 rounded-xl p-4 overflow-x-auto; }
+  .markdown-body pre code { @apply bg-transparent p-0 text-slate-200; }
+  .markdown-body hr { @apply border-vault-800; }
+  .markdown-body img { @apply max-w-full h-auto rounded-lg; }
+  .markdown-body table { @apply w-full border-collapse text-sm; }
+  .markdown-body th, .markdown-body td { @apply border border-vault-800 px-3 py-2 text-left; }
+  .markdown-body th { @apply bg-vault-900 text-slate-100 font-semibold; }
+}
+
 /* Glassmorphism and utility cards */
 .glass-panel {
   @apply bg-vault-900/80 backdrop-blur-md border border-vault-800/80;

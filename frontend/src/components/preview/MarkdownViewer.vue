@@ -118,7 +118,7 @@ const renderedHtml = computed(() => {
         <!-- eslint-disable vue/no-v-html -->
         <article
           v-if="viewMode === 'rendered'"
-          class="prose prose-invert prose-slate max-w-none prose-headings:text-slate-100 prose-a:text-primary-400 prose-code:text-primary-300 prose-code:bg-vault-900 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-pre:bg-vault-900 prose-pre:border prose-pre:border-vault-800 leading-relaxed"
+          class="markdown-body"
           v-html="renderedHtml"
         ></article>
         <!-- eslint-enable vue/no-v-html -->
