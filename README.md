@@ -102,7 +102,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
-| `[7]` | **Port Configuration** | Listening address: `0.0.0.0:8080` (default, reachable from the local network) or `127.0.0.1:8080` (this computer only). |
+| `[7]` | **Port Configuration** | Shows the listen address, whether it is reachable from the local network, and the ufw firewall state for the port. `[1]` changes the address (`0.0.0.0:8080` default = local network, `127.0.0.1:8080` = this computer only); `[2]` toggles the port in ufw (needs sudo): *allow* adds a rule for your home network only (tagged `cloudvault`), *block* lists and removes every rule that allows the port, after confirmation. |
 | `[8]` | **Startup Service** | Toggles `systemctl enable/disable cloudvault.service`. |
 | `[9]` | **Tailscale Embedded** | Enables or disables the in-process `tsnet` node. |
 | `[10]` | **Max Upload Limit** | Configures maximum multipart file upload threshold in megabytes. |
@@ -160,6 +160,8 @@ CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `ht
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
 ```
+
+The dashboard does this for you: `[7] Port Configuration` → `[2]`.
 
 Local network access is **plain HTTP**: passwords and files are not encrypted on your Wi-Fi. Tailscale (above) is encrypted, connects directly when both devices are at home, and also works away from home. To allow only this computer, set `127.0.0.1:8080` in `[7]`. Reserve the PC's address in your router so it does not change.
 

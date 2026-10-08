@@ -1303,12 +1303,23 @@ func lanWebURLs(listenAddr string) []string {
 	if host != "" && host != "0.0.0.0" && host != "::" {
 		return nil // a host name: shown as configured elsewhere
 	}
+	var urls []string
+	for _, ipNet := range lanInterfaceAddrs() {
+		urls = append(urls, "http://"+net.JoinHostPort(ipNet.IP.String(), port))
+	}
+	return urls
+}
+
+// lanInterfaceAddrs are the IPv4 addresses of this PC's real network
+// interfaces (Wi-Fi, Ethernet), without loopback, link-local, container/VM
+// bridges and Tailscale addresses.
+func lanInterfaceAddrs() []*net.IPNet {
 	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10") // Tailscale
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var urls []string
+	var out []*net.IPNet
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
@@ -1324,10 +1335,10 @@ func lanWebURLs(listenAddr string) []string {
 			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || cgnat.Contains(ipNet.IP) {
 				continue
 			}
-			urls = append(urls, "http://"+net.JoinHostPort(ipNet.IP.String(), port))
+			out = append(out, ipNet)
 		}
 	}
-	return urls
+	return out
 }
 
 // handleOpenWebApp checks service health and desktop environment before opening the web client.

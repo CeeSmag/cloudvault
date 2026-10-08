@@ -46,6 +46,11 @@ func TestMain(m *testing.M) {
 	}
 	systemctlQuery = func(string) bool { return false }
 	stopTray = func() {}
+	runPrivilegedOutput = func(args ...string) (string, error) {
+		return "", fmt.Errorf("privileged command blocked in tests: %v", args)
+	}
+	ufwConfPath = filepath.Join(dir, "etc", "ufw", "ufw.conf")
+	ufwRulesPaths = []string{filepath.Join(dir, "etc", "ufw", "user.rules"), filepath.Join(dir, "etc", "ufw", "user6.rules")}
 	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
 	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
 

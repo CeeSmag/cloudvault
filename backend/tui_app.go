@@ -436,7 +436,7 @@ func (a *dashApp) dispatch(key string) {
 	case "6", "d", "debug", "doctor":
 		a.setView(viewDebug)
 	case "7":
-		a.runAction("port", func(r *bufio.Reader) { actionSetListenAddr(cfg, r) })
+		a.runAction("port", func(r *bufio.Reader) { actionPortConfiguration(cfg, r) })
 	case "8":
 		a.runAction("startup", func(*bufio.Reader) { toggleStartupService(cfg) })
 	case "9":
@@ -613,8 +613,56 @@ func actionSetStorageDir(cfg *Config, reader *bufio.Reader) {
 	time.Sleep(1 * time.Second)
 }
 
+// actionPortConfiguration is dashboard option [7]: the listen address and
+// whether the ufw firewall lets other devices reach the port.
+func actionPortConfiguration(cfg *Config, reader *bufio.Reader) {
+	for {
+		port := listenPort(cfg.ListenAddr)
+		st := readFirewall(port)
+		fmt.Print("\033[H\033[2J")
+		fmt.Printf("\n%s[7] Port Configuration%s\n\n", ansiBrightCyan, ansiReset)
+		reach := fmt.Sprintf("%sreachable from the local network%s", colNeonGreen, ansiReset)
+		if !listensOnNetwork(cfg.ListenAddr) {
+			reach = fmt.Sprintf("%sthis computer only%s", colYellow, ansiReset)
+		}
+		fmt.Printf("  Listen address:  %s%s%s  (%s)\n", colWhite, cfg.ListenAddr, ansiReset, reach)
+		fmt.Printf("  Firewall (ufw):  %s\n", firewallSummary(st, port))
+		if st.ReadErr != nil {
+			fmt.Printf("                   %scould not read all ufw rules: %v%s\n", colYellow, st.ReadErr, ansiReset)
+		}
+		for _, u := range lanWebURLs(cfg.ListenAddr) {
+			fmt.Printf("  Open from home:  %s%s%s (plain HTTP)\n", colCyan, u, ansiReset)
+		}
+
+		toggle := "Allow"
+		if st.Installed && st.Enabled && len(st.Allowed) > 0 {
+			toggle = "Block"
+		}
+		fmt.Printf("\n  %s[1]%s Change listen address\n", colCyan, ansiReset)
+		if st.Installed {
+			fmt.Printf("  %s[2]%s Toggle allow port %s in the firewall: %s it (needs sudo)\n", colCyan, ansiReset, port, strings.ToLower(toggle))
+		}
+		fmt.Printf("  %s[b]%s Back\n", colCyan, ansiReset)
+		fmt.Print("\nSelect an option: ")
+		choice, err := reader.ReadString('\n')
+		if err != nil && choice == "" {
+			return
+		}
+		switch strings.ToLower(strings.TrimSpace(choice)) {
+		case "1":
+			actionSetListenAddr(cfg, reader)
+		case "2":
+			if st.Installed {
+				actionToggleFirewallPort(cfg, reader, st, port)
+			}
+		case "b", "q", "":
+			return
+		}
+	}
+}
+
 func actionSetListenAddr(cfg *Config, reader *bufio.Reader) {
-	fmt.Printf("\n%s[7] Configure Local Listen Port%s\n", ansiBrightCyan, ansiReset)
+	fmt.Printf("\n%sChange listen address%s\n", ansiBrightCyan, ansiReset)
 	fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
 	fmt.Println("  0.0.0.0:8080   = reachable from your local network (the default)")
 	fmt.Println("  127.0.0.1:8080 = only from this computer")
@@ -622,12 +670,71 @@ func actionSetListenAddr(cfg *Config, reader *bufio.Reader) {
 	port, _ := reader.ReadString('\n')
 	port = strings.TrimSpace(port)
 	if port != "" {
+		old := cfg.ListenAddr
 		cfg.ListenAddr = port
 		if saveConfigReported(cfg) {
 			fmt.Printf("%s✓ Listen address updated to %s%s\n", ansiBrightGreen, port, ansiReset)
+			fmt.Println("Restart the service with [r] to use it.")
+			if op, np := listenPort(old), listenPort(port); op != np && op != "" && np != "" {
+				fmt.Printf("The port changed (%s → %s): firewall rules for %s do not cover %s; use [2] here to allow the new port.\n", op, np, op, np)
+			}
 		}
 	}
-	time.Sleep(1 * time.Second)
+	time.Sleep(2 * time.Second)
+}
+
+// actionToggleFirewallPort allows the port from the home network, or blocks
+// it by removing every ufw rule that allows it (after a confirmation that
+// lists them).
+func actionToggleFirewallPort(cfg *Config, reader *bufio.Reader, st fwState, port string) {
+	if st.Enabled && len(st.Allowed) > 0 {
+		fmt.Printf("\n%sBlock port %s?%s Other devices on your network will no longer reach CloudVault\n", ansiBold+colYellow, port, ansiReset)
+		fmt.Println("(Tailscale keeps working). These firewall rules will be removed:")
+		for _, r := range st.Allowed {
+			src := r.Source
+			if r.anywhere() {
+				src = "anywhere"
+			}
+			note := ""
+			if r.Comment != "" {
+				note = "  # " + r.Comment
+			}
+			fmt.Printf("  • allow %s/%s from %s%s\n", port, r.Proto, src, note)
+		}
+		fmt.Print("Type 'y' to block, anything else cancels: ")
+		ans, _ := reader.ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+			fmt.Printf("%sCancelled. Nothing was changed.%s\n", colYellow, ansiReset)
+			time.Sleep(1500 * time.Millisecond)
+			return
+		}
+		removed, err := firewallBlockPort(port)
+		for _, r := range removed {
+			fmt.Printf("  removed: %s\n", r)
+		}
+		if err != nil {
+			fmt.Printf("%s✗ %v%s\n", ansiBrightRed, err, ansiReset)
+		} else {
+			fmt.Printf("%s✓ Port %s is blocked in the firewall.%s\n", ansiBrightGreen, port, ansiReset)
+		}
+		pauseForEnter(reader)
+		return
+	}
+
+	subnets, err := firewallAllowPort(port)
+	if err != nil {
+		fmt.Printf("%s✗ %v%s\n", ansiBrightRed, err, ansiReset)
+		pauseForEnter(reader)
+		return
+	}
+	fmt.Printf("%s✓ Port %s allowed from your home network: %s%s\n", ansiBrightGreen, port, strings.Join(subnets, ", "), ansiReset)
+	if !st.Enabled {
+		fmt.Println("Note: ufw is turned off, so the rule applies once it is turned on (sudo ufw enable).")
+	}
+	if !listensOnNetwork(cfg.ListenAddr) {
+		fmt.Printf("%sNote: CloudVault listens on %s (this computer only). Use [1] to set 0.0.0.0:%s and restart it.%s\n", colYellow, cfg.ListenAddr, port, ansiReset)
+	}
+	pauseForEnter(reader)
 }
 
 func actionToggleEmbeddedTailscale(cfg *Config) {

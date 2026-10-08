@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- [7] Port Configuration shows the firewall (ufw) state of the port and can
+  allow it from the home network or block it (sudo).
 - Default listen address is `0.0.0.0:8080` (reachable from the local network);
   `[1] Start` and `[14] Drive Access` show the local-network addresses.
 - `GET /api/ping`: public identity check (`app`, `version`, `auth_required` only).
