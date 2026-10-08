@@ -521,7 +521,7 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 
 // FetchDaemonDiagnostics queries the running background CloudVault server daemon via HTTP.
 func FetchDaemonDiagnostics(cfg *Config) (*DoctorReport, error) {
-	addr := formatListenAddr(cfg.ListenAddr)
+	addr := dialListenAddr(cfg.ListenAddr)
 	targetURL := fmt.Sprintf("http://%s/api/system/debug", addr)
 	client := http.Client{Timeout: 350 * time.Millisecond}
 	req, err := http.NewRequest(http.MethodGet, targetURL, nil)

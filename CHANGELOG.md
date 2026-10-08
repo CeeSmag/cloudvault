@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Default listen address is `0.0.0.0:8080` (reachable from the local network);
+  `[1] Start` and `[14] Drive Access` show the local-network addresses.
 - `GET /api/ping`: public identity check (`app`, `version`, `auth_required` only).
 - 401 errors carry `code` `no_password` / `bad_password`; 429 carries
   `rate_limited` and `Retry-After`.

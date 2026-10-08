@@ -67,13 +67,18 @@ type Config struct {
 	AppPasswords []AppPassword `json:"app_passwords,omitempty"`
 }
 
+// defaultListenAddr listens on every network interface, so other devices on
+// the local network can reach CloudVault (http://<this-pc-ip>:8080). Use
+// "127.0.0.1:8080" (dashboard [7]) to allow only this computer.
+const defaultListenAddr = "0.0.0.0:8080"
+
 // defaultConfig returns sensible default configuration values for new users.
 func defaultConfig() *Config {
 	home := getUserHome()
 	storagePath := filepath.Join(home, "cloudvault")
 	return &Config{
 		MasterPassword:    "", // no built-in password: first-time setup must set one
-		ListenAddr:        "127.0.0.1:8080",
+		ListenAddr:        defaultListenAddr,
 		StorageDir:        storagePath,
 		TrashDir:          filepath.Join(storagePath, ".trash"),
 		MaxUploadMB:       5000,

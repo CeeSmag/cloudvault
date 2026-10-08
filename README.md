@@ -102,7 +102,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
-| `[7]` | **Port Configuration** | Updates the local listening address (e.g. `127.0.0.1:8080`, `:8080`). |
+| `[7]` | **Port Configuration** | Listening address: `0.0.0.0:8080` (default, reachable from the local network) or `127.0.0.1:8080` (this computer only). |
 | `[8]` | **Startup Service** | Toggles `systemctl enable/disable cloudvault.service`. |
 | `[9]` | **Tailscale Embedded** | Enables or disables the in-process `tsnet` node. |
 | `[10]` | **Max Upload Limit** | Configures maximum multipart file upload threshold in megabytes. |
@@ -152,6 +152,16 @@ The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP 
 - **Reset All Settings** (type `reset` to confirm) deletes the config file (master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
 
 ---
+
+### Local network access
+
+CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `http://<this-pc's-ip>:8080` (the dashboard's `[1] Start` and `[14] Drive Access` show the exact addresses). If a firewall is active, allow the port from your home network only, for example with ufw:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
+```
+
+Local network access is **plain HTTP**: passwords and files are not encrypted on your Wi-Fi. Tailscale (above) is encrypted, connects directly when both devices are at home, and also works away from home. To allow only this computer, set `127.0.0.1:8080` in `[7]`. Reserve the PC's address in your router so it does not change.
 
 ## 4. Drive Access (WebDAV)
 
@@ -228,7 +238,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 ```json
 {
   "master_password": "your-secure-password",
-  "listen_addr": "127.0.0.1:8080",
+  "listen_addr": "0.0.0.0:8080",
   "storage_dir": "/home/user/cloudvault",
   "trash_dir": "/home/user/cloudvault/.trash",
   "max_upload_mb": 5000,
@@ -244,7 +254,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | Field | Type | Description |
 |---|---|---|
 | `master_password` | String | Master password for web authentication. |
-| `listen_addr` | String | Network address and listening port (e.g. `127.0.0.1:8080` or `:8080`). |
+| `listen_addr` | String | Network address and listening port. Default `0.0.0.0:8080` (all networks); `127.0.0.1:8080` limits access to this computer. |
 | `storage_dir` | String | Root directory for file storage (defaults to `~/cloudvault`). |
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
@@ -375,7 +385,7 @@ scripts/smoke-test.sh                                    # end-to-end HTTP smoke
 
 ### Frontend development
 ```bash
-(cd backend && go run . --server)   # API on 127.0.0.1:8080
+(cd backend && go run . --server)   # API on port 8080 (all networks)
 (cd frontend && npm run dev)        # Vite dev server on :5173, proxies /api and /files
 ```
 

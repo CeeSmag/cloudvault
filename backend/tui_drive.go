@@ -17,6 +17,9 @@ func actionDriveAccess(cfg *Config, reader *bufio.Reader) {
 		if ts := getTailscaleLiveInfo(); ts.ServeURL != "" {
 			fmt.Printf("  %s%s%s   (from other devices, over Tailscale)\n", ansiBrightGreen, strings.TrimRight(ts.ServeURL, "/"), ansiReset)
 		}
+		for _, u := range lanWebURLs(cfg.ListenAddr) {
+			fmt.Printf("  %s   (devices on your local network; plain HTTP)\n", u)
+		}
 		fmt.Printf("  %s   (this machine)\n", getLocalWebURL(cfg.ListenAddr))
 		fmt.Printf("  WebDAV clients use the address followed by %s/\n\n", davPrefix)
 

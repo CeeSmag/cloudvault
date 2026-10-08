@@ -261,7 +261,7 @@ func getCloudVaultServiceStatus() SystemdStatus {
 // checkCloudVaultStatus checks if the CloudVault HTTP server is online.
 func checkCloudVaultStatus(addr string) (bool, string) {
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	hostAddr := formatListenAddr(addr)
+	hostAddr := dialListenAddr(addr)
 	targetURL := "http://" + hostAddr + "/"
 
 	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
@@ -333,7 +333,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 
 	// 2. Query running local CloudVault server for embedded Tailscale status
 	client := http.Client{Timeout: 500 * time.Millisecond}
-	req, reqErr := http.NewRequest("GET", fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr)), nil)
+	req, reqErr := http.NewRequest("GET", fmt.Sprintf("http://%s/api/system/tailscale", dialListenAddr(cfg.ListenAddr)), nil)
 	if reqErr != nil {
 		return info
 	}
@@ -1151,7 +1151,10 @@ func handleStartCloudVault(cfg *Config) {
 
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	fmt.Printf("  %s✓ CloudVault is completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
-	fmt.Printf("  Local URL:     http://%s\n", formatListenAddr(cfg.ListenAddr))
+	fmt.Printf("  Local URL:     %s\n", getLocalWebURL(cfg.ListenAddr))
+	for _, u := range lanWebURLs(cfg.ListenAddr) {
+		fmt.Printf("  Local network: %s%s%s\n", colCyan, u, ansiReset)
+	}
 	tsInfo := getTailscaleLiveInfo()
 	if tsInfo.ServeURL != "" {
 		fmt.Printf("  Tailscale URL: %s%s%s\n", colCyan, tsInfo.ServeURL, ansiReset)
@@ -1268,7 +1271,7 @@ func checkDesktopEnvironmentWithBrowser() DesktopBrowserCheck {
 func getLocalWebURL(listenAddr string) string {
 	addr := strings.TrimSpace(listenAddr)
 	if addr == "" {
-		addr = "127.0.0.1:8080"
+		addr = defaultListenAddr
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -1281,6 +1284,50 @@ func getLocalWebURL(listenAddr string) string {
 		return fmt.Sprintf("http://127.0.0.1:%s", port)
 	}
 	return fmt.Sprintf("http://%s:%s", host, port)
+}
+
+// lanWebURLs lists the addresses other devices on the local network can use,
+// e.g. http://192.168.1.10:8080. Empty when CloudVault only listens on this
+// computer. Container/VM bridges and Tailscale addresses are left out.
+func lanWebURLs(listenAddr string) []string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+		if ip.IsLoopback() {
+			return nil
+		}
+		return []string{"http://" + net.JoinHostPort(host, port)}
+	}
+	if host != "" && host != "0.0.0.0" && host != "::" {
+		return nil // a host name: shown as configured elsewhere
+	}
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10") // Tailscale
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var urls []string
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := ifc.Name
+		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") ||
+			strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "lxc") {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || cgnat.Contains(ipNet.IP) {
+				continue
+			}
+			urls = append(urls, "http://"+net.JoinHostPort(ipNet.IP.String(), port))
+		}
+	}
+	return urls
 }
 
 // handleOpenWebApp checks service health and desktop environment before opening the web client.
@@ -1604,7 +1651,7 @@ func colorizeLogLine(line string) string {
 // syncDebugWithRunningServer sends a notification to the background server to update debug mode.
 func syncDebugWithRunningServer(enabled bool) {
 	cfg := loadConfig()
-	targetURL := fmt.Sprintf("http://%s/api/system/debug", formatListenAddr(cfg.ListenAddr))
+	targetURL := fmt.Sprintf("http://%s/api/system/debug", dialListenAddr(cfg.ListenAddr))
 
 	payload, _ := json.Marshal(map[string]bool{"verbose": enabled})
 	client := http.Client{Timeout: 500 * time.Millisecond}

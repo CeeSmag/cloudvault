@@ -42,7 +42,7 @@ func callService(cfg *Config, method, path string, payload any, timeout time.Dur
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+formatListenAddr(cfg.ListenAddr)+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+dialListenAddr(cfg.ListenAddr)+path, body)
 	if err != nil {
 		return nil, 0, err
 	}

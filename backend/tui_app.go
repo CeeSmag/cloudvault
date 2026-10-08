@@ -616,7 +616,9 @@ func actionSetStorageDir(cfg *Config, reader *bufio.Reader) {
 func actionSetListenAddr(cfg *Config, reader *bufio.Reader) {
 	fmt.Printf("\n%s[7] Configure Local Listen Port%s\n", ansiBrightCyan, ansiReset)
 	fmt.Printf("Current Local Listen Address: %s\n", cfg.ListenAddr)
-	fmt.Print("Enter new listen address/port [default: 127.0.0.1:8080]: ")
+	fmt.Println("  0.0.0.0:8080   = reachable from your local network (the default)")
+	fmt.Println("  127.0.0.1:8080 = only from this computer")
+	fmt.Print("Enter new listen address/port [default: " + defaultListenAddr + "]: ")
 	port, _ := reader.ReadString('\n')
 	port = strings.TrimSpace(port)
 	if port != "" {

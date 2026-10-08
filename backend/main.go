@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -247,6 +248,21 @@ func formatListenAddr(addr string) string {
 		return "localhost" + addr
 	}
 	return addr
+}
+
+// dialListenAddr is the address the dashboard uses to reach the local
+// service: a wildcard listen address (0.0.0.0, ::, ":port") is dialled on
+// 127.0.0.1, so the service sees a direct local request.
+func dialListenAddr(addr string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return formatListenAddr(addr)
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "localhost":
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }
 
 func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
