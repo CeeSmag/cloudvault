@@ -54,8 +54,9 @@ func actionDriveAccess(cfg *Config, reader *bufio.Reader) {
 			fmt.Print("ID of the app password to revoke: ")
 			id, _ := reader.ReadString('\n')
 			if revokeAppPassword(cfg, strings.TrimSpace(id)) {
-				_ = saveConfig(cfg)
-				fmt.Printf("%s✓ Revoked. Devices using it are signed out.%s\n", ansiBrightGreen, ansiReset)
+				if saveConfigReported(cfg) {
+					fmt.Printf("%s✓ Revoked. Devices using it are signed out.%s\n", ansiBrightGreen, ansiReset)
+				}
 			} else {
 				fmt.Printf("%sNo app password with that ID.%s\n", ansiBrightRed, ansiReset)
 			}

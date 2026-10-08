@@ -113,6 +113,10 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
+	if serverLocked.Load() || masterPassword == "" {
+		writeError(w, r, http.StatusServiceUnavailable, lockedMessage)
+		return
+	}
 
 	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || clientIP == "" {
@@ -187,6 +191,10 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 
 func authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serverLocked.Load() {
+			writeError(w, r, http.StatusServiceUnavailable, lockedMessage)
+			return
+		}
 		if !hasValidSession(r) {
 			writeError(w, r, http.StatusUnauthorized, "Unauthorized: authentication required")
 			return

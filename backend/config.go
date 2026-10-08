@@ -69,7 +69,7 @@ func defaultConfig() *Config {
 	home := getUserHome()
 	storagePath := filepath.Join(home, "cloudvault")
 	return &Config{
-		MasterPassword:    "change-me",
+		MasterPassword:    "", // no built-in password: first-time setup must set one
 		ListenAddr:        "127.0.0.1:8080",
 		StorageDir:        storagePath,
 		TrashDir:          filepath.Join(storagePath, ".trash"),
@@ -78,7 +78,7 @@ func defaultConfig() *Config {
 		Debug:             false,
 		TailscaleEnabled:  false,
 		TailscaleAuthKey:  "",
-		TailscaleHostname: "cloudvault",
+		TailscaleHostname: tailscaleHostnamePrefix,
 		TailscaleHTTPS:    true,
 	}
 }
@@ -125,8 +125,16 @@ func loadConfig() *Config {
 				cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 			}
 		}
-		if cfg.TailscaleHostname == "" {
-			cfg.TailscaleHostname = "cloudvault"
+		if fixed, changed := migrateHostname(cfg.TailscaleHostname); changed {
+			old := cfg.TailscaleHostname
+			cfg.TailscaleHostname = fixed
+			if old != "" {
+				if err := saveConfigLocked(cfg); err != nil {
+					LogWarn("CONFIG", "Tailscale hostname %q changed to %q in memory (could not save: %v)", old, fixed, err)
+				} else {
+					LogWarn("CONFIG", "Tailscale hostname %q changed to %q: VaultDrive finds the server by the %q prefix", old, fixed, tailscaleHostnamePrefix)
+				}
+			}
 		}
 	} else if os.IsNotExist(err) {
 		// If legacy local config.json exists, copy password and settings over
@@ -139,9 +147,25 @@ func loadConfig() *Config {
 			cfg.StorageDir = filepath.Join(home, "cloudvault")
 			cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 		}
-		_ = saveConfigLocked(cfg)
+		if err := saveConfigLocked(cfg); err != nil {
+			LogWarn("CONFIG", "Could not create the config file %s: %v", target, err)
+		}
 	}
 	return cfg
+}
+
+// migrateHostname applies the hostname rule to a stored value: a name
+// without the "cloudvault" prefix gets it added ("myserver" ->
+// "cloudvault-myserver"); a value with nothing usable becomes "cloudvault".
+func migrateHostname(stored string) (string, bool) {
+	if stored == "" {
+		return tailscaleHostnamePrefix, true
+	}
+	fixed, err := normalizeHostname(stored)
+	if err != nil {
+		fixed = tailscaleHostnamePrefix
+	}
+	return fixed, fixed != stored
 }
 
 // saveConfig saves the configuration to ~/.config/couldvault-config.json with thread-safety and atomic rename.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -308,6 +307,10 @@ type TailscaleLiveInfo struct {
 	AuthURL     string
 	PeersCount  int
 	PeersList   []string
+
+	BackendState string // Running, NeedsLogin, NeedsMachineAuth, Starting, Stopped
+	LoginName    string // account the node is logged in as
+	Tailnet      string // name of the tailnet
 }
 
 func getTailscaleLiveInfo() TailscaleLiveInfo {
@@ -1410,7 +1413,9 @@ func createAndInstallSystemdUnit(cfg *Config) error {
 	}
 
 	// Ensure config file exists in user's ~/.config before service starts
-	_ = saveConfig(cfg)
+	if err := saveConfig(cfg); err != nil {
+		return fmt.Errorf("could not save the config file: %w", err)
+	}
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
@@ -1537,178 +1542,6 @@ func installOrEnableSystemdService(cfg *Config) {
 
 	fmt.Printf("%sCloudVault service configured and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
 	time.Sleep(2 * time.Second)
-}
-
-// handleTailscaleConfiguration manages embedded Tailscale settings including auth key, hostname, and HTTPS.
-func handleTailscaleConfiguration(cfg *Config, reader *bufio.Reader) {
-	for {
-		fmt.Print("\033[H\033[2J") // Clear screen
-		tsInfo := getTailscaleLiveInfo()
-
-		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("   %sCloudVault Embedded Tailscale Configuration%s\n", ansiBrightCyan, ansiReset)
-		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Println("Tailscale runs embedded directly inside CloudVault via tsnet.")
-		fmt.Println("No root privileges, no TUN virtual devices, and zero OS changes.")
-		fmt.Println("Works independently from any host Tailscale package.")
-		fmt.Println("")
-
-		// Status display
-		statusStr := fmt.Sprintf("%sDisabled ✗%s", colRed, ansiReset)
-		if cfg.TailscaleEnabled {
-			statusStr = fmt.Sprintf("%sEnabled ✓%s", colNeonGreen, ansiReset)
-		}
-		fmt.Printf("  • Embedded Mode:  %s\n", statusStr)
-
-		connStr := fmt.Sprintf("%sOffline / Disconnected%s", colYellow, ansiReset)
-		if tsInfo.Connected {
-			connStr = fmt.Sprintf("%sConnected & Online (IP: %s)%s", colNeonGreen, tsInfo.IP, ansiReset)
-		} else if tsInfo.AuthURL != "" {
-			connStr = fmt.Sprintf("%sPending Login Authorization%s", colOrange, ansiReset)
-		}
-		fmt.Printf("  • Network Status: %s\n", connStr)
-
-		if tsInfo.MagicDNS != "" && tsInfo.MagicDNS != "Not configured" && tsInfo.MagicDNS != "Not enabled" {
-			fmt.Printf("  • MagicDNS Node:  %s%s%s\n", colWhite, tsInfo.MagicDNS, ansiReset)
-		}
-		if tsInfo.ServeURL != "" {
-			fmt.Printf("  • Remote URL:     %s%s%s\n", ansiBrightGreen, tsInfo.ServeURL, ansiReset)
-		}
-
-		keyDisplay := fmt.Sprintf("%s[Not Set]%s", colMuted, ansiReset)
-		if cfg.TailscaleAuthKey != "" {
-			masked := cfg.TailscaleAuthKey
-			if len(masked) > 12 {
-				masked = masked[:8] + "..." + masked[len(masked)-4:]
-			}
-			keyDisplay = fmt.Sprintf("%s%s [Configured ✓]%s", colCyan, masked, ansiReset)
-		}
-		fmt.Printf("  • Auth Key:       %s\n", keyDisplay)
-		fmt.Printf("  • Hostname:       %s%s%s\n", colWhite, cfg.TailscaleHostname, ansiReset)
-
-		httpsStr := fmt.Sprintf("%sEnabled (Let's Encrypt auto-certs)%s", colNeonGreen, ansiReset)
-		if !cfg.TailscaleHTTPS {
-			httpsStr = fmt.Sprintf("%sDisabled (HTTP port 80 only)%s", colYellow, ansiReset)
-		}
-		fmt.Printf("  • HTTPS Mode:     %s\n", httpsStr)
-
-		if tsInfo.AuthURL != "" {
-			fmt.Printf("\n  %sInteractive Login URL:%s\n  %s%s%s\n", colBrightCyan, ansiReset, colUnderline, tsInfo.AuthURL, ansiReset)
-		}
-
-		fmt.Printf("\n%s-------------------------------------------------------%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %s[1]%s Set / Update Tailscale Authentication Key\n", colCyan, ansiReset)
-		fmt.Printf("  %s[2]%s Toggle Embedded Tailscale (Enable / Disable)\n", colCyan, ansiReset)
-		fmt.Printf("  %s[3]%s Change Tailscale Device Hostname\n", colCyan, ansiReset)
-		fmt.Printf("  %s[4]%s Toggle HTTPS Auto-Certificates\n", colCyan, ansiReset)
-		fmt.Printf("  %s[5]%s Reset Node State (Clear saved keys & re-register)\n", colCyan, ansiReset)
-		fmt.Printf("  %s[b]%s Return to Main Dashboard\n", colCyan, ansiReset)
-		fmt.Printf("%s-------------------------------------------------------%s\n", ansiBorderCol, ansiReset)
-		fmt.Print("Select an option [1-5, b]: ")
-
-		choice, _ := reader.ReadString('\n')
-		choice = strings.ToLower(strings.TrimSpace(choice))
-
-		switch choice {
-		case "1":
-			fmt.Printf("\n%s[1] Set Tailscale Authentication Key%s\n", ansiBrightCyan, ansiReset)
-			fmt.Println("Paste your Tailscale Auth Key (e.g. tskey-auth-k...):")
-			fmt.Println("(Generate one at https://login.tailscale.com/admin/settings/keys)")
-			fmt.Print("Enter key (or type 'clear' to remove, leave blank to cancel): ")
-			keyInput, _ := reader.ReadString('\n')
-			keyInput = strings.TrimSpace(keyInput)
-			if keyInput == "clear" {
-				cfg.TailscaleAuthKey = ""
-				_ = saveConfig(cfg)
-				syncTailscaleWithRunningServer(cfg, false)
-				fmt.Printf("%s✓ Auth key cleared.%s\n", ansiBrightGreen, ansiReset)
-				time.Sleep(1 * time.Second)
-			} else if keyInput != "" {
-				cfg.TailscaleAuthKey = keyInput
-				cfg.TailscaleEnabled = true
-				_ = saveConfig(cfg)
-				syncTailscaleWithRunningServer(cfg, false)
-				fmt.Printf("%s✓ Authentication key saved! Embedded Tailscale enabled.%s\n", ansiBrightGreen, ansiReset)
-				time.Sleep(1500 * time.Millisecond)
-			}
-
-		case "2":
-			cfg.TailscaleEnabled = !cfg.TailscaleEnabled
-			_ = saveConfig(cfg)
-			syncTailscaleWithRunningServer(cfg, false)
-			state := "Enabled"
-			if !cfg.TailscaleEnabled {
-				state = "Disabled"
-			}
-			fmt.Printf("\n%s✓ Embedded Tailscale %s.%s\n", ansiBrightGreen, state, ansiReset)
-			time.Sleep(1 * time.Second)
-
-		case "3":
-			fmt.Printf("\n%s[3] Set Tailscale Hostname%s\n", ansiBrightCyan, ansiReset)
-			fmt.Printf("Current hostname: %s\n", cfg.TailscaleHostname)
-			fmt.Print("Enter new hostname (leave blank to keep current): ")
-			hnInput, _ := reader.ReadString('\n')
-			hnInput = strings.TrimSpace(hnInput)
-			if hnInput != "" {
-				cfg.TailscaleHostname = hnInput
-				_ = saveConfig(cfg)
-				syncTailscaleWithRunningServer(cfg, false)
-				fmt.Printf("%s✓ Hostname updated to '%s'.%s\n", ansiBrightGreen, hnInput, ansiReset)
-				time.Sleep(1 * time.Second)
-			}
-
-		case "4":
-			cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
-			_ = saveConfig(cfg)
-			syncTailscaleWithRunningServer(cfg, false)
-			httpsMsg := "HTTPS with auto Let's Encrypt certificates enabled"
-			if !cfg.TailscaleHTTPS {
-				httpsMsg = "HTTP mode (port 80) enabled"
-			}
-			fmt.Printf("\n%s✓ %s.%s\n", ansiBrightGreen, httpsMsg, ansiReset)
-			time.Sleep(1 * time.Second)
-
-		case "5":
-			fmt.Printf("\n%s[5] Reset Tailscale Node State%s\n", ansiBrightCyan, ansiReset)
-			fmt.Print("Are you sure you want to clear stored Tailscale node keys and re-register? [y/N]: ")
-			conf, _ := reader.ReadString('\n')
-			if strings.ToLower(strings.TrimSpace(conf)) == "y" {
-				resetEmbeddedTailscaleState()
-				syncTailscaleWithRunningServer(cfg, true)
-				fmt.Printf("%s✓ Node state wiped. Tailscale will generate new keys on next start.%s\n", ansiBrightGreen, ansiReset)
-				time.Sleep(1500 * time.Millisecond)
-			}
-
-		case "b", "q", "exit", "":
-			invalidateTailscaleCache()
-			return
-		}
-	}
-}
-
-// syncTailscaleWithRunningServer sends updated Tailscale settings to the active CloudVault daemon.
-func syncTailscaleWithRunningServer(cfg *Config, resetNode bool) {
-	targetURL := fmt.Sprintf("http://%s/api/system/tailscale", formatListenAddr(cfg.ListenAddr))
-	payload, _ := json.Marshal(map[string]any{
-		"auth_key":   cfg.TailscaleAuthKey,
-		"enabled":    cfg.TailscaleEnabled,
-		"hostname":   cfg.TailscaleHostname,
-		"https":      cfg.TailscaleHTTPS,
-		"reset_node": resetNode,
-	})
-	client := http.Client{Timeout: 1 * time.Second}
-	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if cfg.MasterPassword != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
-		}
-		resp, reqErr := client.Do(req)
-		if reqErr == nil {
-			_ = resp.Body.Close()
-		}
-	}
-	invalidateTailscaleCache()
 }
 
 // waitForReturnKey waits for a single keypress (Enter, Space, 'b', 'q', or Esc) to return.

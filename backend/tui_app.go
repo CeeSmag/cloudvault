@@ -466,7 +466,9 @@ func (a *dashApp) handleDebugKey(ev keyEvent) {
 		a.data.setConfig(a.cfg)
 		go func() {
 			defer tuiPanicGuard()
-			_ = saveConfig(&cfgCopy)
+			if err := saveConfig(&cfgCopy); err != nil {
+				LogWarn("CONFIG", "Could not save the debug setting: %v", err)
+			}
 			syncDebugWithRunningServer(newVal)
 			kick(a.data.kickDiag)
 		}()
@@ -524,8 +526,9 @@ func actionSetPassword(cfg *Config, reader *bufio.Reader) {
 	pass = strings.TrimSpace(pass)
 	if pass != "" {
 		cfg.MasterPassword = pass
-		_ = saveConfig(cfg)
-		fmt.Printf("%s✓ Password updated successfully!%s\n", ansiBrightGreen, ansiReset)
+		if saveConfigReported(cfg) {
+			fmt.Printf("%s✓ Password updated successfully!%s\n", ansiBrightGreen, ansiReset)
+		}
 	}
 	time.Sleep(1 * time.Second)
 }
@@ -542,8 +545,9 @@ func actionSetStorageDir(cfg *Config, reader *bufio.Reader) {
 		cfg.StorageDir = absDir
 		cfg.TrashDir = filepath.Join(absDir, ".trash")
 		_ = os.MkdirAll(cfg.TrashDir, 0755)
-		_ = saveConfig(cfg)
-		fmt.Printf("%s✓ Storage directory updated to %s%s\n", ansiBrightGreen, absDir, ansiReset)
+		if saveConfigReported(cfg) {
+			fmt.Printf("%s✓ Storage directory updated to %s%s\n", ansiBrightGreen, absDir, ansiReset)
+		}
 	}
 	time.Sleep(1 * time.Second)
 }
@@ -556,23 +560,26 @@ func actionSetListenAddr(cfg *Config, reader *bufio.Reader) {
 	port = strings.TrimSpace(port)
 	if port != "" {
 		cfg.ListenAddr = port
-		_ = saveConfig(cfg)
-		fmt.Printf("%s✓ Listen address updated to %s%s\n", ansiBrightGreen, port, ansiReset)
+		if saveConfigReported(cfg) {
+			fmt.Printf("%s✓ Listen address updated to %s%s\n", ansiBrightGreen, port, ansiReset)
+		}
 	}
 	time.Sleep(1 * time.Second)
 }
 
 func actionToggleEmbeddedTailscale(cfg *Config) {
-	cfg.TailscaleEnabled = !cfg.TailscaleEnabled
-	_ = saveConfig(cfg)
-	syncTailscaleWithRunningServer(cfg, false)
-	state := colRed + "Disabled" + ansiReset
-	if cfg.TailscaleEnabled {
-		state = colNeonGreen + "Enabled" + ansiReset
-	}
 	fmt.Printf("\n%s[9] Toggle Embedded Tailscale Mode%s\n", ansiBrightCyan, ansiReset)
-	fmt.Printf("Embedded Tailscale status updated to: %s\n", state)
-	time.Sleep(1 * time.Second)
+	cfg.TailscaleEnabled = !cfg.TailscaleEnabled
+	if saveConfigReported(cfg) {
+		_, err := syncTailscaleWithRunningServer(cfg, false)
+		state := colRed + "Disabled" + ansiReset
+		if cfg.TailscaleEnabled {
+			state = colNeonGreen + "Enabled" + ansiReset
+		}
+		fmt.Printf("Embedded Tailscale status updated to: %s\n", state)
+		reportApplied(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
 }
 
 func actionSetMaxUpload(cfg *Config, reader *bufio.Reader) {
@@ -583,8 +590,9 @@ func actionSetMaxUpload(cfg *Config, reader *bufio.Reader) {
 	val = strings.TrimSpace(val)
 	if mb, err := strconv.ParseInt(val, 10, 64); err == nil && mb > 0 {
 		cfg.MaxUploadMB = mb
-		_ = saveConfig(cfg)
-		fmt.Printf("%s✓ Max upload limit updated to %d MB%s\n", ansiBrightGreen, mb, ansiReset)
+		if saveConfigReported(cfg) {
+			fmt.Printf("%s✓ Max upload limit updated to %d MB%s\n", ansiBrightGreen, mb, ansiReset)
+		}
 	}
 	time.Sleep(1 * time.Second)
 }
@@ -597,23 +605,26 @@ func actionSetTrashTTL(cfg *Config, reader *bufio.Reader) {
 	val = strings.TrimSpace(val)
 	if days, err := strconv.Atoi(val); err == nil && days > 0 {
 		cfg.TrashTTLDays = days
-		_ = saveConfig(cfg)
-		fmt.Printf("%s✓ Trash retention TTL updated to %d Days%s\n", ansiBrightGreen, days, ansiReset)
+		if saveConfigReported(cfg) {
+			fmt.Printf("%s✓ Trash retention TTL updated to %d Days%s\n", ansiBrightGreen, days, ansiReset)
+		}
 	}
 	time.Sleep(1 * time.Second)
 }
 
 func actionToggleTailscaleHTTPS(cfg *Config) {
-	cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
-	_ = saveConfig(cfg)
-	syncTailscaleWithRunningServer(cfg, false)
-	state := colNeonGreen + "Auto Let's Encrypt (port 443)" + ansiReset
-	if !cfg.TailscaleHTTPS {
-		state = colYellow + "HTTP Only (port 80)" + ansiReset
-	}
 	fmt.Printf("\n%s[12] Toggle Tailscale HTTPS Mode%s\n", ansiBrightCyan, ansiReset)
-	fmt.Printf("Tailscale HTTPS mode updated to: %s\n", state)
-	time.Sleep(1 * time.Second)
+	cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
+	if saveConfigReported(cfg) {
+		_, err := syncTailscaleWithRunningServer(cfg, false)
+		state := colNeonGreen + "Auto Let's Encrypt (port 443)" + ansiReset
+		if !cfg.TailscaleHTTPS {
+			state = colYellow + "HTTP Only (port 80)" + ansiReset
+		}
+		fmt.Printf("Tailscale HTTPS mode updated to: %s\n", state)
+		reportApplied(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
 }
 
 func actionRestartService() {

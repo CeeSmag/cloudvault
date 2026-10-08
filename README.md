@@ -45,6 +45,9 @@ Once installed, simply open any terminal shell (Bash, Zsh, Fish) and type:
 cloudvault
 ```
 
+### Master Password
+CloudVault has no built-in password. On the first run (and after **Reset All Settings**) the dashboard asks for a new master password (at least 8 characters, typed twice) before anything else; the server refuses to start without one.
+
 ---
 
 ## 2. Interactive Terminal Dashboard (`btop`-Style)
@@ -87,7 +90,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[1]` / `[s]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
 | `[2]` / `[x]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
 | `[3]` | **Master Password** | Updates the web access authentication password. |
-| `[4]` / `[t]` | **Tailscale Setup** | Configures Auth Key, Node Hostname, and enables embedded Tailscale. |
+| `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
 | `[7]` | **Port Configuration** | Updates the local listening address (e.g. `127.0.0.1:8080`, `:8080`). |
@@ -119,6 +122,24 @@ CloudVault provides seamless zero-config remote access across your private Tails
 - **In-Process tsnet Node**: CloudVault embeds Tailscale directly inside the process without needing root permissions, TUN adapters, or host daemons.
 - **Tailscale HTTPS**: Exposes CloudVault over an encrypted, authenticated HTTPS domain (e.g. `https://cloudvault.example.ts.net`) with automatic Let's Encrypt certificates managed by Tailscale.
 - **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router ports.
+
+### Tailscale Setup submenu (`[4]`)
+
+The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP …*, *Not logged in* or *Waiting for login approval*.
+
+| Key | Action |
+|---|---|
+| `[1]` | **Log In / Re-login (QR code or web link)**: the main way to log in. The running service requests a login link from Tailscale (usually 6–9 s; if none arrives in about 12 s the node retries with a forced login) and the dashboard shows it as a QR code with the link printed below, so it works over SSH and on headless servers. Scan it with the Tailscale app or the phone camera, or open the link, and approve the server. Keys: `q`/`Esc` cancel (the saved settings stay unchanged), `r` new link, `o` open in a browser (only with a desktop session). |
+| `[2]` | **Set Auth Key (optional)**: log in with a pre-authorized key instead. Not required. |
+| `[3]` | **Toggle Embedded Tailscale**: `tailscale_enabled` alone starts the node; no key needed. |
+| `[4]` | **Change Hostname**: the name is always `cloudvault` or `cloudvault-<your name>` (VaultDrive finds the server by this prefix); you only type the part after it. |
+| `[5]` | **Toggle HTTPS Auto-Certificates** |
+| `[6]` | **Reset Node State**: delete this server's Tailscale identity so it registers as a new device. |
+| `[7]` | **Reset All Settings** (danger): see below. |
+
+- **Re-login overwrites the existing login.** When the server is already logged in, `[1]` (and saving a key with `[2]`) first warns that the current Tailscale identity is deleted and a new device registered, and continues only when you type `yes`. VaultDrive clients lose the connection until the new login completes; remove the old device in the Tailscale admin console, otherwise the new one may be named `cloudvault-1`.
+- **Hostname rule:** input is lower-cased; spaces, dots and underscores become `-`; other characters are dropped; a typed `cloudvault-` prefix is not doubled; the full name is at most 63 characters. Blank keeps the current name, `-` returns to plain `cloudvault`. Older configs with a name lacking the prefix are fixed at startup (`myserver` → `cloudvault-myserver`, with a warning in the log). A new name applies when the node restarts; Tailscale adds `-1` if the name is already taken in the tailnet.
+- **Reset All Settings** (type `reset` to confirm) deletes the config file (master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
 
 ---
 
@@ -203,7 +224,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "max_upload_mb": 5000,
   "trash_ttl_days": 30,
   "tailscale_enabled": true,
-  "tailscale_auth_key": "tskey-auth-...",
+  "tailscale_auth_key": "",
   "tailscale_hostname": "cloudvault",
   "tailscale_https": true,
   "debug": false
@@ -219,8 +240,8 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
-| `tailscale_auth_key` | String | Tailscale pre-authorized authentication key. |
-| `tailscale_hostname` | String | MagicDNS node hostname in your tailnet (default: `cloudvault`). |
+| `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[4]` → `[1]`). |
+| `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |
 | `tailscale_https` | Boolean | Whether to expose auto-managed HTTPS certificates on port 443. |
 | `debug` | Boolean | Enables verbose diagnostic logging and telemetry. |
 
@@ -294,7 +315,9 @@ same machine (loopback, no proxy headers); requests through Tailscale, a reverse
 | `POST` | `/api/system/debug` | Toggle verbose debugging (`{"verbose": true}`) |
 | `GET` | `/api/system/logs` | In-memory ring buffer of recent log entries |
 | `POST` | `/api/system/logs/clear` | Clear the log buffer |
-| `GET` / `POST` | `/api/system/tailscale` | Embedded Tailscale status / update auth key, hostname, HTTPS, reset node |
+| `GET` / `POST` | `/api/system/tailscale` | Embedded Tailscale status (incl. `backend_state`, `auth_url`, `login_name`, `tailnet`) / update auth key, hostname (normalised to the `cloudvault` prefix; the saved name is returned), HTTPS, reset node |
+| `POST` | `/api/system/tailscale/login` | Start an interactive login (`{"force": true}` replaces an existing login; `{"cancel": true}` stops it) |
+| `POST` | `/api/system/reset` | Reset all settings (config file and Tailscale identity) and lock the server until it is set up again |
 
 ### Errors
 Every response carries an `X-Request-ID` header. Errors are JSON:

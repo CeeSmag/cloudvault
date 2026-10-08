@@ -62,6 +62,10 @@ func newDAVHandler() http.Handler {
 // failed attempts as the web login.
 func davAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serverLocked.Load() {
+			writeError(w, r, http.StatusServiceUnavailable, lockedMessage)
+			return
+		}
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil || ip == "" {
 			ip = r.RemoteAddr

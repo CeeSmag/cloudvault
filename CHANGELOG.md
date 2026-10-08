@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Tailscale login with a QR code or web link (dashboard → [4] → [1]); no auth
+  key needed. Re-login warns before overwriting an existing login.
+- Reset All Settings (dashboard → [4] → [7]): deletes the config and the
+  Tailscale identity, keeps stored files; the server locks until set up again.
+- Tailscale hostnames always start with `cloudvault` (VaultDrive detection);
+  old configs are migrated at startup.
 - Web UI uses the CloudVault colour palette (`frontend/src/assets/palette.css`).
 - Notifications for every action, loading/error/empty states, session-expiry
   redirect, folder in the URL (refresh, Back and links work), keyboard access,
@@ -14,6 +20,10 @@ All notable changes to this project are documented here. The format follows
 - Lint, type-check, unit tests and a bundle leak check for the frontend; CI.
 
 ### Fixed
+- No built-in master password: first-time setup requires a new one before
+  the server serves files.
+- Failed config saves in the dashboard are reported instead of ignored.
+- Tests run in a temporary HOME and can no longer touch the real ~/.config.
 - Text/Markdown/CSV previews and the editor showed empty files.
 - Health/diagnostics described the config file instead of the running server.
 - Archive downloads of files with commas in their names.

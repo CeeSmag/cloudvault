@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"embed"
 	"flag"
 	"fmt"
@@ -86,6 +87,10 @@ func main() {
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
 	if forceDashboard || (!forceServer && !flagPasswordProvided) {
 		checkAndPromptSelfInstall()
+		if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
+			os.Exit(1)
+		}
 		runInteractiveDashboard(cfg)
 		return
 	}
@@ -199,6 +204,8 @@ func newRouter() *http.ServeMux {
 	mux.Handle("/api/system/logs", system(allowMethods(handleSystemLogs, http.MethodGet, http.MethodHead)))
 	mux.Handle("/api/system/logs/clear", system(allowMethods(handleSystemLogsClear, http.MethodPost)))
 	mux.Handle("/api/system/tailscale", system(allowMethods(handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/tailscale/login", system(allowMethods(handleTailscaleLogin, http.MethodPost)))
+	mux.Handle("/api/system/reset", system(allowMethods(handleSystemReset, http.MethodPost)))
 
 	// WebDAV for the drive app and other WebDAV clients (app-password auth)
 	dav := newDAVHandler()
