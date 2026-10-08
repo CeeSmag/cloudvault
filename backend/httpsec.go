@@ -19,7 +19,9 @@ import (
 	"net/url"
 	"path"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type ctxKey int
@@ -52,6 +54,25 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, msg string) 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "request_id": id})
+}
+
+// writeErrorCode is writeError plus a machine-readable "code" (for example
+// "no_password", "bad_password", "rate_limited") that clients can act on.
+func writeErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, code string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code, "request_id": requestID(r)})
+}
+
+// writeRateLimited answers 429 with Retry-After (whole seconds, at least 1).
+func writeRateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration, msg string) {
+	secs := int((wait + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeErrorCode(w, r, http.StatusTooManyRequests, msg, "rate_limited")
 }
 
 // serverError logs err with the request ID and sends a generic 500.

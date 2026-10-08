@@ -191,6 +191,8 @@ func newRouter() *http.ServeMux {
 	// Public auth endpoints
 	mux.HandleFunc("/api/login", allowMethods(handleLogin, http.MethodPost))
 	mux.HandleFunc("/api/logout", allowMethods(handleLogout, http.MethodPost))
+	// Public identity check for clients: "is this a CloudVault server?"
+	mux.HandleFunc("/api/ping", allowMethods(handlePing, http.MethodGet, http.MethodHead))
 	mux.Handle("/api/session", authMiddleware(allowMethods(handleSession, http.MethodGet, http.MethodHead)))
 
 	// Protected file system API dispatcher (methods enforced per route)

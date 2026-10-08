@@ -284,6 +284,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 ## 9. REST API Specification
 
 ### Authentication Endpoints
+- `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","auth_required":true}`. Lets clients such as VaultDrive confirm that an address is a CloudVault server; it reveals nothing else (no host name, paths, users or Tailscale details).
 - `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie.
 - `POST /api/logout`: Clears session cookie.
 - `GET /api/session`: `200 {"authenticated":true}` with a valid session, `401` otherwise (cheap check used by the web UI).
@@ -335,6 +336,16 @@ Every response carries an `X-Request-ID` header. Errors are JSON:
 { "error": "Failed to read directory", "request_id": "3f9c2a7e1b0d4c55" }
 ```
 Messages are generic by design; the server log holds the details under the same request ID.
+
+Some errors add a machine-readable `code`:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| `401` | `no_password` | No credentials were sent (no `Authorization`, `X-CloudVault-Token`, `X-API-Key` or `cv_session` cookie). |
+| `401` | `bad_password` | Credentials were sent but did not match. |
+| `429` | `rate_limited` | Too many wrong passwords from this IP; retry after the `Retry-After` seconds. |
+
+Wrong passwords on `/api/login`, in API headers (`Bearer`, `X-CloudVault-Token`, `X-API-Key`) and on WebDAV all count towards one limit of 10 per minute per IP. Requests made directly from the server machine itself (the dashboard) are not throttled; requests through a proxy are.
 
 ---
 

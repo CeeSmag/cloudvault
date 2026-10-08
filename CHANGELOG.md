@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `GET /api/ping`: public identity check (`app`, `version`, `auth_required` only).
+- 401 errors carry `code` `no_password` / `bad_password`; 429 carries
+  `rate_limited` and `Retry-After`.
 - Ctrl+Q in the dashboard stops the CloudVault service and the tray and exits,
   after a warning and confirmation; startup at boot is unchanged and the next
   dashboard launch starts both again.
@@ -28,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 - Lint, type-check, unit tests and a bundle leak check for the frontend; CI.
 
 ### Fixed
+- Security: wrong passwords sent in API headers (`Bearer`, `X-CloudVault-Token`,
+  `X-API-Key`) were never throttled, allowing the master password to be
+  brute-forced through the API. They now share /api/login's per-IP limit.
 - No built-in master password: first-time setup requires a new one before
   the server serves files.
 - Failed config saves in the dashboard are reported instead of ignored.

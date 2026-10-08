@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"os"
 	"path"
@@ -66,24 +65,23 @@ func davAuth(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusServiceUnavailable, lockedMessage)
 			return
 		}
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || ip == "" {
-			ip = r.RemoteAddr
-		}
+		ip := clientIP(r)
 		_, pass, hasAuth := r.BasicAuth()
-		if hasAuth && !checkLoginRateLimit(ip) {
-			writeError(w, r, http.StatusTooManyRequests, "Too many failed sign-in attempts. Please wait 1 minute.")
-			return
+		if hasAuth {
+			if wait := loginRetryAfter(ip); wait > 0 {
+				writeRateLimited(w, r, wait, "Too many failed sign-in attempts. Please wait 1 minute.")
+				return
+			}
 		}
 		if !hasAuth {
 			w.Header().Set("WWW-Authenticate", `Basic realm="CloudVault", charset="UTF-8"`)
-			writeError(w, r, http.StatusUnauthorized, "Authentication required")
+			writeErrorCode(w, r, http.StatusUnauthorized, "Authentication required", "no_password")
 			return
 		}
 		if _, ok := checkAppPassword(pass); !ok {
 			recordFailedLogin(ip)
 			w.Header().Set("WWW-Authenticate", `Basic realm="CloudVault", charset="UTF-8"`)
-			writeError(w, r, http.StatusUnauthorized, "Invalid app password")
+			writeErrorCode(w, r, http.StatusUnauthorized, "Invalid app password", "bad_password")
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -48,12 +48,20 @@ func initAuth() {
 	_ = os.WriteFile(keyPath, sessionSecret, 0600)
 }
 
-func checkLoginRateLimit(ip string) bool {
+// Failed sign-ins allowed per IP within loginWindowDur.
+const (
+	maxFailedLogins = 10
+	loginWindowDur  = time.Minute
+)
+
+// loginRetryAfter returns how long ip must wait before trying a password
+// again (0 when it may try now). The /api/login, API-header and WebDAV
+// failures all count in this one per-IP limiter.
+func loginRetryAfter(ip string) time.Duration {
 	failedLoginsMu.Lock()
 	defer failedLoginsMu.Unlock()
-
 	now := time.Now()
-	cutoff := now.Add(-1 * time.Minute)
+	cutoff := now.Add(-loginWindowDur)
 	attempts := failedLogins[ip]
 	valid := attempts[:0]
 	for _, t := range attempts {
@@ -62,12 +70,32 @@ func checkLoginRateLimit(ip string) bool {
 		}
 	}
 	if len(valid) == 0 {
-		delete(failedLogins, ip) // keep the map from growing without bound
-	} else {
-		failedLogins[ip] = valid
+		delete(failedLogins, ip)
+		return 0
 	}
-	// Allow up to 10 failed attempts per minute per IP
-	return len(valid) < 10
+	failedLogins[ip] = valid
+	if len(valid) < maxFailedLogins {
+		return 0
+	}
+	// Allowed again once the oldest counted failure leaves the window.
+	return valid[len(valid)-maxFailedLogins].Add(loginWindowDur).Sub(now)
+}
+
+// clientIP is the request's remote IP (without the port).
+func clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || ip == "" {
+		return r.RemoteAddr
+	}
+	return ip
+}
+
+// headerCredentials reports whether the request sent a password or token in
+// a header (Authorization, X-CloudVault-Token, X-API-Key).
+func headerCredentials(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Authorization")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-CloudVault-Token")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-API-Key")) != ""
 }
 
 func recordFailedLogin(ip string) {
@@ -123,8 +151,8 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		clientIP = r.RemoteAddr
 	}
 
-	if !checkLoginRateLimit(clientIP) {
-		writeError(w, r, http.StatusTooManyRequests, "Too many failed login attempts. Please wait 1 minute before retrying.")
+	if wait := loginRetryAfter(clientIP); wait > 0 {
+		writeRateLimited(w, r, wait, "Too many failed login attempts. Please wait 1 minute before retrying.")
 		return
 	}
 
@@ -195,8 +223,30 @@ func authMiddleware(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusServiceUnavailable, lockedMessage)
 			return
 		}
+		// Passwords sent in headers (Bearer, X-CloudVault-Token, X-API-Key)
+		// share /api/login's per-IP limit, so the master password cannot be
+		// brute-forced through the API. The dashboard on this machine is
+		// exempt (a stale password must not lock it out); cookies are not
+		// counted (an expired browser session is not a guess).
+		ip := clientIP(r)
+		throttled := headerCredentials(r) && !isDirectLocalRequest(r)
+		if throttled {
+			if wait := loginRetryAfter(ip); wait > 0 {
+				writeRateLimited(w, r, wait, "Too many failed sign-in attempts. Please wait before retrying.")
+				return
+			}
+		}
 		if !hasValidSession(r) {
-			writeError(w, r, http.StatusUnauthorized, "Unauthorized: authentication required")
+			code := "bad_password"
+			if !headerCredentials(r) {
+				if _, err := r.Cookie("cv_session"); err != nil {
+					code = "no_password"
+				}
+			}
+			if throttled {
+				recordFailedLogin(ip)
+			}
+			writeErrorCode(w, r, http.StatusUnauthorized, "Unauthorized: authentication required", code)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -237,4 +287,17 @@ func hasValidSession(r *http.Request) bool {
 	// 3. Browser session cookie: cv_session
 	cookie, err := r.Cookie("cv_session")
 	return err == nil && verifySessionToken(cookie.Value)
+}
+
+// handlePing serves GET/HEAD /api/ping without authentication so clients
+// (VaultDrive) can tell a CloudVault server from any other web server. It
+// reveals only the app name and version: no host, paths, users or Tailscale
+// details.
+func handlePing(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"app":           "cloudvault",
+		"version":       Version,
+		"auth_required": true,
+	})
 }

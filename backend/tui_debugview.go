@@ -55,7 +55,7 @@ func (a *dashApp) renderDebugCenter(cols, rows int) []string {
 		debugStatus = "ON"
 	}
 	header := panelTop(fitSegments([]stripSeg{
-		{"CloudVault v1.2.0", 100},
+		{"CloudVault v" + Version, 100},
 		{"Debugging & Diagnostic Center", 90},
 		{"Mode: " + debugStatus, 50},
 		{a.now().Format("15:04:05"), 40},

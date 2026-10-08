@@ -69,7 +69,7 @@ func countTrue(b []bool) int {
 // renderHeader draws the top strip: ╭─┐ CloudVault v1.2.0 │ host │ OS │ Load │ clock ┌──╮
 func (a *dashApp) renderHeader(s dashSnapshot, cols int) string {
 	segs := []stripSeg{
-		{"CloudVault v1.2.0", 100},
+		{"CloudVault v" + Version, 100},
 		{s.Met.Hostname, 60},
 		{osSegment(s.Met.OSName), 20},
 		{fmt.Sprintf("Load: %.2f", s.Met.Load1m), 40},
