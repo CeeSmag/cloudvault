@@ -31,6 +31,14 @@ type dashSnapshot struct {
 	TxRateStr string
 	Uptime    string
 	CVUptime  string
+
+	Home       string // the user's home folder (shown as ~)
+	ConfigFile string // the config file path
+
+	TSS    tsServiceStatus // login state from the running service's API
+	TSSErr string          // why TSS is unavailable (e.g. the service is not running)
+	FW     fwState         // ufw state for the listen port
+	LAN    []string        // local-network URLs of the web app
 }
 
 // diagSnapshot feeds the Diagnostic Center views.
@@ -55,6 +63,8 @@ type dashData struct {
 	kickSlow chan struct{}
 	kickDiag chan struct{}
 	updated  chan struct{} // non-blocking "something changed" signal
+
+	running sync.WaitGroup // the collector goroutines (see Wait)
 }
 
 func newDashData(cfg *Config) *dashData {
@@ -116,21 +126,18 @@ func (d *dashData) NetSamples() []tsSample {
 
 // Start launches the collector goroutines; they stop when ctx is cancelled.
 func (d *dashData) Start(ctx context.Context) {
-	go d.fastLoop(ctx)
-	go d.slowLoop(ctx)
-	go d.diagLoop(ctx)
-}
-
-// WaitReady blocks until the first slow probe finished or timeout elapsed.
-func (d *dashData) WaitReady(timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if d.Snapshot().Ready {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	d.running.Add(3)
+	for _, loop := range []func(context.Context){d.fastLoop, d.slowLoop, d.diagLoop} {
+		go func() {
+			defer d.running.Done()
+			loop(ctx)
+		}()
 	}
 }
+
+// Wait blocks until the collectors started by Start have stopped (after
+// their context was cancelled).
+func (d *dashData) Wait() { d.running.Wait() }
 
 // fastLoop samples cheap /proc counters exactly once per second, so the
 // graphs have a uniform time axis no matter how often the UI redraws.
@@ -181,12 +188,16 @@ func (d *dashData) sampleFast(now time.Time) {
 func (d *dashData) slowLoop(ctx context.Context) {
 	defer tuiPanicGuard()
 	for {
-		cfg := d.cfg.Load()
+		cfg := loadConfig() // settings may change outside the dashboard
+		d.setConfig(cfg)
 		online, _ := checkCloudVaultStatus(cfg.ListenAddr)
 		sys := getCloudVaultServiceStatus()
 		storage := getStorageStats(cfg.StorageDir)
 		ts := getTailscaleLiveInfoCached()
 		tsEnabled := isTailscaledEnabled()
+		tss, tssErr := fetchTailscaleStatus(cfg)
+		fw := readFirewall(listenPort(cfg.ListenAddr))
+		lan := lanWebURLs(cfg.ListenAddr)
 
 		d.mu.Lock()
 		d.snap.CVOnline = online
@@ -194,6 +205,13 @@ func (d *dashData) slowLoop(ctx context.Context) {
 		d.snap.Storage = storage
 		d.snap.TS = ts
 		d.snap.TSEnabled = tsEnabled
+		d.snap.TSS, d.snap.TSSErr = tss, ""
+		if tssErr != nil {
+			d.snap.TSSErr = tssErr.Error()
+		}
+		d.snap.FW = fw
+		d.snap.LAN = lan
+		d.snap.Home, d.snap.ConfigFile = getUserHome(), configFilePath()
 		d.snap.Ready = true
 		d.mu.Unlock()
 		d.notify()

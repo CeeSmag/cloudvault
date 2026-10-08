@@ -177,39 +177,6 @@ func TestTailscaleAPINormalizesHostname(t *testing.T) {
 // Overwrite warning
 // ---------------------------------------------------------------------------
 
-func TestConfirmOverwriteLogin(t *testing.T) {
-	running := tsServiceStatus{BackendState: tsStateRunning, LoginName: "user@example.com", Tailnet: "example.ts.net"}
-	cases := []struct {
-		name  string
-		st    tsServiceStatus
-		input string
-		want  bool
-		warn  bool
-	}{
-		{"not logged in", tsServiceStatus{BackendState: tsStateNeedsLogin}, "", true, false},
-		{"stopped", tsServiceStatus{BackendState: tsStateStopped}, "no\n", true, false},
-		{"running, yes", running, "yes\n", true, true},
-		{"running, y", running, "y\n", false, true},
-		{"running, YES", running, "YES\n", false, true},
-		{"running, empty", running, "\n", false, true},
-		{"running, EOF", running, "", false, true},
-	}
-	for _, c := range cases {
-		var out bytes.Buffer
-		got := confirmOverwriteLogin(&out, bufio.NewReader(strings.NewReader(c.input)), c.st)
-		if got != c.want {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-		}
-		text := out.String()
-		if c.warn != strings.Contains(text, "OVERWRITES") {
-			t.Errorf("%s: warning shown = %v, want %v", c.name, !c.warn, c.warn)
-		}
-		if c.warn && (!strings.Contains(text, "user@example.com (example.ts.net)") || !strings.Contains(text, "cloudvault-1")) {
-			t.Errorf("%s: warning text incomplete:\n%s", c.name, text)
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Reset All Settings
 // ---------------------------------------------------------------------------

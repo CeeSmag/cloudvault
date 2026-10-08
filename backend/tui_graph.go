@@ -196,7 +196,7 @@ type trafficView struct {
 }
 
 func (a *dashApp) traffic(cells int) trafficView {
-	vals := resampleWindow(a.data.NetSamples(), a.now(), graphWindow, 2*cells)
+	vals := resampleWindow(a.b.NetSamples(), a.now(), graphWindow, 2*cells)
 	return trafficView{vals: vals, scale: graphScale(vals)}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -737,157 +738,6 @@ var (
 	spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
 
-var (
-	unreadKey    byte
-	hasUnreadKey bool
-	readKeyMu    sync.Mutex
-)
-
-// drainEscapeSequence consumes any remaining bytes of an escape sequence (e.g. touchpad scroll, cursor keys).
-// Returns true if following bytes were drained (i.e. it was a multi-byte escape sequence).
-func drainEscapeSequence() bool {
-	fd := int(os.Stdin.Fd())
-	discard := make([]byte, 128)
-	totalDrained := 0
-	for {
-		var rSet unix.FdSet
-		rSet.Zero()
-		rSet.Set(fd)
-		tv := unix.NsecToTimeval((20 * time.Millisecond).Nanoseconds())
-		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-		if err != nil || n <= 0 {
-			break
-		}
-		nRead, _ := unix.Read(fd, discard)
-		if nRead <= 0 {
-			break
-		}
-		totalDrained += nRead
-	}
-	return totalDrained > 0
-}
-
-// drainPendingNewline consumes an immediate trailing \r or \n if present within 50ms,
-// or buffers any other key pressed in rapid succession into unreadKey.
-func drainPendingNewline() {
-	fd := int(os.Stdin.Fd())
-	var rSet unix.FdSet
-	rSet.Zero()
-	rSet.Set(fd)
-	tv := unix.NsecToTimeval((50 * time.Millisecond).Nanoseconds())
-	n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-	if err == nil && n > 0 {
-		var b [1]byte
-		nRead, _ := unix.Read(fd, b[:])
-		if nRead > 0 {
-			if b[0] != '\r' && b[0] != '\n' {
-				unreadKey = b[0]
-				hasUnreadKey = true
-			}
-		}
-	}
-}
-
-// readDashboardKey reads a single hotkey or menu choice with a timeout.
-// It drains touchpad scroll escape sequences without screen echo or hanging.
-func readDashboardKey(timeout time.Duration) string {
-	readKeyMu.Lock()
-	defer readKeyMu.Unlock()
-
-	var first byte
-	if hasUnreadKey {
-		first = unreadKey
-		hasUnreadKey = false
-	} else {
-		fd := int(os.Stdin.Fd())
-		var rSet unix.FdSet
-		rSet.Zero()
-		rSet.Set(fd)
-		tv := unix.NsecToTimeval(timeout.Nanoseconds())
-		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-		if err != nil || n <= 0 {
-			return "" // timeout: live monitor tick
-		}
-		var b [1]byte
-		nRead, err := unix.Read(fd, b[:])
-		if err != nil || nRead <= 0 {
-			return "q"
-		}
-		first = b[0]
-	}
-
-	// 1. Escape sequence (touchpad scroll \x1bOA / \x1bOB, arrows, mouse events) vs standalone Esc
-	if first == 0x1b {
-		if drainEscapeSequence() {
-			return "" // Multi-byte sequence (touchpad scroll / arrow): discard completely!
-		}
-		return "esc" // Standalone Esc key pressed!
-	}
-
-	// 2. Enter / Carriage return
-	if first == '\r' || first == '\n' {
-		return "enter"
-	}
-
-	// 3. Digit '1': check if followed by '0'-'4' (for options 10-14) or newline within 350ms
-	if first == '1' {
-		fd := int(os.Stdin.Fd())
-		var rSet unix.FdSet
-		rSet.Zero()
-		rSet.Set(fd)
-		tv := unix.NsecToTimeval((350 * time.Millisecond).Nanoseconds())
-		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-		if err == nil && n > 0 {
-			var b2 [1]byte
-			nRead, _ := unix.Read(fd, b2[:])
-			if nRead > 0 {
-				if b2[0] >= '0' && b2[0] <= '4' {
-					drainPendingNewline()
-					return "1" + string(b2[0])
-				}
-				if b2[0] == '\r' || b2[0] == '\n' {
-					return "1"
-				}
-				unreadKey = b2[0]
-				hasUnreadKey = true
-				return "1"
-			}
-		}
-		return "1"
-	}
-
-	// 4. Digit '9': check if followed by '9' (for option 99) or newline within 350ms
-	if first == '9' {
-		fd := int(os.Stdin.Fd())
-		var rSet unix.FdSet
-		rSet.Zero()
-		rSet.Set(fd)
-		tv := unix.NsecToTimeval((350 * time.Millisecond).Nanoseconds())
-		n, err := unix.Select(fd+1, &rSet, nil, nil, &tv)
-		if err == nil && n > 0 {
-			var b2 [1]byte
-			nRead, _ := unix.Read(fd, b2[:])
-			if nRead > 0 {
-				if b2[0] == '9' {
-					drainPendingNewline()
-					return "99"
-				}
-				if b2[0] == '\r' || b2[0] == '\n' {
-					return "9"
-				}
-				unreadKey = b2[0]
-				hasUnreadKey = true
-				return "9"
-			}
-		}
-		return "9"
-	}
-
-	// 5. Other single keys ('2'-'8', 'q', 'r', 'o', 'd', 'l', 'm', etc.)
-	drainPendingNewline()
-	return strings.ToLower(string(first))
-}
-
 // getCPUUsage calculates true live CPU utilization percentage across ticks from /proc/stat.
 func getCPUUsage() float64 {
 	data, err := os.ReadFile("/proc/stat")
@@ -1117,91 +967,6 @@ func killLingeringServerProcesses() {
 	}
 }
 
-// handleStartCloudVault starts both CloudVault and Tailscale services, opens ports, and restores remote network access.
-func handleStartCloudVault(cfg *Config) {
-	fmt.Print("\033[H\033[2J") // Clear screen
-	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colBorder, ansiReset)
-	fmt.Printf("%s│         %sStarting CloudVault & Tailscale Services%s            │%s\n", colBorder, ansiBold+colNeonGreen, colBorder, ansiReset)
-	fmt.Printf("%s│ Opening network port and restoring local & remote access...    │%s\n", colBorder, ansiReset)
-	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colBorder, ansiReset)
-
-	// Step 1: Ensure systemd unit exists
-	if _, err := os.Stat(serviceUnitPath); err != nil {
-		fmt.Printf("%s[1/3]%s Installing systemd service unit...\n", ansiBold+colCyan, ansiReset)
-		installOrEnableSystemdService(cfg)
-	}
-
-	// Step 2: Make sure the service can start (moved binary, failed state, ...)
-	fmt.Printf("%s[2/3]%s Checking the installation...\n", ansiBold+colCyan, ansiReset)
-	for _, p := range repairInstallation(cfg, os.Stdout) {
-		fmt.Printf("  %s✗ %v%s\n", colRed, p, ansiReset)
-	}
-
-	// Step 3: Start and confirm it really runs
-	fmt.Printf("%s[3/3]%s Starting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
-	if err := startServiceVerified(cfg); err != nil {
-		fmt.Printf("  %s✗ %v%s\n\n", colRed, err, ansiReset)
-		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
-		waitForReturnKey()
-		invalidateTailscaleCache()
-		return
-	}
-	fmt.Printf("  %s✓ cloudvault.service is active and running.%s\n", colNeonGreen, ansiReset)
-	fmt.Printf("  %s✓ Network port %s is open and listening for connections.%s\n\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
-
-	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
-	fmt.Printf("  %s✓ CloudVault is completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
-	fmt.Printf("  Local URL:     %s\n", getLocalWebURL(cfg.ListenAddr))
-	for _, u := range lanWebURLs(cfg.ListenAddr) {
-		fmt.Printf("  Local network: %s%s%s\n", colCyan, u, ansiReset)
-	}
-	tsInfo := getTailscaleLiveInfo()
-	if tsInfo.ServeURL != "" {
-		fmt.Printf("  Tailscale URL: %s%s%s\n", colCyan, tsInfo.ServeURL, ansiReset)
-	}
-	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
-	invalidateTailscaleCache()
-	time.Sleep(1500 * time.Millisecond)
-}
-
-// handleStopCloudVault completely stops CloudVault (and embedded Tailscale), closes the port, and severs all outside access.
-func handleStopCloudVault(cfg *Config) bool {
-	fmt.Print("\033[H\033[2J") // Clear screen
-	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
-	fmt.Printf("%s│         %sStopping CloudVault Services%s                        │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
-	fmt.Printf("%s│ Halting daemons, closing ports, and severing all access...     │%s\n", colRed, ansiReset)
-	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
-
-	// Step 1: Stop CloudVault systemd service
-	fmt.Printf("%s[1/2]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
-	// Only "stop": the service stays enabled, so it still starts at boot.
-	if err := runPrivileged("systemctl", "stop", "cloudvault"); err != nil {
-		fmt.Printf("  %s✗ systemctl stop failed: %v%s\n\n", colRed, err, ansiReset)
-	} else {
-		fmt.Printf("  %s✓ cloudvault.service stopped.%s\n\n", colNeonGreen, ansiReset)
-	}
-
-	// Step 2: Terminate any lingering server processes
-	fmt.Printf("%s[2/2]%s Verifying clean shutdown...\n", ansiBold+colCyan, ansiReset)
-	killLingeringServerProcesses()
-
-	// Verification
-	time.Sleep(500 * time.Millisecond)
-	closed, _ := checkCloudVaultStatus(cfg.ListenAddr)
-	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
-	if !closed {
-		fmt.Printf("  %s✓ CloudVault is completely STOPPED and offline.%s\n", ansiBold+colNeonGreen, ansiReset)
-		fmt.Printf("  %s✓ Network port %s is closed. Incoming connections blocked.%s\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
-		fmt.Printf("  %s✓ Embedded Tailscale node stopped. Outside access is severed.%s\n", colNeonGreen, ansiReset)
-	} else {
-		fmt.Printf("  %s✗ CloudVault still answers on %s: it is NOT stopped.%s\n", colRed, formatListenAddr(cfg.ListenAddr), ansiReset)
-	}
-	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
-	invalidateTailscaleCache()
-	time.Sleep(2 * time.Second)
-	return !closed
-}
-
 // DesktopBrowserCheck contains the outcome of probing the host desktop session and browser launcher.
 type DesktopBrowserCheck struct {
 	Available bool
@@ -1341,96 +1106,8 @@ func lanInterfaceAddrs() []*net.IPNet {
 	return out
 }
 
-// handleOpenWebApp checks service health and desktop environment before opening the web client.
-func handleOpenWebApp(cfg *Config) {
-	fmt.Print("\033[H\033[2J") // Clear screen
-
-	// Step 1: Check if CloudVault is currently active
-	sysStatus := getCloudVaultServiceStatus()
-	online, _ := checkCloudVaultStatus(cfg.ListenAddr)
-	if !sysStatus.Active && !online {
-		fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colYellow, ansiReset)
-		fmt.Printf("%s│                 CloudVault Service is Offline                 │%s\n", ansiBold+colYellow, ansiReset)
-		fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colYellow, ansiReset)
-		fmt.Printf("  %sNotice:%s CloudVault is currently STOPPED or unreachable.\n", ansiBold+colYellow, ansiReset)
-		fmt.Printf("  Network port %s is closed.\n\n", formatListenAddr(cfg.ListenAddr))
-		fmt.Printf("  Please start the service first using menu option %s[1]%s.\n\n", ansiBold+colNeonGreen, ansiReset)
-		fmt.Printf("%s───────────────────────────────────────────────────────────────%s\n", colBorder, ansiReset)
-		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
-		waitForReturnKey()
-		return
-	}
-
-	// Step 2: Pre-check: Verify desktop environment and browser availability
-	browserCheck := checkDesktopEnvironmentWithBrowser()
-	if !browserCheck.Available {
-		tsInfo := getTailscaleLiveInfo()
-		fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
-		fmt.Printf("%s│                Cannot Open Web App in Browser                 │%s\n", ansiBold+colRed, ansiReset)
-		fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
-		fmt.Printf("  %sError:%s No desktop environment with a graphical browser detected!\n\n", ansiBold+colRed, ansiReset)
-		fmt.Printf("  %sReason:%s\n  • %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Reason)
-		fmt.Printf("  %sSession Details:%s\n", ansiBold+colWhite, ansiReset)
-		displayVal := os.Getenv("DISPLAY")
-		if displayVal == "" {
-			displayVal = "(unset)"
-		}
-		waylandVal := os.Getenv("WAYLAND_DISPLAY")
-		if waylandVal == "" {
-			waylandVal = "(unset)"
-		}
-		desktopVal := os.Getenv("XDG_CURRENT_DESKTOP")
-		if desktopVal == "" {
-			desktopVal = "(none)"
-		}
-		fmt.Printf("  • DISPLAY:         %s\n", displayVal)
-		fmt.Printf("  • WAYLAND_DISPLAY: %s\n", waylandVal)
-		fmt.Printf("  • Desktop Session: %s\n\n", desktopVal)
-		fmt.Printf("  %sAccess CloudVault remotely or via another machine:%s\n", ansiBold+colCyan, ansiReset)
-		fmt.Printf("  • Local Address:   %s\n", getLocalWebURL(cfg.ListenAddr))
-		if tsInfo.ServeURL != "" {
-			fmt.Printf("  • Tailscale HTTPS: %s%s%s\n", ansiBold+colNeonGreen, tsInfo.ServeURL, ansiReset)
-		} else {
-			fmt.Println("  • Tailscale HTTPS: (Tailscale mesh not connected)")
-		}
-		fmt.Printf("\n  %sTip:%s Access the URL above from a browser on any device in your network.\n\n", ansiBold+colOrange, ansiReset)
-		fmt.Printf("%s───────────────────────────────────────────────────────────────%s\n", colBorder, ansiReset)
-		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
-		waitForReturnKey()
-		return
-	}
-
-	// Step 3: Desktop and browser available: determine target URL and launch
-	tsInfo := getTailscaleLiveInfo()
-	targetURL := getLocalWebURL(cfg.ListenAddr)
-
-	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colCyan, ansiReset)
-	fmt.Printf("%s│                  Opening CloudVault Web App                   │%s\n", ansiBold+colCyan, ansiReset)
-	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colCyan, ansiReset)
-	fmt.Printf("  %sTarget URL:%s    %s%s%s\n", ansiBold+colWhite, ansiReset, colBrightCyan, targetURL, ansiReset)
-	if tsInfo.ServeURL != "" {
-		fmt.Printf("  %sTailscale URL:%s %s%s%s (for remote devices)\n", ansiDim, ansiReset, colGreen, tsInfo.ServeURL, ansiReset)
-	}
-	fmt.Printf("  %sOpener:%s        %s\n\n", ansiBold+colWhite, ansiReset, browserCheck.Opener)
-	fmt.Printf("  %s✓ Launching default browser...%s\n\n", colNeonGreen, ansiReset)
-
-	launchArgs := append(browserCheck.Args, targetURL)
-	cmd := exec.Command(browserCheck.Opener, launchArgs...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		fmt.Printf("  %sFailed to launch browser (%s): %v%s\n\n", colRed, browserCheck.Opener, err, ansiReset)
-		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
-		waitForReturnKey()
-		return
-	}
-
-	time.Sleep(1200 * time.Millisecond)
-}
-
 // createAndInstallSystemdUnit generates and installs the systemd unit file to /etc/systemd/system/cloudvault.service.
-func createAndInstallSystemdUnit(cfg *Config) error {
+func createAndInstallSystemdUnit(cfg *Config, out io.Writer) error {
 	currentUser, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("unable to detect current user: %w", err)
@@ -1444,7 +1121,7 @@ func createAndInstallSystemdUnit(cfg *Config) error {
 	// The service runs the fixed installed copy, never a build inside a
 	// project or download folder that may move (see selfheal.go).
 	if _, err := syncInstalledBinary(currentExecutable()); err != nil {
-		fmt.Printf("%sWarning: %v%s\n", colYellow, err, ansiReset)
+		fmt.Fprintf(out, "%sWarning: %v%s\n", colYellow, err, ansiReset)
 	}
 	realExe := installedOrCurrent()
 	if realExe == "" {
@@ -1516,7 +1193,7 @@ WantedBy=multi-user.target
 		return fmt.Errorf("error writing temporary service file: %w", err)
 	}
 
-	fmt.Printf("Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
+	fmt.Fprintf(out, "Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
 	if err := runPrivileged("cp", tmpFile, serviceUnitPath); err != nil {
 		return fmt.Errorf("failed to install service file: %w", err)
 	}
@@ -1531,74 +1208,17 @@ WantedBy=multi-user.target
 		gid, _ = strconv.Atoi(currentUser.Gid)
 	}
 	if err := installTrayAutostart(userHome, realExe, uid, gid); err != nil {
-		fmt.Printf("%sWarning: could not add the tray to your login: %v%s\n", colYellow, err, ansiReset)
+		fmt.Fprintf(out, "%sWarning: could not add the tray to your login: %v%s\n", colYellow, err, ansiReset)
 	} else if os.Geteuid() != 0 {
 		startTrayNow(realExe)
 	}
 	return nil
 }
 
-// toggleStartupService toggles CloudVault startup service between enabled and disabled.
-func toggleStartupService(cfg *Config) {
-	fmt.Print("\033[H\033[2J") // Clear screen
-	sysStatus := getCloudVaultServiceStatus()
-	isEnabled := sysStatus.Enabled
-	if !isEnabled {
-		if err := exec.Command("systemctl", "is-enabled", "--quiet", "cloudvault").Run(); err == nil {
-			isEnabled = true
-		}
-	}
-
-	fmt.Printf("\n%s=================================================================%s\n", colBorder, ansiReset)
-	fmt.Printf("         %s[8] Toggle CloudVault Startup Service (systemd)%s\n", ansiBold+colCyan, ansiReset)
-	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
-
-	if isEnabled {
-		fmt.Printf("Startup service is currently: %s[ENABLED / ON ✓]%s\n", colNeonGreen, ansiReset)
-		fmt.Printf("Disabling automatic startup on boot...\n\n")
-
-		cmd := exec.Command("sudo", "systemctl", "disable", "cloudvault")
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-		if err := cmd.Run(); err != nil {
-			fmt.Printf("\n%s✗ Failed to disable startup service: %v%s\n", colRed, err, ansiReset)
-		} else {
-			fmt.Printf("\n%s✓ CloudVault startup service successfully DISABLED [OFF ✗]%s\n", ansiBold+colNeonGreen, ansiReset)
-			fmt.Printf("  CloudVault will not start automatically on system boot.\n")
-		}
-	} else {
-		fmt.Printf("Startup service is currently: %s[DISABLED / OFF ✗]%s\n", colRed, ansiReset)
-		fmt.Printf("Enabling automatic startup on boot...\n\n")
-
-		if _, err := os.Stat(serviceUnitPath); err != nil {
-			fmt.Println("Unit file /etc/systemd/system/cloudvault.service not found. Installing unit file...")
-			if err := createAndInstallSystemdUnit(cfg); err != nil {
-				fmt.Printf("\n%s✗ Failed to install service unit: %v%s\n", colRed, err, ansiReset)
-				time.Sleep(2 * time.Second)
-				return
-			}
-		}
-
-		cmd := exec.Command("sudo", "systemctl", "enable", "cloudvault")
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-		if err := cmd.Run(); err != nil {
-			fmt.Printf("\n%s✗ Failed to enable startup service: %v%s\n", colRed, err, ansiReset)
-		} else {
-			fmt.Printf("\n%s✓ CloudVault startup service successfully ENABLED [ON ✓]%s\n", ansiBold+colNeonGreen, ansiReset)
-			fmt.Printf("  CloudVault will now start automatically whenever the system boots.\n")
-		}
-	}
-
-	time.Sleep(1500 * time.Millisecond)
-}
-
 // installOrEnableSystemdService dynamically configures and enables systemd service for any user and host.
 func installOrEnableSystemdService(cfg *Config) {
 	fmt.Printf("\n%s[8] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
-	if err := createAndInstallSystemdUnit(cfg); err != nil {
+	if err := createAndInstallSystemdUnit(cfg, os.Stdout); err != nil {
 		fmt.Printf("Error installing systemd unit: %v\n", err)
 		return
 	}
@@ -1611,19 +1231,6 @@ func installOrEnableSystemdService(cfg *Config) {
 
 	fmt.Printf("%sCloudVault service configured and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
 	time.Sleep(2 * time.Second)
-}
-
-// waitForReturnKey waits for a single keypress (Enter, Space, 'b', 'q', or Esc) to return.
-func waitForReturnKey() {
-	_ = setTerminalRaw(true)
-	defer func() { _ = setTerminalRaw(false) }()
-	for {
-		k := readDashboardKey(500 * time.Millisecond)
-		switch k {
-		case "enter", "q", "b", "back", " ", "\x1b", "esc":
-			return
-		}
-	}
 }
 
 // colorizeLogLine applies TrueColor highlights to log lines based on level and status codes.

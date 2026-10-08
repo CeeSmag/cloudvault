@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -16,73 +14,6 @@ import (
 // testSizes are the terminal sizes every view and modal must fit exactly.
 var testSizes = [][2]int{
 	{1, 1}, {39, 9}, {40, 10}, {60, 16}, {80, 24}, {100, 24}, {120, 30}, {160, 50}, {250, 80},
-}
-
-// newTestApp returns an app with deterministic, deliberately awkward data
-// (long values, emoji, CJK) and a fixed clock. Actions are recorded, never run.
-func newTestApp(t *testing.T, populated bool) (*dashApp, *[]string) {
-	t.Helper()
-	cfg := &Config{
-		ListenAddr:        "127.0.0.1:8080",
-		StorageDir:        t.TempDir(),
-		MasterPassword:    "test-password",
-		MaxUploadMB:       5000,
-		TrashTTLDays:      30,
-		TailscaleHostname: "cloudvault",
-	}
-	a := newDashApp(cfg)
-	now := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
-	a.now = func() time.Time { return now }
-	var actions []string
-	a.runAction = func(name string, _ func(*bufio.Reader)) { actions = append(actions, name) }
-
-	if populated {
-		a.data.snap = dashSnapshot{
-			Ready:    true,
-			CVOnline: true,
-			Sys:      SystemdStatus{Active: true, Enabled: true, PID: 4242},
-			Storage:  StorageStats{TotalGB: 931.5, UsedGB: 412.3, FreeGB: 519.2, Pct: 44.3},
-			TS: TailscaleLiveInfo{
-				Connected: true, IP: "192.0.2.10", MagicDNS: "cloudvault.example.ts.net",
-				ServeURL: "https://cloudvault.example.ts.net", ServeActive: true, PeersCount: 3,
-				PeersList: []string{"服务器-节点 [This PC]", "phone 📱 [Online]", "desktop [Online]"},
-			},
-			TSEnabled: true,
-			Met: SystemMetrics{Hostname: "test-host-名前", OSName: "Example Linux 1.0", Load1m: 1.23,
-				MemTotalGB: 31.2, MemUsedGB: 12.4, MemPct: 39.7, CloudPID: 4242},
-			CPUPct: 12.5, RxRateStr: "1.2 MB/s", TxRateStr: "340.0 KB/s",
-			Uptime: "3d 04h 05m", CVUptime: "01h 02m 03s",
-		}
-		for i := 300; i >= 0; i-- {
-			v := 2e4 + 1.5e4*math.Sin(float64(i)/5)
-			if i > 40 && i < 46 {
-				v = 3.2e6
-			}
-			a.data.net.Add(now.Add(-time.Duration(i)*time.Second), v)
-		}
-		a.data.diag = diagSnapshot{
-			Report: &DoctorReport{
-				OverallStatus: "DEGRADED",
-				Checks: []DoctorCheckItem{
-					{Name: "Storage", Status: "PASS", Details: "writable"},
-					{Name: "Port", Status: "FAIL", Details: "closed", Error: "connection refused ⚠️ with a very long explanation that will not fit"},
-				},
-				Metrics:       map[string]interface{}{"goroutines": 12, "heap_alloc_mb": 3.2, "sys_ram_mb": 12.0, "cpu_cores": 8},
-				ActiveStreams: []ActiveStreamInfo{{ID: "stream-identifier-that-is-quite-long-indeed", Path: "/srv/media/動画/film.mkv", ClientIP: "192.0.2.20", Quality: "1080p", Duration: "3m"}},
-				RecentErrors: []LogEntry{
-					{Level: LevelError, Category: "HTTP", Message: "upload failed", StatusCode: 500, ClientIP: "192.0.2.30", Details: "disk full"},
-					{Level: LevelWarn, Category: "AUTH", Message: "bad login", StatusCode: 401},
-				},
-			},
-			Trashed:  7,
-			LogLines: []string{"[INFO] started", "GET /api/files -> 200 (3ms)", "📦 emoji line 漢字"},
-		}
-		for i := 0; i < 40; i++ {
-			a.data.diag.Report.RecentErrors = append(a.data.diag.Report.RecentErrors,
-				LogEntry{Level: LevelWarn, Category: "TEST", Message: fmt.Sprintf("warning %d", i)})
-		}
-	}
-	return a, &actions
 }
 
 // assertFrame checks the frame is exactly rows lines of exactly cols columns.
@@ -101,76 +32,22 @@ func assertFrame(t *testing.T, name string, lines []string, cols, rows int) {
 	}
 }
 
-func TestEveryViewFitsEverySize(t *testing.T) {
-	type state struct {
-		name  string
-		view  viewKind
-		modal modalKind
-	}
-	states := []state{
-		{"dashboard", viewDash, modalNone},
-		{"debug", viewDebug, modalNone},
-		{"logs", viewLogs, modalNone},
-		{"streams", viewStreams, modalNone},
-		{"doctor", viewDebug, modalDoctor},
-		{"errors", viewDebug, modalErrors},
-		{"export-pending", viewDebug, modalExport},
-	}
-	for _, populated := range []bool{false, true} {
-		a, _ := newTestApp(t, populated)
-		a.cmd = "1"
-		for _, st := range states {
-			for _, sz := range testSizes {
-				cols, rows := sz[0], sz[1]
-				a.view, a.modal = st.view, st.modal
-				name := fmt.Sprintf("%s(populated=%v)", st.name, populated)
-				assertFrame(t, name, a.render(cols, rows), cols, rows)
-
-				if st.modal != modalNone && cols >= minCols && rows >= minRows {
-					box := a.renderModal(cols, rows)
-					if len(box) > rows-2 || TextWidth(box[0]) > cols-2 {
-						t.Fatalf("%s %dx%d: modal %dx%d overflows", name, cols, rows, TextWidth(box[0]), len(box))
-					}
-					for _, l := range box {
-						if TextWidth(l) != TextWidth(box[0]) {
-							t.Fatalf("%s %dx%d: ragged modal line", name, cols, rows)
-						}
-					}
-				}
-			}
-		}
-		// Export result variants.
-		a.view, a.modal = viewDebug, modalExport
-		for _, res := range []exportResult{{done: true, path: "/tmp/x.txt", size: 12}, {done: true, err: fmt.Errorf("permission denied")}} {
-			a.export = res
-			for _, sz := range testSizes {
-				assertFrame(t, "export", a.render(sz[0], sz[1]), sz[0], sz[1])
-			}
-		}
-		// Flash message in the footer.
-		a.view, a.modal = viewDash, modalNone
-		a.setFlash("Invalid option: 42. " + invalidOptHint)
-		for _, sz := range testSizes {
-			assertFrame(t, "flash", a.render(sz[0], sz[1]), sz[0], sz[1])
-		}
-	}
-}
-
 func TestEveryWidthInBetween(t *testing.T) {
 	a, _ := newTestApp(t, true)
 	for cols := 1; cols <= 140; cols++ {
 		for _, rows := range []int{9, 10, 14, 20, 24, 29, 36, 45} {
-			for _, v := range []viewKind{viewDash, viewDebug, viewLogs, viewStreams} {
+			for _, v := range []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort, viewDrive} {
 				a.view = v
-				assertFrame(t, fmt.Sprintf("view%d", v), a.render(cols, rows), cols, rows)
+				assertCanvas(t, fmt.Sprintf("view%d", v), a.render(cols, rows), cols, rows)
 			}
 		}
 	}
 }
 
-func TestComposeFrameNeverScrolls(t *testing.T) {
+func TestCanvasFrameNeverScrolls(t *testing.T) {
 	a, _ := newTestApp(t, true)
-	out := composeFrame(a.render(80, 24), true)
+	a.openResetAll() // with a pop-up on top
+	out := a.render(80, 24).String()
 	if strings.ContainsAny(out, "\n\r") {
 		t.Fatal("frame output must position rows absolutely, never with newlines")
 	}
@@ -184,7 +61,7 @@ func TestComposeFrameNeverScrolls(t *testing.T) {
 
 func TestDashboardElementsPreserved(t *testing.T) {
 	a, _ := newTestApp(t, true)
-	text := stripANSI(strings.Join(a.render(160, 50), "\n"))
+	text := stripANSI(strings.Join(frame(a, 160, 50), "\n"))
 	for _, want := range []string{
 		"CloudVault v1.2.0", "test-host-名前", "Example Linux 1.0", "Load: 1.23", "15:04:05",
 		"CloudVault System", "● ONLINE", "cloudvault.service", "CPU", "RAM", "Disk", "Storage", "Net", "Daemon", "Uptime",
@@ -219,11 +96,11 @@ func TestNarrowFooterKeepsQuitAndPrompt(t *testing.T) {
 
 func TestCompactMenuShowsEnlargeHint(t *testing.T) {
 	a, _ := newTestApp(t, true)
-	text := stripANSI(strings.Join(a.render(60, 16), "\n"))
+	text := stripANSI(strings.Join(frame(a, 60, 16), "\n"))
 	if !strings.Contains(text, "enlarge the window") {
 		t.Fatalf("expected enlarge hint at 60x16:\n%s", text)
 	}
-	if !strings.Contains(stripANSI(strings.Join(a.render(39, 9), "")), "Terminal too small") {
+	if !strings.Contains(stripANSI(strings.Join(frame(a, 39, 9), "")), "Terminal too small") {
 		t.Fatal("expected too-small notice at 39x9")
 	}
 }
@@ -410,75 +287,86 @@ func typeKeys(a *dashApp, s string) {
 
 func TestCommandLineDispatch(t *testing.T) {
 	cases := []struct {
-		keys   string
-		wait   bool // let the 350 ms second-digit timeout elapse
-		action string
-		view   viewKind
-		quit   bool
-		flash  bool
+		keys  string
+		wait  bool   // let the 350 ms second-digit timeout elapse
+		call  string // backend call recorded (after background work settles)
+		view  viewKind
+		modal modalKind
+		edit  string // editor opened for this setting
+		quit  bool
+		flash bool // "Invalid option" flash
 	}{
-		{keys: "1", wait: true, action: "start"},
-		{keys: "1\n", action: "start"},
-		{keys: "s", action: "start"},
-		{keys: "2", action: "stop"},
-		{keys: "x", action: "stop"},
-		{keys: "3", action: "password"},
-		{keys: "4", action: "tailscale"},
-		{keys: "t", action: "tailscale"},
-		{keys: "5", action: "storage"},
+		{keys: "1", wait: true, call: "do:start"},
+		{keys: "1\n", call: "do:start"},
+		{keys: "s", call: "do:start"},
+		{keys: "2", call: "do:stop"},
+		{keys: "x", call: "do:stop"},
+		{keys: "3", modal: modalEdit, edit: setPassword},
+		{keys: "4", view: viewTailscale},
+		{keys: "t", view: viewTailscale},
+		{keys: "5", modal: modalEdit, edit: setStorage},
 		{keys: "6", view: viewDebug},
 		{keys: "d", view: viewDebug},
 		{keys: "D", view: viewDebug},
-		{keys: "7", action: "port"},
-		{keys: "8", action: "startup"},
-		{keys: "9", wait: true, action: "tailscale-embedded"},
-		{keys: "9\n", action: "tailscale-embedded"},
-		{keys: "10", action: "max-upload"},
-		{keys: "11", action: "trash-ttl"},
-		{keys: "12", action: "tailscale-https"},
-		{keys: "13", action: "open"},
-		{keys: "o", action: "open"},
-		{keys: "99", action: "uninstall"},
-		{keys: "r", action: "restart"},
-		{keys: "l", action: "journal"},
+		{keys: "7", view: viewPort},
+		{keys: "8", call: "do:startup"},
+		{keys: "9", wait: true, call: "do:ts_enabled"},
+		{keys: "9\n", call: "do:ts_enabled"},
+		{keys: "10", modal: modalEdit, edit: setMaxUpload},
+		{keys: "11", modal: modalEdit, edit: setTrashTTL},
+		{keys: "12", call: "do:ts_https"},
+		{keys: "13", call: "do:open_web"},
+		{keys: "o", call: "do:open_web"},
+		{keys: "99", modal: modalTyped},
+		{keys: "r", call: "do:restart"},
+		{keys: "l", call: "journal"},
 		{keys: "q", quit: true},
 		{keys: "Q", quit: true},
 		{keys: "m"},
 		{keys: "\n"},
 		{keys: "15", flash: true},
-		{keys: "14", action: "drive-access"},
+		{keys: "14", view: viewDrive},
 		{keys: "16", flash: true},
 		{keys: "0", flash: true},
 		{keys: "z", flash: true},
-		{keys: "1\x7f2", action: "stop"}, // backspace edits the command line
-		{keys: "1\x1b[A", wait: true, action: "start"},
+		{keys: "1\x7f2", call: "do:stop"}, // backspace edits the command line
+		{keys: "1\x1b[A", wait: true, call: "do:start"},
 		{keys: "\x1b[<64;40;25M"}, // mouse scroll is ignored
 	}
 	for _, c := range cases {
-		a, actions := newTestApp(t, true)
+		a, fb := newTestApp(t, true)
 		start := a.now()
 		typeKeys(a, c.keys)
 		if c.wait {
-			if len(*actions) != 0 {
-				t.Errorf("%q: ran %v before the second-digit timeout", c.keys, *actions)
+			settle(a)
+			if len(fb.mutating()) != 0 {
+				t.Errorf("%q: ran %v before the second-digit timeout", c.keys, fb.mutating())
 			}
 			a.onTick(start.Add(cmdWait + time.Millisecond))
 		}
-		got := strings.Join(*actions, ",")
-		if got != c.action {
-			t.Errorf("%q: actions %q, want %q", c.keys, got, c.action)
+		settle(a)
+		calls := append(fb.mutating(), "")
+		if fb.has("journal") {
+			calls[0] = "journal"
+		}
+		if got := calls[0]; got != c.call {
+			t.Errorf("%q: backend call %q, want %q (all: %v)", c.keys, got, c.call, fb.calls)
 		}
 		if a.view != c.view {
 			t.Errorf("%q: view %d, want %d", c.keys, a.view, c.view)
 		}
+		if a.modal != c.modal {
+			t.Errorf("%q: modal %d, want %d", c.keys, a.modal, c.modal)
+		}
+		if c.edit != "" && (a.edit == nil || a.edit.key != c.edit) {
+			t.Errorf("%q: editor %+v, want %s", c.keys, a.edit, c.edit)
+		}
 		if a.quit != c.quit {
 			t.Errorf("%q: quit %v, want %v", c.keys, a.quit, c.quit)
 		}
-		if (a.flash != "") != c.flash {
+		invalid := strings.HasPrefix(a.flash, "Invalid option: ")
+		if invalid != c.flash {
 			t.Errorf("%q: flash %q", c.keys, a.flash)
-		}
-		if c.flash && !strings.HasPrefix(a.flash, "Invalid option: ") {
-			t.Errorf("%q: unexpected flash %q", c.keys, a.flash)
 		}
 	}
 }
@@ -492,7 +380,7 @@ func TestPromptShowsTypedDigits(t *testing.T) {
 }
 
 func TestDiagnosticCenterKeys(t *testing.T) {
-	a, actions := newTestApp(t, true)
+	a, fb := newTestApp(t, true)
 	typeKeys(a, "6")
 	steps := []struct {
 		keys  string
@@ -519,8 +407,8 @@ func TestDiagnosticCenterKeys(t *testing.T) {
 			t.Fatalf("after %q: view %d modal %d, want view %d modal %d", s.keys, a.view, a.modal, s.view, s.modal)
 		}
 	}
-	if len(*actions) != 0 || a.quit {
-		t.Fatalf("Diagnostic Center keys must not trigger dashboard actions: %v", *actions)
+	if len(fb.mutating()) != 0 || a.quit {
+		t.Fatalf("Diagnostic Center keys must not trigger dashboard actions: %v", fb.mutating())
 	}
 }
 
@@ -648,7 +536,7 @@ func TestWriteSnapshots(t *testing.T) {
 		for _, sz := range sizes {
 			a.view, a.modal = v.view, v.modal
 			var b strings.Builder
-			for _, l := range a.render(sz[0], sz[1]) {
+			for _, l := range frame(a, sz[0], sz[1]) {
 				b.WriteString(stripANSI(l) + "\n")
 			}
 			name := filepath.Join(dir, fmt.Sprintf("%s-%dx%d.txt", v.name, sz[0], sz[1]))
@@ -665,61 +553,27 @@ func TestLiveCollectorsWhileRendering(t *testing.T) {
 	if testing.Short() {
 		t.Skip("probes the live system")
 	}
-	a, _ := newTestApp(t, false)
-	a.now = time.Now
+	cfg := defaultConfig()
+	cfg.ListenAddr = "127.0.0.1:1" // nothing listens: never the real service
+	cfg.StorageDir = t.TempDir()
+	b := newRealBackend(cfg)
+	a := newDashApp(b)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	a.data.Start(ctx)
+	b.Start(ctx)
+	defer func() {
+		cancel()
+		b.data.Wait() // no collector may outlive the test (they read globals later tests change)
+	}()
 	a.setView(viewDebug)
 	deadline := time.Now().Add(2500 * time.Millisecond)
 	for i := 0; time.Now().Before(deadline); i++ {
-		a.view = []viewKind{viewDash, viewDebug, viewLogs, viewStreams}[i%4]
-		assertFrame(t, "live", a.render(100, 30), 100, 30)
-		a.data.setConfig(a.cfg)
-		a.data.Refresh()
+		a.view = []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort, viewDrive}[i%7]
+		assertCanvas(t, "live", a.render(100, 30), 100, 30)
+		b.Refresh()
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !a.data.Snapshot().Ready {
+	if !b.Snapshot().Ready {
 		t.Error("slow probes never completed")
-	}
-}
-
-func TestCtrlQStopsServiceAndQuits(t *testing.T) {
-	var p keyParser
-	if evs := p.feed([]byte{0x11}); len(evs) != 1 || evs[0].kind != keyCtrlQ {
-		t.Fatalf("Ctrl+Q parsed as %+v", evs)
-	}
-	setups := map[string]func(a *dashApp){
-		"dashboard":     func(a *dashApp) {},
-		"typing a cmd":  func(a *dashApp) { a.cmd = "1" },
-		"debug view":    func(a *dashApp) { a.setView(viewDebug) },
-		"logs view":     func(a *dashApp) { a.setView(viewLogs) },
-		"modal is open": func(a *dashApp) { a.setView(viewDebug); a.openModal(modalDoctor) },
-	}
-	origStop := stopService
-	t.Cleanup(func() { stopService = origStop })
-	for name, setup := range setups {
-		for _, answer := range []string{"y\n", "yes\n", "n\n", "\n", ""} {
-			a, actions := newTestApp(t, true)
-			stops := 0
-			stopService = func(*Config) bool { stops++; return true }
-			a.runAction = func(name string, fn func(*bufio.Reader)) {
-				*actions = append(*actions, name)
-				fn(bufio.NewReader(strings.NewReader(answer)))
-			}
-			setup(a)
-			typeKeys(a, "\x11")
-			want := answer == "y\n" || answer == "yes\n"
-			if got := strings.Join(*actions, ","); got != "stop-and-quit" || a.quit != want || (stops == 1) != want {
-				t.Errorf("%s, answer %q: actions %q, quit %v, stops %d", name, answer, got, a.quit, stops)
-			}
-		}
-	}
-	// Plain q still only quits, without stopping the service.
-	a, actions := newTestApp(t, true)
-	typeKeys(a, "q")
-	if len(*actions) != 0 || !a.quit {
-		t.Errorf("q: actions %v, quit %v", *actions, a.quit)
 	}
 }
 
@@ -727,18 +581,5 @@ func TestFooterShowsCtrlQ(t *testing.T) {
 	a, _ := newTestApp(t, true)
 	if footer := stripANSI(a.dashFooter(160)); !strings.Contains(footer, "[Ctrl+Q] Stop & Exit") {
 		t.Fatalf("wide footer: %q", footer)
-	}
-}
-
-func TestConfirmStopAndQuitWarns(t *testing.T) {
-	var out bytes.Buffer
-	if confirmStopAndQuit(&out, bufio.NewReader(strings.NewReader("no\n"))) {
-		t.Fatal("\"no\" must cancel")
-	}
-	text := stripANSI(out.String())
-	for _, want := range []string{"STOPS the CloudVault service", "VaultDrive", "Your files are not affected", "press [q] instead", "[y/N]"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("warning is missing %q", want)
-		}
 	}
 }

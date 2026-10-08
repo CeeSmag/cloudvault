@@ -98,7 +98,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 |---|---|---|
 | `[1]` / `[s]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
 | `[2]` / `[x]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
-| `[3]` | **Master Password** | Updates the web access authentication password. |
+| `[3]` | **Master Password** | Updates the web access password (masked pop-up, at least 8 characters; applies after a restart). |
 | `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
@@ -111,9 +111,11 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[13]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
 | `[14]` | **Drive Access** | Shows the address for the Windows drive app / WebDAV and creates or revokes app passwords. |
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
-| `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
+| `[99]` | **Full Uninstall** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 | `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen. |
+
+**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[4]` Tailscale, `[7]` Port Configuration and `[14]` Drive Access are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
 
 ### System tray icon
 

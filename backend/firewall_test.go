@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -65,7 +64,7 @@ func TestReadFirewall(t *testing.T) {
 		t.Fatalf("blocked port: %+v", st)
 	}
 	writeUFW(t, false)
-	if st := readFirewall("8080"); st.Enabled || !st.portOpen() || !strings.Contains(stripANSI(firewallSummary(st, "8080")), "turned off") {
+	if st := readFirewall("8080"); st.Enabled || !strings.Contains(stripANSI(firewallSummary(st, "8080")), "turned off") {
 		t.Fatalf("ufw off: %+v", st)
 	}
 }
@@ -125,33 +124,19 @@ func fakeUFW(t *testing.T, status string) *[]string {
 }
 
 func TestFirewallToggle(t *testing.T) {
-	cfg := defaultConfig()
-	quiet := func(f func()) {
-		devnull, _ := os.Open(os.DevNull)
-		old := os.Stdout
-		os.Stdout = devnull
-		defer func() { os.Stdout = old; devnull.Close() }()
-		f()
-	}
-
-	// Blocked -> allow from the home network only, tagged.
+	// Allow: the home network only, tagged.
 	cmds := fakeUFW(t, "")
-	quiet(func() {
-		actionToggleFirewallPort(cfg, bufio.NewReader(strings.NewReader("\n")), fwState{Installed: true, Enabled: true}, "8080")
-	})
+	if _, err := firewallAllowPort("8080"); err != nil {
+		t.Fatal(err)
+	}
 	if len(*cmds) != 1 || (*cmds)[0] != "ufw allow from 192.168.1.0/24 to any port 8080 proto tcp comment cloudvault" {
 		t.Fatalf("allow: %v", *cmds)
 	}
-
-	allowed := fwState{Installed: true, Enabled: true, Allowed: []fwRule{{Source: "0.0.0.0/0", Proto: "tcp"}}}
-	// Allowed -> block, cancelled: nothing runs.
+	// Block: every 8080/tcp allow rule, highest number first.
 	cmds = fakeUFW(t, sampleNumbered)
-	quiet(func() { actionToggleFirewallPort(cfg, bufio.NewReader(strings.NewReader("n\n\n")), allowed, "8080") })
-	if len(*cmds) != 0 {
-		t.Fatalf("cancelled block ran: %v", *cmds)
+	if _, err := firewallBlockPort("8080"); err != nil {
+		t.Fatal(err)
 	}
-	// Allowed -> block, confirmed: delete 8080/tcp allow rules, highest first.
-	quiet(func() { actionToggleFirewallPort(cfg, bufio.NewReader(strings.NewReader("y\n\n")), allowed, "8080") })
 	want := []string{"ufw status numbered", "ufw --force delete 8", "ufw --force delete 4", "ufw --force delete 3"}
 	if strings.Join(*cmds, "|") != strings.Join(want, "|") {
 		t.Fatalf("block: %v, want %v", *cmds, want)

@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -111,8 +110,4 @@ func checkAppPassword(plain string) (string, bool) {
 		}
 	}
 	return name, ok
-}
-
-func describeAppPassword(ap AppPassword) string {
-	return fmt.Sprintf("%s  %-24s created %s", ap.ID, ap.Name, time.Unix(ap.CreatedAt, 0).Format("2006-01-02"))
 }

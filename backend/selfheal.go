@@ -154,29 +154,32 @@ func repairInstallation(cfg *Config, out io.Writer) []error {
 		return append(problems, fmt.Errorf("no installed copy at %s", installed))
 	}
 
-	// The service unit must run the installed copy.
-	if data, err := os.ReadFile(serviceUnitPath); err == nil {
-		if exec := unitExecStart(string(data)); exec != installed {
+	// The service unit must run the installed copy. A unit that belongs to
+	// another home (or user) is someone else's installation: leave it alone.
+	unit, unitErr := os.ReadFile(serviceUnitPath)
+	ours := unitErr == nil && unitBelongsToHome(string(unit), getUserHome())
+	if ours {
+		if exec := unitExecStart(string(unit)); exec != installed {
 			reason := "an old location"
 			if _, err := os.Stat(exec); err != nil {
 				reason = "a missing file"
 			}
 			fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): %s%s\n", colYellow, exec, reason, ansiReset, "updating it")
-			if err := createAndInstallSystemdUnit(cfg); err != nil {
+			if err := createAndInstallSystemdUnit(cfg, out); err != nil {
 				problems = append(problems, fmt.Errorf("could not update the service: %w", err))
 			} else {
 				fmt.Fprintf(out, "%s✓ The service now runs %s%s\n", colNeonGreen, installed, ansiReset)
 			}
 		}
-	}
 
-	// A service that failed to start (e.g. start-limit-hit) refuses new
-	// starts until its failed state is cleared.
-	if systemctlQuery("is-failed") {
-		if err := runPrivileged("systemctl", "reset-failed", "cloudvault"); err != nil {
-			problems = append(problems, fmt.Errorf("could not clear the service's failed state: %w", err))
-		} else {
-			fmt.Fprintf(out, "%s✓ Cleared the service's failed state%s\n", colNeonGreen, ansiReset)
+		// A service that failed to start (e.g. start-limit-hit) refuses new
+		// starts until its failed state is cleared.
+		if systemctlQuery("is-failed") {
+			if err := runPrivileged("systemctl", "reset-failed", "cloudvault"); err != nil {
+				problems = append(problems, fmt.Errorf("could not clear the service's failed state: %w", err))
+			} else {
+				fmt.Fprintf(out, "%s✓ Cleared the service's failed state%s\n", colNeonGreen, ansiReset)
+			}
 		}
 	}
 
@@ -208,14 +211,34 @@ func repairInstallation(cfg *Config, out io.Writer) []error {
 		}
 	}
 
-	// A new version only runs after a restart.
-	if updated && systemctlQuery("is-active") {
+	// A new version only runs after a restart, and only a service that runs
+	// this installed copy is restarted (another user's, or another home's,
+	// service is left alone).
+	if updated && serviceRunsBinary(installed) && systemctlQuery("is-active") {
 		fmt.Fprintln(out, "Restarting the service to run the new version…")
 		if err := runPrivileged("systemctl", "restart", "cloudvault"); err != nil {
 			problems = append(problems, fmt.Errorf("could not restart the service: %w", err))
 		}
 	}
 	return problems
+}
+
+// unitBelongsToHome reports whether a service unit was installed for home:
+// its Environment=HOME= (written by createAndInstallSystemdUnit) must match
+// when present.
+func unitBelongsToHome(unit, home string) bool {
+	for _, line := range strings.Split(unit, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Environment=HOME="); ok {
+			return filepath.Clean(strings.Trim(v, `"`)) == filepath.Clean(home)
+		}
+	}
+	return true
+}
+
+// serviceRunsBinary reports whether the installed service unit starts path.
+func serviceRunsBinary(path string) bool {
+	data, err := os.ReadFile(serviceUnitPath)
+	return err == nil && unitExecStart(string(data)) == path
 }
 
 func relink(link, target string) error {

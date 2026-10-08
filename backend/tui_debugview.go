@@ -49,7 +49,7 @@ func (a *dashApp) renderDebugCenter(cols, rows int) []string {
 	if cols < minCols || rows < minRows {
 		return tooSmall(cols, rows)
 	}
-	rep := a.data.Diag().Report
+	rep := a.b.Diag().Report
 	debugStatus := "OFF"
 	if a.cfg.Debug || IsVerboseDebug() {
 		debugStatus = "ON"
@@ -162,7 +162,7 @@ func (a *dashApp) renderLogStream(cols, rows int) []string {
 		return tooSmall(cols, rows)
 	}
 	visible := rows - 3
-	lines := a.data.Diag().LogLines
+	lines := a.b.Diag().LogLines
 	if len(lines) == 0 {
 		entries := GlobalLogBuffer.GetEntries(max(visible, 1), LevelDebug, "")
 		if len(entries) == 0 {
@@ -203,7 +203,7 @@ func (a *dashApp) renderStreams(cols, rows int) []string {
 	if cols < minCols || rows < minRows {
 		return tooSmall(cols, rows)
 	}
-	d := a.data.Diag()
+	d := a.b.Diag()
 	var streams []ActiveStreamInfo
 	var opts []ActiveOptimizeInfo
 	if d.Report != nil {
@@ -259,9 +259,9 @@ func (a *dashApp) renderStreams(cols, rows int) []string {
 
 const modalReturnHint = "press [Enter], [b], or [q] to return"
 
-// renderModal builds the centred modal box for the active modal. It never
-// exceeds cols-2 × rows-2 and scrolls when the content is taller.
-func (a *dashApp) renderModal(cols, rows int) []string {
+// infoModalBox builds the centred Diagnostic Center pop-up (doctor, errors,
+// export). It never exceeds cols-2 × rows-2 and scrolls when taller.
+func (a *dashApp) infoModalBox(cols, rows int) []string {
 	title, badge, body := a.modalContent()
 	w := min(cols-4, 96)
 	maxH := rows - 2
@@ -284,7 +284,7 @@ func (a *dashApp) renderModal(cols, rows int) []string {
 }
 
 func (a *dashApp) modalContent() (title, badge string, body []string) {
-	rep := a.data.Diag().Report
+	rep := a.b.Diag().Report
 	switch a.modal {
 	case modalDoctor:
 		return doctorModal(rep)

@@ -10,7 +10,6 @@ import (
 	"log"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,25 +31,6 @@ const (
 // ---------------------------------------------------------------------------
 // Frame output
 // ---------------------------------------------------------------------------
-
-// composeFrame turns exactly-sized lines into one synchronized update that
-// positions every row absolutely (no "\n", so the terminal never scrolls).
-func composeFrame(lines []string, clear bool) string {
-	var b strings.Builder
-	b.WriteString(seqSyncBegin)
-	if clear {
-		b.WriteString(ansiReset + seqClear)
-	}
-	for i, l := range lines {
-		b.WriteString("\033[")
-		b.WriteString(strconv.Itoa(i + 1))
-		b.WriteString(";1H")
-		b.WriteString(l)
-		b.WriteString(ansiReset)
-	}
-	b.WriteString(seqSyncEnd)
-	return b.String()
-}
 
 // ---------------------------------------------------------------------------
 // Terminal mode
@@ -123,6 +103,22 @@ type keyEvent struct {
 	kind keyKind
 	r    rune
 }
+
+// is reports whether the event is one of the given characters.
+func (e keyEvent) is(rs ...rune) bool {
+	if e.kind != keyRune {
+		return false
+	}
+	for _, r := range rs {
+		if e.r == r {
+			return true
+		}
+	}
+	return false
+}
+
+// printable reports a character that can be typed into a text field.
+func (e keyEvent) printable() bool { return e.kind == keyRune && e.r >= 32 && e.r != 127 }
 
 // inputReader reads stdin in a goroutine. It can be stopped (before a
 // line-oriented flow takes over stdin) and restarted afterwards.

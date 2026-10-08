@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -184,7 +183,10 @@ func TestStopNeverDisablesStartup(t *testing.T) {
 	devnull, _ := os.Open(os.DevNull)
 	oldOut := os.Stdout
 	os.Stdout = devnull
-	stopped := handleStopCloudVault(cfg)
+	stopped, err := stopServiceQuiet(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	os.Stdout = oldOut
 	if !stopped || !sys.ran("systemctl stop cloudvault") {
 		t.Fatalf("stopped=%v commands=%v", stopped, sys.cmds)
@@ -196,26 +198,27 @@ func TestStopNeverDisablesStartup(t *testing.T) {
 	}
 }
 
-func TestCtrlQRemembersToResume(t *testing.T) {
+// Ctrl+Q's backend action: marker for the next launch, tray closed, service
+// stopped (never disabled).
+func TestStopForExitRemembersToResume(t *testing.T) {
 	freshConfigDir(t)
-	origStop, origTray := stopService, stopTray
-	t.Cleanup(func() { stopService, stopTray = origStop, origTray })
+	sys := installFakeSystem(t)
+	origTray := stopTray
+	t.Cleanup(func() { stopTray = origTray })
 	trayStops := 0
-	stopService = func(*Config) bool { return true }
 	stopTray = func() { trayStops++ }
-
-	for _, answer := range []string{"n\n", "y\n"} {
-		_ = os.Remove(resumeMarkerPath())
-		a, _ := newTestApp(t, true)
-		a.runAction = func(_ string, fn func(*bufio.Reader)) { fn(bufio.NewReader(strings.NewReader(answer))) }
-		typeKeys(a, "\x11")
-		_, err := os.Stat(resumeMarkerPath())
-		if answer == "y\n" && (err != nil || trayStops != 1 || !a.quit) {
-			t.Fatalf("confirmed: marker err=%v trayStops=%d quit=%v", err, trayStops, a.quit)
-		}
-		if answer == "n\n" && (err == nil || trayStops != 0 || a.quit) {
-			t.Fatalf("cancelled: marker err=%v trayStops=%d quit=%v", err, trayStops, a.quit)
-		}
+	cfg := defaultConfig()
+	cfg.MasterPassword = "test-password"
+	cfg.ListenAddr = "127.0.0.1:1"
+	if err := saveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	b := newRealBackend(cfg)
+	if _, err := b.Do(actStopForExit, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(resumeMarkerPath()); err != nil || trayStops != 1 || !sys.ran("systemctl stop cloudvault") || sys.ran("disable") {
+		t.Fatalf("marker err=%v trayStops=%d cmds=%v", err, trayStops, sys.cmds)
 	}
 }
 
@@ -299,5 +302,39 @@ func TestOpenedLinkRecordsWebLink(t *testing.T) {
 	}
 	if got := loadConfig().TailscaleLoginMethod; got != "web_link" {
 		t.Fatalf("method = %q, want web_link", got)
+	}
+}
+
+// A newer build launched from another home must not restart a service that
+// runs a different copy.
+func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
+	freshConfigDir(t)
+	sys := installFakeSystem(t)
+	sys.state["is-active"] = true
+	cfg := defaultConfig()
+	cfg.MasterPassword = "test-password"
+	_ = os.MkdirAll(filepath.Dir(serviceUnitPath), 0755)
+
+	// The unit belongs to another home: neither rewritten nor restarted.
+	other := filepath.Join(testHome, "elsewhere", "cloudvault")
+	writeExe(t, other, "other", time.Now())
+	foreign := "[Service]\nEnvironment=HOME=/home/someone-else\nExecStart=" + other + " --server\n"
+	_ = os.WriteFile(serviceUnitPath, []byte(foreign), 0644)
+	sys.state["is-failed"] = true
+	_ = os.RemoveAll(filepath.Dir(installedBinaryPath()))
+	var out strings.Builder
+	repairInstallation(cfg, &out)
+	if unit, _ := os.ReadFile(serviceUnitPath); string(unit) != foreign || sys.ran("systemctl") {
+		t.Fatalf("another home's service must be left alone: %v", sys.cmds)
+	}
+	sys.state["is-failed"] = false
+
+	// The unit runs this installed copy: a newer build restarts it.
+	sys.cmds = nil
+	_ = os.WriteFile(serviceUnitPath, []byte("[Service]\nExecStart="+installedBinaryPath()+" --server\n"), 0644)
+	writeExe(t, installedBinaryPath(), "old", time.Now().Add(-time.Hour))
+	repairInstallation(cfg, &out)
+	if !sys.ran("systemctl restart cloudvault") {
+		t.Fatalf("own service not restarted after an update: %v", sys.cmds)
 	}
 }

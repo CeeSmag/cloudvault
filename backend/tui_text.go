@@ -138,3 +138,63 @@ func padCenter(s string, n int) string {
 	left := (n - w) / 2
 	return strings.Repeat(" ", left) + FitWidth(s, n-left)
 }
+
+// wrapANSI word-wraps s (which may contain colour codes) into lines of at
+// most width columns. Words longer than a line are broken; a colour that is
+// active at a line break continues on the next line.
+func wrapANSI(s string, width int) []string {
+	width = max(width, 4)
+	var lines []string
+	for _, para := range strings.Split(s, "\n") {
+		line, lineW, active := "", 0, ""
+		flush := func() {
+			lines = append(lines, line)
+			line, lineW = active, 0
+		}
+		for _, w := range strings.Split(para, " ") {
+			ww := TextWidth(w)
+			for ww > width {
+				if lineW > 0 {
+					flush()
+				}
+				head := sliceCols(w, 0, width)
+				active = activeSGR(active, head)
+				lines = append(lines, line+head+ansiReset)
+				line = active
+				w = sliceCols(w, width, ww)
+				ww = TextWidth(w)
+			}
+			switch {
+			case lineW == 0:
+				line += w
+				lineW = ww
+			case lineW+1+ww <= width:
+				line += " " + w
+				lineW += 1 + ww
+			default:
+				flush()
+				line += w
+				lineW = ww
+			}
+			active = activeSGR(active, w)
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// activeSGR returns the colour codes still in effect after s, starting from prev.
+func activeSGR(prev, s string) string {
+	active := prev
+	textSegments(s, func(seg string, _ int) bool {
+		if seg[0] == 0x1b && strings.HasSuffix(seg, "m") {
+			if seg == ansiReset || seg == "\033[m" {
+				active = ""
+			} else {
+				active += seg
+			}
+		}
+		return true
+	})
+	return active
+}

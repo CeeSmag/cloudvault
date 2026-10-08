@@ -63,11 +63,6 @@ func normalizeHostname(input string) (string, error) {
 	return full, nil
 }
 
-// hostnameSuffix returns the part after "cloudvault-" ("" for plain "cloudvault").
-func hostnameSuffix(full string) string {
-	return strings.TrimPrefix(strings.TrimPrefix(full, tailscaleHostnamePrefix), "-")
-}
-
 func collapseDashes(s string) string {
 	for strings.Contains(s, "--") {
 		s = strings.ReplaceAll(s, "--", "-")

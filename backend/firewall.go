@@ -54,8 +54,6 @@ type fwState struct {
 	ReadErr   error
 }
 
-func (s fwState) portOpen() bool { return !s.Installed || !s.Enabled || len(s.Allowed) > 0 }
-
 // ### tuple ### allow tcp 8080 0.0.0.0/0 any 192.168.1.0/24 in comment=636c6f75647661756c74
 var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?: comment=(\S+))?`)
 

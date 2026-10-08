@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The dashboard runs on VaultDrive's TUI engine (canvas frames with pop-up
+  overlays, a Backend interface): every former text prompt is now a pop-up
+  over the live view; [4], [7] and [14] are sub-views with their own menus.
+  Only the sudo password prompt and following the journal leave the screen.
 - [7] Port Configuration shows the firewall (ufw) state of the port and can
   allow it from the home network or block it (sudo).
 - Default listen address is `0.0.0.0:8080` (reachable from the local network);
@@ -35,6 +39,8 @@ All notable changes to this project are documented here. The format follows
 - Lint, type-check, unit tests and a bundle leak check for the frontend; CI.
 
 ### Fixed
+- Launching a newer build from another home folder no longer rewrites or
+  restarts a service that belongs to a different home.
 - Security: wrong passwords sent in API headers (`Bearer`, `X-CloudVault-Token`,
   `X-API-Key`) were never throttled, allowing the master password to be
   brute-forced through the API. They now share /api/login's per-IP limit.

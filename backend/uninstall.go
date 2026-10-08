@@ -7,82 +7,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// handleFullUninstall guides the user through completely removing CloudVault,
-// uninstalling Tailscale, and undoing all system modifications.
-func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
-	fmt.Print("\033[H\033[2J") // Clear screen
-
-	boxWidth := 74
-	title := "⚠️  DANGER: Full CloudVault & Tailscale Uninstallation"
-	dashCount := boxWidth - 4 - len([]rune(stripANSI(title)))
-	if dashCount < 2 {
-		dashCount = 2
-	}
-	dashL := dashCount / 2
-	dashR := dashCount - dashL
-
-	displayPath := cfg.StorageDir
+// runFullUninstall removes CloudVault, its service, links, settings and
+// Tailscale state (and, when deleteStorage is set, the stored files). It runs
+// in the normal terminal after the dashboard closed; the user confirmed it in
+// the [99] pop-ups (typed "uninstall", then Enter to keep the files or
+// "delete-storage").
+func runFullUninstall(cfg *Config, deleteStorage bool) {
+	reader := bufio.NewReader(os.Stdin)
 	homeDir, _ := os.UserHomeDir()
-	if homeDir != "" && strings.HasPrefix(displayPath, homeDir) {
-		displayPath = "~" + strings.TrimPrefix(displayPath, homeDir)
-	}
-
-	warnLines := []string{
-		fmt.Sprintf("%sThis action will completely remove CloudVault and Tailscale,%s", colRed, ansiReset),
-		fmt.Sprintf("%sand revert all system modifications:%s", colRed, ansiReset),
-		"",
-		"  • Stop & remove CloudVault systemd service (cloudvault.service)",
-		"  • Reset Tailscale HTTPS Serve proxy & disconnect mesh network",
-		"  • Stop & disable Tailscale system daemon (tailscaled.service)",
-		"  • Uninstall Tailscale package via pacman (Arch Linux / CachyOS)",
-		"  • Remove global command PATH symlinks (/usr/local/bin, ~/.local/bin)",
-		"  • Delete configuration and runtime manifests (~/.config/couldvault-config.json)",
-		"  • Delete embedded Tailscale credentials and node state (~/.config/cloudvault-tsnet)",
-		"",
-		fmt.Sprintf("  • Storage Directory: %s", displayPath),
-	}
-
-	fmt.Printf("%s╭%s %s%s%s %s╮%s\n", colRed, strings.Repeat("─", dashL), ansiBold+colRed, title, ansiReset+colRed, strings.Repeat("─", dashR), ansiReset)
-	for _, l := range warnLines {
-		fmt.Printf("%s│%s %s %s│%s\n", colRed, ansiReset, fitWidth(l, boxWidth-4), colRed, ansiReset)
-	}
-	fmt.Printf("%s╰%s╯%s\n\n", colRed, strings.Repeat("─", boxWidth-2), ansiReset)
-
-	// Confirmation 1: Proceed with uninstallation?
-	fmt.Printf("%sAre you sure you want to proceed with full uninstallation? [y/N]: %s", ansiBold+colRed, ansiReset)
-	confirm, _ := reader.ReadString('\n')
-	confirm = strings.TrimSpace(strings.ToLower(confirm))
-	if confirm != "y" && confirm != "yes" {
-		fmt.Println("\nUninstallation cancelled. Returning to dashboard...")
-		time.Sleep(1500 * time.Millisecond)
-		return
-	}
-
-	// Confirmation 2: Storage Pool deletion check
-	fmt.Println("")
-	fmt.Println(strings.Repeat("─", boxWidth))
-	fmt.Printf("%s  STORAGE POOL DELETION SAFETY CHECK%s\n", ansiBold+colYellow, ansiReset)
-	fmt.Println(strings.Repeat("─", boxWidth))
-	fmt.Printf("Storage directory location:\n  %s%s%s\n\n", colCyan, cfg.StorageDir, ansiReset)
-	fmt.Printf("Do you also want to permanently delete the Root Storage directory\nand ALL personal files inside it?\n")
-	fmt.Printf("%sWARNING: This is irreversible and will permanently delete all uploaded data!%s\n\n", ansiBold+colRed, ansiReset)
-	fmt.Printf("To delete storage, you must type: %sdelete-storage%s\n", ansiBold+colRed, ansiReset)
-	fmt.Printf("Otherwise, press [Enter] to KEEP your storage safe: ")
-
-	storageAnswer, _ := reader.ReadString('\n')
-	storageAnswer = strings.TrimSpace(storageAnswer)
-
-	deleteStorage := (storageAnswer == "delete-storage")
 	if deleteStorage {
 		fmt.Printf("\n%s⚠️  Root storage directory will be permanently deleted.%s\n\n", colRed, ansiReset)
 	} else {
 		fmt.Printf("\n%s✓ Storage pool will be preserved safely.%s\n\n", colNeonGreen, ansiReset)
 	}
-
-	time.Sleep(1 * time.Second)
 
 	// Step-by-step uninstallation
 	fmt.Printf("%s==================================================================%s\n", colBorder, ansiReset)

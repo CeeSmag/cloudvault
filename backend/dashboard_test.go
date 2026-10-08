@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
 
@@ -127,7 +126,7 @@ func TestRenderDashboardNonPanic(t *testing.T) {
 	}
 
 	// Should execute smoothly without panic
-	_ = newDashApp(cfg).render(120, 30)
+	_ = newDashApp(newFakeBackend(*cfg)).render(120, 30)
 }
 
 func TestTerminalSizeAndAltScreenLifecycle(t *testing.T) {
@@ -161,114 +160,14 @@ func TestTerminalSizeAndAltScreenLifecycle(t *testing.T) {
 	}
 }
 
-func TestTerminalRawModeAndKeyHandling(t *testing.T) {
+func TestTerminalRawMode(t *testing.T) {
 	// 1. Raw mode state transitions (must be graceful even when not attached to a TTY)
 	_ = setTerminalRaw(true)
 	_ = setTerminalRaw(false)
-
-	// 2. Test readDashboardKey using an os.Pipe redirected to os.Stdin
-	oldStdin := os.Stdin
-	defer func() {
-		os.Stdin = oldStdin
-	}()
-
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
-	}
-	defer r.Close()
-	defer w.Close()
-	os.Stdin = r
-
-	// Case A: Timeout with no input -> returns ""
-	key := readDashboardKey(10 * time.Millisecond)
-	if key != "" {
-		t.Errorf("expected empty string on timeout, got %q", key)
-	}
-
-	// Case B: Touchpad scroll up sequence (\x1bOA) -> should be discarded and return ""
-	go func() {
-		_, _ = w.Write([]byte("\x1bOA"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "" {
-		t.Errorf("expected empty string for touchpad scroll up sequence \\x1bOA, got %q", key)
-	}
-
-	// Case C: Touchpad scroll down sequence (\x1bOB) -> should be discarded and return ""
-	go func() {
-		_, _ = w.Write([]byte("\x1bOB"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "" {
-		t.Errorf("expected empty string for touchpad scroll down sequence \\x1bOB, got %q", key)
-	}
-
-	// Case D: Single letter hotkey 'q' -> returns "q"
-	go func() {
-		_, _ = w.Write([]byte("q\n"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "q" {
-		t.Errorf("expected 'q', got %q", key)
-	}
-
-	// Case E: Enter key (\r or \n) -> returns "enter"
-	go func() {
-		_, _ = w.Write([]byte("\n"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "enter" {
-		t.Errorf("expected 'enter', got %q", key)
-	}
-
-	// Case F: Multi-digit option "12" -> returns "12"
-	go func() {
-		_, _ = w.Write([]byte("12\n"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "12" {
-		t.Errorf("expected '12', got %q", key)
-	}
-
-	// Case G: Double digit option "99" -> returns "99"
-	go func() {
-		_, _ = w.Write([]byte("99\n"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "99" {
-		t.Errorf("expected '99', got %q", key)
-	}
-
-	// Case H: SGR mouse scroll sequence (\x1b[<64;40;25M) -> should be discarded and return ""
-	go func() {
-		_, _ = w.Write([]byte("\x1b[<64;40;25M"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "" {
-		t.Errorf("expected empty string for SGR mouse scroll sequence, got %q", key)
-	}
-
-	// Case I: Standard cursor arrow (\x1b[A) -> should be discarded and return ""
-	go func() {
-		_, _ = w.Write([]byte("\x1b[A"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "" {
-		t.Errorf("expected empty string for cursor arrow sequence, got %q", key)
-	}
-
-	// Case J: Single digit '1' followed by newline -> returns "1"
-	go func() {
-		_, _ = w.Write([]byte("1\n"))
-	}()
-	key = readDashboardKey(100 * time.Millisecond)
-	if key != "1" {
-		t.Errorf("expected '1', got %q", key)
-	}
+	// Key decoding (scroll sequences, Esc, digits) is covered by the keyParser tests.
 }
 
-func TestColorizeLogLineAndReturnKey(t *testing.T) {
+func TestColorizeLogLine(t *testing.T) {
 	// 1. Test colorizeLogLine
 	line1 := "2026/10/06 02:32:50 [INFO][HTTP] GET /api/fs/stats -> 200 (12ms) [127.0.0.1]"
 	colored1 := colorizeLogLine(line1)
@@ -286,37 +185,6 @@ func TestColorizeLogLineAndReturnKey(t *testing.T) {
 	colored3 := colorizeLogLine(line3)
 	if !strings.Contains(colored3, colRed) {
 		t.Errorf("expected colored3 to contain red error color: %q", colored3)
-	}
-
-	// 2. Test waitForReturnKey with simulated pipe input
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
-	}
-	defer r.Close()
-	defer w.Close()
-	os.Stdin = r
-
-	// Write 'q' into pipe, waitForReturnKey should return without hanging
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		_, _ = w.Write([]byte("q\n"))
-	}()
-
-	done := make(chan bool)
-	go func() {
-		waitForReturnKey()
-		done <- true
-	}()
-
-	select {
-	case <-done:
-		// Succeeded immediately
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("waitForReturnKey timed out waiting for 'q'")
 	}
 }
 

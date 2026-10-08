@@ -91,7 +91,11 @@ func (a *dashApp) renderFooter(cols int, mode string, hints []stripSeg) string {
 	spinner := spinnerFrames[a.spin%len(spinnerFrames)]
 	prompt := fmt.Sprintf("%s│%s > %s%s%s", colBorder, ansiReset, colWhite, a.cmd, ansiReset) + ansiBold + "▏" + ansiReset
 	if a.flash != "" && a.now().Before(a.flashUntil) {
-		msg := fmt.Sprintf(" %s%s%s ", colYellow, a.flash, ansiReset)
+		col := colGreen
+		if a.flashBad {
+			col = colYellow
+		}
+		msg := fmt.Sprintf(" %s%s%s ", col, a.flash, ansiReset)
 		return FitWidth(msg, cols-TextWidth(prompt)) + prompt
 	}
 	room := cols - TextWidth(prompt) - 2
@@ -384,7 +388,7 @@ func (a *dashApp) renderDashboard(cols, rows int) []string {
 	if cols < minCols || rows < minRows {
 		return tooSmall(cols, rows)
 	}
-	s := a.data.Snapshot()
+	s := a.b.Snapshot()
 	header := a.renderHeader(s, cols)
 	footer := a.dashFooter(cols)
 	body := a.dashBody(s, cols, rows-2)
