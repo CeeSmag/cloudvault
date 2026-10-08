@@ -45,6 +45,15 @@ Once installed, simply open any terminal shell (Bash, Zsh, Fish) and type:
 cloudvault
 ```
 
+### Installed copy and self-repair
+The service and the tray always run a fixed installed copy, `~/.local/lib/cloudvault/cloudvault`, never a build inside a project or download folder, so moving, renaming or deleting that folder cannot break the service. Every time the dashboard opens (and before `[1] Start`) it:
+- installs the launched build there when it is newer (and restarts a running service to apply it);
+- rewrites the service unit if its `ExecStart` is not the installed copy, and clears a failed / start-limit state;
+- re-points broken `cloudvault` command links and the tray's login entry to the installed copy;
+- starts the service and tray again after `Ctrl+Q`, and starts the tray if it is not running.
+
+`[1] Start` reports a service that did not start (with the `journalctl` command to see why) instead of assuming success.
+
 ### Master Password
 CloudVault has no built-in password. On the first run (and after **Reset All Settings**) the dashboard asks for a new master password (at least 8 characters, typed twice) before anything else; the server refuses to start without one.
 
@@ -104,7 +113,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
-| `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Works from every dashboard screen. |
+| `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen. |
 
 ### System tray icon
 
@@ -126,7 +135,7 @@ CloudVault provides seamless zero-config remote access across your private Tails
 
 ### Tailscale Setup submenu (`[4]`)
 
-The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP …*, *Not logged in* or *Waiting for login approval*.
+The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP …*, *Not logged in* or *Waiting for login approval*. When logged in, **Login method** shows how: *Auth key*, *QR code / web link* (Tailscale does not tell CloudVault which of the two was used), or *Web link (opened from the dashboard)* when the link was opened with `[o]`. A node that is online with an auth key counts as logged in; no login is asked for.
 
 | Key | Action |
 |---|---|

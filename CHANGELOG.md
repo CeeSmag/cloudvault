@@ -6,8 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- Ctrl+Q in the dashboard stops the CloudVault service and exits, after a
-  warning and confirmation.
+- Ctrl+Q in the dashboard stops the CloudVault service and the tray and exits,
+  after a warning and confirmation; startup at boot is unchanged and the next
+  dashboard launch starts both again.
+- Self-repair at every dashboard launch: the service and tray run a fixed
+  installed copy (`~/.local/lib/cloudvault/cloudvault`); a moved or deleted
+  project folder, a failed/start-limit state and broken command links are fixed.
+- Tailscale [4] shows the login method (auth key, QR code / web link, or link
+  opened from the dashboard).
 - Tailscale login with a QR code or web link (dashboard → [4] → [1]); no auth
   key needed. Re-login warns before overwriting an existing login.
 - Reset All Settings (dashboard → [4] → [7]): deletes the config and the
@@ -25,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 - No built-in master password: first-time setup requires a new one before
   the server serves files.
 - Failed config saves in the dashboard are reported instead of ignored.
+- The service broke when the project folder was renamed (ExecStart pointed
+  into it); [1] Start reported success even when systemd failed.
+- An auth-key login was shown as "Not logged in" by an older running service.
 - Tests run in a temporary HOME and can no longer touch the real ~/.config.
 - Text/Markdown/CSV previews and the editor showed empty files.
 - Health/diagnostics described the config file instead of the running server.

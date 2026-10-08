@@ -22,6 +22,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testHome = dir
+	_ = os.MkdirAll(filepath.Join(dir, "tmp"), 0700)
 	for k, v := range map[string]string{
 		"HOME":            dir,
 		"XDG_CONFIG_HOME": filepath.Join(dir, ".config"),
@@ -29,12 +30,25 @@ func TestMain(m *testing.M) {
 		"XDG_CACHE_HOME":  filepath.Join(dir, ".cache"),
 		"XDG_STATE_HOME":  filepath.Join(dir, ".local", "state"),
 		"SUDO_USER":       "",
+		"TMPDIR":          filepath.Join(dir, "tmp"),
+		"DISPLAY":         "", // never start a tray (or browser) from a test
+		"WAYLAND_DISPLAY": "",
 	} {
 		if err := os.Setenv(k, v); err != nil {
 			fmt.Fprintln(os.Stderr, "TestMain:", err)
 			os.Exit(1)
 		}
 	}
+	// Nothing in the test run may touch the real system: no sudo, no
+	// systemctl, no killing the real tray, no writing /etc.
+	runPrivileged = func(args ...string) error {
+		return fmt.Errorf("privileged command blocked in tests: %v", args)
+	}
+	systemctlQuery = func(string) bool { return false }
+	stopTray = func() {}
+	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
+	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
+
 	if err := checkIsolated(); err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: refusing to run tests:", err)
 		os.Exit(1)

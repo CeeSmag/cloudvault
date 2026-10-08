@@ -156,6 +156,7 @@ func handleFullUninstall(cfg *Config, reader *bufio.Reader) {
 	_ = exec.Command("sudo", "rm", "-f", "/usr/local/bin/cloudvault").Run()
 	if homeDir != "" {
 		_ = os.Remove(filepath.Join(homeDir, ".local", "bin", "cloudvault"))
+		_ = os.RemoveAll(filepath.Dir(installedBinaryPath())) // the copy the service ran
 	}
 	fmt.Printf("  %s✓ Command symlinks removed from /usr/local/bin/cloudvault and ~/.local/bin/cloudvault.%s\n\n", colNeonGreen, ansiReset)
 

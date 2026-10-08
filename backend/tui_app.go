@@ -361,9 +361,12 @@ func (a *dashApp) setFlash(msg string) {
 	a.flashUntil = a.now().Add(flashDuration)
 }
 
-// stopService stops the CloudVault service and reports whether it is down
-// (a variable so tests never stop a real service).
-var stopService = handleStopCloudVault
+// stopService stops the CloudVault service and reports whether it is down,
+// and stopTray closes the tray icon (variables so tests never touch real ones).
+var (
+	stopService = handleStopCloudVault
+	stopTray    = stopTrayProcesses
+)
 
 // confirmStopAndQuit warns what Ctrl+Q does and returns true only on "y"/"yes".
 func confirmStopAndQuit(out io.Writer, reader *bufio.Reader) bool {
@@ -374,8 +377,9 @@ func confirmStopAndQuit(out io.Writer, reader *bufio.Reader) bool {
 	fmt.Fprintln(out, "  • The web app stops answering on every device.")
 	fmt.Fprintln(out, "  • VaultDrive drives and WebDAV clients disconnect; uploads in progress fail.")
 	fmt.Fprintln(out, "  • Remote access over Tailscale stops.")
-	fmt.Fprintln(out, "Your files are not affected. Start it again with [1] in the dashboard")
-	fmt.Fprintln(out, "(it also starts at boot when [8] Startup Service is on).")
+	fmt.Fprintln(out, "  • The tray icon closes too.")
+	fmt.Fprintln(out, "Your files are not affected, and startup at boot is NOT changed.")
+	fmt.Fprintln(out, "The next time you open the dashboard, the service and the tray start again.")
 	fmt.Fprintln(out, "\nTo leave the dashboard and keep CloudVault running, press [q] instead.")
 	fmt.Fprint(out, "\nStop the service and exit? [y/N]: ")
 	answer, _ := reader.ReadString('\n')
@@ -397,6 +401,11 @@ func (a *dashApp) stopAndQuit() {
 			return
 		}
 		confirmed = true
+		// The next launch starts the service and the tray again.
+		if err := os.WriteFile(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0600); err != nil {
+			fmt.Printf("%sWarning: could not remember to restart CloudVault on the next launch: %v%s\n", colYellow, err, ansiReset)
+		}
+		stopTray()
 		stopped := stopService(cfg)
 		if stopped {
 			fmt.Printf("%sCloudVault is stopped. Exiting the dashboard.%s\n", ansiBrightGreen, ansiReset)

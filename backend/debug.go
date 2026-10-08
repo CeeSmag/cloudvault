@@ -449,7 +449,7 @@ func RunCloudVaultDoctor(cfg *Config) DoctorReport {
 	}
 
 	// 6. Systemd Service Integration Check
-	if _, err := os.Stat("/etc/systemd/system/cloudvault.service"); err != nil {
+	if _, err := os.Stat(serviceUnitPath); err != nil {
 		addCheck("Systemd Service Unit", "WARN", "cloudvault.service not installed in /etc/systemd/system", "Unit missing")
 	} else {
 		sysStatus := getCloudVaultServiceStatus()

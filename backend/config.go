@@ -60,6 +60,9 @@ type Config struct {
 	TailscaleAuthKey  string `json:"tailscale_auth_key"`
 	TailscaleHostname string `json:"tailscale_hostname"`
 	TailscaleHTTPS    bool   `json:"tailscale_https"`
+	// How the Tailscale node last logged in: "auth_key", "interactive"
+	// (QR code or web link) or "web_link" (link opened from the dashboard).
+	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	// Credentials for the drive app / WebDAV (hashed; see apppass.go).
 	AppPasswords []AppPassword `json:"app_passwords,omitempty"`
 }

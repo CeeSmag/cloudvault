@@ -96,9 +96,31 @@ type tsServiceStatus struct {
 	Tailnet      string `json:"tailnet"`
 	LoginActive  bool   `json:"login_active"`
 	LoginError   string `json:"login_error"`
+	LoginMethod  string `json:"login_method"`
 }
 
-func (s tsServiceStatus) loggedIn() bool { return s.BackendState == tsStateRunning }
+// loggedIn: the node runs. A service from before backend_state existed only
+// reports "connected", which means the same.
+func (s tsServiceStatus) loggedIn() bool {
+	return s.BackendState == tsStateRunning || (s.BackendState == "" && s.Connected)
+}
+
+// loginMethodText describes how the server logged in. Tailscale does not
+// tell whether a link was scanned as a QR code or opened, so those share a label.
+func loginMethodText(method string, hasKey bool) string {
+	switch method {
+	case "auth_key":
+		return "Auth key"
+	case "interactive":
+		return "QR code / web link"
+	case "web_link":
+		return "Web link (opened from the dashboard)"
+	}
+	if hasKey {
+		return "Not recorded (logged in before CloudVault recorded this; an auth key is saved)"
+	}
+	return "Not recorded (logged in before CloudVault recorded this)"
+}
 
 func fetchTailscaleStatus(cfg *Config) (tsServiceStatus, error) {
 	var st tsServiceStatus
@@ -192,7 +214,11 @@ func handleTailscaleConfiguration(cfg *Config, reader *bufio.Reader) {
 		fmt.Printf("\n%s=======================================================%s\n", ansiBorderCol, ansiReset)
 		fmt.Printf("   %sCloudVault Embedded Tailscale Configuration%s\n", ansiBrightCyan, ansiReset)
 		fmt.Printf("%s=======================================================%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %s\n\n", loginStateLine(st, stErr))
+		fmt.Printf("  %s\n", loginStateLine(st, stErr))
+		if stErr == nil && st.loggedIn() {
+			fmt.Printf("  Login method: %s%s%s\n", colWhite, loginMethodText(st.LoginMethod, st.HasAuthKey), ansiReset)
+		}
+		fmt.Println()
 
 		statusStr := fmt.Sprintf("%sDisabled ✗%s", colRed, ansiReset)
 		if cfg.TailscaleEnabled {
@@ -219,7 +245,11 @@ func handleTailscaleConfiguration(cfg *Config, reader *bufio.Reader) {
 		fmt.Printf("  • HTTPS Mode:     %s\n", httpsStr)
 
 		fmt.Printf("\n%s-------------------------------------------------------%s\n", ansiBorderCol, ansiReset)
-		fmt.Printf("  %s[1]%s Log In / Re-login (QR code or web link)\n", colCyan, ansiReset)
+		if stErr == nil && st.loggedIn() {
+			fmt.Printf("  %s[1]%s Log In / Re-login (QR code or web link)  %s(already logged in; only to replace the login)%s\n", colCyan, ansiReset, colMuted, ansiReset)
+		} else {
+			fmt.Printf("  %s[1]%s Log In / Re-login (QR code or web link)\n", colCyan, ansiReset)
+		}
 		fmt.Printf("  %s[2]%s Set Auth Key (optional)\n", colCyan, ansiReset)
 		fmt.Printf("  %s[3]%s Toggle Embedded Tailscale\n", colCyan, ansiReset)
 		fmt.Printf("  %s[4]%s Change Hostname\n", colCyan, ansiReset)
@@ -393,6 +423,7 @@ func tailscaleLoginScreen(cfg *Config, reader *bufio.Reader) {
 					note = "Could not open a browser: " + err.Error()
 				} else {
 					note = "Opened the link in the browser."
+					_, _, _ = callService(cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"opened_link": true}, 5*time.Second)
 				}
 			}
 		}

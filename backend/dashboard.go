@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1111,7 +1111,7 @@ func killLingeringServerProcesses() {
 		lines := strings.Fields(string(out))
 		for _, pStr := range lines {
 			if p, err := strconv.Atoi(pStr); err == nil && p != currentPID && p > 1 {
-				_ = exec.Command("sudo", "kill", "-15", strconv.Itoa(p)).Run()
+				_ = runPrivileged("kill", "-15", strconv.Itoa(p))
 			}
 		}
 	}
@@ -1126,35 +1126,28 @@ func handleStartCloudVault(cfg *Config) {
 	fmt.Printf("%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colBorder, ansiReset)
 
 	// Step 1: Ensure systemd unit exists
-	if _, err := os.Stat("/etc/systemd/system/cloudvault.service"); err != nil {
-		fmt.Printf("%s[1/4]%s Installing systemd service unit...\n", ansiBold+colCyan, ansiReset)
+	if _, err := os.Stat(serviceUnitPath); err != nil {
+		fmt.Printf("%s[1/3]%s Installing systemd service unit...\n", ansiBold+colCyan, ansiReset)
 		installOrEnableSystemdService(cfg)
 	}
 
-	// Step 2: Start CloudVault systemd service
-	fmt.Printf("%s[1/4]%s Starting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
-	cmdStart := exec.Command("sudo", "systemctl", "start", "cloudvault")
-	cmdStart.Stdin = os.Stdin
-	cmdStart.Stdout = os.Stdout
-	cmdStart.Stderr = os.Stderr
-	_ = cmdStart.Run()
-
-	// Wait up to 3 seconds for port to open
-	online := false
-	for i := 0; i < 6; i++ {
-		time.Sleep(500 * time.Millisecond)
-		if ok, _ := checkCloudVaultStatus(cfg.ListenAddr); ok {
-			online = true
-			break
-		}
+	// Step 2: Make sure the service can start (moved binary, failed state, ...)
+	fmt.Printf("%s[2/3]%s Checking the installation...\n", ansiBold+colCyan, ansiReset)
+	for _, p := range repairInstallation(cfg, os.Stdout) {
+		fmt.Printf("  %s✗ %v%s\n", colRed, p, ansiReset)
 	}
 
-	if online {
-		fmt.Printf("  %s✓ cloudvault.service is active and running.%s\n", colNeonGreen, ansiReset)
-		fmt.Printf("  %s✓ Network port %s is open and listening for connections.%s\n\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
-	} else {
-		fmt.Printf("  %s⚠ cloudvault.service starting up...%s\n\n", colYellow, ansiReset)
+	// Step 3: Start and confirm it really runs
+	fmt.Printf("%s[3/3]%s Starting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
+	if err := startServiceVerified(cfg); err != nil {
+		fmt.Printf("  %s✗ %v%s\n\n", colRed, err, ansiReset)
+		fmt.Println(" Press [Enter], [b], or [q] to return to dashboard...")
+		waitForReturnKey()
+		invalidateTailscaleCache()
+		return
 	}
+	fmt.Printf("  %s✓ cloudvault.service is active and running.%s\n", colNeonGreen, ansiReset)
+	fmt.Printf("  %s✓ Network port %s is open and listening for connections.%s\n\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
 
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	fmt.Printf("  %s✓ CloudVault is completely ONLINE and reachable!%s\n", ansiBold+colNeonGreen, ansiReset)
@@ -1178,11 +1171,8 @@ func handleStopCloudVault(cfg *Config) bool {
 
 	// Step 1: Stop CloudVault systemd service
 	fmt.Printf("%s[1/2]%s Halting cloudvault.service via systemd...\n", ansiBold+colCyan, ansiReset)
-	cmdStop := exec.Command("sudo", "systemctl", "stop", "cloudvault")
-	cmdStop.Stdin = os.Stdin
-	cmdStop.Stdout = os.Stdout
-	cmdStop.Stderr = os.Stderr
-	if err := cmdStop.Run(); err != nil {
+	// Only "stop": the service stays enabled, so it still starts at boot.
+	if err := runPrivileged("systemctl", "stop", "cloudvault"); err != nil {
 		fmt.Printf("  %s✗ systemctl stop failed: %v%s\n\n", colRed, err, ansiReset)
 	} else {
 		fmt.Printf("  %s✓ cloudvault.service stopped.%s\n\n", colNeonGreen, ansiReset)
@@ -1393,13 +1383,19 @@ func createAndInstallSystemdUnit(cfg *Config) error {
 		}
 	}
 
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("unable to detect executable path: %w", err)
+	// The service runs the fixed installed copy, never a build inside a
+	// project or download folder that may move (see selfheal.go).
+	if _, err := syncInstalledBinary(currentExecutable()); err != nil {
+		fmt.Printf("%sWarning: %v%s\n", colYellow, err, ansiReset)
 	}
-	realExe, err := filepath.EvalSymlinks(exe)
-	if err != nil {
-		realExe = exe
+	realExe := installedOrCurrent()
+	if realExe == "" {
+		return errors.New("unable to detect the executable path")
+	}
+	// The tray entry belongs to the invoking user ($HOME, or SUDO_USER's home under sudo).
+	userHome := getUserHome()
+	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
+		userHome = currentUser.HomeDir
 	}
 	workDir := currentUser.HomeDir
 	if workDir == "" {
@@ -1447,21 +1443,28 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 `, currentUser.Username, groupName, workDir, currentUser.HomeDir, desktopEnv, currentUser.Uid, realExe)
 
-	tmpFile := filepath.Join(os.TempDir(), "cloudvault.service")
-	if err := os.WriteFile(tmpFile, []byte(serviceContent), 0644); err != nil {
+	// A private temporary file (not a fixed name in the shared /tmp).
+	tmp, err := os.CreateTemp("", "cloudvault-*.service")
+	if err != nil {
+		return fmt.Errorf("error writing temporary service file: %w", err)
+	}
+	tmpFile := tmp.Name()
+	defer os.Remove(tmpFile)
+	if _, err := tmp.WriteString(serviceContent); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("error writing temporary service file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("error writing temporary service file: %w", err)
 	}
 
 	fmt.Printf("Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
-	cpCmd := exec.Command("sudo", "cp", tmpFile, "/etc/systemd/system/cloudvault.service")
-	cpCmd.Stdout = os.Stdout
-	cpCmd.Stderr = os.Stderr
-	cpCmd.Stdin = os.Stdin
-	if err := cpCmd.Run(); err != nil {
+	if err := runPrivileged("cp", tmpFile, serviceUnitPath); err != nil {
 		return fmt.Errorf("failed to install service file: %w", err)
 	}
-
-	_ = exec.Command("sudo", "systemctl", "daemon-reload").Run()
+	if err := runPrivileged("systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload failed: %w", err)
+	}
 
 	// Desktop users get a tray icon showing whether the server is running.
 	uid, gid := -1, -1
@@ -1469,7 +1472,9 @@ WantedBy=multi-user.target
 		uid, _ = strconv.Atoi(currentUser.Uid)
 		gid, _ = strconv.Atoi(currentUser.Gid)
 	}
-	if err := installTrayAutostart(currentUser.HomeDir, realExe, uid, gid); err == nil && os.Geteuid() != 0 {
+	if err := installTrayAutostart(userHome, realExe, uid, gid); err != nil {
+		fmt.Printf("%sWarning: could not add the tray to your login: %v%s\n", colYellow, err, ansiReset)
+	} else if os.Geteuid() != 0 {
 		startTrayNow(realExe)
 	}
 	return nil
@@ -1508,7 +1513,7 @@ func toggleStartupService(cfg *Config) {
 		fmt.Printf("Startup service is currently: %s[DISABLED / OFF ✗]%s\n", colRed, ansiReset)
 		fmt.Printf("Enabling automatic startup on boot...\n\n")
 
-		if _, err := os.Stat("/etc/systemd/system/cloudvault.service"); err != nil {
+		if _, err := os.Stat(serviceUnitPath); err != nil {
 			fmt.Println("Unit file /etc/systemd/system/cloudvault.service not found. Installing unit file...")
 			if err := createAndInstallSystemdUnit(cfg); err != nil {
 				fmt.Printf("\n%s✗ Failed to install service unit: %v%s\n", colRed, err, ansiReset)

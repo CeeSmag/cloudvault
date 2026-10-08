@@ -91,6 +91,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
 			os.Exit(1)
 		}
+		launchChecks(cfg, os.Stdout)
 		runInteractiveDashboard(cfg)
 		return
 	}

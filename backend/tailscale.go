@@ -30,6 +30,7 @@ type EmbeddedTailscale struct {
 	cfg          *Config
 	cancel       context.CancelFunc
 	forceLogin   bool          // start with TSNET_FORCE_LOGIN=1 (see startEmbeddedTailscaleOpts)
+	keyLogin     bool          // this start may register with the stored auth key
 	started      chan struct{} // closed once tsnet.Server.Start has returned successfully
 }
 
@@ -105,12 +106,18 @@ func startEmbeddedTailscaleOpts(handler http.Handler, cfg *Config, forceLogin bo
 		hostname = tailscaleHostnamePrefix
 	}
 
+	// With no saved identity, a stored auth key registers the node (an
+	// interactive login always runs with the key removed, see handleTailscaleLogin).
+	_, stateErr := os.Stat(filepath.Join(stateDir, "tailscaled.state"))
+	keyLogin := cfg.TailscaleAuthKey != "" && !forceLogin && os.IsNotExist(stateErr)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	et := &EmbeddedTailscale{
 		handler:    handler,
 		cfg:        cfg,
 		cancel:     cancel,
 		forceLogin: forceLogin,
+		keyLogin:   keyLogin,
 		started:    make(chan struct{}),
 		status: TailscaleLiveInfo{
 			IP:           "Connecting...",
@@ -264,6 +271,7 @@ func (et *EmbeddedTailscale) monitorStatus(ctx context.Context) {
 	defer ticker.Stop()
 
 	announced := false
+	needsLoginSeen := false
 
 	for {
 		select {
@@ -278,6 +286,16 @@ func (et *EmbeddedTailscale) monitorStatus(ctx context.Context) {
 			st, err := lc.StatusWithoutPeers(ctx)
 			if err != nil {
 				continue
+			}
+
+			if st.BackendState == tsStateNeedsLogin {
+				needsLoginSeen = true
+			}
+			if st.BackendState == tsStateRunning && (et.keyLogin || needsLoginSeen) && et.cfg.TailscaleAuthKey != "" {
+				// Logged in with the auth key (a fresh registration, or a
+				// re-login after the old one expired).
+				et.keyLogin, needsLoginSeen = false, false
+				go recordLoginMethod("auth_key")
 			}
 
 			et.mu.Lock()
@@ -445,6 +463,7 @@ func handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 			"tailnet":       info.Tailnet,
 			"login_active":  active,
 			"login_error":   loginErr,
+			"login_method":  cfg.TailscaleLoginMethod,
 		})
 		return
 	}
@@ -503,6 +522,11 @@ func handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.ResetNode {
+			cfg.TailscaleLoginMethod = ""
+			if err := saveConfig(cfg); err != nil {
+				serverError(w, r, "Could not save the settings", err)
+				return
+			}
 			cancelTailscaleLogin(false)
 			if err := resetEmbeddedTailscaleState(); err != nil {
 				serverError(w, r, "Could not delete the Tailscale identity", err)
@@ -657,10 +681,23 @@ func (n *embeddedLoginNode) RestartForceLogin() error {
 // tsLogin tracks the login running on this server (at most one).
 var tsLogin struct {
 	sync.Mutex
-	gen    int
-	active bool
-	err    string
-	cancel context.CancelFunc
+	gen        int
+	active     bool
+	err        string
+	cancel     context.CancelFunc
+	openedLink bool // the dashboard opened the link in a browser ([o])
+}
+
+// recordLoginMethod saves how the node logged in (shown in dashboard [4]).
+func recordLoginMethod(method string) {
+	cfg := loadConfig()
+	if cfg.TailscaleLoginMethod == method {
+		return
+	}
+	cfg.TailscaleLoginMethod = method
+	if err := saveConfig(cfg); err != nil {
+		LogWarn("TSNET", "Could not save the login method: %v", err)
+	}
 }
 
 const loginWindow = 15 * time.Minute
@@ -677,7 +714,7 @@ func beginTailscaleLogin(node loginNode, clearAuthKey bool) {
 	tsLogin.gen++
 	gen := tsLogin.gen
 	ctx, cancel := context.WithTimeout(context.Background(), loginWindow)
-	tsLogin.active, tsLogin.err, tsLogin.cancel = true, "", cancel
+	tsLogin.active, tsLogin.err, tsLogin.cancel, tsLogin.openedLink = true, "", cancel, false
 	tsLogin.Unlock()
 
 	go func() {
@@ -688,6 +725,12 @@ func beginTailscaleLogin(node loginNode, clearAuthKey bool) {
 			if clearAuthKey {
 				cfg.TailscaleAuthKey = ""
 			}
+			tsLogin.Lock()
+			cfg.TailscaleLoginMethod = "interactive"
+			if tsLogin.openedLink {
+				cfg.TailscaleLoginMethod = "web_link"
+			}
+			tsLogin.Unlock()
 			if err := saveConfig(cfg); err != nil {
 				return fmt.Errorf("logged in, but the setting could not be saved: %w", err)
 			}
@@ -757,14 +800,24 @@ func handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req struct {
-		Force  bool `json:"force"`
-		Cancel bool `json:"cancel"`
+		Force      bool `json:"force"`
+		Cancel     bool `json:"cancel"`
+		OpenedLink bool `json:"opened_link"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
+	if req.OpenedLink {
+		tsLogin.Lock()
+		if tsLogin.active {
+			tsLogin.openedLink = true
+		}
+		tsLogin.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		return
+	}
 	if req.Cancel {
 		cancelTailscaleLogin(true)
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "cancelled": true})
