@@ -3,8 +3,12 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"os"
 	"time"
@@ -33,11 +37,15 @@ const (
 	trayWatcherWait = 20 * time.Second
 )
 
+// Icons as handed to systray (see systrayIcon); converted once at startup.
+var trayPixOn, trayPixOff []byte
+
 func runTray() {
 	if reason := trayUnavailableReason(); reason != "" {
 		fmt.Fprintf(os.Stderr, "CloudVault tray disabled: %s\n", reason)
 		return
 	}
+	trayPixOn, trayPixOff = systrayIcon(trayIconOn), systrayIcon(trayIconOff)
 	systray.Run(onTrayReady, func() {})
 }
 
@@ -74,7 +82,7 @@ func trayUnavailableReason() string {
 
 func onTrayReady() {
 	systray.SetTitle("CloudVault")
-	systray.SetIcon(trayIconOff)
+	systray.SetIcon(trayPixOff)
 	systray.SetTooltip("CloudVault: checking…")
 
 	status := systray.AddMenuItem("Checking server…", "")
@@ -113,11 +121,11 @@ func onTrayReady() {
 			if tick < 3 || tick%10 == 0 || online != last {
 				last = online
 				if online {
-					systray.SetIcon(trayIconOn)
+					systray.SetIcon(trayPixOn)
 					systray.SetTooltip("CloudVault: server is running")
 					status.SetTitle("● Server is running")
 				} else {
-					systray.SetIcon(trayIconOff)
+					systray.SetIcon(trayPixOff)
 					systray.SetTooltip("CloudVault: server is stopped")
 					status.SetTitle("● Server is stopped")
 				}
@@ -131,4 +139,47 @@ func launchDashboard() {
 	if err := openDashboardInTerminal(); err != nil {
 		log.Printf("tray: open dashboard: %v", err)
 	}
+}
+
+// systrayIcon works around a bug in fyne.io/systray (v1.12.2, still on its
+// main branch): it builds the StatusNotifierItem pixmap with
+//
+//	r, g, b, a := img.At(x, y).RGBA()
+//	data = byte(a), byte(r), byte(g), byte(b)
+//
+// RGBA() returns 16-bit premultiplied values and byte() keeps only their
+// low 8 bits, so almost every anti-aliased edge pixel becomes noise (the
+// glitchy outline around the icon). We re-encode the icon as a 16-bit PNG
+// whose premultiplied 16-bit values are exactly the straight 8-bit ARGB
+// the panel expects:
+//
+//	A16 = A*257, so RGBA()'s alpha is A*257 and its low byte is A;
+//	R16 = ceil(R*255/A), so RGBA()'s red is R16*A16/65535 = R16*A/255 = R.
+//
+// Remove this workaround if systray ever converts to 8-bit straight ARGB
+// correctly (TestTrayIconPixmap fails then, as the original icons would
+// already convert cleanly).
+func systrayIcon(data []byte) []byte {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	b := img.Bounds()
+	out := image.NewNRGBA64(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			if c.A == 0 {
+				continue // transparent: leave zero
+			}
+			a := uint32(c.A)
+			ceil := func(v uint8) uint16 { return uint16((uint32(v)*255 + a - 1) / a) }
+			out.SetNRGBA64(x-b.Min.X, y-b.Min.Y, color.NRGBA64{R: ceil(c.R), G: ceil(c.G), B: ceil(c.B), A: uint16(a * 257)})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return data
+	}
+	return buf.Bytes()
 }
