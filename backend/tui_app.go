@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -262,6 +263,10 @@ func (a *dashApp) handleKey(ev keyEvent) {
 		a.quit = true
 		return
 	}
+	if ev.kind == keyCtrlQ {
+		a.stopAndQuit()
+		return
+	}
 	if a.modal != modalNone {
 		a.handleModalKey(ev)
 		return
@@ -354,6 +359,53 @@ func (a *dashApp) submitCommand() {
 func (a *dashApp) setFlash(msg string) {
 	a.flash = msg
 	a.flashUntil = a.now().Add(flashDuration)
+}
+
+// stopService stops the CloudVault service and reports whether it is down
+// (a variable so tests never stop a real service).
+var stopService = handleStopCloudVault
+
+// confirmStopAndQuit warns what Ctrl+Q does and returns true only on "y"/"yes".
+func confirmStopAndQuit(out io.Writer, reader *bufio.Reader) bool {
+	fmt.Fprintf(out, "\n%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
+	fmt.Fprintf(out, "%s│              Stop CloudVault and Exit (Ctrl+Q)                │%s\n", ansiBold+colRed, ansiReset)
+	fmt.Fprintf(out, "%s╰───────────────────────────────────────────────────────────────╯%s\n\n", colRed, ansiReset)
+	fmt.Fprintf(out, "%sWarning:%s this STOPS the CloudVault service, not just the dashboard.\n", ansiBold+colYellow, ansiReset)
+	fmt.Fprintln(out, "  • The web app stops answering on every device.")
+	fmt.Fprintln(out, "  • VaultDrive drives and WebDAV clients disconnect; uploads in progress fail.")
+	fmt.Fprintln(out, "  • Remote access over Tailscale stops.")
+	fmt.Fprintln(out, "Your files are not affected. Start it again with [1] in the dashboard")
+	fmt.Fprintln(out, "(it also starts at boot when [8] Startup Service is on).")
+	fmt.Fprintln(out, "\nTo leave the dashboard and keep CloudVault running, press [q] instead.")
+	fmt.Fprint(out, "\nStop the service and exit? [y/N]: ")
+	answer, _ := reader.ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "y" || a == "yes"
+}
+
+// stopAndQuit is Ctrl+Q: after a warning and confirmation, stop the
+// CloudVault service and leave the dashboard. If the service could not be
+// stopped the dashboard still exits, saying so. Declining returns to the
+// dashboard with nothing changed.
+func (a *dashApp) stopAndQuit() {
+	cfg := a.cfg
+	confirmed := false
+	a.runAction("stop-and-quit", func(r *bufio.Reader) {
+		if !confirmStopAndQuit(os.Stdout, r) {
+			fmt.Printf("%sCancelled. CloudVault keeps running.%s\n", colYellow, ansiReset)
+			time.Sleep(1 * time.Second)
+			return
+		}
+		confirmed = true
+		stopped := stopService(cfg)
+		if stopped {
+			fmt.Printf("%sCloudVault is stopped. Exiting the dashboard.%s\n", ansiBrightGreen, ansiReset)
+		} else {
+			fmt.Printf("%sThe service may still be running (see above). Exiting the dashboard anyway.%s\n", colYellow, ansiReset)
+			fmt.Println("Check it with:  systemctl status cloudvault")
+		}
+	})
+	a.quit = confirmed
 }
 
 // dispatch maps a key / command to the same action as the original dashboard.

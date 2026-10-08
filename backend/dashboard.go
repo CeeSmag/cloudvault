@@ -129,6 +129,7 @@ func setTerminalRaw(enable bool) error {
 		}
 		raw := *t
 		raw.Lflag &^= (unix.ECHO | unix.ICANON | unix.IEXTEN)
+		raw.Iflag &^= unix.IXON // Ctrl+Q / Ctrl+S reach the app, not flow control
 		raw.Cc[unix.VMIN] = 0
 		raw.Cc[unix.VTIME] = 0
 		if err := unix.IoctlSetTermios(fd, unix.TCSETS, &raw); err != nil {
@@ -1168,7 +1169,7 @@ func handleStartCloudVault(cfg *Config) {
 }
 
 // handleStopCloudVault completely stops CloudVault (and embedded Tailscale), closes the port, and severs all outside access.
-func handleStopCloudVault(cfg *Config) {
+func handleStopCloudVault(cfg *Config) bool {
 	fmt.Print("\033[H\033[2J") // Clear screen
 	fmt.Printf("%s╭───────────────────────────────────────────────────────────────╮%s\n", colRed, ansiReset)
 	fmt.Printf("%s│         %sStopping CloudVault Services%s                        │%s\n", colRed, ansiBold+colRed, colRed, ansiReset)
@@ -1181,14 +1182,18 @@ func handleStopCloudVault(cfg *Config) {
 	cmdStop.Stdin = os.Stdin
 	cmdStop.Stdout = os.Stdout
 	cmdStop.Stderr = os.Stderr
-	_ = cmdStop.Run()
-	fmt.Printf("  %s✓ cloudvault.service stopped.%s\n\n", colNeonGreen, ansiReset)
+	if err := cmdStop.Run(); err != nil {
+		fmt.Printf("  %s✗ systemctl stop failed: %v%s\n\n", colRed, err, ansiReset)
+	} else {
+		fmt.Printf("  %s✓ cloudvault.service stopped.%s\n\n", colNeonGreen, ansiReset)
+	}
 
 	// Step 2: Terminate any lingering server processes
 	fmt.Printf("%s[2/2]%s Verifying clean shutdown...\n", ansiBold+colCyan, ansiReset)
 	killLingeringServerProcesses()
 
 	// Verification
+	time.Sleep(500 * time.Millisecond)
 	closed, _ := checkCloudVaultStatus(cfg.ListenAddr)
 	fmt.Printf("%s=================================================================%s\n", colBorder, ansiReset)
 	if !closed {
@@ -1196,11 +1201,12 @@ func handleStopCloudVault(cfg *Config) {
 		fmt.Printf("  %s✓ Network port %s is closed. Incoming connections blocked.%s\n", colNeonGreen, formatListenAddr(cfg.ListenAddr), ansiReset)
 		fmt.Printf("  %s✓ Embedded Tailscale node stopped. Outside access is severed.%s\n", colNeonGreen, ansiReset)
 	} else {
-		fmt.Printf("  %s⚠ Services stopped, verifying port closure...%s\n", colYellow, ansiReset)
+		fmt.Printf("  %s✗ CloudVault still answers on %s: it is NOT stopped.%s\n", colRed, formatListenAddr(cfg.ListenAddr), ansiReset)
 	}
 	fmt.Printf("%s=================================================================%s\n\n", colBorder, ansiReset)
 	invalidateTailscaleCache()
 	time.Sleep(2 * time.Second)
+	return !closed
 }
 
 // DesktopBrowserCheck contains the outcome of probing the host desktop session and browser launcher.

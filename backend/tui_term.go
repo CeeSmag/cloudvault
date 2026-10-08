@@ -116,6 +116,7 @@ const (
 	keyPgUp
 	keyPgDn
 	keyEOF
+	keyCtrlQ // stop the service and exit
 )
 
 type keyEvent struct {
@@ -225,6 +226,9 @@ func (p *keyParser) feed(data []byte) []keyEvent {
 			i++
 		case c == 0x7f || c == 0x08:
 			evs = append(evs, keyEvent{kind: keyBackspace})
+			i++
+		case c == 0x11: // Ctrl+Q
+			evs = append(evs, keyEvent{kind: keyCtrlQ})
 			i++
 		case c < 0x20:
 			i++

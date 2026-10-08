@@ -121,6 +121,7 @@ func (a *dashApp) dashFooter(cols int) string {
 		hint("o", "Web", colCyan, 30),
 		hint("r", "Restart", colOrange, 20),
 		hint("d", "Debug", colBrightCyan, 40),
+		hint("Ctrl+Q", "Stop & Exit", colRed, 25),
 		hint("q", "Quit", colRed, 1000),
 	})
 }
@@ -252,8 +253,10 @@ func menuItems(s dashSnapshot, cfg *Config) (left, right []menuItem) {
 		tsSetupState = fmt.Sprintf("%s[Active ✓]%s", colNeonGreen, ansiReset)
 	case cfg.TailscaleEnabled && cfg.TailscaleAuthKey != "":
 		tsSetupState = fmt.Sprintf("%s[Connecting]%s", colCyan, ansiReset)
+	case cfg.TailscaleEnabled && s.TS.AuthURL != "":
+		tsSetupState = fmt.Sprintf("%s[Login Pending]%s", colOrange, ansiReset)
 	case cfg.TailscaleEnabled:
-		tsSetupState = fmt.Sprintf("%s[Key Needed]%s", colYellow, ansiReset)
+		tsSetupState = fmt.Sprintf("%s[Not Logged In]%s", colYellow, ansiReset)
 	case cfg.TailscaleAuthKey != "":
 		tsSetupState = fmt.Sprintf("%s[Configured]%s", colCyan, ansiReset)
 	default:

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Ctrl+Q in the dashboard stops the CloudVault service and exits, after a
+  warning and confirmation.
 - Tailscale login with a QR code or web link (dashboard → [4] → [1]); no auth
   key needed. Re-login warns before overwriting an existing login.
 - Reset All Settings (dashboard → [4] → [7]): deletes the config and the

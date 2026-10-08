@@ -78,7 +78,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ [6] Diagnostic Center   [OFF]                               │ [13] Open Web App         [o]                          │
 │ [7] Port Configuration  [127.0.0.1:8080]                    │ [99] Full Uninstall       [Danger]                     │
 ╰─┘ [1-14] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
- ⠋ LIVE 1s │ [o] Web [r] Restart [d] Debug [q] Quit                                                                │ > ▏
+ ⠋ LIVE 1s │ [o] Web [r] Restart [d] Debug [Ctrl+Q] Stop & Exit [q] Quit                                           │ > ▏
 ```
 
 The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). Type a number at the `>` prompt: `1` and `9` wait briefly for a second digit (`10`–`13`, `99`), and `Enter` runs the number immediately. The traffic graph always shows the last 120 seconds, with its scale shown next to it (for example `≤5M/s · 120s`).
@@ -104,6 +104,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 | `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
 | `[99]` | **Full Uninstall** | Complete cleanup tool to remove CloudVault, Tailscale state, and restore system state. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
+| `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Works from every dashboard screen. |
 
 ### System tray icon
 

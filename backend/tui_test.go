@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -680,5 +681,64 @@ func TestLiveCollectorsWhileRendering(t *testing.T) {
 	}
 	if !a.data.Snapshot().Ready {
 		t.Error("slow probes never completed")
+	}
+}
+
+func TestCtrlQStopsServiceAndQuits(t *testing.T) {
+	var p keyParser
+	if evs := p.feed([]byte{0x11}); len(evs) != 1 || evs[0].kind != keyCtrlQ {
+		t.Fatalf("Ctrl+Q parsed as %+v", evs)
+	}
+	setups := map[string]func(a *dashApp){
+		"dashboard":     func(a *dashApp) {},
+		"typing a cmd":  func(a *dashApp) { a.cmd = "1" },
+		"debug view":    func(a *dashApp) { a.setView(viewDebug) },
+		"logs view":     func(a *dashApp) { a.setView(viewLogs) },
+		"modal is open": func(a *dashApp) { a.setView(viewDebug); a.openModal(modalDoctor) },
+	}
+	origStop := stopService
+	t.Cleanup(func() { stopService = origStop })
+	for name, setup := range setups {
+		for _, answer := range []string{"y\n", "yes\n", "n\n", "\n", ""} {
+			a, actions := newTestApp(t, true)
+			stops := 0
+			stopService = func(*Config) bool { stops++; return true }
+			a.runAction = func(name string, fn func(*bufio.Reader)) {
+				*actions = append(*actions, name)
+				fn(bufio.NewReader(strings.NewReader(answer)))
+			}
+			setup(a)
+			typeKeys(a, "\x11")
+			want := answer == "y\n" || answer == "yes\n"
+			if got := strings.Join(*actions, ","); got != "stop-and-quit" || a.quit != want || (stops == 1) != want {
+				t.Errorf("%s, answer %q: actions %q, quit %v, stops %d", name, answer, got, a.quit, stops)
+			}
+		}
+	}
+	// Plain q still only quits, without stopping the service.
+	a, actions := newTestApp(t, true)
+	typeKeys(a, "q")
+	if len(*actions) != 0 || !a.quit {
+		t.Errorf("q: actions %v, quit %v", *actions, a.quit)
+	}
+}
+
+func TestFooterShowsCtrlQ(t *testing.T) {
+	a, _ := newTestApp(t, true)
+	if footer := stripANSI(a.dashFooter(160)); !strings.Contains(footer, "[Ctrl+Q] Stop & Exit") {
+		t.Fatalf("wide footer: %q", footer)
+	}
+}
+
+func TestConfirmStopAndQuitWarns(t *testing.T) {
+	var out bytes.Buffer
+	if confirmStopAndQuit(&out, bufio.NewReader(strings.NewReader("no\n"))) {
+		t.Fatal("\"no\" must cancel")
+	}
+	text := stripANSI(out.String())
+	for _, want := range []string{"STOPS the CloudVault service", "VaultDrive", "Your files are not affected", "press [q] instead", "[y/N]"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("warning is missing %q", want)
+		}
 	}
 }
