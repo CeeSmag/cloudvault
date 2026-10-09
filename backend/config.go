@@ -31,6 +31,18 @@ func getUserHome() string {
 	return "/home"
 }
 
+// defaultStorageDir is where a new install keeps its files: ~/VaultStorage.
+// Older versions used ~/cloudvault; when that folder holds a CloudVault
+// storage (it has the .trash folder the server creates) it is kept, so a
+// missing or empty storage_dir never makes existing files seem to vanish.
+func defaultStorageDir(home string) string {
+	legacy := filepath.Join(home, "cloudvault")
+	if info, err := os.Stat(filepath.Join(legacy, ".trash")); err == nil && info.IsDir() {
+		return legacy
+	}
+	return filepath.Join(home, "VaultStorage")
+}
+
 // resolveStorageDir resolves ~, absolute, or relative paths based on user home or working directory.
 func resolveStorageDir(p string) string {
 	if strings.HasPrefix(p, "~/") || p == "~" {
@@ -75,7 +87,7 @@ const defaultListenAddr = "0.0.0.0:8080"
 // defaultConfig returns sensible default configuration values for new users.
 func defaultConfig() *Config {
 	home := getUserHome()
-	storagePath := filepath.Join(home, "cloudvault")
+	storagePath := defaultStorageDir(home)
 	return &Config{
 		MasterPassword:    "", // no built-in password: first-time setup must set one
 		ListenAddr:        defaultListenAddr,
@@ -125,11 +137,11 @@ func loadConfig() *Config {
 	data, err := os.ReadFile(target)
 	if err == nil {
 		_ = json.Unmarshal(data, cfg)
-		// Ensure StorageDir defaults to ~/cloudvault if empty or legacy relative default
+		// An empty or legacy relative storage_dir falls back to the default folder
 		if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
 			home := getUserHome()
 			if home != "" && home != "/home" {
-				cfg.StorageDir = filepath.Join(home, "cloudvault")
+				cfg.StorageDir = defaultStorageDir(home)
 				cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 			}
 		}
@@ -149,10 +161,10 @@ func loadConfig() *Config {
 		if legacyData, lErr := os.ReadFile("config.json"); lErr == nil {
 			_ = json.Unmarshal(legacyData, cfg)
 		}
-		// Default storage for new users: /home/[user]/cloudvault
+		// Default storage for new users: /home/[user]/VaultStorage
 		home := getUserHome()
 		if home != "" && home != "/home" {
-			cfg.StorageDir = filepath.Join(home, "cloudvault")
+			cfg.StorageDir = defaultStorageDir(home)
 			cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 		}
 		if err := saveConfigLocked(cfg); err != nil {

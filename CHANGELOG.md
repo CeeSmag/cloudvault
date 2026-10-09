@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- New installs keep their files in `~/VaultStorage` instead of `~/cloudvault`.
+  An existing `~/cloudvault` that really holds a storage (it has the `.trash`
+  folder the server creates) is still used, so upgrading never makes files seem
+  to vanish; a plain `~/cloudvault` clone is not mistaken for one. The folder
+  is deliberately named differently from VaultDrive's `~/VaultDrive` mount
+  point, so the drive cannot mount on top of the server's own storage when both
+  run on one computer.
+
 ### Fixed
 - Uploads (`POST /api/fs/upload`) are atomic: each file is written to a
   temporary `.cv-upload-*` file in the destination directory and renamed into
