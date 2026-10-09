@@ -399,14 +399,15 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 		if err := save(); err != nil {
 			return "", err
 		}
+		// The caller restarts the server, which reads the limit at startup.
 		if mb == 0 {
 			reserve := cfg.DiskReserveMB
 			if reserve <= 0 {
-				return "Upload size limit removed: uploads are limited only by the free disk space. Restart the service (r) to apply it.", nil
+				return "Upload size limit removed: only the free disk space bounds uploads.", nil
 			}
-			return fmt.Sprintf("Upload size limit removed: uploads are limited only by the free disk space, minus the %s kept free for the system. Restart the service (r) to apply it.", describeMB(reserve)), nil
+			return fmt.Sprintf("Upload size limit removed: the free disk space minus %s bounds uploads.", describeMB(reserve)), nil
 		}
-		return fmt.Sprintf("Max upload limit set to %d MB. Restart the service (r) to apply it.", mb), nil
+		return fmt.Sprintf("Max upload limit set to %d MB.", mb), nil
 	case setTrashTTL:
 		days, err := strconv.Atoi(value)
 		if err != nil || days <= 0 {

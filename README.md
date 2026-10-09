@@ -118,7 +118,7 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[7]`) is the order t
 | `[8]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
 | `[9]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
 | `[10]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
-| `[11]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. |
+| `[11]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. Saving a new value restarts the server (needs sudo), because it reads the limit at startup. |
 | `[12]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
 | `[13]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
 | `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |

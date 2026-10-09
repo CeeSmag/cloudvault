@@ -53,6 +53,11 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
+- 2026-10-10: changing the upload limit in the dashboard (`[11] Max Upload
+  Size`) restarts `cloudvault.service` right away, because the server reads
+  `max_upload_mb` at startup. Clients see a short outage there and should
+  re-read `/api/fs/stats` after a failed request rather than cache
+  `max_upload_bytes` for long.
 - 2026-10-10: `max_upload_mb: 0` means unlimited for real; uploads are bounded
   by the free space minus `disk_reserve_mb` (default 10 GB). `/api/fs/stats`
   gained `disk_reserve_bytes`, `upload_available_bytes` and

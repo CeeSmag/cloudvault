@@ -125,12 +125,34 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 		t.Fatalf("Esc must cancel without changes: %v", fb.mutating())
 	}
 
+	// A new upload limit is saved and the server is restarted with it: it
+	// reads the limit at startup.
 	typeKeys(a, "11")
 	typeKeys(a, "750\n")
 	settle(a)
-	if !fb.has("set:max_upload_mb=750") || a.modal != modalNone || !strings.HasPrefix(a.flash, "✓") {
+	if !fb.has("set:max_upload_mb=750") || !fb.has("do:restart") || a.modal != modalNone || !strings.HasPrefix(a.flash, "✓") {
 		t.Fatalf("save: %v modal=%d flash=%q", fb.calls, a.modal, a.flash)
 	}
+
+	// The same limit again saves nothing and restarts nothing.
+	fb.reset()
+	typeKeys(a, "11")
+	typeKeys(a, fmt.Sprint(fb.Config().MaxUploadMB)+"\n")
+	settle(a)
+	if a.modal != modalNone || len(fb.mutating()) != 0 {
+		t.Fatalf("an unchanged limit must do nothing: %v", fb.mutating())
+	}
+
+	// With the server stopped there is nothing to restart.
+	fb.reset()
+	fb.setSnap(func(s *dashSnapshot) { s.CVOnline, s.Sys.Active = false, false })
+	typeKeys(a, "11")
+	typeKeys(a, "900\n")
+	settle(a)
+	if !fb.has("set:max_upload_mb=900") || fb.has("do:restart") || !strings.Contains(a.flash, "when the server starts") {
+		t.Fatalf("stopped server: %v flash=%q", fb.mutating(), a.flash)
+	}
+	fb.setSnap(func(s *dashSnapshot) { s.CVOnline, s.Sys.Active = true, true })
 
 	// A refused value keeps the editor open with the reason.
 	fb.setErr[setTrashTTL] = fmt.Errorf("enter a whole number of days, e.g. 30")

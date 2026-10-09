@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -519,8 +520,10 @@ func (a *dashApp) dispatch(key string) {
 		if a.cfg.DiskReserveMB > 0 {
 			help += ", minus " + describeMB(a.cfg.DiskReserveMB) + " kept free for the system"
 		}
-		a.openEdit(&editField{key: setMaxUpload, title: "Max Upload Size (MB)", current: fmt.Sprint(a.cfg.MaxUploadMB),
-			help: help + "."})
+		f := &editField{key: setMaxUpload, title: "Max Upload Size (MB)", current: fmt.Sprint(a.cfg.MaxUploadMB),
+			help: help + ". Saving restarts the server so the new limit applies."}
+		f.submit = func(a *dashApp, value string) { a.saveMaxUpload(f, value) }
+		a.openEdit(f)
 	case "12":
 		a.openEdit(&editField{key: setTrashTTL, title: "Keep Deleted Files (days)", current: fmt.Sprint(a.cfg.TrashTTLDays),
 			help: "Deleted files stay in the trash this many days, then they are removed for good."})
@@ -590,6 +593,41 @@ func (a *dashApp) privileged(action, arg, pending string, done func(*dashApp, st
 	}
 	a.showFlash(pending, false, resultDuration)
 	a.async(func() (string, error) { return a.b.Do(action, arg) }, done)
+}
+
+// saveMaxUpload saves the upload size limit and restarts the server with it.
+// The server reads the limit once at startup, so saving alone would leave it
+// accepting the old size. A value that did not change restarts nothing, and a
+// server that is not running picks the new limit up when it starts.
+func (a *dashApp) saveMaxUpload(f *editField, value string) {
+	value = strings.TrimSpace(value)
+	mb, perr := strconv.ParseInt(value, 10, 64)
+	if value == "" || (perr == nil && mb == a.cfg.MaxUploadMB) {
+		a.closeModal() // blank or unchanged: nothing to save
+		return
+	}
+	a.async(func() (string, error) { return a.b.SetConfig(setMaxUpload, value) }, func(a *dashApp, msg string, err error) {
+		if err != nil {
+			if a.edit == f {
+				f.err = err.Error()
+			}
+			return
+		}
+		if a.edit == f {
+			a.closeModal()
+		}
+		if s := a.b.Snapshot(); !s.CVOnline && !s.Sys.Active {
+			a.flashResult(msg+" It applies when the server starts.", nil)
+			return
+		}
+		a.privileged(actRestart, "", "Limit saved. Restarting the server…", func(a *dashApp, _ string, rerr error) {
+			if rerr != nil {
+				a.showFlash("✗ "+msg+" The server still uses the old limit, restart it with (r): "+rerr.Error(), true, resultDuration)
+				return
+			}
+			a.flashResult(msg+" The server restarted with it.", nil)
+		})
+	})
 }
 
 // suspendTerminal hands the terminal to fn and resumes the TUI afterwards.

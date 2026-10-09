@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   after a long transfer, and warns when a whole selection does not fit.
 
 ### Changed
+- Dashboard `[11] Max Upload Size` now restarts the server itself after saving
+  a new limit, so the limit applies right away instead of only after `[9]
+  Restart Server`. The restart needs sudo and is skipped when the server is
+  not running (it reads the limit at startup) and when the value did not
+  change, so uploads in flight are not dropped for nothing.
 - Uploads stream straight to disk instead of being buffered in memory and in
   the system temp folder first, so a large upload needs no more free space
   than its own size (and no RAM beyond a buffer). Parts are spooled inside
