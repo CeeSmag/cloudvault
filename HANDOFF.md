@@ -26,17 +26,39 @@ lives in both repos; when it changes, update both.
   `upload_available_bytes` when the limit is unlimited). `disk_free_bytes`
   keeps its old meaning, so clients should size uploads with
   `max_upload_bytes` and report free space with `upload_available_bytes`.
-  All three are 0 when the free space could not be read.
+  All three are 0 when the free space could not be read. `max_upload_mb` is
+  read at startup, and saving it in the dashboard (`[11] Max Upload Size`)
+  restarts `cloudvault.service`, so clients see a short outage there and
+  should re-read `/api/fs/stats` after a failed request instead of caching
+  `max_upload_bytes` for long. `/api/fs/stats` also sends `trash_count` and
+  `trash_bytes` (what emptying the trash would free, from the trash
+  manifests); `vault_bytes`/`file_count` exclude `.trash`, `.cache` and
+  `.cv-upload-*` temp files.
 - Write semantics the drive relies on: `upload` defaults to
   `conflict=overwrite` (in-place truncate, what a filesystem needs; `rename`
   would break it), takes a repeated `mtimes` field (Unix ms) to preserve
-  timestamps, answers `{"success":true,"uploaded":[names]}` with no ETag, and
-  returns 413 over `max_upload_mb` and 507 `insufficient_storage` when the
-  free space (minus the reserve) is what it does not fit in -- that split is
-  stable: 413 means policy, 507 means space. `trash` renames into
+  timestamps, answers `{"success":true,"uploaded":[names],"etags":{name:tag}}`
+  plus an `ETag` header and `"etag"` for a single file, and returns 413 over
+  `max_upload_mb` and 507 `insufficient_storage` when the free space (minus
+  the reserve) is what it does not fit in -- that split is stable: 413 means
+  policy, 507 means space. File parts must be named `files` (anything else is
+  400, not a 200 with `"uploaded": null`). `trash` renames into
   `<root>/.trash` on the same filesystem, so deleting frees no space until the
-  30-day purge. Uploads stream to disk and are spooled in
-  `<root>/.cache/uploads`, which is hidden from listings like `.trash`.
+  30-day purge, unless the request carries `"permanent": true`, which deletes
+  outright. Uploads stream to disk and are spooled in `<root>/.cache/uploads`,
+  which is hidden from listings like `.trash`.
+- Since 2026-10-10 `If-Match` works on `upload` (single file only; the tag is
+  checked against the name the client sent), `cut` (single `src` only, checked
+  against the source) and `trash`, as it already did on `raw`. A tag that no
+  longer matches -- or an item the server no longer has -- answers 412 with
+  `{"code":"etag_mismatch"}` and changes nothing; `*` means "must exist".
+  `cut` answers the moved file's `ETag` too.
+- `POST /api/fs/touch` (alias `/api/fs/times`) sets a modification time on its
+  own: `{"path","mtime_ms","atime_ms"?}` in Unix ms, `atime_ms` optional, and
+  it answers `{"success":true,"modified_at",…,"etag"}` plus the `ETag` header.
+  It is for the `cp -p` order (the time is set after the file is closed) and
+  honors `If-Match`. Note the ETag covers size and mtime, so setting the time
+  changes the tag: use the one this call answers.
 - WebDAV at `/dav/` is the other way in (e.g. OS network drives): HTTP Basic,
   username ignored, password must be an app password from the dashboard
   ("Drive App Passwords"); the master password does not work there. Being
@@ -53,11 +75,12 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
-- 2026-10-10: changing the upload limit in the dashboard (`[11] Max Upload
-  Size`) restarts `cloudvault.service` right away, because the server reads
-  `max_upload_mb` at startup. Clients see a short outage there and should
-  re-read `/api/fs/stats` after a failed request rather than cache
-  `max_upload_bytes` for long.
+- 2026-10-10: the four write-path gaps above: `If-Match` on
+  `upload`/`cut`/`trash` with ETags in the answers, 400 for a misnamed file
+  part, `trash_bytes` in stats and `"permanent": true` on `trash`, and the new
+  `/api/fs/touch`. Also: leftover `.cv-upload-*` temps no longer count in
+  `vault_bytes`/`file_count` -- the likely reason a trash test left
+  `vault_bytes` one file too high.
 - 2026-10-10: `max_upload_mb: 0` means unlimited for real; uploads are bounded
   by the free space minus `disk_reserve_mb` (default 10 GB). `/api/fs/stats`
   gained `disk_reserve_bytes`, `upload_available_bytes` and
@@ -72,16 +95,12 @@ lives in both repos; when it changes, update both.
 
 ## Open questions
 
-- Server asks from the FUSE write path, by priority. 1 and 2 were done in
-  CloudVault `fae1d7a` (atomic temp+rename upload, `.cv-upload-*` hidden from
-  listings, 507 `insufficient_storage` on a full disk); the rest are open:
-  3. Honor `If-Match` on `upload`/`cut`/`trash` and return the new `ETag`
-     (already works on `/api/fs/raw`). Without it an upload can clobber a web-UI
-     change, and the client must re-list after every write to learn the ETag.
-  4. Resumable upload (id + offset): a reconnect still restarts from zero.
-     The size half of this is done -- `max_upload_mb: 0` is now really
-     unlimited (bounded by free space minus a 10 GB system reserve), so a
-     40 GB video can be pasted once the server sets it; the default is still
-     5000 MB, and clients should read `max_upload_bytes` from `/api/fs/stats`
-     rather than assume.
-  5. Optional permanent delete, so `unlink` frees space.
+- Resumable upload (id + offset) is the one write-path ask still open: a
+  reconnect restarts from zero. The size half is done -- `max_upload_mb: 0` is
+  really unlimited (bounded by free space minus the 10 GB reserve), so a 40 GB
+  video can be pasted once the server sets it; the default is still 5000 MB,
+  and clients should read `max_upload_bytes` from `/api/fs/stats` rather than
+  assume. Everything else from that list (atomic uploads, 507, `If-Match`,
+  ETags in write answers, permanent delete, standalone mtime) is done.
+- `If-Match` is not wired into `/api/fs/rename`, `/api/fs/copy` or
+  `/api/fs/content` yet; the drive does not use them. Say so if that changes.

@@ -47,6 +47,40 @@ func fileETag(info os.FileInfo) string {
 	return fmt.Sprintf("\"%d-%d\"", info.Size(), info.ModTime().UnixNano())
 }
 
+// ifMatchTarget checks a write request's If-Match header against the item at
+// fullPath and returns that item's current ETag. ok is false when the header
+// is set and the item is gone or carries a different tag; callers answer that
+// with writeETagMismatch. A request without the header always passes.
+func ifMatchTarget(r *http.Request, fullPath string) (etag string, ok bool) {
+	header := strings.TrimSpace(r.Header.Get("If-Match"))
+	info, statErr := os.Stat(fullPath)
+	if statErr == nil {
+		etag = fileETag(info)
+	}
+	if header == "" {
+		return etag, true
+	}
+	if statErr != nil {
+		return "", false // a tag was given for something the server no longer has
+	}
+	if header == "*" {
+		return etag, true
+	}
+	for _, tag := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(tag), "W/") == etag {
+			return etag, true
+		}
+	}
+	return etag, false
+}
+
+// writeETagMismatch answers a write whose If-Match no longer matches, so a
+// client knows to re-read the item instead of retrying.
+func writeETagMismatch(w http.ResponseWriter, r *http.Request) {
+	writeErrorCode(w, r, http.StatusPreconditionFailed,
+		"The item changed on the server since its tag was read", "etag_mismatch")
+}
+
 func safePath(relPath string) (string, error) {
 	if strings.Contains(relPath, "..") || strings.Contains(relPath, "\x00") {
 		return "", fmt.Errorf("invalid path traversal")
@@ -447,6 +481,23 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A body whose file part is not called "files" used to answer 200 with
+	// "uploaded": null, which reads as success and hides the client bug.
+	if len(spooled) == 0 {
+		cleanup()
+		writeError(w, r, http.StatusBadRequest, "No file part named \"files\" in the upload")
+		return
+	}
+
+	// If-Match guards a single file against a change made meanwhile (e.g. in
+	// the web UI); with several files there is no one item it could refer to.
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch != "" && len(spooled) > 1 {
+		cleanup()
+		writeError(w, r, http.StatusBadRequest, "If-Match works on a single-file upload only")
+		return
+	}
+
 	targetPath := firstFormValue(values, "path")
 	if targetPath == "" {
 		targetPath = "/"
@@ -471,9 +522,20 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	mtimes := values["mtimes"]
 
-	var uploaded []string
+	uploaded := []string{}
+	etags := map[string]string{}
 
 	for i, s := range spooled {
+		// The tag is checked against the name the client sent, before
+		// conflict=rename can pick a different one.
+		if ifMatch != "" {
+			if _, ok := ifMatchTarget(r, filepath.Join(destDir, s.filename)); !ok {
+				cleanup()
+				writeETagMismatch(w, r)
+				return
+			}
+		}
+
 		destFile, finalName, ok := resolveConflictFilename(destDir, s.filename, conflictMode)
 		if !ok {
 			_ = os.Remove(s.tmpPath)
@@ -508,15 +570,29 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 
 		uploaded = append(uploaded, finalName)
+		// The new tag is reported straight away (it is read after the mtime was
+		// applied), so a client does not have to re-list to learn it.
+		if info, err := os.Stat(destFile); err == nil {
+			etags[finalName] = fileETag(info)
+		}
 	}
 
 	_ = os.Remove(spoolDir) // only removes it while it is empty
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"success":  true,
 		"uploaded": uploaded,
-	})
+		"etags":    etags,
+	}
+	if len(uploaded) == 1 {
+		if tag := etags[uploaded[0]]; tag != "" {
+			w.Header().Set("ETag", tag)
+			resp["etag"] = tag
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
 }
 
 // firstFormValue returns the first value a multipart form sent for name.
@@ -755,10 +831,22 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// If-Match refers to the item being moved, so it needs a single src.
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch != "" && (req.Src == "" || len(req.Paths) > 0) {
+		writeError(w, r, http.StatusBadRequest, "If-Match works on a single src move only")
+		return
+	}
+
+	movedDest := ""
 	if req.Src != "" {
 		srcPath, err := safePath(req.Src)
 		if err != nil {
 			writeError(w, r, http.StatusBadRequest, "Invalid source path")
+			return
+		}
+		if _, ok := ifMatchTarget(r, srcPath); !ok {
+			writeETagMismatch(w, r)
 			return
 		}
 		finalDest := destPath
@@ -772,6 +860,7 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = os.RemoveAll(srcPath)
 		}
+		movedDest = finalDest
 	}
 
 	for _, p := range req.Paths {
@@ -787,8 +876,17 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	resp := map[string]interface{}{"success": true}
+	if movedDest != "" {
+		if info, err := os.Stat(movedDest); err == nil && !info.IsDir() {
+			tag := fileETag(info)
+			w.Header().Set("ETag", tag)
+			resp["etag"] = tag
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func handleCopyInternal(srcPath, destPath string) error {
@@ -855,6 +953,26 @@ func handleCopyInternal(srcPath, destPath string) error {
 }
 
 // DELETE /api/fs/permanent
+var (
+	// errBadDeletePath and errDeleteRoot let removePermanently's callers answer
+	// 400 and 403 without resolving the path twice.
+	errBadDeletePath = errors.New("invalid path")
+	errDeleteRoot    = errors.New("cannot delete the storage root")
+)
+
+// removePermanently deletes relPath outright, without the .trash detour, so
+// the space is free right away.
+func removePermanently(relPath string) error {
+	fullPath, err := safePath(relPath)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errBadDeletePath, err)
+	}
+	if filepath.Clean(fullPath) == filepath.Clean(rootDir) {
+		return errDeleteRoot
+	}
+	return os.RemoveAll(fullPath)
+}
+
 func handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" && (r.Method == http.MethodPost || r.Method == http.MethodDelete) {
@@ -871,20 +989,15 @@ func handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fullPath, err := safePath(relPath)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "Invalid file path")
-		return
-	}
-
-	// Never allow deleting rootDir itself
-	if filepath.Clean(fullPath) == filepath.Clean(rootDir) {
-		writeError(w, r, http.StatusForbidden, "Cannot delete root storage directory")
-		return
-	}
-
-	if err := os.RemoveAll(fullPath); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "Failed to delete item")
+	if err := removePermanently(relPath); err != nil {
+		switch {
+		case errors.Is(err, errBadDeletePath):
+			writeError(w, r, http.StatusBadRequest, "Invalid file path")
+		case errors.Is(err, errDeleteRoot):
+			writeError(w, r, http.StatusForbidden, "Cannot delete root storage directory")
+		default:
+			writeError(w, r, http.StatusInternalServerError, "Failed to delete item")
+		}
 		return
 	}
 
@@ -1072,6 +1185,74 @@ func resolveMimeType(filename string) string {
 		return t
 	}
 	return "application/octet-stream"
+}
+
+// POST /api/fs/touch sets an item's modification time on its own. An upload
+// can carry mtimes, but cp -p and file managers set the time after closing the
+// file, so a pasted copy would otherwise keep the upload time. Honors If-Match
+// and answers the new ETag, which the new mtime changes.
+func handleSetTimes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path       string `json:"path"`
+		MtimeMs    int64  `json:"mtime_ms"`
+		ModifiedAt int64  `json:"modified_at"` // alias, same name the listing uses
+		AtimeMs    int64  `json:"atime_ms"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	if req.Path == "" {
+		writeError(w, r, http.StatusBadRequest, "path required")
+		return
+	}
+	mtimeMs := req.MtimeMs
+	if mtimeMs == 0 {
+		mtimeMs = req.ModifiedAt
+	}
+	if mtimeMs <= 0 && req.AtimeMs <= 0 {
+		writeError(w, r, http.StatusBadRequest, "mtime_ms required (Unix milliseconds)")
+		return
+	}
+
+	fullPath, err := safePath(req.Path)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid file path")
+		return
+	}
+	if _, err := os.Stat(fullPath); err != nil {
+		writeError(w, r, http.StatusNotFound, "Item not found")
+		return
+	}
+	if _, ok := ifMatchTarget(r, fullPath); !ok {
+		writeETagMismatch(w, r)
+		return
+	}
+
+	// A zero time leaves that timestamp alone, so atime_ms is optional.
+	var atime, mtime time.Time
+	if req.AtimeMs > 0 {
+		atime = time.UnixMilli(req.AtimeMs)
+	}
+	if mtimeMs > 0 {
+		mtime = time.UnixMilli(mtimeMs)
+	}
+	if err := os.Chtimes(fullPath, atime, mtime); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Failed to set the modification time")
+		return
+	}
+
+	resp := map[string]interface{}{"success": true, "path": req.Path}
+	if info, err := os.Stat(fullPath); err == nil {
+		resp["modified_at"] = info.ModTime().UnixMilli()
+		if !info.IsDir() {
+			tag := fileETag(info)
+			w.Header().Set("ETag", tag)
+			resp["etag"] = tag
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
 }
 
 // GET /api/fs/properties?path=<ITEM>
@@ -1262,6 +1443,11 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
 			return filepath.SkipDir
 		}
+		// Uploads still being written are hidden from listings, so counting
+		// them here would report files the client cannot see.
+		if !info.IsDir() && strings.HasPrefix(info.Name(), uploadTempPrefix) {
+			return nil
+		}
 
 		if info.IsDir() {
 			dirCount++
@@ -1272,7 +1458,13 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
+	// trash_bytes is what emptying the trash would free: the sizes the trash
+	// manifests recorded when each item was moved there.
 	trashedItems, _ := listTrashItems()
+	var trashBytes int64
+	for _, item := range trashedItems {
+		trashBytes += item.SizeBytes
+	}
 
 	var diskTotal, diskFree, diskUsed uint64
 	if total, avail, err := diskUsage(rootDir); err == nil {
@@ -1311,6 +1503,7 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 		"file_count":             fileCount,
 		"dir_count":              dirCount,
 		"trash_count":            len(trashedItems),
+		"trash_bytes":            trashBytes,
 		"max_upload_mb":          maxUploadMB,
 		"tailscale": map[string]interface{}{
 			"online":      tsOnline,

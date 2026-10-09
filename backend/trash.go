@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -309,14 +310,46 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Standard move to trash
+		// Standard move to trash, or an outright delete with permanent: true
 		var req struct {
-			Path string `json:"path"`
+			Path      string `json:"path"`
+			Permanent bool   `json:"permanent"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
 			writeError(w, r, http.StatusBadRequest, "Invalid request, path required")
 			return
 		}
+
+		// The tag is checked before the item moves, so a delete cannot drop a
+		// change made meanwhile.
+		fullPath, pathErr := safePath(req.Path)
+		if pathErr != nil {
+			writeError(w, r, http.StatusBadRequest, "Invalid path")
+			return
+		}
+		if _, ok := ifMatchTarget(r, fullPath); !ok {
+			writeETagMismatch(w, r)
+			return
+		}
+
+		// permanent: true skips .trash, so the space is free right away
+		// instead of after the 30-day purge.
+		if req.Permanent {
+			if err := removePermanently(req.Path); err != nil {
+				switch {
+				case errors.Is(err, errBadDeletePath):
+					writeError(w, r, http.StatusBadRequest, "Invalid path")
+				case errors.Is(err, errDeleteRoot):
+					writeError(w, r, http.StatusForbidden, "Cannot delete root storage directory")
+				default:
+					writeError(w, r, http.StatusInternalServerError, "Failed to delete item")
+				}
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "permanent": true})
+			return
+		}
+
 		item, err := moveToTrash(req.Path)
 		if err != nil {
 			writeError(w, r, http.StatusInternalServerError, "Failed to move item to trash")

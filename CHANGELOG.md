@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `If-Match` now works on the write endpoints too (`/api/fs/upload`,
+  `/api/fs/cut`, `/api/fs/trash`), not only on `/api/fs/raw`: a tag that no
+  longer matches answers `412` with the code `etag_mismatch` and changes
+  nothing, so a drive paste cannot overwrite an edit made in the web UI
+  meanwhile. Upload and move answer the new `ETag` as a header and as `etag`
+  in the JSON (`etags` maps every uploaded name to its tag), so a client does
+  not have to re-list after a write.
+- New `POST /api/fs/touch` sets an item's modification time on its own
+  (`path`, `mtime_ms`, optional `atime_ms`) and answers the new `ETag`.
+  Uploads could already carry `mtimes`, but `cp -p` and file managers set the
+  time after closing the file, so copies used to keep the upload time.
+- `/api/fs/trash` accepts `"permanent": true`, which deletes the item instead
+  of moving it to `.trash`, so the space is free right away instead of after
+  the 30-day purge.
+- `/api/fs/stats` reports `trash_bytes` next to `trash_count`: the total size
+  the trash manifests recorded, i.e. what emptying the trash would free.
 - `max_upload_mb: 0` now really means unlimited: the only bound is the free
   disk space, minus the space kept for the system. Dashboard `[11] Max Upload
   Size` accepts `0`, as does `--max-upload 0`; the web API and WebDAV apply
@@ -47,6 +63,13 @@ All notable changes to this project are documented here. The format follows
   run on one computer.
 
 ### Fixed
+- An upload whose file part is not named `files` (for example `files[]`) now
+  answers `400` instead of `200` with `"uploaded": null`, which read as
+  success and hid client bugs. A request that stores nothing because of
+  `conflict=skip` still answers `200` with an empty `uploaded` list.
+- `/api/fs/stats` no longer counts leftover `.cv-upload-*` temp files in
+  `vault_bytes` and `file_count`. Listings hide them, so they showed up as
+  bytes and files that no client could see or delete.
 - Uploads (`POST /api/fs/upload`) are atomic: each file is written to a
   temporary `.cv-upload-*` file in the destination directory and renamed into
   place, so an interrupted upload never appears in `/api/fs/list` and leaves

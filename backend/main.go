@@ -342,6 +342,8 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		handleRawFile(w, r)
 	case path == "/thumbnail" && isGetOrHead:
 		handleThumbnail(w, r)
+	case (path == "/touch" || path == "/times") && r.Method == http.MethodPost:
+		handleSetTimes(w, r)
 	case path == "/properties" && isGetOrHead:
 		handleProperties(w, r)
 	case path == "/content":

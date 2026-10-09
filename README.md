@@ -320,12 +320,13 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/fs/list?path=<DIR>` | Returns directory entries with metadata (`name`, `path`, `is_dir`, `size_bytes`, `mime_type`, `created_at`, `modified_at`, `permissions`) |
-| `POST` | `/api/fs/upload` | Multipart file upload with client `mtimes` preservation |
+| `POST` | `/api/fs/upload` | Multipart file upload (file parts must be named `files`) with client `mtimes` preservation; honors `If-Match` for a single file and answers the new `ETag` |
 | `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`) |
 | `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`) |
 | `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps |
-| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`) |
-| `POST` | `/api/fs/trash` | Moves item to `.trash/` with 30-day retention manifest |
+| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); honors `If-Match` on `src` |
+| `POST` | `/api/fs/touch` | Sets an item's modification time on its own (`path`, `mtime_ms`, optional `atime_ms`); honors `If-Match` |
+| `POST` | `/api/fs/trash` | Moves item to `.trash/` with 30-day retention manifest, or deletes it outright with `"permanent": true`; honors `If-Match` |
 | `GET` | `/api/fs/trash` | Lists trashed items with deletion and expiration timestamps |
 | `POST` | `/api/fs/trash/restore` | Restores trashed item back to original path (`id`) |
 | `DELETE` | `/api/fs/trash` | Purges individual item (`?id=...`) or empties all trash (`?all=true`) |
@@ -335,7 +336,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `GET` | `/api/fs/content?path=<FILE>` | Reads raw text content for code/text editor |
 | `POST` | `/api/fs/content` | Saves text content back to file (`path`, `content`) |
 | `GET` | `/api/fs/search` | Queries file or directory names recursively (`query`, `mode`, `path`, `recursive`) |
-| `GET` | `/api/fs/stats` | Returns total bytes used, file count, directory count, trash count |
+| `GET` | `/api/fs/stats` | Returns total bytes used, file count, directory count, trash count and trash bytes |
 | `GET` | `/api/fs/video/info?path=<FILE>` | Probes video stream metadata (duration, codecs, faststart status) |
 | `GET` | `/api/fs/video/stream?path=<FILE>` | High-performance fragmented MP4 stream with hardware copy or transcode |
 | `POST` | `/api/fs/video/optimize` | Asynchronously converts non-streamable video to web FastStart MP4 |
