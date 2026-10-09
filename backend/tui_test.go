@@ -11,11 +11,6 @@ import (
 	"time"
 )
 
-// testSizes are the terminal sizes every view and modal must fit exactly.
-var testSizes = [][2]int{
-	{1, 1}, {39, 9}, {40, 10}, {60, 16}, {80, 24}, {100, 24}, {120, 30}, {160, 50}, {250, 80},
-}
-
 // assertFrame checks the frame is exactly rows lines of exactly cols columns.
 func assertFrame(t *testing.T, name string, lines []string, cols, rows int) {
 	t.Helper()

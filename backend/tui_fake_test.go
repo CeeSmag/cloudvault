@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -286,8 +285,6 @@ func assertCanvas(t *testing.T, name string, c *Canvas, cols, rows int) {
 		t.Fatalf("%s %dx%d: frame output contains a newline", name, cols, rows)
 	}
 }
-
-var errTest = errors.New("test failure")
 
 // boxText is the open pop-up's text with borders and line breaks removed, so
 // wrapped sentences can be searched.

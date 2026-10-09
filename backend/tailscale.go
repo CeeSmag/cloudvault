@@ -591,7 +591,7 @@ var defaultLoginTimings = loginTimings{
 	callTimeout: 15 * time.Second,
 }
 
-var errNoLoginURL = errors.New("Tailscale did not provide a login link; check this server's internet connection and try again")
+var errNoLoginURL = errors.New("no login link from Tailscale; check this server's internet connection and try again")
 
 // runLoginFlow drives one login: request a URL, force a fresh login if none
 // arrives in time, then wait until the node runs and call onRunning. It
