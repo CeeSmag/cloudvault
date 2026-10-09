@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -230,6 +231,11 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		// Hide uploads still being written (handleUpload renames them into place)
+		if strings.HasPrefix(entry.Name(), uploadTempPrefix) {
+			continue
+		}
+
 		childFullPath := filepath.Join(fullPath, entry.Name())
 		childRelPath := filepath.ToSlash(filepath.Join(targetRel, entry.Name()))
 		if !strings.HasPrefix(childRelPath, "/") {
@@ -248,6 +254,25 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
+}
+
+// uploadTempPrefix names the temporary files handleUpload writes before it
+// renames them into place. handleListDir hides them while an upload is running.
+const uploadTempPrefix = ".cv-upload-"
+
+// uploadCopy writes one uploaded part into its temporary file. It is a package
+// variable so tests can simulate a write failure such as ENOSPC.
+var uploadCopy = io.Copy
+
+// failUploadWrite discards the temporary file and answers with 507 plus the
+// "insufficient_storage" code when the disk was full, or a generic 500.
+func failUploadWrite(w http.ResponseWriter, r *http.Request, tmpPath string, err error) {
+	_ = os.Remove(tmpPath)
+	if errors.Is(err, syscall.ENOSPC) {
+		writeErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")
+		return
+	}
+	writeError(w, r, http.StatusInternalServerError, "Failed to save uploaded file content")
 }
 
 // POST /api/fs/upload
@@ -306,21 +331,39 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue // Skipped due to conflict=skip
 		}
 
-		out, err := os.OpenFile(destFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+		// Write to a temporary file in the destination directory, then rename it
+		// into place, so a half-written upload is never visible under its final
+		// name and nothing partial survives a failure.
+		out, err := os.CreateTemp(destDir, uploadTempPrefix+"*")
 		if err != nil {
 			file.Close()
 			writeError(w, r, http.StatusInternalServerError, "Failed to write uploaded file")
 			return
 		}
+		tmpPath := out.Name()
 
-		if _, err := io.Copy(out, file); err != nil {
+		if _, err := uploadCopy(out, file); err != nil {
 			out.Close()
 			file.Close()
-			writeError(w, r, http.StatusInternalServerError, "Failed to save uploaded file content")
+			failUploadWrite(w, r, tmpPath, err)
 			return
 		}
-		out.Close()
+		if err := out.Close(); err != nil {
+			file.Close()
+			failUploadWrite(w, r, tmpPath, err)
+			return
+		}
 		file.Close()
+
+		// os.CreateTemp makes the file 0600; keep the 0644 uploads used to get.
+		if err := os.Chmod(tmpPath, 0644); err != nil {
+			failUploadWrite(w, r, tmpPath, err)
+			return
+		}
+		if err := os.Rename(tmpPath, destFile); err != nil {
+			failUploadWrite(w, r, tmpPath, err)
+			return
+		}
 
 		// Explicitly record upload timestamp in extended attributes
 		setFileCreatedAttr(destFile, time.Now().UnixMilli())

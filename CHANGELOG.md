@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Uploads (`POST /api/fs/upload`) are atomic: each file is written to a
+  temporary `.cv-upload-*` file in the destination directory and renamed into
+  place, so an interrupted upload never appears in `/api/fs/list` and leaves
+  nothing partial behind (the temp file is removed on failure, and an existing
+  file being overwritten stays intact until the new one is complete). A write
+  that fails because the disk is full now answers 507 with
+  `{"code":"insufficient_storage"}` instead of a generic 500, so drive clients
+  can map it to `ENOSPC`.
 - Diagnostics: a server started with `--password` is no longer reported as
   having no master password. `/api/system/health` and the doctor report now
   check the password the server actually runs with, instead of only the one
