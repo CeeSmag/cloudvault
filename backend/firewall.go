@@ -207,7 +207,7 @@ func parseUFWNumbered(out string) []ufwNumbered {
 func toForPort(to, port string) bool {
 	spec := strings.TrimSpace(strings.TrimSuffix(to, "(v6)"))
 	if f := strings.Fields(spec); len(f) > 0 {
-		spec = f[len(f)-1] // "192.168.1.10 8080/tcp" -> "8080/tcp"
+		spec = f[len(f)-1] // "192.0.2.10 8080/tcp" -> "8080/tcp"
 	}
 	ports, proto, hasProto := strings.Cut(spec, "/")
 	if hasProto && proto != "tcp" {

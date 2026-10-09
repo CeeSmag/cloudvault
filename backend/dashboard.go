@@ -1052,7 +1052,7 @@ func getLocalWebURL(listenAddr string) string {
 }
 
 // lanWebURLs lists the addresses other devices on the local network can use,
-// e.g. http://192.168.1.10:8080. Empty when CloudVault only listens on this
+// e.g. http://192.0.2.10:8080. Empty when CloudVault only listens on this
 // computer. Container/VM bridges and Tailscale addresses are left out.
 func lanWebURLs(listenAddr string) []string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
