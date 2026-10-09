@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Diagnostics: a server started with `--password` is no longer reported as
+  having no master password. `/api/system/health` and the doctor report now
+  check the password the server actually runs with, instead of only the one
+  saved in the config file, so the health status is no longer `CRITICAL` and
+  the doctor's self-probe can authenticate.
+- Go 1.27.2 and `golang.org/x/net` v0.61.0 pick up the `net/http`,
+  `crypto/tls`, `mime/multipart` and `os` security fixes reported by
+  govulncheck (HTTP/2 memory exhaustion among them).
 - Raw files (`/files/…`, `/api/fs/raw`) send an `ETag` (`"<size>-<mtime-ns>"`),
   so a resumed download with `If-Match` gets 412 when the file changed and
   `If-Range` gets the whole new file instead of mixing two versions.

@@ -743,6 +743,12 @@ func runtimeConfig() *Config {
 	if listenAddr != "" {
 		cfg.ListenAddr = listenAddr
 	}
+	// The running password can come from --password instead of the config
+	// file, so report what the server actually uses: otherwise a server
+	// started with the flag is reported as having no password at all.
+	if masterPassword != "" {
+		cfg.MasterPassword = masterPassword
+	}
 	return cfg
 }
 
