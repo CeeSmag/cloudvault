@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), WebDAV, a system-tray icon and a self-installer. The default branch is `master` (there is no `main`).
+
+## Commands
+
+Requires Go (version in `backend/go.mod`, currently 1.27) and Node.js 20+.
+
+```bash
+scripts/build.sh                 # npm ci + vite build into backend/ui/dist, then go build -> ./cloudvault
+scripts/build.sh --backend       # Go binary only, reuses backend/ui/dist
+
+# Backend (run inside backend/)
+gofmt -l .                       # must print nothing
+go vet ./...
+go test -race ./...              # CI uses -race -short (-short skips the slow TUI test)
+go test -race -run TestName ./...   # a single test
+go run honnef.co/go/tools/cmd/staticcheck@latest ./...   # CI also runs this and govulncheck
+
+# Frontend (run inside frontend/)
+npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle
+npx vitest run src/stores/files.test.ts     # a single test file
+npm run dev                      # Vite on :5173, proxies /api and /files to the Go server
+
+# End-to-end HTTP test against ./cloudvault (port 8765, temporary storage)
+HOME="$(mktemp -d)" scripts/smoke-test.sh
+```
+
+Run the binary for manual testing only with a throwaway HOME and a port that is not 8080 (8080 is the live service):
+```bash
+HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792
+```
+
+Optional env vars for scripts/tests are listed in `.env.example` (`CLOUDVAULT_OUT`, `CLOUDVAULT_BIN`, `CLOUDVAULT_TEST_PORT`, `CLOUDVAULT_TEST_VIDEO_DIR`, `CLOUDVAULT_SNAPSHOT_DIR`).
+
+## Test safety (important)
+
+Tests and manual checks must never touch the real system: `~/.config/couldvault-config.json`, the Tailscale state dir `cloudvault-tsnet`, the running `cloudvault` systemd service, sudo, systemctl, ufw, `/etc`, `/usr/local/bin` or the tray.
+
+- `backend/main_test.go` `TestMain` points HOME, XDG_* and TMPDIR at a temp dir, clears DISPLAY/WAYLAND_DISPLAY/SUDO_USER, and replaces the package-level hooks `runPrivileged`, `runPrivilegedOutput`, `systemctlQuery`, `stopTray`, `serviceUnitPath`, `systemCommandLink`, `ufwConfPath`, `ufwRulesPaths`. `checkIsolated()` aborts the run if a config path is outside the temp home.
+- Any new code that runs sudo, systemctl, ufw or writes system paths must go through such a package-level variable, and that variable must be stubbed in `TestMain`.
+- In tests use `ListenAddr: "127.0.0.1:1"`, never the default `0.0.0.0:8080`.
+- The dashboard is tested with a fake backend (`tui_fake_test.go`) behind the `dashBackend` interface.
+
+## Architecture
+
+**Single binary, several modes** (`backend/main.go`): `--tray` runs the tray icon, `--install` runs the installer, `--server` (or passing `--password`) runs the HTTP server headless (that is how the systemd unit runs it), and with no flags it opens the terminal dashboard after the self-install prompt and first-time master-password setup (`setup.go`; there is no built-in password). CLI flags override values from the JSON config (`config.go`, file `~/.config/couldvault-config.json`; the "could" spelling is the real filename).
+
+**HTTP server** (routes registered in `main.go`):
+- `/api/login`, `/api/logout`, `/api/ping` (public identity check), `/api/session`.
+- `/api/fs/*` goes to `dispatchFSAPI` (`fs.go`), and `/files/*` serves raw files with Range support. Both require auth. Every path is resolved inside the storage root, and `..`, NUL bytes and symlinks that escape the root are rejected.
+- `/api/system/*` (health, logs, debug, Tailscale, reset) is served only to authenticated requests coming directly from the local machine. The dashboard uses it, and remote or proxied requests get 404.
+- `/dav/` is WebDAV (`webdav.go`), authenticated with app passwords (`apppass.go`). The VaultDrive clients mount it.
+- `/` serves the SPA from `backend/ui/dist`, with `ui/fallback` used when the UI was not built.
+- `auth.go`: HMAC-signed `cv_session` cookie or Bearer/X-API-Key token. A per-IP throttle is shared by login, header passwords and WebDAV, and local requests are exempt. 401 bodies carry reason codes `no_password` and `bad_password`.
+- `httpsec.go`: allowed methods per route, cross-site write rejection (403), CSP, no Server header, and generic JSON errors with a `request_id`. Responses must never reveal host details (absolute paths, OS info, raw errors); see `SECURITY.md`.
+- Trash (`trash.go`): items are moved to `.trash/` with an `<id>.meta.json` manifest, and an hourly worker purges them after 30 days.
+
+**Terminal dashboard** (`tui_*.go`, ported from the VaultDrive Linux client's TUI engine). `tui_app.go` holds the model, keys and menu dispatch ([1]–[14], [99]). `tui_canvas.go` is the frame engine and `tui_modals.go` the pop-ups (edit, confirm, typed, notice, picker, login). `tui_views.go` holds the sub-views (Tailscale, Port/firewall, Drive Access), and `tui_dashview.go`/`tui_debugview.go` are the renderers. The UI only talks to the `dashBackend` interface (`tui_backend.go`), whose `realBackend` does all file, network, sudo and systemctl work. Sudo actions use `sudo -n` after `SudoReady`/`SudoAuth`, and `tui_data.go` runs the background collectors.
+
+**Install and self-repair** (`install.go`, `selfheal.go`, `uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
+
+**Tailscale** (`tailscale.go`, `hostname.go`, `qr.go`): embedded tsnet with an interactive login flow. The hostname is always `cloudvault[-suffix]`, because VaultDrive clients find servers by that prefix.
+
+**Other backend pieces**: `firewall.go` reads ufw state without sudo and toggles it with sudo. `tray*.go` is the fyne systray with Linux/other build tags. `thumbnail*.go` and `video.go` handle previews. `reset.go` handles Reset All, after which the server locks itself.
+
+**Frontend** (`frontend/src`): Vue 3 + TypeScript + Pinia + vue-router + Tailwind 4. `api/client.ts` is the single API client, `stores/` holds state (files, upload, auth, system, toast), and `views/` holds Explorer, Login and Trash. Vite builds into `backend/ui/dist` (not committed). A custom Vite plugin copies PDF.js cmaps, fonts and wasm into `dist/pdfjs`, so nothing loads from a CDN. Only `VITE_PUBLIC_*` env vars reach the bundle, and `check:bundle` fails if the built bundle contains host paths, internal addresses, tailnet names, secrets or source maps.
+
+## Conventions
+
+- Never commit real hostnames, IPs, emails or personal paths. Use placeholders such as `192.0.2.x`, `example.ts.net`, `user@example.com` and `test-password`.
+- Before committing, run gofmt, go vet, `go test -race ./...`, the frontend checks and `scripts/build.sh`.
+- After building, the running service still uses the old installed copy until the new build is copied to `~/.local/lib/cloudvault/cloudvault` and `sudo systemctl restart cloudvault` runs. Check the result with `/api/ping`, which reports the version.
+- Update `CHANGELOG.md` and the README sections when user-visible behaviour changes.
