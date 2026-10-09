@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Read `HANDOFF.md` first: it holds the server/client contract shared with the VaultDrive repo and short cross-repo notes.
+
 CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), WebDAV, a system-tray icon and a self-installer. The default branch is `master` (there is no `main`).
 
 ## Commands
@@ -26,6 +28,11 @@ npm run dev                      # Vite on :5173, proxies /api and /files to the
 
 # End-to-end HTTP test against ./cloudvault (port 8765, temporary storage)
 HOME="$(mktemp -d)" scripts/smoke-test.sh
+
+# Hand a task to Gemini (agy) or to the AI on the VaultDrive PC; prints a short reply only
+scripts/delegate.sh "task"                    # local, read-only
+scripts/delegate.sh --edit "task"             # local, may edit files (review with git diff)
+scripts/delegate.sh --remote [--claude] "q"   # in the VaultDrive repo over ssh
 ```
 
 Run the binary for manual testing only with a throwaway HOME and a port that is not 8080 (8080 is the live service):
