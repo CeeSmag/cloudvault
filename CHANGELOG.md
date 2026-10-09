@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Raw files (`/files/…`, `/api/fs/raw`) send an `ETag` (`"<size>-<mtime-ns>"`),
+  so a resumed download with `If-Match` gets 412 when the file changed and
+  `If-Range` gets the whole new file instead of mixing two versions.
+  `/api/fs/list` and `/api/fs/properties` return the same value as `etag`.
+- The HTTP server has `ReadHeaderTimeout` 10 s and `IdleTimeout` 120 s (no
+  read/write timeouts, so long uploads and video streams are not cut).
+- SIGTERM / Ctrl+C shut the server down gracefully: running requests get up
+  to 5 s to finish, then the embedded Tailscale node stops.
+
 ### Added
 - Dashboard: a **First-Time Setup** list above the quick actions, with the
   setup steps in order ([1] password, [2] storage folder, [3] start the

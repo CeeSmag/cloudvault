@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // uiFS holds the web UI. scripts/build.sh (or `npm run build` in frontend/)
@@ -169,19 +172,47 @@ func runServer() {
 		}
 	}
 
-	// Trap termination signals to ensure clean shutdown of embedded tsnet
+	srv := newHTTPServer(listenAddr, handler)
+
+	// On SIGTERM / Ctrl+C: stop accepting connections, let running requests
+	// finish (up to shutdownTimeout), then stop the embedded tsnet node.
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
 	go func() {
 		<-sigChan
 		LogInfo("SYSTEM", "Shutting down CloudVault server...")
-		stopEmbeddedTailscale()
-		os.Exit(0)
+		shutdownServer(srv)
+		close(done)
 	}()
 
-	if err := http.ListenAndServe(listenAddr, handler); err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("Server terminated: %v", err)
 	}
+	<-done
+}
+
+const shutdownTimeout = 5 * time.Second
+
+// newHTTPServer returns the server with connection timeouts. There is no
+// ReadTimeout or WriteTimeout: they would cut long uploads and video streams.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+}
+
+// shutdownServer stops srv gracefully, then the embedded Tailscale node.
+func shutdownServer(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		LogWarn("SYSTEM", "Requests still running after %s were cut off: %v", shutdownTimeout, err)
+	}
+	stopEmbeddedTailscale()
 }
 
 // newRouter declares every route. Methods are enforced per route, the file

@@ -34,6 +34,16 @@ type FileInfo struct {
 	ModTime     int64  `json:"modTime"`
 	Permissions string `json:"permissions"`
 	ItemCount   int    `json:"item_count,omitempty"`
+	// ETag is the file's version tag, the same value /files and
+	// /api/fs/raw send in the ETag header (files only).
+	ETag string `json:"etag,omitempty"`
+}
+
+// fileETag is a strong version tag for a file: size and modification time.
+// It changes whenever the content is rewritten, so clients can resume a
+// download with If-Range / If-Match without mixing two versions.
+func fileETag(info os.FileInfo) string {
+	return fmt.Sprintf("\"%d-%d\"", info.Size(), info.ModTime().UnixNano())
 }
 
 func safePath(relPath string) (string, error) {
@@ -163,6 +173,11 @@ func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 		}
 	}
 
+	etag := ""
+	if !info.IsDir() {
+		etag = fileETag(info)
+	}
+
 	name := info.Name()
 	if relPath == "/" {
 		name = "Home"
@@ -183,6 +198,7 @@ func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 		ModTime:     modifiedAt,
 		Permissions: permStr,
 		ItemCount:   itemCount,
+		ETag:        etag,
 	}, nil
 }
 
@@ -802,6 +818,9 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", rawFileCSP)
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
+	// With an ETag, ServeContent answers If-Match (412 when the file changed)
+	// and If-Range (full file instead of a stale range) itself.
+	w.Header().Set("ETag", fileETag(info))
 
 	crs := &contextReadSeeker{
 		ctx: ctx,
