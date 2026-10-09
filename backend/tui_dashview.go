@@ -403,7 +403,7 @@ func menuItems(s dashSnapshot, cfg *Config) (setup, actions []menuItem) {
 		{"[8]  Open Web App", webState},
 		{"[9]  Restart Server", state(colOrange, "r")},
 		{"[10] Stop Server", stopState},
-		{"[11] Max Upload Size", state(colWhite, fmt.Sprintf("%d MB", cfg.MaxUploadMB))},
+		{"[11] Max Upload Size", state(colWhite, describeConfiguredUpload(cfg))},
 		{"[12] Keep Deleted Files", state(colWhite, fmt.Sprintf("%d days", cfg.TrashTTLDays))},
 		{"[13] Diagnostics & Logs", debugState},
 		{"[14] Reset All Settings", state(colYellow, "Caution")},

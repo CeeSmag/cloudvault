@@ -5,7 +5,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `max_upload_mb: 0` now really means unlimited: the only bound is the free
+  disk space, minus the space kept for the system. Dashboard `[11] Max Upload
+  Size` accepts `0`, as does `--max-upload 0`; the web API and WebDAV apply
+  the same bound. Before, `0` rejected every upload on `/api/fs/upload`
+  although it was documented as unlimited.
+- New `disk_reserve_mb` setting (default `10240`, i.e. 10 GB): uploads never
+  use the last 10 GB of the storage disk, so a full disk cannot take the
+  system down. The reserve applies to both the web API and WebDAV, with or
+  without a configured upload limit, and it is re-checked while a file is
+  written, not only from `Content-Length`.
+- `/api/fs/stats` reports `disk_reserve_bytes`, `upload_available_bytes`
+  (free space minus the reserve) and `max_upload_bytes` (the largest upload
+  accepted right now). `disk_free_bytes` is unchanged: the plain statfs value.
+- The web app checks a file against `max_upload_bytes` before uploading it, so
+  a file that cannot be stored fails at once with a clear message instead of
+  after a long transfer, and warns when a whole selection does not fit.
+
 ### Changed
+- Uploads stream straight to disk instead of being buffered in memory and in
+  the system temp folder first, so a large upload needs no more free space
+  than its own size (and no RAM beyond a buffer). Parts are spooled inside
+  `<storage>/.cache/uploads` and renamed into place when the request
+  completes, so the destination no longer depends on the order a client sends
+  the form fields in.
+- An upload that is refused for lack of space answers 507 with
+  `{"code":"insufficient_storage"}` (on WebDAV too); 413 now means only that
+  the configured `max_upload_mb` was exceeded.
 - New installs keep their files in `~/VaultStorage` instead of `~/cloudvault`.
   An existing `~/cloudvault` that really holds a storage (it has the `.trash`
   folder the server creates) is still used, so upgrading never makes files seem

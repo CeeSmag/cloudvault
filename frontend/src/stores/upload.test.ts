@@ -206,3 +206,56 @@ describe('pause and resume', () => {
     expect(store.queue[0].status).toBe('failed')
   })
 })
+
+describe('uploads respect what the server has room for', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sent.length = 0
+    vi.spyOn(api, 'uploadFiles').mockImplementation((files: File[], path: string) => {
+      for (const f of files) sent.push({ path, name: f.name })
+      return { promise: Promise.resolve({ success: true }), abort: () => {} }
+    })
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    vi.spyOn(api, 'createFolder').mockResolvedValue({ success: true, path: '' })
+  })
+
+  function stats(maxUpload: number, available: number, reserve: number) {
+    vi.spyOn(api, 'getStats').mockResolvedValue({
+      max_upload_bytes: maxUpload,
+      upload_available_bytes: available,
+      disk_reserve_bytes: reserve
+    } as never)
+  }
+
+  function bigSrc(name: string, size: number) {
+    return { file: new File([new Uint8Array(size)], name), relativePath: name }
+  }
+
+  it('fails a file larger than the server accepts without sending it', async () => {
+    stats(1024, 1024, 10 * 1024)
+    const store = useUploadStore()
+    await store.enqueueSources([bigSrc('huge.bin', 4096)], '/')
+    await flushPromises()
+    expect(sent).toHaveLength(0)
+    expect(store.queue[0].status).toBe('failed')
+    expect(store.queue[0].error).toContain('Too large')
+    expect(store.queue[0].error).toContain('kept for the system')
+  })
+
+  it('uploads a file that fits in the free space', async () => {
+    stats(1 << 20, 1 << 20, 10 * 1024)
+    const store = useUploadStore()
+    await store.enqueueSources([bigSrc('fits.bin', 4096)], '/')
+    await flushPromises()
+    expect(sent).toEqual([{ path: '/', name: 'fits.bin' }])
+    expect(store.queue[0].status).toBe('completed')
+  })
+
+  it('uploads normally when the server reports no limit', async () => {
+    stats(0, 0, 0)
+    const store = useUploadStore()
+    await store.enqueueSources([bigSrc('any.bin', 4096)], '/')
+    await flushPromises()
+    expect(sent).toEqual([{ path: '/', name: 'any.bin' }])
+  })
+})

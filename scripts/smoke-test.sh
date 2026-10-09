@@ -13,8 +13,10 @@ COOKIE_JAR="$(mktemp)"
 # Clean up previous test storage if exists
 rm -rf "$TEST_DIR" "$COOKIE_JAR"
 
-# Start CloudVault server in background
-"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --max-upload 5000 &
+# Start CloudVault server in background. The test storage lives under a temp
+# HOME (often a small tmpfs), so the 10 GB free-space reserve is switched off
+# for the run; uploads are then bounded by --max-upload alone.
+"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --max-upload 5000 --disk-reserve 0 &
 SERVER_PID=$!
 
 cleanup() {

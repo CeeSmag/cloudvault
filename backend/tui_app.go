@@ -515,8 +515,12 @@ func (a *dashApp) dispatch(key string) {
 	case "10", "x", "stop":
 		a.privileged(actStop, "", "Stopping CloudVault…", nil)
 	case "11":
+		help := "Largest file that can be uploaded, in megabytes. 0 = unlimited: uploads then use the free disk space"
+		if a.cfg.DiskReserveMB > 0 {
+			help += ", minus " + describeMB(a.cfg.DiskReserveMB) + " kept free for the system"
+		}
 		a.openEdit(&editField{key: setMaxUpload, title: "Max Upload Size (MB)", current: fmt.Sprint(a.cfg.MaxUploadMB),
-			help: "Largest file that can be uploaded, in megabytes."})
+			help: help + "."})
 	case "12":
 		a.openEdit(&editField{key: setTrashTTL, title: "Keep Deleted Files (days)", current: fmt.Sprint(a.cfg.TrashTTLDays),
 			help: "Deleted files stay in the trash this many days, then they are removed for good."})

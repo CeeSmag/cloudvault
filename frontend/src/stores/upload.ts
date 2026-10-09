@@ -2,8 +2,10 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, ApiError } from '../api/client'
 import { useFileStore } from './files'
+import { useSystemStore } from './system'
+import { useToastStore } from './toast'
 import type { UploadTask, ConflictResolution, ConflictItem, FileItem } from '../types'
-import { errorMessage } from '@/utils'
+import { errorMessage, formatBytes } from '@/utils'
 import {
   type UploadSource,
   sourcesFromFiles,
@@ -94,6 +96,30 @@ export const useUploadStore = defineStore('upload', () => {
     eta.value = 0
   }
 
+  /**
+   * What the server accepts right now: its upload size limit and the free
+   * space left above the reserve it keeps for the system. Checking here
+   * means an oversized file fails at once instead of after a long upload.
+   */
+  async function uploadRoom(): Promise<{ limit: number; available: number; reserve: number }> {
+    const system = useSystemStore()
+    await system.fetchStats()
+    const stats = system.stats
+    return {
+      limit: stats?.max_upload_bytes ?? 0,
+      available: stats?.upload_available_bytes ?? 0,
+      reserve: stats?.disk_reserve_bytes ?? 0
+    }
+  }
+
+  function tooLargeMessage(size: number, room: { limit: number; available: number; reserve: number }) {
+    const base = `Too large (${formatBytes(size)}): the server accepts up to ${formatBytes(room.limit)}`
+    if (room.reserve > 0 && room.limit === room.available) {
+      return `${base}, the free space left after the ${formatBytes(room.reserve)} kept for the system`
+    }
+    return base
+  }
+
   /** Files from a file/folder picker (folders keep their structure). */
   async function enqueueFiles(files: File[], targetPath: string = '/') {
     await enqueueSources(sourcesFromFiles(files), targetPath)
@@ -176,12 +202,13 @@ export const useUploadStore = defineStore('upload', () => {
       })
     }
 
+    const room = await uploadRoom()
     const newTasks: UploadTask[] = []
     for (const s of sources) {
       const rel = mapRel(s.relativePath)
       if (rel === null) continue
       const { dir, name } = splitRelative(rel)
-      newTasks.push({
+      const task: UploadTask = {
         id: Math.random().toString(36).substring(2, 9),
         name,
         file: s.file,
@@ -190,7 +217,21 @@ export const useUploadStore = defineStore('upload', () => {
         sentBytes: 0,
         status: 'pending',
         progress: 0
-      })
+      }
+      // A file the server cannot store fails here, before a byte is sent.
+      if (room.limit > 0 && s.file.size > room.limit) {
+        task.status = 'failed'
+        task.error = tooLargeMessage(s.file.size, room)
+      }
+      newTasks.push(task)
+    }
+
+    // Every file fits on its own, but together they do not: say so up front.
+    const queued = newTasks.reduce((n, t) => (t.status === 'failed' ? n : n + t.totalBytes), 0)
+    if (room.available > 0 && queued > room.available) {
+      useToastStore().error(
+        `These files need ${formatBytes(queued)}, and only ${formatBytes(room.available)} is free for uploads.`
+      )
     }
 
     queue.value.push(...newTasks)

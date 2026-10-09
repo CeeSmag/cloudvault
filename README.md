@@ -118,7 +118,7 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[7]`) is the order t
 | `[8]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
 | `[9]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
 | `[10]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
-| `[11]` | **Max Upload Size** | Largest upload, in megabytes. |
+| `[11]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. |
 | `[12]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
 | `[13]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
 | `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
@@ -257,6 +257,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "storage_dir": "/home/user/cloudvault",
   "trash_dir": "/home/user/cloudvault/.trash",
   "max_upload_mb": 5000,
+  "disk_reserve_mb": 10240,
   "trash_ttl_days": 30,
   "tailscale_enabled": true,
   "tailscale_auth_key": "",
@@ -272,7 +273,8 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `listen_addr` | String | Network address and listening port. Default `0.0.0.0:8080` (all networks); `127.0.0.1:8080` limits access to this computer. |
 | `storage_dir` | String | Root directory for file storage (defaults to `~/VaultStorage`; an older `~/cloudvault` that already holds a storage keeps being used). |
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
-| `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
+| `max_upload_mb` | Integer | Largest single upload, in megabytes. `0` means unlimited: uploads are then bounded only by the free disk space, minus `disk_reserve_mb`. |
+| `disk_reserve_mb` | Integer | Free space never used by uploads, in megabytes (default `10240`, i.e. 10 GB), so a full storage disk cannot take the system down. `0` switches the reserve off (not recommended). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
 | `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
@@ -301,7 +303,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `--addr` | `:8080` | Network address and listening port. |
 | `--dir` | `~/VaultStorage` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
-| `--max-upload` | `5000` | Maximum upload size threshold in megabytes (MB). |
+| `--max-upload` | `5000` | Largest single upload in megabytes; `0` means unlimited (free disk space minus the 10 GB system reserve). |
 | `--debug` | `false` | Enable verbose diagnostic logging. |
 
 ---

@@ -37,8 +37,20 @@ func TestRealBackendSetConfig(t *testing.T) {
 			t.Errorf("%s=%q must be refused", key, value)
 		}
 	}
+	if _, err := b.SetConfig(setMaxUpload, "-1"); err == nil {
+		t.Error("a negative upload limit must be refused")
+	}
 	if got := loadConfig(); got.MasterPassword != "test-password" || got.MaxUploadMB != defaultConfig().MaxUploadMB {
 		t.Fatal("refused values must not be saved")
+	}
+
+	// 0 is the way to say "unlimited": free space minus the system reserve.
+	msg, err := b.SetConfig(setMaxUpload, "0")
+	if err != nil || !strings.Contains(msg, "free disk space") {
+		t.Fatalf("max upload 0: %q %v", msg, err)
+	}
+	if got := loadConfig(); got.MaxUploadMB != 0 {
+		t.Fatalf("max_upload_mb = %d, want 0", got.MaxUploadMB)
 	}
 
 	ok := map[string]string{

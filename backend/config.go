@@ -66,6 +66,7 @@ type Config struct {
 	StorageDir        string `json:"storage_dir"`
 	TrashDir          string `json:"trash_dir"`
 	MaxUploadMB       int64  `json:"max_upload_mb"`
+	DiskReserveMB     int64  `json:"disk_reserve_mb"`
 	TrashTTLDays      int    `json:"trash_ttl_days"`
 	Debug             bool   `json:"debug"`
 	TailscaleEnabled  bool   `json:"tailscale_enabled"`
@@ -78,6 +79,12 @@ type Config struct {
 	// Credentials for the drive app / WebDAV (hashed; see apppass.go).
 	AppPasswords []AppPassword `json:"app_passwords,omitempty"`
 }
+
+// defaultDiskReserveMB is the free space CloudVault never fills with
+// uploads: 10 GB kept for the system, so a full storage disk does not take
+// the machine down with it. Set disk_reserve_mb to 0 to switch it off (not
+// recommended).
+const defaultDiskReserveMB = 10 * 1024
 
 // defaultListenAddr listens on every network interface, so other devices on
 // the local network can reach CloudVault (http://<this-pc-ip>:8080). Use
@@ -93,7 +100,8 @@ func defaultConfig() *Config {
 		ListenAddr:        defaultListenAddr,
 		StorageDir:        storagePath,
 		TrashDir:          filepath.Join(storagePath, ".trash"),
-		MaxUploadMB:       5000,
+		MaxUploadMB:       5000, // 0 = unlimited: free space minus DiskReserveMB
+		DiskReserveMB:     defaultDiskReserveMB,
 		TrashTTLDays:      30,
 		Debug:             false,
 		TailscaleEnabled:  false,

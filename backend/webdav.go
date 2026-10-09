@@ -36,14 +36,21 @@ func newDAVHandler() http.Handler {
 	}
 	return davAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
-			if maxUploadMB > 0 {
-				limit := maxUploadMB * 1024 * 1024
-				if r.ContentLength > limit {
-					writeError(w, r, http.StatusRequestEntityTooLarge, "Upload exceeds the size limit")
+			// Same bounds as the web API: max_upload_mb (0 = unlimited) and
+			// always the free space left above the system reserve.
+			effective, available := uploadLimit()
+			if effective >= 0 {
+				if r.ContentLength > effective {
+					rejectOversizeUpload(w, r, available)
 					return
 				}
-				r.Body = http.MaxBytesReader(w, r.Body, limit)
+				r.Body = http.MaxBytesReader(w, r.Body, effective)
 			}
+			// The reserve is re-checked while the file is written, because a
+			// chunked PUT sends no Content-Length.
+			exhausted := false
+			r = r.WithContext(context.WithValue(r.Context(), davReserveKey{}, &exhausted))
+			w = &davSpaceWriter{ResponseWriter: w, exhausted: &exhausted}
 			// rclone sends the file's modification time; it is applied when the
 			// upload finishes so copies keep their original dates.
 			if v := r.Header.Get("X-OC-Mtime"); v != "" {
@@ -142,6 +149,10 @@ func (fs vaultDAVFS) OpenFile(ctx context.Context, name string, flag int, _ os.F
 		if t, ok := ctx.Value(davMtimeKey{}).(time.Time); ok {
 			df.mtime = t
 		}
+		df.guard = newReserveGuard()
+		if flagPtr, ok := ctx.Value(davReserveKey{}).(*bool); ok {
+			df.exhausted = flagPtr
+		}
 	}
 	return df, nil
 }
@@ -187,12 +198,54 @@ func (fs vaultDAVFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	return os.Stat(full)
 }
 
-// davFile hides the trash and cache folders from directory listings and
-// applies the client's modification time when an upload is closed.
+// davReserveKey carries the flag a PUT sets when the free-space reserve
+// stopped the write, so the answer can be 507 instead of a generic error.
+type davReserveKey struct{}
+
+// davSpaceWriter turns the error status of a PUT into 507 Insufficient
+// Storage when the reserve guard stopped the upload: x/net/webdav picks the
+// status itself and offers no hook for it.
+type davSpaceWriter struct {
+	http.ResponseWriter
+	exhausted *bool
+	written   bool
+}
+
+func (w *davSpaceWriter) WriteHeader(code int) {
+	if !w.written {
+		w.written = true
+		if code >= 400 && w.exhausted != nil && *w.exhausted {
+			code = http.StatusInsufficientStorage
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// davFile hides the trash and cache folders from directory listings, keeps
+// the free-space reserve while a file is written, and applies the client's
+// modification time when an upload is closed.
 type davFile struct {
 	*os.File
-	full  string
-	mtime time.Time
+	full      string
+	mtime     time.Time
+	guard     *reserveGuard
+	exhausted *bool
+}
+
+// Write keeps the system reserve intact: a PUT that would fill the disk past
+// it stops here, and the handler answers 507.
+func (f *davFile) Write(p []byte) (int, error) {
+	n, err := f.File.Write(p)
+	if err != nil || f.guard == nil {
+		return n, err
+	}
+	if err := f.guard.track(n); err != nil {
+		if f.exhausted != nil {
+			*f.exhausted = true
+		}
+		return n, err
+	}
+	return n, nil
 }
 
 func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {

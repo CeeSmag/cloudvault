@@ -18,13 +18,25 @@ lives in both repos; when it changes, update both.
   local requests; `/api/fs/stats` works remotely and is how the drive reports
   free space: `disk_total_bytes`, `disk_free_bytes`, `disk_used_bytes` (real
   statfs of the storage root, so trashed files still count) and
-  `max_upload_mb` (0 = unlimited, default 5000).
+  `max_upload_mb` (0 = unlimited, default 5000). Since 2026-10-10 it also
+  sends `disk_reserve_bytes` (space uploads never use, default 10 GB),
+  `upload_available_bytes` (`disk_free_bytes` minus the reserve) and
+  `max_upload_bytes` (the largest single upload accepted right now:
+  `max_upload_mb` capped by `upload_available_bytes`, and simply
+  `upload_available_bytes` when the limit is unlimited). `disk_free_bytes`
+  keeps its old meaning, so clients should size uploads with
+  `max_upload_bytes` and report free space with `upload_available_bytes`.
+  All three are 0 when the free space could not be read.
 - Write semantics the drive relies on: `upload` defaults to
   `conflict=overwrite` (in-place truncate, what a filesystem needs; `rename`
   would break it), takes a repeated `mtimes` field (Unix ms) to preserve
   timestamps, answers `{"success":true,"uploaded":[names]}` with no ETag, and
-  returns 413 over `max_upload_mb`. `trash` renames into `<root>/.trash` on the
-  same filesystem, so deleting frees no space until the 30-day purge.
+  returns 413 over `max_upload_mb` and 507 `insufficient_storage` when the
+  free space (minus the reserve) is what it does not fit in -- that split is
+  stable: 413 means policy, 507 means space. `trash` renames into
+  `<root>/.trash` on the same filesystem, so deleting frees no space until the
+  30-day purge. Uploads stream to disk and are spooled in
+  `<root>/.cache/uploads`, which is hidden from listings like `.trash`.
 - WebDAV at `/dav/` is the other way in (e.g. OS network drives): HTTP Basic,
   username ignored, password must be an app password from the dashboard
   ("Drive App Passwords"); the master password does not work there. Being
@@ -41,6 +53,11 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
+- 2026-10-10: `max_upload_mb: 0` means unlimited for real; uploads are bounded
+  by the free space minus `disk_reserve_mb` (default 10 GB). `/api/fs/stats`
+  gained `disk_reserve_bytes`, `upload_available_bytes` and
+  `max_upload_bytes`; 507 `insufficient_storage` is now also what a too-big
+  upload gets when space (not the limit) is the problem, on `/dav/` too.
 - 2026-10-10: the drive reports real free space (`statfs` from `/api/fs/stats`);
   `client.Upload` streams, sends `conflict=overwrite` and `mtimes`, and maps
   413/507. `pkg/fuse` is still read-only: no Create/Write/Mkdir/Rename/Unlink.
@@ -56,7 +73,10 @@ lives in both repos; when it changes, update both.
   3. Honor `If-Match` on `upload`/`cut`/`trash` and return the new `ETag`
      (already works on `/api/fs/raw`). Without it an upload can clobber a web-UI
      change, and the client must re-list after every write to learn the ETag.
-  4. `max_upload_mb` (default 5000) makes pasting a large file impossible,
-     against the 40-GB-video premise. Raise it for drive clients, or add
-     resumable upload (id + offset); today a reconnect restarts from zero.
+  4. Resumable upload (id + offset): a reconnect still restarts from zero.
+     The size half of this is done -- `max_upload_mb: 0` is now really
+     unlimited (bounded by free space minus a 10 GB system reserve), so a
+     40 GB video can be pasted once the server sets it; the default is still
+     5000 MB, and clients should read `max_upload_bytes` from `/api/fs/stats`
+     rather than assume.
   5. Optional permanent delete, so `unlink` frees space.

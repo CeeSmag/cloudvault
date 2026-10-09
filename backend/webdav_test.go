@@ -20,9 +20,11 @@ func setupDAV(t *testing.T) (*httptest.Server, string) {
 	_ = os.MkdirAll(filepath.Join(home, ".config"), 0755)
 
 	store := filepath.Join(home, "vault")
-	oldRoot, oldTrash, oldMax := rootDir, trashDirPath, maxUploadMB
-	rootDir, trashDirPath, maxUploadMB = store, filepath.Join(store, ".trash"), 5
-	t.Cleanup(func() { rootDir, trashDirPath, maxUploadMB = oldRoot, oldTrash, oldMax })
+	oldRoot, oldTrash, oldMax, oldReserve := rootDir, trashDirPath, maxUploadMB, diskReserveMB
+	rootDir, trashDirPath, maxUploadMB, diskReserveMB = store, filepath.Join(store, ".trash"), 5, 0
+	t.Cleanup(func() {
+		rootDir, trashDirPath, maxUploadMB, diskReserveMB = oldRoot, oldTrash, oldMax, oldReserve
+	})
 	_ = os.MkdirAll(filepath.Join(store, "docs"), 0755)
 	_ = os.MkdirAll(trashDirPath, 0755)
 	_ = os.MkdirAll(filepath.Join(store, ".cache"), 0755)
@@ -159,5 +161,30 @@ func TestWebDAVSandbox(t *testing.T) {
 	}
 	if r := davDo(t, srv, pass, "GET", "/dav/%2e%2e/%2e%2e/etc/passwd", "", nil); r.StatusCode == 200 {
 		t.Fatal("path traversal must be blocked")
+	}
+}
+
+func TestWebDAVFreeSpaceLimits(t *testing.T) {
+	srv, pass := setupDAV(t)
+	maxUploadMB = 0 // unlimited: only the free space bounds a PUT
+	diskReserveMB = 10 * 1024
+
+	// Everything that is left is reserved for the system.
+	fakeDiskSpace(t, 1<<40, 5<<30)
+	body := strings.Repeat("x", 1024)
+	if r := davDo(t, srv, pass, "PUT", "/dav/reserved.bin", body, nil); r.StatusCode != http.StatusInsufficientStorage {
+		t.Fatalf("PUT inside the reserve: %d, want 507", r.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, "reserved.bin")); !os.IsNotExist(err) {
+		t.Fatalf("refused PUT left a file behind: %v", err)
+	}
+
+	// With room above the reserve the same PUT goes through.
+	fakeDiskSpace(t, 1<<40, 500<<30)
+	if r := davDo(t, srv, pass, "PUT", "/dav/fits.bin", body, nil); r.StatusCode >= 400 {
+		t.Fatalf("PUT with free space: %d", r.StatusCode)
+	}
+	if data, err := os.ReadFile(filepath.Join(rootDir, "fits.bin")); err != nil || len(data) != len(body) {
+		t.Fatalf("stored %d bytes, err %v", len(data), err)
 	}
 }

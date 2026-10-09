@@ -31,6 +31,7 @@ var (
 	rootDir        string
 	trashDirPath   string
 	maxUploadMB    int64
+	diskReserveMB  int64
 	forceDashboard bool
 	forceServer    bool
 	forceDebug     bool
@@ -44,7 +45,8 @@ func main() {
 	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
 	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
 	flag.StringVar(&trashDirPath, "trash-dir", "", "Trash directory path (default: <dir>/.trash)")
-	flag.Int64Var(&maxUploadMB, "max-upload", 0, "Maximum upload size in megabytes")
+	flag.Int64Var(&maxUploadMB, "max-upload", -1, "Maximum upload size in megabytes (0 = unlimited, bounded by free space)")
+	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
@@ -78,8 +80,13 @@ func main() {
 	if trashDirPath != "" {
 		cfg.TrashDir = trashDirPath
 	}
-	if maxUploadMB > 0 {
+	// -1 means the flag was not passed; --max-upload 0 asks for unlimited,
+	// and --disk-reserve 0 for no reserve.
+	if maxUploadMB >= 0 {
 		cfg.MaxUploadMB = maxUploadMB
+	}
+	if diskReserveMB >= 0 {
+		cfg.DiskReserveMB = diskReserveMB
 	}
 	if forceDebug {
 		cfg.Debug = true
@@ -106,6 +113,7 @@ func main() {
 	rootDir = cfg.StorageDir
 	trashDirPath = cfg.TrashDir
 	maxUploadMB = cfg.MaxUploadMB
+	diskReserveMB = cfg.DiskReserveMB
 
 	if masterPassword == "" {
 		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
@@ -154,7 +162,7 @@ func runServer() {
 	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
 	log.Printf("  Storage:    %s                                    ", rootDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
-	log.Printf("  Max Upload: %d MB                                 ", maxUploadMB)
+	log.Printf("  Max Upload: %s                                    ", describeUploadLimit())
 	log.Printf("  Debug Mode: %v                                    ", IsVerboseDebug())
 	log.Printf("====================================================")
 

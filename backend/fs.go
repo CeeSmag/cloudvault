@@ -260,108 +260,238 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 // renames them into place. handleListDir hides them while an upload is running.
 const uploadTempPrefix = ".cv-upload-"
 
+// maxUploadFieldBytes caps one non-file form field of an upload, so a client
+// cannot grow the request with endless form values.
+const maxUploadFieldBytes = 1 << 20
+
 // uploadCopy writes one uploaded part into its temporary file. It is a package
 // variable so tests can simulate a write failure such as ENOSPC.
 var uploadCopy = io.Copy
 
-// failUploadWrite discards the temporary file and answers with 507 plus the
-// "insufficient_storage" code when the disk was full, or a generic 500.
-func failUploadWrite(w http.ResponseWriter, r *http.Request, tmpPath string, err error) {
-	_ = os.Remove(tmpPath)
-	if errors.Is(err, syscall.ENOSPC) {
+// failUpload answers a failed upload: 413 or 507 when the size limit or the
+// free space stopped it, 507 on a full disk, and a generic 500 otherwise.
+func failUpload(w http.ResponseWriter, r *http.Request, available int64, err error) {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		rejectOversizeUpload(w, r, available)
+	case errors.Is(err, syscall.ENOSPC):
 		writeErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")
-		return
+	case errors.Is(err, errReserveExhausted):
+		writeErrorCode(w, r, http.StatusInsufficientStorage, reserveMessage(), "insufficient_storage")
+	default:
+		writeError(w, r, http.StatusInternalServerError, "Failed to save uploaded file content")
 	}
-	writeError(w, r, http.StatusInternalServerError, "Failed to save uploaded file content")
+}
+
+// uploadSpoolDir holds upload parts while they stream in, before they are
+// renamed to their final names. It sits inside the storage root, so the
+// rename stays on one filesystem and the written bytes count against the same
+// free space the limit is computed from, and inside .cache, which listings,
+// the stats walk and WebDAV already hide.
+func uploadSpoolDir() (string, error) {
+	dir := filepath.Join(rootDir, ".cache", "uploads")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// spooledUpload is one received file part waiting to be renamed into place.
+type spooledUpload struct {
+	tmpPath  string
+	filename string
+}
+
+// moveUploadIntoPlace renames a spooled upload to its final name. Both live
+// under the storage root, so this is normally a plain rename; a mount point
+// inside the vault makes it a cross-device move, which falls back to a copy.
+func moveUploadIntoPlace(tmpPath, destFile string, guard *reserveGuard) error {
+	err := os.Rename(tmpPath, destFile)
+	if err == nil || !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+
+	src, err := os.Open(tmpPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	out, err := os.CreateTemp(filepath.Dir(destFile), uploadTempPrefix+"*")
+	if err != nil {
+		return err
+	}
+	tmpCopy := out.Name()
+	_, copyErr := uploadCopy(guardedWriter{w: out, g: guard}, src)
+	closeErr := out.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr == nil {
+		copyErr = os.Chmod(tmpCopy, 0644)
+	}
+	if copyErr == nil {
+		copyErr = os.Rename(tmpCopy, destFile)
+	}
+	if copyErr != nil {
+		_ = os.Remove(tmpCopy)
+		return copyErr
+	}
+	_ = os.Remove(tmpPath)
+	return nil
 }
 
 // POST /api/fs/upload
 func handleUpload(w http.ResponseWriter, r *http.Request) {
-	// Check max upload size
-	maxBytes := maxUploadMB * 1024 * 1024
-	if r.ContentLength > maxBytes {
-		writeError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload exceeds the %d MB limit", maxUploadMB))
-		return
+	// An upload is bounded by max_upload_mb (0 = unlimited) and always by the
+	// free space left above the system reserve, whichever is smaller.
+	effective, available := uploadLimit()
+	if effective >= 0 {
+		if r.ContentLength > effective {
+			rejectOversizeUpload(w, r, available)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, effective)
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 
-	// Buffer up to 32MB in RAM, rest in temp files
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	mr, err := r.MultipartReader()
+	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "Failed to parse upload payload")
 		return
 	}
 
-	targetPath := r.FormValue("path")
+	spoolDir, err := uploadSpoolDir()
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Failed to prepare the upload")
+		return
+	}
+
+	// File parts stream straight to disk: nothing is buffered in memory or in
+	// the system temp folder, so an upload needs no more free space than its
+	// own size. The form fields are applied once the whole body arrived, so
+	// the destination does not depend on the order a client sends them in.
+	var spooled []spooledUpload
+	values := map[string][]string{}
+	guard := newReserveGuard()
+	cleanup := func() {
+		for _, s := range spooled {
+			_ = os.Remove(s.tmpPath)
+		}
+		_ = os.Remove(spoolDir) // only removes it while it is empty
+	}
+
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			cleanup()
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				rejectOversizeUpload(w, r, available)
+				return
+			}
+			writeError(w, r, http.StatusBadRequest, "Failed to parse upload payload")
+			return
+		}
+
+		// Form fields (path, conflict, mtimes) are small; only "files" parts
+		// carry file content.
+		if part.FileName() == "" {
+			value, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+			name := part.FormName()
+			part.Close()
+			if err != nil {
+				cleanup()
+				failUpload(w, r, available, err)
+				return
+			}
+			values[name] = append(values[name], string(value))
+			continue
+		}
+		if part.FormName() != "files" {
+			part.Close()
+			continue
+		}
+
+		cleanFilename := filepath.Base(part.FileName())
+		if cleanFilename == "." || cleanFilename == ".." || cleanFilename == string(filepath.Separator) {
+			part.Close()
+			cleanup()
+			writeError(w, r, http.StatusBadRequest, "Invalid file name in upload")
+			return
+		}
+
+		out, err := os.CreateTemp(spoolDir, uploadTempPrefix+"*")
+		if err != nil {
+			part.Close()
+			cleanup()
+			writeError(w, r, http.StatusInternalServerError, "Failed to write uploaded file")
+			return
+		}
+		// Record the temp file before writing to it, so cleanup removes it
+		// even when the write fails half way.
+		spooled = append(spooled, spooledUpload{tmpPath: out.Name(), filename: cleanFilename})
+
+		_, copyErr := uploadCopy(guardedWriter{w: out, g: guard}, part)
+		closeErr := out.Close()
+		part.Close()
+		if copyErr == nil {
+			copyErr = closeErr
+		}
+		if copyErr != nil {
+			cleanup()
+			failUpload(w, r, available, copyErr)
+			return
+		}
+	}
+
+	targetPath := firstFormValue(values, "path")
 	if targetPath == "" {
 		targetPath = "/"
 	}
 
 	destDir, err := safePath(targetPath)
 	if err != nil {
+		cleanup()
 		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
 		return
 	}
 
 	if err := os.MkdirAll(destDir, 0755); err != nil {
+		cleanup()
 		writeError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
 		return
 	}
 
-	files := r.MultipartForm.File["files"]
-	mtimes := r.MultipartForm.Value["mtimes"]
-
-	conflictMode := r.FormValue("conflict") // "overwrite", "rename", "skip"
+	conflictMode := firstFormValue(values, "conflict") // "overwrite", "rename", "skip"
 	if conflictMode == "" {
 		conflictMode = "overwrite"
 	}
+	mtimes := values["mtimes"]
 
 	var uploaded []string
 
-	for i, fileHeader := range files {
-		file, err := fileHeader.Open()
-		if err != nil {
-			writeError(w, r, http.StatusInternalServerError, "Failed to read uploaded file")
-			return
-		}
-
-		cleanFilename := filepath.Base(fileHeader.Filename)
-		destFile, finalName, ok := resolveConflictFilename(destDir, cleanFilename, conflictMode)
+	for i, s := range spooled {
+		destFile, finalName, ok := resolveConflictFilename(destDir, s.filename, conflictMode)
 		if !ok {
-			file.Close()
+			_ = os.Remove(s.tmpPath)
 			continue // Skipped due to conflict=skip
 		}
 
-		// Write to a temporary file in the destination directory, then rename it
-		// into place, so a half-written upload is never visible under its final
-		// name and nothing partial survives a failure.
-		out, err := os.CreateTemp(destDir, uploadTempPrefix+"*")
-		if err != nil {
-			file.Close()
-			writeError(w, r, http.StatusInternalServerError, "Failed to write uploaded file")
-			return
-		}
-		tmpPath := out.Name()
-
-		if _, err := uploadCopy(out, file); err != nil {
-			out.Close()
-			file.Close()
-			failUploadWrite(w, r, tmpPath, err)
-			return
-		}
-		if err := out.Close(); err != nil {
-			file.Close()
-			failUploadWrite(w, r, tmpPath, err)
-			return
-		}
-		file.Close()
-
 		// os.CreateTemp makes the file 0600; keep the 0644 uploads used to get.
-		if err := os.Chmod(tmpPath, 0644); err != nil {
-			failUploadWrite(w, r, tmpPath, err)
+		if err := os.Chmod(s.tmpPath, 0644); err != nil {
+			cleanup()
+			failUpload(w, r, available, err)
 			return
 		}
-		if err := os.Rename(tmpPath, destFile); err != nil {
-			failUploadWrite(w, r, tmpPath, err)
+		// The upload becomes visible under its final name only now, so a
+		// half-written upload is never served and nothing partial survives a
+		// failure.
+		if err := moveUploadIntoPlace(s.tmpPath, destFile, guard); err != nil {
+			cleanup()
+			failUpload(w, r, available, err)
 			return
 		}
 
@@ -380,11 +510,21 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		uploaded = append(uploaded, finalName)
 	}
 
+	_ = os.Remove(spoolDir) // only removes it while it is empty
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success":  true,
 		"uploaded": uploaded,
 	})
+}
+
+// firstFormValue returns the first value a multipart form sent for name.
+func firstFormValue(values map[string][]string, name string) string {
+	if v := values[name]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
 }
 
 // resolveConflictFilename resolves duplicate filename collisions based on mode ("overwrite", "rename", "skip").
@@ -1135,28 +1275,43 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 	trashedItems, _ := listTrashItems()
 
 	var diskTotal, diskFree, diskUsed uint64
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(rootDir, &stat); err == nil {
-		diskTotal = stat.Blocks * uint64(stat.Bsize)
-		diskFree = stat.Bavail * uint64(stat.Bsize)
+	if total, avail, err := diskUsage(rootDir); err == nil {
+		diskTotal = total
+		diskFree = avail
 		if diskTotal > diskFree {
 			diskUsed = diskTotal - diskFree
 		}
+	}
+
+	// What an upload may still use: disk_free_bytes is the plain statfs value,
+	// upload_available_bytes takes the system reserve off it, and
+	// max_upload_bytes is the smaller of that and max_upload_mb. Clients size
+	// their uploads with max_upload_bytes and report the free space they offer
+	// with upload_available_bytes.
+	effectiveLimit, available := uploadLimit()
+	if available < 0 {
+		available = 0
+	}
+	if effectiveLimit < 0 {
+		effectiveLimit = 0
 	}
 
 	tsOnline, tsDesc, tsURL := checkTailscaleStatus()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"total_bytes":      totalBytes,
-		"vault_bytes":      totalBytes,
-		"disk_total_bytes": diskTotal,
-		"disk_free_bytes":  diskFree,
-		"disk_used_bytes":  diskUsed,
-		"file_count":       fileCount,
-		"dir_count":        dirCount,
-		"trash_count":      len(trashedItems),
-		"max_upload_mb":    maxUploadMB,
+		"total_bytes":            totalBytes,
+		"vault_bytes":            totalBytes,
+		"disk_total_bytes":       diskTotal,
+		"disk_free_bytes":        diskFree,
+		"disk_used_bytes":        diskUsed,
+		"disk_reserve_bytes":     reserveBytes(),
+		"upload_available_bytes": available,
+		"max_upload_bytes":       effectiveLimit,
+		"file_count":             fileCount,
+		"dir_count":              dirCount,
+		"trash_count":            len(trashedItems),
+		"max_upload_mb":          maxUploadMB,
 		"tailscale": map[string]interface{}{
 			"online":      tsOnline,
 			"description": tsDesc,

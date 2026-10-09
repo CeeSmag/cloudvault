@@ -392,14 +392,21 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 		return msg, nil
 	case setMaxUpload:
 		mb, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || mb <= 0 {
-			return "", errors.New("enter a whole number of megabytes, e.g. 5000")
+		if err != nil || mb < 0 {
+			return "", errors.New("enter a whole number of megabytes, e.g. 5000, or 0 for unlimited")
 		}
 		cfg.MaxUploadMB = mb
 		if err := save(); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Max upload limit set to %d MB.", mb), nil
+		if mb == 0 {
+			reserve := cfg.DiskReserveMB
+			if reserve <= 0 {
+				return "Upload size limit removed: uploads are limited only by the free disk space. Restart the service (r) to apply it.", nil
+			}
+			return fmt.Sprintf("Upload size limit removed: uploads are limited only by the free disk space, minus the %s kept free for the system. Restart the service (r) to apply it.", describeMB(reserve)), nil
+		}
+		return fmt.Sprintf("Max upload limit set to %d MB. Restart the service (r) to apply it.", mb), nil
 	case setTrashTTL:
 		days, err := strconv.Atoi(value)
 		if err != nil || days <= 0 {
