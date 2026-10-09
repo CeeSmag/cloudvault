@@ -256,15 +256,15 @@ func TestFirstTimeSetupRequiresPassword(t *testing.T) {
 
 	cfg := defaultConfig()
 	var out bytes.Buffer
-	in := "short\nlong-enough-1\ndifferent-one\nlong-enough-1\nlong-enough-1\n"
+	in := "\nlong-enough-1\ndifferent-one\nlong-enough-1\nlong-enough-1\n"
 	if err := ensureMasterPassword(cfg, bufio.NewReader(strings.NewReader(in)), &out); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out.String())
 	}
 	if cfg.MasterPassword != "long-enough-1" || loadConfig().MasterPassword != "long-enough-1" {
 		t.Fatal("the new password was not saved")
 	}
-	if !strings.Contains(out.String(), "at least 8") || !strings.Contains(out.String(), "do not match") {
-		t.Fatalf("expected the length and mismatch messages:\n%s", out.String())
+	if !strings.Contains(out.String(), "cannot be empty") || !strings.Contains(out.String(), "do not match") {
+		t.Fatalf("expected the empty and mismatch messages:\n%s", out.String())
 	}
 
 	// No input: setup fails and nothing is saved.

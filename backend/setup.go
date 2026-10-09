@@ -15,8 +15,6 @@ import (
 // after "Reset All Settings") the server refuses to start and the dashboard
 // asks for a new one before doing anything else.
 
-const minMasterPasswordLen = 8
-
 var errSetupAborted = errors.New("no master password was set")
 
 // ensureMasterPassword runs the first-time setup when cfg has no master
@@ -26,15 +24,15 @@ func ensureMasterPassword(cfg *Config, reader *bufio.Reader, out io.Writer) erro
 		return nil
 	}
 	fmt.Fprintf(out, "\n%sCloudVault first-time setup%s\n", ansiBrightCyan, ansiReset)
-	fmt.Fprintln(out, "Create the master password for the web app (at least 8 characters).")
+	fmt.Fprintln(out, "Create the master password for the web app (any length, not empty).")
 	fmt.Fprintln(out, "CloudVault does not serve any files until it is set.")
 	for attempt := 0; attempt < 5; attempt++ {
 		p1, err := readSecret(reader, out, "\nNew master password: ")
 		if err != nil {
 			return errSetupAborted
 		}
-		if len([]rune(p1)) < minMasterPasswordLen {
-			fmt.Fprintf(out, "%s✗ Use at least %d characters.%s\n", ansiBrightRed, minMasterPasswordLen, ansiReset)
+		if p1 == "" {
+			fmt.Fprintf(out, "%s✗ The password cannot be empty.%s\n", ansiBrightRed, ansiReset)
 			continue
 		}
 		p2, err := readSecret(reader, out, "Repeat the password: ")

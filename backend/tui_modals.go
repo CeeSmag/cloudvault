@@ -394,10 +394,10 @@ func (a *dashApp) askNewPassword(afterReset bool) {
 		}
 	}
 	first := &editField{title: "New Master Password", secret: true,
-		help: fmt.Sprintf("Choose the password for the web app (at least %d characters).", minMasterPasswordLen)}
+		help: "Choose the password for the web app (any length, not empty)."}
 	first.submit = func(a *dashApp, v string) {
-		if len([]rune(strings.TrimSpace(v))) < minMasterPasswordLen {
-			first.err = fmt.Sprintf("Use at least %d characters.", minMasterPasswordLen)
+		if strings.TrimSpace(v) == "" {
+			first.err = "The password cannot be empty."
 			first.input = ""
 			return
 		}

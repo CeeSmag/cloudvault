@@ -582,9 +582,9 @@ func TestResetAllThenNewPassword(t *testing.T) {
 	if !fb.has("do:reset_all") || a.modal != modalEdit || a.edit.title != "New Master Password" {
 		t.Fatalf("after the reset comes the new password: %v %d", fb.calls, a.modal)
 	}
-	typeKeys(a, "short\n")
-	if !strings.Contains(a.edit.err, "at least 8") {
-		t.Fatal("too short")
+	typeKeys(a, "\n")
+	if !strings.Contains(a.edit.err, "cannot be empty") {
+		t.Fatal("empty")
 	}
 	typeKeys(a, "long-enough-1\n")
 	typeKeys(a, "different-xx\n")

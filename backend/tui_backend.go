@@ -351,8 +351,8 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 	}
 	switch key {
 	case setPassword:
-		if len([]rune(value)) < minMasterPasswordLen {
-			return "", fmt.Errorf("use at least %d characters", minMasterPasswordLen)
+		if value == "" {
+			return "", errors.New("the password cannot be empty")
 		}
 		cfg.MasterPassword = value
 		if err := save(); err != nil {

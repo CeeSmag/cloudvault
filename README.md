@@ -55,7 +55,7 @@ The service and the tray always run a fixed installed copy, `~/.local/lib/cloudv
 `[1] Start` reports a service that did not start (with the `journalctl` command to see why) instead of assuming success.
 
 ### Master Password
-CloudVault has no built-in password. On the first run (and after **Reset All Settings**) the dashboard asks for a new master password (at least 8 characters, typed twice) before anything else; the server refuses to start without one.
+CloudVault has no built-in password. On the first run (and after **Reset All Settings**) the dashboard asks for a new master password (any length but not empty, typed twice) before anything else; the server refuses to start without one.
 
 ---
 
@@ -98,7 +98,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 |---|---|---|
 | `[1]` / `[s]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
 | `[2]` / `[x]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
-| `[3]` | **Master Password** | Updates the web access password (masked pop-up, at least 8 characters; applies after a restart). |
+| `[3]` | **Master Password** | Updates the web access password (masked pop-up, any length but not empty; applies after a restart). |
 | `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
 | `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
 | `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |

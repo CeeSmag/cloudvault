@@ -492,7 +492,7 @@ func (a *dashApp) dispatch(key string) {
 		a.privileged(actStop, "", "Stopping CloudVault…", nil)
 	case "3":
 		a.openEdit(&editField{key: setPassword, title: "Master Password", secret: true,
-			help: fmt.Sprintf("The password for the web app (at least %d characters). The running service uses it after a restart (r).", minMasterPasswordLen)})
+			help: "The password for the web app (any length, not empty). The running service uses it after a restart (r)."})
 	case "4", "t", "tailscale":
 		a.setView(viewTailscale)
 	case "5":

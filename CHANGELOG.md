@@ -56,6 +56,8 @@ All notable changes to this project are documented here. The format follows
 - Archive downloads of files with commas in their names.
 
 ### Changed
+- The master password has no minimum length any more (it only cannot be
+  empty); first-time setup, [3] and the pop-up after Reset All accept any length.
 - Repository reorganised into `backend/`, `frontend/`, `scripts/` and `docs/`;
   the compiled web UI is no longer committed (`scripts/build.sh` builds it).
 - Terminal dashboard rendering rebuilt: flicker-free full-frame drawing,
