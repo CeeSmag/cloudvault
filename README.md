@@ -80,7 +80,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
 ╭─┐ First-Time Setup ┌───┐ ● 6/7 ready ┌───────────────────────────────────────────────────────────────────────────────╮
 │ [1] Set Master Password          [✓ Set]                                                                             │
-│ [2] Choose Storage Folder        [✓ ~/cloudvault]                                                                    │
+│ [2] Choose Storage Folder        [✓ ~/VaultStorage]                                                                  │
 │ [3] Start the Server             [✓ Running]                                                                         │
 │ [4] Start Automatically at Boot  [✓ On]                                                                              │
 │ [5] Local Network Access         [✓ Port 8080 open]                                                                  │
@@ -197,7 +197,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 6. **Configuration & Tailscale Cleanup**:
    - Removes configuration file (`~/.config/couldvault-config.json`).
    - Wipes embedded Tailscale credentials and node state (`~/.config/cloudvault-tsnet`).
-   - **Storage Safety Guarantee**: The user's storage directory (`~/cloudvault`) is **strictly preserved by default**. To prevent accidental data loss, the user must explicitly type `delete-storage` when prompted; otherwise, all files remain untouched.
+   - **Storage Safety Guarantee**: The user's storage directory (`~/VaultStorage`, or `~/cloudvault` on older installs) is **strictly preserved by default**. To prevent accidental data loss, the user must explicitly type `delete-storage` when prompted; otherwise, all files remain untouched.
 
 ---
 
@@ -270,7 +270,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 |---|---|---|
 | `master_password` | String | Master password for web authentication. |
 | `listen_addr` | String | Network address and listening port. Default `0.0.0.0:8080` (all networks); `127.0.0.1:8080` limits access to this computer. |
-| `storage_dir` | String | Root directory for file storage (defaults to `~/cloudvault`). |
+| `storage_dir` | String | Root directory for file storage (defaults to `~/VaultStorage`; an older `~/cloudvault` that already holds a storage keeps being used). |
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
@@ -287,7 +287,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, Docker containers, and CI/CD pipelines:
 
 ```bash
-cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
+cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 ```
 
 | Flag | Default | Description |
@@ -299,7 +299,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/cloudvault"
 | `--no-install` | `false` | Skip self-installation checks. |
 | `--password` | `~/.config/couldvault-config.json` | Master password override for single-gate web access. |
 | `--addr` | `:8080` | Network address and listening port. |
-| `--dir` | `~/cloudvault` | Host OS directory where files are stored. |
+| `--dir` | `~/VaultStorage` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
 | `--max-upload` | `5000` | Maximum upload size threshold in megabytes (MB). |
 | `--debug` | `false` | Enable verbose diagnostic logging. |

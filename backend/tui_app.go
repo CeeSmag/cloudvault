@@ -491,7 +491,7 @@ func (a *dashApp) dispatch(key string) {
 			help: "The password for the web app (any length, not empty). The running server uses it after a restart (r)."})
 	case "2":
 		a.openEdit(&editField{key: setStorage, title: "Choose Storage Folder", current: a.cfg.StorageDir,
-			help: "Folder where CloudVault keeps the files, e.g. ~/cloudvault. Existing files are not moved."})
+			help: "Folder where CloudVault keeps the files, e.g. ~/VaultStorage. Existing files are not moved."})
 	case "3", "s", "start":
 		if s := a.b.Snapshot(); s.CVOnline {
 			a.showFlash("The server is already running. [9] restarts it, [10] stops it.", false, flashDuration)
