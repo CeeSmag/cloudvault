@@ -472,7 +472,7 @@ func TestLoginStateLine(t *testing.T) {
 			t.Errorf("%+v: %q", st, got)
 		}
 	}
-	if got := stripANSI(loginStateLine(tsServiceStatus{}, errServiceDown)); !strings.Contains(got, "start it with [1] first") {
+	if got := stripANSI(loginStateLine(tsServiceStatus{}, errServiceDown)); !strings.Contains(got, "start it on the dashboard with [3] Start the Server first") {
 		t.Errorf("service down: %q", got)
 	}
 }

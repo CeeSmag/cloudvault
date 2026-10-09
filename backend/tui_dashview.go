@@ -124,7 +124,7 @@ func (a *dashApp) dashFooter(cols int) string {
 	return a.renderFooter(cols, "LIVE 1s", []stripSeg{
 		hint("o", "Web", colCyan, 30),
 		hint("r", "Restart", colOrange, 20),
-		hint("d", "Debug", colBrightCyan, 40),
+		hint("d", "Diagnostics", colBrightCyan, 40),
 		hint("Ctrl+Q", "Stop & Exit", colRed, 25),
 		hint("q", "Quit", colRed, 1000),
 	})
@@ -208,7 +208,7 @@ func tsLines(s dashSnapshot, cfg *Config, traffic string) []string {
 	if ts.Connected {
 		tunnelStateStr = fmt.Sprintf("%sServing Remote HTTPS Mesh%s", colNeonGreen, ansiReset)
 	} else {
-		tunnelStateStr = fmt.Sprintf("%sMesh Offline - Run Option [4]%s", colYellow, ansiReset)
+		tunnelStateStr = fmt.Sprintf("%sMesh offline - set up with [6] Remote Access%s", colYellow, ansiReset)
 	}
 	tsIPStr := ts.IP
 	if tsIPStr == "" {
@@ -226,11 +226,11 @@ func tsLines(s dashSnapshot, cfg *Config, traffic string) []string {
 }
 
 // ---------------------------------------------------------------------------
-// Quick Actions menu
+// First-Time Setup and Quick Actions menus
 // ---------------------------------------------------------------------------
 
 type menuItem struct {
-	label string // "[1] Start Service"
+	label string // "[1] Set Master Password"
 	state string // coloured status badge
 }
 
@@ -241,69 +241,175 @@ func onOff(on bool) (string, string) {
 	return colRed + "OFF" + ansiReset, fmt.Sprintf("%s✗%s", colRed, ansiReset)
 }
 
-// menuItems returns the two Quick Actions columns ([1]-[7] and [8]-[99]).
-func menuItems(s dashSnapshot, cfg *Config) (left, right []menuItem) {
-	running := s.CVOnline || s.Sys.Active
-	startState := fmt.Sprintf("%s[Start ↵]%s", ansiBold+colNeonGreen, ansiReset)
-	stopState := fmt.Sprintf("%s[Stopped ✗]%s", colMuted, ansiReset)
-	if running {
-		startState = fmt.Sprintf("%s[Running ✓]%s", colNeonGreen, ansiReset)
-		stopState = fmt.Sprintf("%s[Ready]%s", colYellow, ansiReset)
+// stepStatus is a First-Time Setup step's indicator.
+type stepStatus int
+
+const (
+	stepDone     stepStatus = iota // set (green)
+	stepTodo                       // needs to be set (red)
+	stepWrong                      // set, but something is wrong (red)
+	stepOptional                   // optional and not used (grey)
+)
+
+type setupStep struct {
+	label  string
+	status stepStatus
+	detail string // a few words shown with the indicator
+}
+
+// badge renders the step's indicator, e.g. "[✓ Set]" or "[✗ Not set]".
+func (st setupStep) badge() string {
+	switch st.status {
+	case stepDone:
+		return state(colNeonGreen, "✓ "+st.detail)
+	case stepTodo:
+		return state(colRed, "✗ "+st.detail)
+	case stepWrong:
+		return state(colRed, "⚠ "+st.detail)
+	}
+	return state(colMuted, "○ "+st.detail)
+}
+
+// setupSteps are the first-time setup steps [1]-[7] in the order they are
+// best done, each with its live status.
+func setupSteps(s dashSnapshot, cfg *Config) []setupStep {
+	steps := make([]setupStep, 0, 7)
+	add := func(label string, status stepStatus, detail string) {
+		steps = append(steps, setupStep{label, status, detail})
 	}
 
-	var tsSetupState string
+	// [1] Master password.
 	switch {
-	case cfg.TailscaleEnabled && s.TS.Connected:
-		tsSetupState = fmt.Sprintf("%s[Active ✓]%s", colNeonGreen, ansiReset)
-	case cfg.TailscaleEnabled && cfg.TailscaleAuthKey != "":
-		tsSetupState = fmt.Sprintf("%s[Connecting]%s", colCyan, ansiReset)
-	case cfg.TailscaleEnabled && s.TS.AuthURL != "":
-		tsSetupState = fmt.Sprintf("%s[Login Pending]%s", colOrange, ansiReset)
-	case cfg.TailscaleEnabled:
-		tsSetupState = fmt.Sprintf("%s[Not Logged In]%s", colYellow, ansiReset)
-	case cfg.TailscaleAuthKey != "":
-		tsSetupState = fmt.Sprintf("%s[Configured]%s", colCyan, ansiReset)
+	case cfg.MasterPassword == "":
+		add("Set Master Password", stepTodo, "Not set")
+	case s.TSSErr == errStalePassword.Error():
+		add("Set Master Password", stepWrong, "Server uses old one · [r]")
 	default:
-		tsSetupState = fmt.Sprintf("%s[Disabled ✗]%s", colMuted, ansiReset)
+		add("Set Master Password", stepDone, "Set")
 	}
 
-	debugState := fmt.Sprintf("%s[OFF]%s", colMuted, ansiReset)
+	// [2] Storage folder.
+	switch p := s.StoreErr; p {
+	case "":
+		add("Choose Storage Folder", stepDone, shortPath(cfg.StorageDir, 18))
+	case "not set", "folder missing":
+		add("Choose Storage Folder", stepTodo, capitalize(p))
+	default:
+		add("Choose Storage Folder", stepWrong, capitalize(p))
+	}
+
+	// [3] Server running.
+	switch {
+	case s.CVOnline:
+		add("Start the Server", stepDone, "Running")
+	case s.Sys.Active:
+		add("Start the Server", stepWrong, "Not responding")
+	default:
+		add("Start the Server", stepTodo, "Stopped")
+	}
+
+	// [4] Start at boot.
+	if s.Sys.Enabled {
+		add("Start Automatically at Boot", stepDone, "On")
+	} else {
+		add("Start Automatically at Boot", stepTodo, "Off")
+	}
+
+	// [5] Local network: listen address and firewall.
+	port := listenPort(cfg.ListenAddr)
+	switch {
+	case !listensOnNetwork(cfg.ListenAddr):
+		add("Local Network Access", stepOptional, "This PC only")
+	case s.FW.Installed && s.FW.Enabled && len(s.FW.Allowed) == 0:
+		add("Local Network Access", stepWrong, "Firewall blocks "+port)
+	default:
+		add("Local Network Access", stepDone, "Port "+port+" open")
+	}
+
+	// [6] Remote access through Tailscale.
+	tsLoggedIn := s.TSSErr == "" && s.TSS.loggedIn()
+	switch {
+	case !cfg.TailscaleEnabled:
+		add("Remote Access (Tailscale)", stepOptional, "Off · optional")
+	case s.TSSErr != "" && !s.CVOnline:
+		add("Remote Access (Tailscale)", stepTodo, "Start server first")
+	case s.TSS.LoginActive || s.TSS.AuthURL != "":
+		add("Remote Access (Tailscale)", stepTodo, "Approve login")
+	case !tsLoggedIn && !s.TS.Connected:
+		add("Remote Access (Tailscale)", stepTodo, "Log in needed")
+	case cfg.TailscaleHTTPS && !s.TS.ServeActive:
+		add("Remote Access (Tailscale)", stepWrong, "HTTPS not active")
+	default:
+		add("Remote Access (Tailscale)", stepDone, "Connected")
+	}
+
+	// [7] App passwords for VaultDrive / WebDAV.
+	if n := len(cfg.AppPasswords); n > 0 {
+		add("Drive App Passwords", stepDone, fmt.Sprintf("%d saved", n))
+	} else {
+		add("Drive App Passwords", stepTodo, "None yet")
+	}
+	return steps
+}
+
+// setupProgress counts the steps that need nothing more (done or optional).
+func setupProgress(steps []setupStep) (ok, total int) {
+	for _, st := range steps {
+		if st.status == stepDone || st.status == stepOptional {
+			ok++
+		}
+	}
+	return ok, len(steps)
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// shortPath shows path with ~ for the home folder, shortened to about n columns.
+func shortPath(path string, n int) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(path, home) {
+		path = "~" + strings.TrimPrefix(path, home)
+	}
+	if len(path) > n {
+		path = "…/" + filepath.Base(path)
+	}
+	return path
+}
+
+// menuItems returns the First-Time Setup steps ([1]-[7]) and the Quick
+// Actions & Settings ([8]-[14], [99]). No option appears in both.
+func menuItems(s dashSnapshot, cfg *Config) (setup, actions []menuItem) {
+	for i, st := range setupSteps(s, cfg) {
+		setup = append(setup, menuItem{fmt.Sprintf("[%d] %s", i+1, st.label), st.badge()})
+	}
+
+	webState := state(colCyan, "o")
+	if !s.CVOnline {
+		webState = state(colMuted, "server stopped")
+	}
+	stopState := state(colMuted, "already stopped")
+	if s.CVOnline || s.Sys.Active {
+		stopState = state(colYellow, "x")
+	}
+	debugState := state(colMuted, "d · debug log OFF")
 	if cfg.Debug || IsVerboseDebug() {
-		debugState = fmt.Sprintf("%s[ON ✓]%s", colNeonGreen, ansiReset)
+		debugState = state(colNeonGreen, "d · debug log ON")
 	}
-
-	displayCfgDir := cfg.StorageDir
-	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(displayCfgDir, home) {
-		displayCfgDir = "~" + strings.TrimPrefix(displayCfgDir, home)
+	actions = []menuItem{
+		{"[8]  Open Web App", webState},
+		{"[9]  Restart Server", state(colOrange, "r")},
+		{"[10] Stop Server", stopState},
+		{"[11] Max Upload Size", state(colWhite, fmt.Sprintf("%d MB", cfg.MaxUploadMB))},
+		{"[12] Keep Deleted Files", state(colWhite, fmt.Sprintf("%d days", cfg.TrashTTLDays))},
+		{"[13] Diagnostics & Logs", debugState},
+		{"[14] Reset All Settings", state(colYellow, "Caution")},
+		{"[99] Uninstall CloudVault", state(colRed, "Danger")},
 	}
-	if len(displayCfgDir) > 16 {
-		displayCfgDir = "~/.../" + filepath.Base(displayCfgDir)
-	}
-
-	cvOn, cvMark := onOff(s.Sys.Enabled)
-	tsOn, tsMark := onOff(s.TSEnabled)
-	certOn, certMark := onOff(cfg.TailscaleHTTPS)
-
-	left = []menuItem{
-		{"[1] Start Service", startState},
-		{"[2] Stop Service", stopState},
-		{"[3] Master Password", fmt.Sprintf("%s[Configured ✓]%s", colGreen, ansiReset)},
-		{"[4] Tailscale Setup", tsSetupState},
-		{"[5] Storage Directory", fmt.Sprintf("%s[%s]%s", colWhite, displayCfgDir, ansiReset)},
-		{"[6] Diagnostic Center", debugState},
-		{"[7] Port Configuration", fmt.Sprintf("%s[%s]%s", colWhite, formatListenAddr(cfg.ListenAddr), ansiReset)},
-	}
-	right = []menuItem{
-		{"[8]  Startup Service", fmt.Sprintf("[%s %s]", cvOn, cvMark)},
-		{"[9]  Tailscale Embedded", fmt.Sprintf("[%s %s]", tsOn, tsMark)},
-		{"[10] Max Upload Limit", fmt.Sprintf("[%d MB]", cfg.MaxUploadMB)},
-		{"[11] Trash Retention TTL", fmt.Sprintf("[%d Days]", cfg.TrashTTLDays)},
-		{"[12] Tailscale HTTPS", fmt.Sprintf("[%s %s]", certOn, certMark)},
-		{"[13] Open Web App", "[o]"},
-		{"[14] Drive Access", fmt.Sprintf("[%d app passwords]", len(cfg.AppPasswords))},
-		{"[99] Full Uninstall", fmt.Sprintf("[%sDanger%s]", colRed, ansiReset)},
-	}
-	return left, right
+	return setup, actions
 }
 
 // renderMenuItems lays items out in a column of width w with the states
@@ -350,14 +456,20 @@ func splitColumns(left, right []menuItem, total int) int {
 	return total * nl / (nl + nr)
 }
 
-// menuPanel renders Quick Actions & Configuration with two columns when
-// twoCol, otherwise one; h is the panel height. Items that don't fit are
-// replaced by an "enlarge" hint (the numbers keep working).
-func menuPanel(left, right []menuItem, w, h int, twoCol bool) []string {
-	const title, sub = "Quick Actions & Configuration", "[1-14] select • [99] uninstall"
-	inner := w - 4
+// halves splits items into two columns, the left one the longer.
+func halves(items []menuItem) (left, right []menuItem) {
+	n := (len(items) + 1) / 2
+	return items[:n], items[n:]
+}
+
+// menuPanel renders one menu with two columns when twoCol (items run down
+// the left column, then the right), otherwise one; h is the panel height.
+// Items that don't fit are replaced by an "enlarge" hint (the numbers keep
+// working).
+func menuPanel(title, badge, sub string, items []menuItem, w, h int, twoCol bool) []string {
 	var body []string
 	if twoCol {
+		left, right := halves(items)
 		colL := splitColumns(left, right, w-7)
 		colR := w - 7 - colL
 		l, r := renderMenuItems(left, colL), renderMenuItems(right, colR)
@@ -372,12 +484,58 @@ func menuPanel(left, right []menuItem, w, h int, twoCol bool) []string {
 			body = append(body, li+" "+colBorder+"│"+ansiReset+" "+ri)
 		}
 	} else {
-		body = renderMenuItems(append(append([]menuItem{}, left...), right...), inner)
+		body = renderMenuItems(items, w-4)
 	}
 	if room := h - 2; room < len(body) && room >= 1 {
 		body = append(body[:room-1], colYellow+"… enlarge the window (numbers still work)"+ansiReset)
 	}
-	return Panel(title, "", sub, w, h, body)
+	return Panel(title, badge, sub, w, h, body)
+}
+
+// menuRows is the height a menu panel needs to show every item.
+func menuRows(items []menuItem, twoCol bool) int {
+	if twoCol {
+		return (len(items)+1)/2 + 2
+	}
+	return len(items) + 2
+}
+
+// menuBlock stacks First-Time Setup above Quick Actions & Settings in
+// exactly h rows. When space is short, a finished setup list shrinks to one
+// summary line first; otherwise both panels give up rows.
+func menuBlock(s dashSnapshot, cfg *Config, w, h int, twoCol bool) []string {
+	if h <= 0 {
+		return nil
+	}
+	steps := setupSteps(s, cfg)
+	setup, actions := menuItems(s, cfg)
+	ok, total := setupProgress(steps)
+	badge := fmt.Sprintf("%s● %d/%d ready%s", colYellow, ok, total, ansiReset)
+	if ok == total {
+		badge = fmt.Sprintf("%s● %d/%d ready%s", colNeonGreen, ok, total, ansiReset)
+	}
+	const setupTitle, setupSub = "First-Time Setup", "steps in order • [1-7] open a step"
+	const actTitle, actSub = "Quick Actions & Settings", "[8-14] select • [99] uninstall"
+
+	// One column reads best (the steps in a single list); use two only
+	// where one does not fit, the actions first.
+	twoS, twoA := false, false
+	if twoCol && menuRows(setup, false)+menuRows(actions, false) > h {
+		twoA = true
+		twoS = menuRows(setup, false)+menuRows(actions, true) > h
+	}
+	needS, needA := menuRows(setup, twoS), menuRows(actions, twoA)
+	if needS+needA > h && ok == total {
+		setup = []menuItem{{colNeonGreen + "✓ All steps done" + ansiReset + " · [1-7] still open each step", ""}}
+		needS, twoS = 3, false
+	}
+	sh := needS
+	if needS+needA > h {
+		sh = min(needS, max(h-needA, (h+1)/2))
+	}
+	return VStack(
+		menuPanel(setupTitle, badge, setupSub, setup, w, sh, twoS),
+		menuPanel(actTitle, "", actSub, actions, w, h-sh, twoA))
 }
 
 // ---------------------------------------------------------------------------
@@ -398,8 +556,8 @@ func (a *dashApp) renderDashboard(cols, rows int) []string {
 // Layout heights.
 const (
 	statusPanelH = 9  // 7 rows + borders
-	menuH2       = 9  // two-column menu: 7 rows + borders
-	menuH1       = 16 // one-column menu: 14 rows + borders
+	menuH2       = 12 // two-column menus: setup 4 rows + actions 4 rows + borders
+	menuH1       = 19 // one-column menus: setup 7 rows + actions 8 rows + borders
 	wideCols     = 100
 	tightCols    = 80 // side by side even below wideCols when stacking can't fit
 	menu2Cols    = 76 // two-column menu needs this many columns
@@ -434,7 +592,6 @@ func chooseLayout(cols, h int) dashLayout {
 
 // dashBody arranges the status panels and the menu in exactly h rows.
 func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
-	left, right := menuItems(s, a.cfg)
 	twoCol := cols >= menu2Cols
 	switch chooseLayout(cols, h) {
 	case layoutWide:
@@ -445,7 +602,7 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 		top := HJoin(2,
 			Panel("CloudVault System", badgeOnline(s), "cloudvault.service", lw, ph, cvLines(s, a.cfg, lw-4)),
 			a.tsPanel(s, rw, extra))
-		return VStack(top, menuPanel(left, right, cols, h-ph, true))
+		return VStack(top, menuBlock(s, a.cfg, cols, h-ph, true))
 	case layoutStacked:
 		mh := menuH1
 		if twoCol {
@@ -453,7 +610,7 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 		}
 		extra := graphRows(cols, h-2*statusPanelH-mh)
 		cv := Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, statusPanelH, cvLines(s, a.cfg, cols-4))
-		return VStack(cv, a.tsPanel(s, cols, extra), menuPanel(left, right, cols, h-2*statusPanelH-extra, twoCol))
+		return VStack(cv, a.tsPanel(s, cols, extra), menuBlock(s, a.cfg, cols, h-2*statusPanelH-extra, twoCol))
 	}
 	// Compact: one summary panel plus as much of the menu as fits.
 	mh := menuH1
@@ -463,10 +620,10 @@ func (a *dashApp) dashBody(s dashSnapshot, cols, h int) []string {
 	mh = min(mh, max(h-summaryMinH, 3))
 	sh := h - mh
 	if sh < summaryMinH { // not even a summary fits: give everything to the menu
-		return menuPanel(left, right, cols, h, twoCol)
+		return menuBlock(s, a.cfg, cols, h, twoCol)
 	}
 	return VStack(Panel("CloudVault System", badgeOnline(s), "cloudvault.service", cols, sh, a.summaryLines(s, cols-4)),
-		menuPanel(left, right, cols, mh, twoCol))
+		menuBlock(s, a.cfg, cols, mh, twoCol))
 }
 
 // summaryLines is the compact panel body: the most important fields of both

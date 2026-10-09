@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Dashboard → [4] Tailscale Setup. The server process owns the Tailscale node,
+// Dashboard → [6] Remote Access (Tailscale). The server process owns the Tailscale node,
 // so every action goes through its local API (/api/system/tailscale*); the
 // dashboard only shows the result. Changes made while the service is stopped
 // are saved and apply when it starts.
@@ -24,7 +24,10 @@ import (
 // Talking to the running service
 // ---------------------------------------------------------------------------
 
-var errServiceDown = errors.New("CloudVault service is not running; start it with [1] first")
+// errStalePassword means the service still runs with an older master password.
+var errStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it with [r]")
+
+var errServiceDown = errors.New("CloudVault service is not running; start it on the dashboard with [3] Start the Server first")
 
 // callService sends a request to the local CloudVault service with the
 // dashboard's credentials. Errors are written for the user: not running,
@@ -68,7 +71,7 @@ func callService(cfg *Config, method, path string, payload any, timeout time.Dur
 		_ = json.Unmarshal(data, &e)
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized:
-			return data, resp.StatusCode, errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it with [r]")
+			return data, resp.StatusCode, errStalePassword
 		case e.Error != "":
 			return data, resp.StatusCode, errors.New(e.Error)
 		default:
@@ -183,7 +186,7 @@ func loginStateLine(st tsServiceStatus, err error) string {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// [1] Log in with a QR code or web link
+// [2] Log in with a QR code or web link
 // ---------------------------------------------------------------------------
 
 func startServiceLogin(cfg *Config, force bool) error {
@@ -212,5 +215,5 @@ func openURLInBrowser(url string) error {
 }
 
 // ---------------------------------------------------------------------------
-// [2] Auth key, [4] hostname, [6] node reset, [7] reset all
+// [3] Auth key, [4] device name, [6] forget this device, dashboard [14] reset all
 // ---------------------------------------------------------------------------

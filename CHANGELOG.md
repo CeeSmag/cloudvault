@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Dashboard: a **First-Time Setup** list above the quick actions, with the
+  setup steps in order ([1] password, [2] storage folder, [3] start the
+  server, [4] start at boot, [5] local network, [6] Tailscale, [7] drive app
+  passwords). Each step shows a live indicator: green ✓ set, red ✗ needs to
+  be set, red ⚠ set but wrong (old password still in use, folder not
+  writable, server not responding, firewall blocks the port, HTTPS not
+  active), grey ○ optional; the title counts the finished steps.
+
+### Changed
+- Dashboard menus reorganised with clearer names and no option listed twice:
+  Quick Actions & Settings is now [8] Open Web App, [9] Restart Server,
+  [10] Stop Server, [11] Max Upload Size, [12] Keep Deleted Files,
+  [13] Diagnostics & Logs, [14] Reset All Settings, [99] Uninstall. The
+  separate Tailscale on/off and HTTPS toggles and the duplicate Start/Stop
+  entries were removed from the main menu (they live in [6] Remote Access);
+  Reset All Settings moved from the Tailscale menu to [14]. The Tailscale
+  menu is now [1] on/off, [2] log in, [3] auth key, [4] device name,
+  [5] HTTPS, [6] forget this device. Letter keys (s, x, r, o, d, t, l, q)
+  are unchanged.
 - The dashboard runs on VaultDrive's TUI engine (canvas frames with pop-up
   overlays, a Backend interface): every former text prompt is now a pop-up
   over the live view; [4], [7] and [14] are sub-views with their own menus.

@@ -28,9 +28,9 @@ const (
 	viewDebug
 	viewLogs
 	viewStreams
-	viewTailscale // [4] Tailscale Setup
-	viewPort      // [7] Port Configuration
-	viewDrive     // [14] Drive Access
+	viewTailscale // [6] Remote Access (Tailscale)
+	viewPort      // [5] Local Network Access
+	viewDrive     // [7] Drive App Passwords
 )
 
 type modalKind int
@@ -71,7 +71,7 @@ const (
 	cmdWait        = 350 * time.Millisecond // wait for a 2nd digit after "1" / "9"
 	flashDuration  = 2500 * time.Millisecond
 	resultDuration = 6 * time.Second // results of actions stay a little longer
-	invalidOptHint = "Enter [1-14], [d], [r], [o], [99], or [q]."
+	invalidOptHint = "Enter [1-7] setup, [8-14] actions, [99], or [q]."
 )
 
 // dashCommands are the numbers the "[1-14] select" command line accepts.
@@ -416,7 +416,7 @@ func (a *dashApp) commandLineKey(ev keyEvent) bool {
 func (a *dashApp) commands() map[string]bool {
 	switch a.view {
 	case viewTailscale:
-		return numberSet(1, 7)
+		return numberSet(1, 6)
 	case viewPort, viewDrive:
 		return numberSet(1, 2)
 	}
@@ -481,54 +481,61 @@ func (a *dashApp) flashResult(msg string, err error) {
 	}
 }
 
-// dispatch maps a key / command on the main view to its action.
+// dispatch maps a key / command on the main view to its action: [1]-[7]
+// are the First-Time Setup steps, [8]-[14] and [99] the Quick Actions.
 func (a *dashApp) dispatch(key string) {
 	switch key {
-	case "13", "o", "open":
-		a.background(actOpenWeb, "", "Opening the web app…")
-	case "1", "s", "start":
-		a.privileged(actStart, "", "Starting CloudVault…", nil)
-	case "2", "x", "stop":
-		a.privileged(actStop, "", "Stopping CloudVault…", nil)
-	case "3":
-		a.openEdit(&editField{key: setPassword, title: "Master Password", secret: true,
-			help: "The password for the web app (any length, not empty). The running service uses it after a restart (r)."})
-	case "4", "t", "tailscale":
-		a.setView(viewTailscale)
-	case "5":
-		a.openEdit(&editField{key: setStorage, title: "Storage Directory", current: a.cfg.StorageDir,
+	// First-Time Setup, in order.
+	case "1":
+		a.openEdit(&editField{key: setPassword, title: "Set Master Password", secret: true,
+			help: "The password for the web app (any length, not empty). The running server uses it after a restart (r)."})
+	case "2":
+		a.openEdit(&editField{key: setStorage, title: "Choose Storage Folder", current: a.cfg.StorageDir,
 			help: "Folder where CloudVault keeps the files, e.g. ~/cloudvault. Existing files are not moved."})
-	case "6", "d", "debug", "doctor":
-		a.setView(viewDebug)
-	case "7":
+	case "3", "s", "start":
+		if s := a.b.Snapshot(); s.CVOnline {
+			a.showFlash("The server is already running. [9] restarts it, [10] stops it.", false, flashDuration)
+			return
+		}
+		a.privileged(actStart, "", "Starting CloudVault…", nil)
+	case "4":
+		a.privileged(actStartup, "", "Changing start at boot…", nil)
+	case "5":
 		a.setView(viewPort)
-	case "8":
-		a.privileged(actStartup, "", "Changing the startup service…", nil)
-	case "9":
-		a.background(actTSEnabled, "", "")
-	case "10":
-		a.openEdit(&editField{key: setMaxUpload, title: "Max Upload Limit (MB)", current: fmt.Sprint(a.cfg.MaxUploadMB),
-			help: "Largest file that can be uploaded, in megabytes."})
-	case "11":
-		a.openEdit(&editField{key: setTrashTTL, title: "Trash Retention (days)", current: fmt.Sprint(a.cfg.TrashTTLDays),
-			help: "Deleted files stay in the trash this many days, then they are removed for good."})
-	case "12":
-		a.background(actTSHTTPS, "", "")
-	case "14", "drive", "webdav":
+	case "6", "t", "tailscale":
+		a.setView(viewTailscale)
+	case "7", "drive", "webdav":
 		a.setView(viewDrive)
+
+	// Quick Actions & Settings.
+	case "8", "o", "open":
+		a.background(actOpenWeb, "", "Opening the web app…")
+	case "9", "r", "restart":
+		a.privileged(actRestart, "", "Restarting CloudVault…", nil)
+	case "10", "x", "stop":
+		a.privileged(actStop, "", "Stopping CloudVault…", nil)
+	case "11":
+		a.openEdit(&editField{key: setMaxUpload, title: "Max Upload Size (MB)", current: fmt.Sprint(a.cfg.MaxUploadMB),
+			help: "Largest file that can be uploaded, in megabytes."})
+	case "12":
+		a.openEdit(&editField{key: setTrashTTL, title: "Keep Deleted Files (days)", current: fmt.Sprint(a.cfg.TrashTTLDays),
+			help: "Deleted files stay in the trash this many days, then they are removed for good."})
+	case "13", "d", "debug", "doctor":
+		a.setView(viewDebug)
+	case "14", "reset":
+		a.openResetAll()
+	case "99", "uninstall", "remove":
+		a.openUninstall()
+
 	case "m", "monitor":
 		a.needClear = true
 		a.b.Refresh()
-	case "r", "restart":
-		a.privileged(actRestart, "", "Restarting CloudVault…", nil)
 	case "l", "logs":
 		a.suspend("journal", func() {
 			a.inChild.Store(true)
 			defer a.inChild.Store(false)
 			a.b.FollowJournal()
 		})
-	case "99", "uninstall", "remove":
-		a.openUninstall()
 	case "q", "exit":
 		a.quit = true
 	default:

@@ -1,6 +1,6 @@
 package main
 
-// Diagnostic Center ([6] / d) and its sub-views, rendered by the TUI engine.
+// Diagnostics & Logs ([13] / d), called the Diagnostic Center in the code, and its sub-views, rendered by the TUI engine.
 // Doctor, Errors and Export are centred modals over the Diagnostic Center;
 // Live Logs and Streams are full views.
 
@@ -56,7 +56,7 @@ func (a *dashApp) renderDebugCenter(cols, rows int) []string {
 	}
 	header := panelTop(fitSegments([]stripSeg{
 		{"CloudVault v" + Version, 100},
-		{"Debugging & Diagnostic Center", 90},
+		{"Diagnostics & Logs", 90},
 		{"Mode: " + debugStatus, 50},
 		{a.now().Format("15:04:05"), 40},
 	}, " │ ", cols-8), "", cols)
@@ -119,18 +119,18 @@ func (a *dashApp) renderDebugCenter(cols, rows int) []string {
 		debugToggleBadge = fmt.Sprintf("%s[Currently: ON ✓]%s", colNeonGreen, ansiReset)
 	}
 	tools := renderMenuItems([]menuItem{
-		{"[1] Run System Health Check (\"Doctor\")", fmt.Sprintf("%s[Self-Test Storage, Ports, Systemd]%s", colMuted, ansiReset)},
-		{"[2] Live Real-Time Logs & Activity Stream", fmt.Sprintf("%s[Stream HTTP Requests & Events]%s", colNeonGreen, ansiReset)},
-		{"[3] Recent Errors & Warnings Inspector", errorsBadge},
-		{"[4] Active Streaming & Background Jobs", streamsBadge},
-		{"[5] Toggle Verbose Debug Mode", debugToggleBadge},
-		{"[6] Export Full Diagnostic Report (.txt)", fmt.Sprintf("%s[Bundle Diagnostics to File]%s", colMuted, ansiReset)},
+		{"[1] Health Check", fmt.Sprintf("%s[tests storage, ports, service]%s", colMuted, ansiReset)},
+		{"[2] Live Logs", fmt.Sprintf("%s[requests & events as they happen]%s", colNeonGreen, ansiReset)},
+		{"[3] Recent Errors & Warnings", errorsBadge},
+		{"[4] Active Streams & Background Jobs", streamsBadge},
+		{"[5] Detailed Debug Logging On / Off", debugToggleBadge},
+		{"[6] Save Diagnostic Report to a File", fmt.Sprintf("%s[.txt in your home folder]%s", colMuted, ansiReset)},
 	}, cols-4)
 
 	footer := a.renderFooter(cols, "DIAGNOSTICS", []stripSeg{
-		hint("1", "Doctor", colBrightCyan, 60), hint("2", "Logs", colNeonGreen, 50),
+		hint("1", "Health", colBrightCyan, 60), hint("2", "Logs", colNeonGreen, 50),
 		hint("3", "Errors", colYellow, 40), hint("4", "Streams", colCyan, 30),
-		hint("5", "Toggle", colOrange, 20), hint("6", "Export", colBrightCyan, 10),
+		hint("5", "Debug", colOrange, 20), hint("6", "Save", colBrightCyan, 10),
 		hint("b", "Back", colRed, 1000),
 	})
 

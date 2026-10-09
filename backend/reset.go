@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 )
 
-// "Reset All Settings" (dashboard → [4] → [7]) deletes the config file and the
+// "Reset All Settings" (dashboard → [14]) deletes the config file and the
 // Tailscale identity. Stored files, the trash and the installed program or
 // service are not touched.
 

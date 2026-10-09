@@ -395,7 +395,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	// 4. Fallback to host OS Tailscale if installed
 	if _, err := exec.LookPath("tailscale"); err != nil {
 		info.IP = "Disabled (tsnet)"
-		info.MagicDNS = "Configure via option [4]"
+		info.MagicDNS = "Set up with [6] Remote Access"
 		return info
 	}
 

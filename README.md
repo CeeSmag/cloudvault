@@ -46,13 +46,13 @@ cloudvault
 ```
 
 ### Installed copy and self-repair
-The service and the tray always run a fixed installed copy, `~/.local/lib/cloudvault/cloudvault`, never a build inside a project or download folder, so moving, renaming or deleting that folder cannot break the service. Every time the dashboard opens (and before `[1] Start`) it:
+The service and the tray always run a fixed installed copy, `~/.local/lib/cloudvault/cloudvault`, never a build inside a project or download folder, so moving, renaming or deleting that folder cannot break the service. Every time the dashboard opens (and before `[3] Start the Server`) it:
 - installs the launched build there when it is newer (and restarts a running service to apply it);
 - rewrites the service unit if its `ExecStart` is not the installed copy, and clears a failed / start-limit state;
 - re-points broken `cloudvault` command links and the tray's login entry to the installed copy;
 - starts the service and tray again after `Ctrl+Q`, and starts the tray if it is not running.
 
-`[1] Start` reports a service that did not start (with the `journalctl` command to see why) instead of assuming success.
+`[3] Start the Server` reports a service that did not start (with the `journalctl` command to see why) instead of assuming success.
 
 ### Master Password
 CloudVault has no built-in password. On the first run (and after **Reset All Settings**) the dashboard asks for a new master password (any length but not empty, typed twice) before anything else; the server refuses to start without one.
@@ -78,44 +78,56 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │                                                         │  │ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣿⣿⣇⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
 │                                                         │  │ Status   Serving Remote HTTPS Mesh                      │
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
-╭─┐ Quick Actions & Configuration ┌────────────────────────────────────────────────────────────────────────────────────╮
-│ [1] Start Service       [Running ✓]                         │ [8]  Startup Service      [ON ✓]                       │
-│ [2] Stop Service        [Ready]                             │ [9]  Tailscale Embedded   [ON ✓]                       │
-│ [3] Master Password     [Configured ✓]                      │ [10] Max Upload Limit     [500 MB]                     │
-│ [4] Tailscale Setup     [Active ✓]                          │ [11] Trash Retention TTL  [30 Days]                    │
-│ [5] Storage Directory   [~/cloudvault]                      │ [12] Tailscale HTTPS      [ON ✓]                       │
-│ [6] Diagnostic Center   [OFF]                               │ [13] Open Web App         [o]                          │
-│ [7] Port Configuration  [127.0.0.1:8080]                    │ [99] Full Uninstall       [Danger]                     │
-╰─┘ [1-14] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
- ⠋ LIVE 1s │ [o] Web [r] Restart [d] Debug [Ctrl+Q] Stop & Exit [q] Quit                                           │ > ▏
+╭─┐ First-Time Setup ┌───┐ ● 6/7 ready ┌───────────────────────────────────────────────────────────────────────────────╮
+│ [1] Set Master Password          [✓ Set]                                                                             │
+│ [2] Choose Storage Folder        [✓ ~/cloudvault]                                                                    │
+│ [3] Start the Server             [✓ Running]                                                                         │
+│ [4] Start Automatically at Boot  [✓ On]                                                                              │
+│ [5] Local Network Access         [✓ Port 8080 open]                                                                  │
+│ [6] Remote Access (Tailscale)    [✓ Connected]                                                                       │
+│ [7] Drive App Passwords          [✗ None yet]                                                                        │
+╰─┘ steps in order • [1-7] open a step └───────────────────────────────────────────────────────────────────────────────╯
+╭─┐ Quick Actions & Settings ┌─────────────────────────────────────────────────────────────────────────────────────────╮
+│ [8]  Open Web App          [o]                                                                                       │
+│ [9]  Restart Server        [r]                                                                                       │
+│ [10] Stop Server           [x]                                                                                       │
+│ [11] Max Upload Size       [5000 MB]                                                                                 │
+│ [12] Keep Deleted Files    [30 days]                                                                                 │
+│ [13] Diagnostics & Logs    [d · debug log OFF]                                                                       │
+│ [14] Reset All Settings    [Caution]                                                                                 │
+│ [99] Uninstall CloudVault  [Danger]                                                                                  │
+╰─┘ [8-14] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
+ ⠋ LIVE 1s │ [o] Web [r] Restart [d] Diagnostics [Ctrl+Q] Stop & Exit [q] Quit                                     │ > ▏
 ```
 
-The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). Type a number at the `>` prompt: `1` and `9` wait briefly for a second digit (`10`–`13`, `99`), and `Enter` runs the number immediately. The traffic graph always shows the last 120 seconds, with its scale shown next to it (for example `≤5M/s · 120s`).
+The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). Type a number at the `>` prompt: `1` and `9` wait briefly for a second digit (`10`–`14`, `99`), and `Enter` runs the number immediately. The traffic graph always shows the last 120 seconds, with its scale shown next to it (for example `≤5M/s · 120s`).
 
 ### Dashboard Menu Options
 
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[7]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*6/7 ready*); once all are done and the window is short, the list folds into one line (the numbers keep working). **Quick Actions & Settings** (`[8]`–`[14]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+
 | Key | Action | Description |
 |---|---|---|
-| `[1]` / `[s]` | **Start Service** | Launches `cloudvault.service`, opens the listening port, and restores the Tailscale mesh. |
-| `[2]` / `[x]` | **Stop Service** | Halts `cloudvault.service`, closes the listening port, and severs remote access. |
-| `[3]` | **Master Password** | Updates the web access password (masked pop-up, any length but not empty; applies after a restart). |
-| `[4]` / `[t]` | **Tailscale Setup** | Log in to Tailscale (QR code or link), optional auth key, hostname, HTTPS, node reset and **Reset All Settings** (see [Tailscale Setup](#tailscale-setup-submenu-4)). |
-| `[5]` | **Storage Directory** | Relocates the local folder where all files and trash are stored. |
-| `[6]` | **Diagnostic Center** | Runs automated Doctor diagnostics, health checks, and toggles verbose debugging. |
-| `[7]` | **Port Configuration** | Shows the listen address, whether it is reachable from the local network, and the ufw firewall state for the port. `[1]` changes the address (`0.0.0.0:8080` default = local network, `127.0.0.1:8080` = this computer only); `[2]` toggles the port in ufw (needs sudo): *allow* adds a rule for your home network only (tagged `cloudvault`), *block* lists and removes every rule that allows the port, after confirmation. |
-| `[8]` | **Startup Service** | Toggles `systemctl enable/disable cloudvault.service`. |
-| `[9]` | **Tailscale Embedded** | Enables or disables the in-process `tsnet` node. |
-| `[10]` | **Max Upload Limit** | Configures maximum multipart file upload threshold in megabytes. |
-| `[11]` | **Trash Retention TTL** | Configures auto-pruning TTL retention days (default: 30 days). |
-| `[12]` | **Tailscale HTTPS** | Toggles automatic Let's Encrypt TLS certificates over port 443. |
-| `[13]` / `[o]` | **Open Web App** | Launches the CloudVault web client in your default web browser (`xdg-open`). |
-| `[14]` | **Drive Access** | Shows the address for the Windows drive app / WebDAV and creates or revokes app passwords. |
-| `[r]` | **Restart Service** | Restarts `cloudvault.service` via systemd. |
-| `[99]` | **Full Uninstall** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
+| `[1]` | **Set Master Password** | The web app password (masked pop-up, any length but not empty; applies after a restart). ⚠ when the running server still uses an older one. |
+| `[2]` | **Choose Storage Folder** | The folder where files and the trash are kept. ✗ when it does not exist yet, ⚠ when it is not a folder or not writable. |
+| `[3]` / `[s]` | **Start the Server** | Starts `cloudvault.service` (repairing the installation first). ⚠ when systemd says it runs but it does not answer. |
+| `[4]` | **Start Automatically at Boot** | Turns `systemctl enable/disable cloudvault` on or off. |
+| `[5]` | **Local Network Access** | Sub-menu: `[1]` who can connect (`0.0.0.0:8080` default = local network, `127.0.0.1:8080` = this computer only, shown as ○ optional); `[2]` allows or blocks the port in ufw (needs sudo): *allow* adds a rule for your home network only (tagged `cloudvault`), *block* lists and removes every rule that allows the port, after confirmation. ⚠ when the firewall blocks the port. |
+| `[6]` / `[t]` | **Remote Access (Tailscale)** | Sub-menu: turn Tailscale on/off, log in (QR code or link), optional auth key, device name, HTTPS certificate, forget this device (see [below](#remote-access-tailscale-submenu-6)). ○ while Tailscale is off. |
+| `[7]` | **Drive App Passwords** | Sub-menu: the addresses for the VaultDrive app / WebDAV, and creating or revoking app passwords. |
+| `[8]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
+| `[9]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
+| `[10]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
+| `[11]` | **Max Upload Size** | Largest upload, in megabytes. |
+| `[12]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
+| `[13]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
+| `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
+| `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
+| `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 | `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen. |
 
-**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[4]` Tailscale, `[7]` Port Configuration and `[14]` Drive Access are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
+**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[5]` Local Network Access, `[6]` Remote Access and `[7]` Drive App Passwords are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
 
 ### System tray icon
 
@@ -135,43 +147,42 @@ CloudVault provides seamless zero-config remote access across your private Tails
 - **Tailscale HTTPS**: Exposes CloudVault over an encrypted, authenticated HTTPS domain (e.g. `https://cloudvault.example.ts.net`) with automatic Let's Encrypt certificates managed by Tailscale.
 - **Zero Port Forwarding**: Access your files securely from your phone, laptop, or remote workstation without opening router ports.
 
-### Tailscale Setup submenu (`[4]`)
+### Remote Access (Tailscale) submenu (`[6]`)
 
 The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP …*, *Not logged in* or *Waiting for login approval*. When logged in, **Login method** shows how: *Auth key*, *QR code / web link* (Tailscale does not tell CloudVault which of the two was used), or *Web link (opened from the dashboard)* when the link was opened with `[o]`. A node that is online with an auth key counts as logged in; no login is asked for.
 
 | Key | Action |
 |---|---|
-| `[1]` | **Log In / Re-login (QR code or web link)**: the main way to log in. The running service requests a login link from Tailscale (usually 6–9 s; if none arrives in about 12 s the node retries with a forced login) and the dashboard shows it as a QR code with the link printed below, so it works over SSH and on headless servers. Scan it with the Tailscale app or the phone camera, or open the link, and approve the server. Keys: `q`/`Esc` cancel (the saved settings stay unchanged), `r` new link, `o` open in a browser (only with a desktop session). |
-| `[2]` | **Set Auth Key (optional)**: log in with a pre-authorized key instead. Not required. |
-| `[3]` | **Toggle Embedded Tailscale**: `tailscale_enabled` alone starts the node; no key needed. |
-| `[4]` | **Change Hostname**: the name is always `cloudvault` or `cloudvault-<your name>` (VaultDrive finds the server by this prefix); you only type the part after it. |
-| `[5]` | **Toggle HTTPS Auto-Certificates** |
-| `[6]` | **Reset Node State**: delete this server's Tailscale identity so it registers as a new device. |
-| `[7]` | **Reset All Settings** (danger): see below. |
+| `[1]` | **Turn Tailscale On / Off**: `tailscale_enabled` alone starts the node; no key needed. |
+| `[2]` | **Log In (QR code or web link)**: the main way to log in. The running service requests a login link from Tailscale (usually 6–9 s; if none arrives in about 12 s the node retries with a forced login) and the dashboard shows it as a QR code with the link printed below, so it works over SSH and on headless servers. Scan it with the Tailscale app or the phone camera, or open the link, and approve the server. Keys: `q`/`Esc` cancel (the saved settings stay unchanged), `r` new link, `o` open in a browser (only with a desktop session). |
+| `[3]` | **Log In with an Auth Key (optional)**: log in with a pre-authorized key instead. Not required. |
+| `[4]` | **Device Name**: the name is always `cloudvault` or `cloudvault-<your name>` (VaultDrive finds the server by this prefix); you only type the part after it. |
+| `[5]` | **HTTPS Certificate On / Off**: automatic Let's Encrypt certificates over port 443. |
+| `[6]` | **Forget This Device (log in fresh)**: delete this server's Tailscale identity so it registers as a new device. |
 
-- **Re-login overwrites the existing login.** When the server is already logged in, `[1]` (and saving a key with `[2]`) first warns that the current Tailscale identity is deleted and a new device registered, and continues only when you type `yes`. VaultDrive clients lose the connection until the new login completes; remove the old device in the Tailscale admin console, otherwise the new one may be named `cloudvault-1`.
+- **Re-login overwrites the existing login.** When the server is already logged in, `[2]` (and saving a key with `[3]`) first warns that the current Tailscale identity is deleted and a new device registered, and continues only when you type `yes`. VaultDrive clients lose the connection until the new login completes; remove the old device in the Tailscale admin console, otherwise the new one may be named `cloudvault-1`.
 - **Hostname rule:** input is lower-cased; spaces, dots and underscores become `-`; other characters are dropped; a typed `cloudvault-` prefix is not doubled; the full name is at most 63 characters. Blank keeps the current name, `-` returns to plain `cloudvault`. Older configs with a name lacking the prefix are fixed at startup (`myserver` → `cloudvault-myserver`, with a warning in the log). A new name applies when the node restarts; Tailscale adds `-1` if the name is already taken in the tailnet.
-- **Reset All Settings** (type `reset` to confirm) deletes the config file (master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
+- **Reset All Settings** (dashboard `[14]`, type `reset` to confirm) deletes the config file (master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
 
 ---
 
 ### Local network access
 
-CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `http://<this-pc's-ip>:8080` (the dashboard's `[1] Start` and `[14] Drive Access` show the exact addresses). If a firewall is active, allow the port from your home network only, for example with ufw:
+CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `http://<this-pc's-ip>:8080` (the dashboard's `[3] Start the Server` and `[7] Drive App Passwords` show the exact addresses). If a firewall is active, allow the port from your home network only, for example with ufw:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
 ```
 
-The dashboard does this for you: `[7] Port Configuration` → `[2]`.
+The dashboard does this for you: `[5] Local Network Access` → `[2]`.
 
-Local network access is **plain HTTP**: passwords and files are not encrypted on your Wi-Fi. Tailscale (above) is encrypted, connects directly when both devices are at home, and also works away from home. To allow only this computer, set `127.0.0.1:8080` in `[7]`. Reserve the PC's address in your router so it does not change.
+Local network access is **plain HTTP**: passwords and files are not encrypted on your Wi-Fi. Tailscale (above) is encrypted, connects directly when both devices are at home, and also works away from home. To allow only this computer, set `127.0.0.1:8080` in `[5]` → `[1]`. Reserve the PC's address in your router so it does not change.
 
 ## 4. Drive Access (WebDAV)
 
 CloudVault serves the storage over WebDAV at `/dav/` (e.g. `https://cloudvault.example.ts.net/dav/`) for the **CloudVault Drive** Windows app, which mounts it as a drive letter, and for any WebDAV client (macOS Finder, Linux file managers, rclone).
 
-- Sign in with an **app password** from dashboard option `[14]` (any user name). App passwords are random, shown once, stored only as a hash, and can be revoked individually; the master password is not accepted here.
+- Sign in with an **app password** from dashboard option `[7] Drive App Passwords` (any user name). App passwords are random, shown once, stored only as a hash, and can be revoked individually; the master password is not accepted here.
 - Same path sandbox as the web app; the trash and cache folders are hidden; deleting moves items to the CloudVault trash; uploads keep their modification time and respect the upload size limit; failed sign-ins are rate limited.
 
 ## 5. Complete System Uninstaller (`[99]`)
@@ -264,7 +275,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `max_upload_mb` | Integer | Maximum upload size threshold in megabytes (MB). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
-| `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[4]` → `[1]`). |
+| `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
 | `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |
 | `tailscale_https` | Boolean | Whether to expose auto-managed HTTPS certificates on port 443. |
 | `debug` | Boolean | Enables verbose diagnostic logging and telemetry. |

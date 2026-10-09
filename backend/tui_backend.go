@@ -225,7 +225,7 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 		return setStartupEnabled(&cfg, !getCloudVaultServiceStatus().Enabled)
 	case actOpenWeb:
 		if online, _ := checkCloudVaultStatus(cfg.ListenAddr); !online {
-			return "", errors.New("CloudVault is not running; start it with [1] first")
+			return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
 		}
 		u := getLocalWebURL(cfg.ListenAddr)
 		if err := openURLInBrowser(u); err != nil {
@@ -234,7 +234,7 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 		return "Opened " + u + " in the browser.", nil
 	case actTSEnabled:
 		cfg.TailscaleEnabled = !cfg.TailscaleEnabled
-		return b.saveTailscale(&cfg, false, onOffWord("Embedded Tailscale", cfg.TailscaleEnabled))
+		return b.saveTailscale(&cfg, false, onOffWord("Tailscale", cfg.TailscaleEnabled))
 	case actTSHTTPS:
 		cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
 		what := "HTTPS with automatic certificates enabled"
@@ -250,7 +250,7 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "Node state wiped. Log in again with [1].", nil
+		return "This device was forgotten. Log in again with [1].", nil
 	case actTSLogin:
 		if err := startServiceLogin(&cfg, arg == "force"); err != nil {
 			return "", err
@@ -387,7 +387,7 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 		}
 		msg := "Listen address set to " + value + ". Restart the service (r) to use it."
 		if op, np := listenPort(old), listenPort(value); op != np && op != "" {
-			msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [7] → [2].", op, np)
+			msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [5] Local Network Access → [2].", op, np)
 		}
 		return msg, nil
 	case setMaxUpload:

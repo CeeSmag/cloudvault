@@ -6,11 +6,13 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -21,6 +23,7 @@ type dashSnapshot struct {
 	CVOnline  bool
 	Sys       SystemdStatus
 	Storage   StorageStats
+	StoreErr  string // why the storage folder cannot be used ("" = fine)
 	TS        TailscaleLiveInfo
 	TSEnabled bool // config-on-disk TailscaleEnabled ([9] state)
 	Met       SystemMetrics
@@ -193,6 +196,7 @@ func (d *dashData) slowLoop(ctx context.Context) {
 		online, _ := checkCloudVaultStatus(cfg.ListenAddr)
 		sys := getCloudVaultServiceStatus()
 		storage := getStorageStats(cfg.StorageDir)
+		storeErr := storageProblem(cfg.StorageDir)
 		ts := getTailscaleLiveInfoCached()
 		tsEnabled := isTailscaledEnabled()
 		tss, tssErr := fetchTailscaleStatus(cfg)
@@ -203,6 +207,7 @@ func (d *dashData) slowLoop(ctx context.Context) {
 		d.snap.CVOnline = online
 		d.snap.Sys = sys
 		d.snap.Storage = storage
+		d.snap.StoreErr = storeErr
 		d.snap.TS = ts
 		d.snap.TSEnabled = tsEnabled
 		d.snap.TSS, d.snap.TSSErr = tss, ""
@@ -276,4 +281,23 @@ func fetchJournalLines(n int) []string {
 		lines = append(lines, colorizeLogLine(line))
 	}
 	return lines
+}
+
+// storageProblem says in a few words why dir cannot hold files ("" = fine).
+func storageProblem(dir string) string {
+	if dir == "" {
+		return "not set"
+	}
+	st, err := os.Stat(dir)
+	switch {
+	case os.IsNotExist(err):
+		return "folder missing"
+	case err != nil:
+		return "cannot be read"
+	case !st.IsDir():
+		return "not a folder"
+	case syscall.Access(dir, 2) != nil: // W_OK
+		return "not writable"
+	}
+	return ""
 }

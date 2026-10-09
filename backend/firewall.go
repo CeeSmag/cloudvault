@@ -256,7 +256,7 @@ func firewallBlockPort(port string) ([]string, error) {
 	return removed, nil
 }
 
-// firewallSummary is the one-line state shown in the Port Configuration menu.
+// firewallSummary is the one-line state shown in the Local Network Access menu.
 func firewallSummary(st fwState, port string) string {
 	switch {
 	case !st.Installed:

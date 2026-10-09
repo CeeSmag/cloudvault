@@ -105,7 +105,7 @@ func TestRealBackendTailscaleToggleWhileServiceDown(t *testing.T) {
 	if _, err := b.Do(actTSLogin, ""); !errors.Is(err, errServiceDown) {
 		t.Fatalf("login needs the service: %v", err)
 	}
-	if _, err := b.Do(actOpenWeb, ""); err == nil || !strings.Contains(err.Error(), "start it with [1] first") {
+	if _, err := b.Do(actOpenWeb, ""); err == nil || !strings.Contains(err.Error(), "start it with [3] Start the Server first") {
 		t.Fatalf("open web: %v", err)
 	}
 	if _, err := b.Do("nonsense", ""); err == nil {

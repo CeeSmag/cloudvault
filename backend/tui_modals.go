@@ -390,7 +390,7 @@ func (a *dashApp) openResetAll() {
 func (a *dashApp) askNewPassword(afterReset bool) {
 	cancelled := func(a *dashApp) {
 		if afterReset {
-			a.showFlash("✗ No master password is set: the service will not start until you set one with [3].", true, resultDuration)
+			a.showFlash("✗ No master password is set: the service will not start until you set one with [1] Set Master Password.", true, resultDuration)
 		}
 	}
 	first := &editField{title: "New Master Password", secret: true,

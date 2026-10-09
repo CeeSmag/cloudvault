@@ -1,7 +1,8 @@
 package main
 
-// Sub-views with their own menu, like VaultDrive's tailscale_view.go: [4]
-// Tailscale Setup, [7] Port Configuration and [14] Drive Access. Each shows a
+// Sub-views with their own menu, like VaultDrive's tailscale_view.go: the
+// setup steps [5] Local Network Access, [6] Remote Access (Tailscale) and
+// [7] Drive App Passwords. Each shows a
 // live status panel and a numbered menu; numbers run the items, Esc / b / q
 // go back to the dashboard, and every question is a pop-up.
 
@@ -122,7 +123,7 @@ func (a *dashApp) saveSetting(key, value string, f *editField) {
 func state(col, text string) string { return col + "[" + text + "]" + ansiReset }
 
 // ---------------------------------------------------------------------------
-// [4] Tailscale Setup
+// [6] Remote Access (Tailscale)
 // ---------------------------------------------------------------------------
 
 func (a *dashApp) tailscaleView(s dashSnapshot, cfg *Config) subMenu {
@@ -138,9 +139,9 @@ func (a *dashApp) tailscaleView(s dashSnapshot, cfg *Config) subMenu {
 			lines = append(lines, fmt.Sprintf("%sRemote URL%s    %s%s%s", colMuted, ansiReset, ansiBrightGreen, st.ServeURL, ansiReset))
 		}
 	}
-	embedded := colRed + "Disabled ✗" + ansiReset
+	embedded := colRed + "Off ✗" + ansiReset
 	if cfg.TailscaleEnabled {
-		embedded = colNeonGreen + "Enabled ✓" + ansiReset
+		embedded = colNeonGreen + "On ✓" + ansiReset
 	}
 	key := colMuted + "not set (optional)" + ansiReset
 	if cfg.TailscaleAuthKey != "" {
@@ -151,9 +152,9 @@ func (a *dashApp) tailscaleView(s dashSnapshot, cfg *Config) subMenu {
 		https = colYellow + "HTTP only (port 80)" + ansiReset
 	}
 	lines = append(lines,
-		fmt.Sprintf("%sEmbedded%s      %s", colMuted, ansiReset, embedded),
+		fmt.Sprintf("%sTailscale%s     %s", colMuted, ansiReset, embedded),
 		fmt.Sprintf("%sAuth key%s      %s", colMuted, ansiReset, key),
-		fmt.Sprintf("%sHostname%s      %s%s%s", colMuted, ansiReset, colWhite, cfg.TailscaleHostname, ansiReset),
+		fmt.Sprintf("%sDevice name%s   %s%s%s", colMuted, ansiReset, colWhite, cfg.TailscaleHostname, ansiReset),
 		fmt.Sprintf("%sHTTPS%s         %s", colMuted, ansiReset, https),
 	)
 
@@ -170,18 +171,17 @@ func (a *dashApp) tailscaleView(s dashSnapshot, cfg *Config) subMenu {
 	tsOn, tsMark := onOff(cfg.TailscaleEnabled)
 	httpsOn, httpsMark := onOff(cfg.TailscaleHTTPS)
 	return subMenu{
-		title:  "Tailscale Setup",
+		title:  "Remote Access (Tailscale)",
 		badge:  badgeTailscale(s),
-		sub:    "embedded tsnet node",
+		sub:    "reach CloudVault from anywhere",
 		status: lines,
 		items: []menuItem{
-			{"[1] Log In / Re-login (QR code or web link)", loginState},
-			{"[2] Set Auth Key (optional)", keyState},
-			{"[3] Toggle Embedded Tailscale", fmt.Sprintf("[%s %s]", tsOn, tsMark)},
-			{"[4] Change Hostname", state(colWhite, cfg.TailscaleHostname)},
-			{"[5] Toggle HTTPS Auto-Certificates", fmt.Sprintf("[%s %s]", httpsOn, httpsMark)},
-			{"[6] Reset Node State", state(colYellow, "re-register")},
-			{"[7] Reset All Settings", state(colRed, "Danger")},
+			{"[1] Turn Tailscale On / Off", fmt.Sprintf("[%s %s]", tsOn, tsMark)},
+			{"[2] Log In (QR code or web link)", loginState},
+			{"[3] Log In with an Auth Key (optional)", keyState},
+			{"[4] Device Name", state(colWhite, cfg.TailscaleHostname)},
+			{"[5] HTTPS Certificate On / Off", fmt.Sprintf("[%s %s]", httpsOn, httpsMark)},
+			{"[6] Forget This Device (log in fresh)", state(colYellow, "re-register")},
 		},
 	}
 }
@@ -196,13 +196,13 @@ func maskKey(k string) string {
 func (a *dashApp) tailscaleAction(c string) {
 	switch c {
 	case "1":
-		a.beginLogin()
-	case "2":
-		a.openAuthKeyEditor()
-	case "3":
 		a.background(actTSEnabled, "", "")
+	case "2":
+		a.beginLogin()
+	case "3":
+		a.openAuthKeyEditor()
 	case "4":
-		f := &editField{key: setTSHostname, title: "Change Hostname", current: a.cfg.TailscaleHostname,
+		f := &editField{key: setTSHostname, title: "Device Name", current: a.cfg.TailscaleHostname,
 			help: "Hostname: " + tailscaleHostnamePrefix + "-[ your name ]. VaultDrive finds this server by the \"" + tailscaleHostnamePrefix + "\" prefix, so type only your part. Blank keeps the current name, - goes back to plain \"" + tailscaleHostnamePrefix + "\"."}
 		f.submit = func(a *dashApp, v string) {
 			if strings.TrimSpace(v) == "" {
@@ -216,24 +216,22 @@ func (a *dashApp) tailscaleAction(c string) {
 		a.background(actTSHTTPS, "", "")
 	case "6":
 		a.askConfirm(&confirmBox{
-			title:  "Reset Node State?",
-			accept: "Delete the identity",
+			title:  "Forget This Device?",
+			accept: "Forget it",
 			lines: []string{
 				"This deletes this server's Tailscale identity so it registers as a new device.",
-				"Afterwards log in again with [1]. Remove the old device in the Tailscale admin console, or the new one may be named " + tailscaleHostnamePrefix + "-1.",
+				"Afterwards log in again with [2]. Remove the old device in the Tailscale admin console, or the new one may be named " + tailscaleHostnamePrefix + "-1.",
 			},
 			action: func(a *dashApp) { a.background(actTSResetNode, "", "Resetting the node…") },
 		})
-	case "7":
-		a.openResetAll()
 	default:
-		a.setFlash(fmt.Sprintf("Invalid option: %s. Choose 1-7, or Esc to go back.", c))
+		a.setFlash(fmt.Sprintf("Invalid option: %s. Choose 1-6, or Esc to go back.", c))
 	}
 }
 
 func (a *dashApp) openAuthKeyEditor() {
 	f := &editField{title: "Tailscale Auth Key (optional)", secret: true,
-		help: "Not required: [1] logs in with a QR code or link. Paste a pre-approved key (tskey-auth-…) from login.tailscale.com/admin/settings/keys, or type clear to remove the saved key."}
+		help: "Not required: [2] logs in with a QR code or link. Paste a pre-approved key (tskey-auth-…) from login.tailscale.com/admin/settings/keys, or type clear to remove the saved key."}
 	f.submit = func(a *dashApp, v string) {
 		v = strings.TrimSpace(v)
 		if v == "" {
@@ -252,7 +250,7 @@ func (a *dashApp) openAuthKeyEditor() {
 }
 
 // ---------------------------------------------------------------------------
-// [7] Port Configuration
+// [5] Local Network Access
 // ---------------------------------------------------------------------------
 
 func (a *dashApp) portView(s dashSnapshot, cfg *Config) subMenu {
@@ -290,12 +288,12 @@ func (a *dashApp) portView(s dashSnapshot, cfg *Config) subMenu {
 		fwLabel = state(colYellow, "ufw off · add rule")
 	}
 	return subMenu{
-		title:  "Port Configuration",
-		sub:    "ufw firewall · needs sudo to change",
+		title:  "Local Network Access",
+		sub:    "other devices at home · ufw firewall changes need sudo",
 		status: lines,
 		items: []menuItem{
-			{"[1] Change listen address", state(colWhite, cfg.ListenAddr)},
-			{fmt.Sprintf("[2] Toggle allow port %s in the firewall", port), fwLabel},
+			{"[1] Who Can Connect (listen address)", state(colWhite, cfg.ListenAddr)},
+			{fmt.Sprintf("[2] Firewall: Allow / Block Port %s", port), fwLabel},
 		},
 	}
 }
@@ -303,7 +301,7 @@ func (a *dashApp) portView(s dashSnapshot, cfg *Config) subMenu {
 func (a *dashApp) portAction(c string) {
 	switch c {
 	case "1":
-		a.openEdit(&editField{key: setListen, title: "Listen Address", current: a.cfg.ListenAddr,
+		a.openEdit(&editField{key: setListen, title: "Who Can Connect (listen address)", current: a.cfg.ListenAddr,
 			help: "0.0.0.0:8080 = reachable from your local network (the default); 127.0.0.1:8080 = only from this computer. Restart the service (r) to use it."})
 	case "2":
 		s := a.b.Snapshot()
@@ -336,7 +334,7 @@ func (a *dashApp) portAction(c string) {
 }
 
 // ---------------------------------------------------------------------------
-// [14] Drive Access
+// [7] Drive App Passwords
 // ---------------------------------------------------------------------------
 
 func (a *dashApp) driveView(s dashSnapshot, cfg *Config) subMenu {
@@ -358,13 +356,13 @@ func (a *dashApp) driveView(s dashSnapshot, cfg *Config) subMenu {
 		lines = append(lines, fmt.Sprintf("%s%s%s  %s  %screated %s%s", colWhite, ap.ID, ansiReset, ap.Name, colMuted, time.Unix(ap.CreatedAt, 0).Format("2006-01-02"), ansiReset))
 	}
 	return subMenu{
-		title:  "Drive Access",
+		title:  "Drive App Passwords",
 		badge:  fmt.Sprintf("%s● %d app password%s%s", colCyan, len(cfg.AppPasswords), map[bool]string{true: "", false: "s"}[len(cfg.AppPasswords) == 1], ansiReset),
-		sub:    "Windows drive app / WebDAV",
+		sub:    "VaultDrive app / WebDAV",
 		status: lines,
 		items: []menuItem{
-			{"[1] New app password", state(colNeonGreen, "create")},
-			{"[2] Revoke an app password", state(colYellow, fmt.Sprintf("%d saved", len(cfg.AppPasswords)))},
+			{"[1] Create an App Password", state(colNeonGreen, "create")},
+			{"[2] Revoke an App Password", state(colYellow, fmt.Sprintf("%d saved", len(cfg.AppPasswords)))},
 		},
 	}
 }

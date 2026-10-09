@@ -110,7 +110,7 @@ func TestQRShownWhenItFits(t *testing.T) {
 
 func TestEditorSavesAndEscCancels(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	typeKeys(a, "3")
+	typeKeys(a, "1\n")
 	typeKeys(a, "hunter22")
 	if a.modal != modalEdit || a.edit.input != "hunter22" {
 		t.Fatalf("editor: %v %+v", a.modal, a.edit)
@@ -125,7 +125,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 		t.Fatalf("Esc must cancel without changes: %v", fb.mutating())
 	}
 
-	typeKeys(a, "10")
+	typeKeys(a, "11")
 	typeKeys(a, "750\n")
 	settle(a)
 	if !fb.has("set:max_upload_mb=750") || a.modal != modalNone || !strings.HasPrefix(a.flash, "✓") {
@@ -134,7 +134,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 
 	// A refused value keeps the editor open with the reason.
 	fb.setErr[setTrashTTL] = fmt.Errorf("enter a whole number of days, e.g. 30")
-	typeKeys(a, "11")
+	typeKeys(a, "12")
 	typeKeys(a, "abc\n")
 	settle(a)
 	if a.modal != modalEdit || !strings.Contains(a.edit.err, "whole number") {
@@ -156,14 +156,15 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 
 func TestToggleFlashesResult(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	fb.doMsg[actTSEnabled] = "Embedded Tailscale disabled. Applied."
-	typeKeys(a, "9\n")
+	fb.doMsg[actTSEnabled] = "Tailscale disabled. Applied."
+	a.setView(viewTailscale)
+	typeKeys(a, "1")
 	settle(a)
-	if !fb.has("do:ts_enabled") || a.flash != "✓ Embedded Tailscale disabled. Applied." || a.flashBad {
+	if !fb.has("do:ts_enabled") || a.flash != "✓ Tailscale disabled. Applied." || a.flashBad {
 		t.Fatalf("toggle: %v %q", fb.calls, a.flash)
 	}
 	fb.doErr[actTSHTTPS] = fmt.Errorf("could not save the settings: read-only")
-	typeKeys(a, "12")
+	typeKeys(a, "5")
 	settle(a)
 	if !a.flashBad || !strings.Contains(a.flash, "read-only") {
 		t.Fatalf("errors are reported: %q", a.flash)
@@ -188,7 +189,7 @@ func TestSudoPromptOnlySuspendsWhenNeeded(t *testing.T) {
 
 	a, fb = newTestApp(t, true)
 	fb.sudoOK, fb.sudoErr = false, fmt.Errorf("3 incorrect password attempts")
-	typeKeys(a, "2")
+	typeKeys(a, "10")
 	settle(a)
 	if fb.has("do:stop") || !a.flashBad {
 		t.Fatalf("no sudo: nothing runs, %v %q", fb.calls, a.flash)
@@ -228,7 +229,7 @@ func TestCtrlQAsksThenStopsAndExits(t *testing.T) {
 		"logs view":    func(a *dashApp) { a.setView(viewLogs) },
 		"tailscale":    func(a *dashApp) { a.setView(viewTailscale) },
 		"pop-up open":  func(a *dashApp) { a.setView(viewDebug); a.openInfo(modalDoctor) },
-		"editor open":  func(a *dashApp) { typeKeys(a, "5") },
+		"editor open":  func(a *dashApp) { typeKeys(a, "2") },
 	}
 	for name, setup := range setups {
 		for _, answer := range []string{"y", "\n", "n", "\x1b", "q"} {
@@ -312,32 +313,32 @@ func TestUninstallNeedsTypedWord(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// [4] Tailscale
+// [6] Remote Access (Tailscale)
 // ---------------------------------------------------------------------------
 
 func TestTailscaleViewKeys(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	typeKeys(a, "4")
+	typeKeys(a, "6")
 	if a.view != viewTailscale {
 		t.Fatal("4 opens the Tailscale view")
 	}
 	text := stripANSI(strings.Join(frame(a, 120, 40), "\n"))
 	for _, want := range []string{"Logged in as user@example.com (example.ts.net)", "Login method", "QR code / web link",
-		"[1] Log In / Re-login (QR code or web link)", "[2] Set Auth Key (optional)", "[3] Toggle Embedded Tailscale",
-		"[4] Change Hostname", "[5] Toggle HTTPS Auto-Certificates", "[6] Reset Node State", "[7] Reset All Settings"} {
+		"[1] Turn Tailscale On / Off", "[2] Log In (QR code or web link)", "[3] Log In with an Auth Key (optional)",
+		"[4] Device Name", "[5] HTTPS Certificate On / Off", "[6] Forget This Device (log in fresh)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Tailscale view is missing %q", want)
 		}
 	}
-	typeKeys(a, "3")
+	typeKeys(a, "1")
 	typeKeys(a, "5")
 	settle(a)
 	if !fb.has("do:ts_enabled") || !fb.has("do:ts_https") {
 		t.Fatalf("toggles: %v", fb.calls)
 	}
-	typeKeys(a, "8")
-	if !strings.HasPrefix(a.flash, "Invalid option: 8") {
-		t.Fatalf("8: %q", a.flash)
+	typeKeys(a, "7")
+	if !strings.HasPrefix(a.flash, "Invalid option: 7") {
+		t.Fatalf("7: %q", a.flash)
 	}
 	typeKeys(a, "\x1b")
 	if a.view != viewDash {
@@ -347,8 +348,8 @@ func TestTailscaleViewKeys(t *testing.T) {
 
 func TestReloginWarnsAndNeedsYes(t *testing.T) {
 	a, fb := newTestApp(t, true) // logged in
-	typeKeys(a, "4")
-	typeKeys(a, "1")
+	typeKeys(a, "6")
+	typeKeys(a, "2")
 	if a.modal != modalTyped || a.typed.word != "yes" {
 		t.Fatal("a logged-in server warns before overwriting")
 	}
@@ -367,7 +368,7 @@ func TestReloginWarnsAndNeedsYes(t *testing.T) {
 	if a.modal != modalNone || len(fb.mutating()) != 0 {
 		t.Fatalf("Esc cancels without changes: %v", fb.mutating())
 	}
-	typeKeys(a, "1")
+	typeKeys(a, "2")
 	typeKeys(a, "yes\n")
 	settle(a)
 	if a.modal != modalLogin || !fb.has("do:ts_login:force") || !a.login.force {
@@ -377,8 +378,8 @@ func TestReloginWarnsAndNeedsYes(t *testing.T) {
 	// Not logged in: straight to the login pop-up.
 	a, fb = newTestApp(t, true)
 	fb.setSnap(func(s *dashSnapshot) { s.TSS = tsServiceStatus{BackendState: tsStateNeedsLogin} })
-	typeKeys(a, "4")
-	typeKeys(a, "1")
+	typeKeys(a, "6")
+	typeKeys(a, "2")
 	settle(a)
 	if a.modal != modalLogin || !fb.has("do:ts_login") {
 		t.Fatalf("login: %d %v", a.modal, fb.calls)
@@ -387,9 +388,9 @@ func TestReloginWarnsAndNeedsYes(t *testing.T) {
 	// Service not running: reported, no pop-up.
 	a, fb = newTestApp(t, true)
 	fb.setSnap(func(s *dashSnapshot) { s.TSSErr = errServiceDown.Error() })
-	typeKeys(a, "4")
-	typeKeys(a, "1")
-	if a.modal != modalNone || !strings.Contains(a.flash, "start it with [1] first") {
+	typeKeys(a, "6")
+	typeKeys(a, "2")
+	if a.modal != modalNone || !strings.Contains(a.flash, "start it on the dashboard with [3] Start the Server first") {
 		t.Fatalf("service down: %d %q", a.modal, a.flash)
 	}
 }
@@ -398,7 +399,7 @@ func TestLoginPopupFlow(t *testing.T) {
 	a, fb := newTestApp(t, true)
 	fb.setSnap(func(s *dashSnapshot) { s.TSS = tsServiceStatus{BackendState: tsStateNeedsLogin} })
 	a.setView(viewTailscale)
-	typeKeys(a, "1")
+	typeKeys(a, "2")
 	settle(a)
 	if !a.login.requested {
 		t.Fatal("the service accepted the request")
@@ -465,7 +466,7 @@ func TestAuthKeyEditor(t *testing.T) {
 	a, fb := newTestApp(t, true)
 	fb.setSnap(func(s *dashSnapshot) { s.TSS = tsServiceStatus{BackendState: tsStateNeedsLogin} })
 	a.setView(viewTailscale)
-	typeKeys(a, "2")
+	typeKeys(a, "3")
 	if a.modal != modalEdit || !a.edit.secret {
 		t.Fatal("auth key editor is masked")
 	}
@@ -478,7 +479,7 @@ func TestAuthKeyEditor(t *testing.T) {
 	// Logged in: overwrite warning; Esc changes nothing, yes replaces.
 	a, fb = newTestApp(t, true)
 	a.setView(viewTailscale)
-	typeKeys(a, "2")
+	typeKeys(a, "3")
 	typeKeys(a, "tskey-auth-example\n")
 	if a.modal != modalTyped || a.typed.word != "yes" {
 		t.Fatal("using a key while logged in replaces the login: warn first")
@@ -488,7 +489,7 @@ func TestAuthKeyEditor(t *testing.T) {
 	if len(fb.mutating()) != 0 {
 		t.Fatalf("Esc: %v", fb.mutating())
 	}
-	typeKeys(a, "2")
+	typeKeys(a, "3")
 	typeKeys(a, "tskey-auth-example\n")
 	typeKeys(a, "yes\n")
 	settle(a)
@@ -499,7 +500,7 @@ func TestAuthKeyEditor(t *testing.T) {
 	// clear needs no warning.
 	a, fb = newTestApp(t, true)
 	a.setView(viewTailscale)
-	typeKeys(a, "2")
+	typeKeys(a, "3")
 	typeKeys(a, "clear\n")
 	settle(a)
 	if !fb.has("set:ts_auth_key=clear") {
@@ -555,8 +556,7 @@ func TestResetNodeConfirm(t *testing.T) {
 
 func TestResetAllThenNewPassword(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	a.setView(viewTailscale)
-	typeKeys(a, "7")
+	typeKeys(a, "14")
 	if a.modal != modalTyped || a.typed.word != "reset" {
 		t.Fatal("reset all needs the typed word")
 	}
@@ -576,7 +576,7 @@ func TestResetAllThenNewPassword(t *testing.T) {
 		t.Fatal("Esc changes nothing")
 	}
 
-	typeKeys(a, "7")
+	typeKeys(a, "14")
 	typeKeys(a, "reset\n")
 	settle(a)
 	if !fb.has("do:reset_all") || a.modal != modalEdit || a.edit.title != "New Master Password" {
@@ -604,25 +604,24 @@ func TestResetAllThenNewPassword(t *testing.T) {
 
 	// Esc at the password says the service will not start.
 	a, fb = newTestApp(t, true)
-	a.setView(viewTailscale)
-	typeKeys(a, "7")
+	typeKeys(a, "14")
 	typeKeys(a, "reset\n")
 	settle(a)
 	typeKeys(a, "\x1b")
-	if !a.flashBad || !strings.Contains(a.flash, "[3]") || fb.has("set:master_password=") {
+	if !a.flashBad || !strings.Contains(a.flash, "[1] Set Master Password") || fb.has("set:master_password=") {
 		t.Fatalf("cancelled password: %q", a.flash)
 	}
 }
 
 // ---------------------------------------------------------------------------
-// [7] Port and [14] Drive Access
+// [5] Local Network Access and [7] Drive App Passwords
 // ---------------------------------------------------------------------------
 
 func TestPortViewFirewall(t *testing.T) {
 	a, fb := newTestApp(t, true) // port allowed from anywhere + home
-	typeKeys(a, "7")
+	typeKeys(a, "5")
 	text := stripANSI(strings.Join(frame(a, 120, 40), "\n"))
-	for _, want := range []string{"Port Configuration", "127.0.0.1:8080", "ALLOWED from anywhere", "[2] Toggle allow port 8080 in the firewall"} {
+	for _, want := range []string{"Local Network Access", "127.0.0.1:8080", "ALLOWED from anywhere", "[2] Firewall: Allow / Block Port 8080"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("port view is missing %q", want)
 		}
@@ -665,9 +664,9 @@ func TestPortViewFirewall(t *testing.T) {
 
 func TestDriveAccessView(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	typeKeys(a, "14")
+	typeKeys(a, "7")
 	text := stripANSI(strings.Join(frame(a, 120, 40), "\n"))
-	for _, want := range []string{"Drive Access", "https://cloudvault.example.ts.net", "http://192.0.2.10:8080", "/dav/", "ab12cd34", "phone"} {
+	for _, want := range []string{"Drive App Passwords", "https://cloudvault.example.ts.net", "http://192.0.2.10:8080", "/dav/", "ab12cd34", "phone"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("drive view is missing %q", want)
 		}
