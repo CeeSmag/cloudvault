@@ -16,7 +16,7 @@ type btPageChrome struct {
 }
 
 // subScreen draws a sub-page from its chrome and its single menu panel.
-func (m *btModel) subScreen(cols, rows int) btScreen {
+func (m *btModel) subScreen(cols, rows int) []string {
 	ch := m.pageChrome()
 	secs := m.sections()
 	if len(secs) == 0 {
@@ -33,8 +33,7 @@ func (m *btModel) subScreen(cols, rows int) btScreen {
 	}
 
 	status := btPanel(ch.title, ch.badge, ch.subtitle, cols, statusH, ch.status)
-	menu, hits := m.btMenuPanel(secs[0], 0, cols, menuH)
-	lines := btVStack(status, menu)
+	lines := btVStack(status, m.btMenuPanel(secs[0], 0, cols, menuH))
 
 	segs := []btSegment{
 		{text: stWhite.Render("CloudVault v" + Version), prio: 100},
@@ -48,10 +47,7 @@ func (m *btModel) subScreen(cols, rows int) btScreen {
 		{key: "Esc/b", label: "Back", style: stKey, prio: 1000},
 	}
 	out := append([]string{m.header(cols, segs)}, btFrame(lines, cols, body)...)
-	return btScreen{
-		rows:  append(out, m.footer(cols, ch.mode, hints)),
-		zones: btShiftZones(hits, 0, len(status)+1),
-	}
+	return append(out, m.footer(cols, ch.mode, hints))
 }
 
 // pageChrome is the open sub-page's own content.

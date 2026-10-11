@@ -20,11 +20,10 @@ import (
 const btDiagPanelH = 6
 
 // diagScreen draws the Diagnostics & Logs page.
-func (m *btModel) diagScreen(cols, rows int) btScreen {
+func (m *btModel) diagScreen(cols, rows int) []string {
 	body := rows - 2
 	secs := m.diagSections()
 	var lines []string
-	var zones []btZone
 
 	menuH := max(body, 3)
 	if body >= 14 {
@@ -36,13 +35,9 @@ func (m *btModel) diagScreen(cols, rows int) btScreen {
 	if body >= 14 {
 		health := btPanel("System Health & Diagnostic Overview", m.healthBadge(), "automated self-test",
 			cols, btDiagPanelH, m.healthLines())
-		menu, hits := m.btMenuPanel(secs[0], 0, cols, menuH)
-		lines = btVStack(health, menu)
-		zones = btShiftZones(hits, 0, len(health)+1)
+		lines = btVStack(health, m.btMenuPanel(secs[0], 0, cols, menuH))
 	} else {
-		menu, hits := m.btMenuPanel(secs[0], 0, cols, menuH)
-		lines = menu
-		zones = btShiftZones(hits, 0, 1)
+		lines = m.btMenuPanel(secs[0], 0, cols, menuH)
 	}
 
 	mode := "OFF"
@@ -62,7 +57,7 @@ func (m *btModel) diagScreen(cols, rows int) btScreen {
 		{key: "Esc/b", label: "Back", style: stKey, prio: 1000},
 	}
 	out := append([]string{m.header(cols, segs)}, btFrame(lines, cols, body)...)
-	return btScreen{rows: append(out, m.footer(cols, "DIAGNOSTICS", hints)), zones: zones}
+	return append(out, m.footer(cols, "DIAGNOSTICS", hints))
 }
 
 // healthBadge is the self-test's verdict.
@@ -213,7 +208,7 @@ func (m *btModel) recentErrors() []LogEntry {
 
 // textPageScreen draws the live logs or the active streams: one panel filling
 // the window, scrolled by the arrow keys or the wheel.
-func (m *btModel) textPageScreen(cols, rows int) btScreen {
+func (m *btModel) textPageScreen(cols, rows int) []string {
 	body := rows - 2
 	title, badge, lines := m.logsContent(cols - 4)
 	mode := "LIVE STREAM"
@@ -246,7 +241,7 @@ func (m *btModel) textPageScreen(cols, rows int) btScreen {
 		{key: "q/b/↵", label: "Return", style: stKey, prio: 1000},
 	}
 	out := append([]string{m.header(cols, segs)}, btFrame(panel, cols, body)...)
-	return btScreen{rows: append(out, m.footer(cols, mode, hints))}
+	return append(out, m.footer(cols, mode, hints))
 }
 
 // logsContent is the live log, from the service's journal when it is running

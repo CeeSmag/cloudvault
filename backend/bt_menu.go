@@ -194,15 +194,13 @@ func (m *btModel) btLabelText(label string, w int, selected bool) string {
 	return text
 }
 
-// btMenuBody lays a panel's items out as body rows and reports where each row
-// landed so a click can find it. One item per row where they all fit, two
-// columns where that is the only way to show them all, and a window around
-// the cursor when even that is not enough. The y values are relative to the
-// first body row; the caller shifts them onto the screen.
-func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZone) {
+// btMenuBody lays a panel's items out as body rows: one item per row where
+// they all fit, two columns where that is the only way to show them all, and
+// a window around the cursor when even that is not enough.
+func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	items := sec.items
 	if len(items) == 0 || w <= 0 || h <= 0 {
-		return nil, nil
+		return nil
 	}
 	numW := btNumTagWidth(items)
 	labelW := btLabelWidth(items)
@@ -215,18 +213,15 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZo
 		colW := (w - btMenuGap) / 2
 		rightW := w - btMenuGap - colW
 		lines := make([]string, 0, half)
-		hits := make([]btZone, 0, len(items))
 		for r := 0; r < half; r++ {
 			left := m.btMenuRow(items[r], colW, numW, labelW, selected(r))
-			hits = append(hits, btZone{y: r, x0: 0, x1: colW, sect: sectIdx, idx: r})
 			right := strings.Repeat(" ", max(rightW, 0))
 			if j := r + half; j < len(items) {
 				right = m.btMenuRow(items[j], rightW, numW, labelW, selected(j))
-				hits = append(hits, btZone{y: r, x0: colW + btMenuGap, x1: w, sect: sectIdx, idx: j})
 			}
 			lines = append(lines, left+stBorder.Render(" │ ")+right)
 		}
-		return lines, hits
+		return lines
 	}
 
 	// One column, scrolled to keep the cursor in view.
@@ -238,36 +233,15 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZo
 		items = items[start : start+h]
 	}
 	lines := make([]string, 0, len(items))
-	hits := make([]btZone, 0, len(items))
 	for i, it := range items {
 		lines = append(lines, m.btMenuRow(it, w, numW, labelW, selected(start+i)))
-		hits = append(hits, btZone{y: i, x0: 0, x1: w, sect: sectIdx, idx: start + i})
 	}
-	return lines, hits
+	return lines
 }
 
-// btMenuPanel frames a menu panel and returns the clickable rows in panel
-// coordinates (the top border is row 0, so body rows start at 1).
-func (m *btModel) btMenuPanel(sec btSection, sectIdx, w, h int) ([]string, []btZone) {
-	body, hits := m.btMenuBody(sec, sectIdx, w-4, h-2)
-	for i := range hits {
-		hits[i].y++
-		hits[i].x0 += 2
-		hits[i].x1 += 2
-	}
-	return btPanel(sec.title, sec.badge, sec.subtitle, w, h, body), hits
-}
-
-// btShiftZones moves zones onto the screen.
-func btShiftZones(hits []btZone, dx, dy int) []btZone {
-	out := make([]btZone, 0, len(hits))
-	for _, z := range hits {
-		z.y += dy
-		z.x0 += dx
-		z.x1 += dx
-		out = append(out, z)
-	}
-	return out
+// btMenuPanel frames a menu panel.
+func (m *btModel) btMenuPanel(sec btSection, sectIdx, w, h int) []string {
+	return btPanel(sec.title, sec.badge, sec.subtitle, w, h, m.btMenuBody(sec, sectIdx, w-4, h-2))
 }
 
 // btTwoColumn reports whether a menu of the given inner width is wide enough

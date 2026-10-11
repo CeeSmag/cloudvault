@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+)
 
 func TestUseLegacyDashboard(t *testing.T) {
 	cases := []struct {
@@ -32,8 +36,8 @@ func TestBTModelSurvivesTheRealConstructor(t *testing.T) {
 	if got := m.render(0, 0); got != "" {
 		t.Errorf("a zero-size frame rendered %q", got)
 	}
-	if view := m.View(); !view.AltScreen || view.MouseMode == 0 {
-		t.Errorf("the view is not set up for a full-screen mouse UI: %+v", view)
+	if view := m.View(); !view.AltScreen || view.MouseMode != tea.MouseModeNone {
+		t.Errorf("the view is not set up as a full-screen, selectable UI: %+v", view)
 	}
 	frame := m.render(100, 30)
 	if frame == "" {

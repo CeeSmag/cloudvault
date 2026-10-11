@@ -77,7 +77,7 @@ lives in both repos; when it changes, update both.
 ## Recent changes (newest first)
 
 - 2026-10-11: The server's terminal dashboard was rewritten on Bubble Tea v2 (cursor
-  navigation, mouse, same look; `--legacy-tui` keeps the old one). Nothing in the
+  navigation, same look; `--legacy-tui` keeps the old one). Nothing in the
   server <-> client contract changed: same routes, same auth, same `/api/system/*`
   local-only rule. No VaultDrive change needed.
 

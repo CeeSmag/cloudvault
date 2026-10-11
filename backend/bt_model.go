@@ -74,21 +74,6 @@ type btSection struct {
 	items    []btItem
 }
 
-// btZone is a clickable row, in screen coordinates.
-type btZone struct {
-	y      int
-	x0, x1 int
-	sect   int
-	idx    int
-}
-
-// btScreen is a rendered page: the rows to draw and where its menu rows ended
-// up, so a click can be matched to the row under the pointer.
-type btScreen struct {
-	rows  []string
-	zones []btZone
-}
-
 // btModel is the whole dashboard.
 type btModel struct {
 	b      dashBackend
@@ -189,8 +174,6 @@ func (m *btModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, btRefreshCmd(m.b)
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
-	case tea.MouseClickMsg:
-		return m, m.onClick(msg.Mouse())
 	case tea.MouseWheelMsg:
 		return m, m.onWheel(msg.Mouse())
 	}
@@ -202,7 +185,7 @@ func (m *btModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *btModel) View() tea.View {
 	v := tea.NewView(m.render(m.cols, m.rows))
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
+	v.MouseMode = m.mouseMode()
 	v.WindowTitle = "CloudVault"
 	return v
 }
@@ -212,16 +195,15 @@ func (m *btModel) render(cols, rows int) string {
 	if cols <= 0 || rows <= 0 {
 		return ""
 	}
-	return strings.Join(btFrame(m.screen(cols, rows).rows, cols, rows), "\n")
+	return strings.Join(btFrame(m.screen(cols, rows), cols, rows), "\n")
 }
 
-// screen builds the page and, when one is open, the pop-up over it. It is
-// pure: Update calls it again to find out what a click landed on.
-func (m *btModel) screen(cols, rows int) btScreen {
+// screen builds the page and, when one is open, the pop-up over it.
+func (m *btModel) screen(cols, rows int) []string {
 	if cols < btMinCols || rows < btMinRows {
-		return btScreen{rows: btTooSmallNotice(cols, rows)}
+		return btTooSmallNotice(cols, rows)
 	}
-	var s btScreen
+	var s []string
 	switch m.view {
 	case btViewNet, btViewTS:
 		s = m.subScreen(cols, rows)
@@ -233,7 +215,7 @@ func (m *btModel) screen(cols, rows int) btScreen {
 		s = m.dashScreen(cols, rows)
 	}
 	if m.modal != btModalNone {
-		return btScreen{rows: btOverlay(btFrame(s.rows, cols, rows), m.modalBox(cols, rows), cols, rows)}
+		return btOverlay(btFrame(s, cols, rows), m.modalBox(cols, rows), cols, rows)
 	}
 	return s
 }

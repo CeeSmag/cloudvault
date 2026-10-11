@@ -213,7 +213,7 @@ func (m *btModel) summaryLines(inner int) []string {
 }
 
 // dashScreen draws the whole dashboard.
-func (m *btModel) dashScreen(cols, rows int) btScreen {
+func (m *btModel) dashScreen(cols, rows int) []string {
 	body := rows - 2
 	secs := m.dashSections()
 	menuH := btMenuRows(secs[0], cols) + btMenuRows(secs[1], cols)
@@ -224,7 +224,6 @@ func (m *btModel) dashScreen(cols, rows int) btScreen {
 		menuH = oneCol
 	}
 	var lines []string
-	var zones []btZone
 
 	switch btChooseLayout(cols, body) {
 	case btLayoutWide:
@@ -235,41 +234,34 @@ func (m *btModel) dashScreen(cols, rows int) btScreen {
 		right := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", rw, ph,
 			m.tsLines(rw-4, min(ph-btStatusPanelH, 10)))
 		lines = btHJoin(2, left, right)
-		menu, hits := m.menuBlock(cols, body-len(lines), secs)
-		zones = btShiftZones(hits, 0, len(lines)+1)
-		lines = append(lines, menu...)
+		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
 	case btLayoutStacked:
 		gr := min(max(body-menuH-2*btStatusPanelH, 0), 10)
 		cv := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, btStatusPanelH, m.cvLines(cols-4))
 		ts := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", cols, btStatusPanelH+gr,
 			m.tsLines(cols-4, gr))
 		lines = btVStack(cv, ts)
-		menu, hits := m.menuBlock(cols, body-len(lines), secs)
-		zones = btShiftZones(hits, 0, len(lines)+1)
-		lines = append(lines, menu...)
+		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
 	default:
 		sh := min(max(body-menuH, 3), len(m.summaryLines(cols-4))+2)
 		lines = btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
-		menu, hits := m.menuBlock(cols, body-len(lines), secs)
-		zones = btShiftZones(hits, 0, len(lines)+1)
-		lines = append(lines, menu...)
+		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
 	}
 
 	out := append([]string{m.dashHeader(cols)}, btFrame(lines, cols, body)...)
-	return btScreen{rows: append(out, m.dashFooter(cols)), zones: zones}
+	return append(out, m.dashFooter(cols))
 }
 
 // menuBlock draws the two menu panels, sharing whatever height is left. When
 // there is only room for one, it shows the one the cursor is in, so every
 // item is still reachable by moving or by typing its number.
-func (m *btModel) menuBlock(cols, h int, secs []btSection) ([]string, []btZone) {
+func (m *btModel) menuBlock(cols, h int, secs []btSection) []string {
 	if h < 3 {
-		return m.shortMenuNote(cols, h), nil
+		return m.shortMenuNote(cols, h)
 	}
 	if h < 7 {
 		idx := min(max(m.sect, 0), len(secs)-1)
-		panel, hits := m.btMenuPanel(secs[idx], idx, cols, h)
-		return panel, hits
+		return m.btMenuPanel(secs[idx], idx, cols, h)
 	}
 	setupH := btMenuRows(secs[0], cols)
 	actionsH := btMenuRows(secs[1], cols)
@@ -284,11 +276,9 @@ func (m *btModel) menuBlock(cols, h int, secs []btSection) ([]string, []btZone) 
 			setupH = h - actionsH
 		}
 	}
-	setup, setupHits := m.btMenuPanel(secs[0], 0, cols, setupH)
-	actions, actionHits := m.btMenuPanel(secs[1], 1, cols, actionsH)
-	lines := btVStack(setup, actions)
-	hits := append(btShiftZones(setupHits, 0, 0), btShiftZones(actionHits, 0, len(setup))...)
-	return lines, hits
+	setup := m.btMenuPanel(secs[0], 0, cols, setupH)
+	actions := m.btMenuPanel(secs[1], 1, cols, actionsH)
+	return btVStack(setup, actions)
 }
 
 // shortMenuNote replaces the menus when there is no room for them at all.

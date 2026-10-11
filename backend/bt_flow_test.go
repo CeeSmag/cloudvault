@@ -942,64 +942,93 @@ func TestBTInfoPopUpScrolls(t *testing.T) {
 	}
 }
 
-func TestBTMouseClickOpensTheRowUnderThePointer(t *testing.T) {
+// The mouse only ever scrolls a log page, and it does nothing anywhere else:
+// off the log pages the terminal keeps the mouse so a drag selects text.
+func TestBTMouseClickDoesNothing(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	zones := m.screen(120, 32).zones
-	if len(zones) == 0 {
-		t.Fatal("no clickable rows")
+	before := btPlain(t, m, 120, 32)
+	for _, at := range [][2]int{{5, 8}, {5, 20}, {60, 25}} {
+		btSend(t, m, tea.MouseClickMsg{X: at[0], Y: at[1], Button: tea.MouseLeft})
 	}
-	// Find the row for [8] Restart Server and click it.
-	var target btZone
-	found := false
-	for _, z := range zones {
-		secs := m.sections()
-		if z.sect < len(secs) && z.idx < len(secs[z.sect].items) && secs[z.sect].items[z.idx].num == 8 {
-			target, found = z, true
-			break
-		}
+	if len(f.mutating()) != 0 {
+		t.Errorf("a click ran something: %v", f.mutating())
 	}
-	if !found {
-		t.Fatal("[8] has no clickable row")
+	if btCurrent(m).num != 1 {
+		t.Errorf("a click moved the cursor to [%d]", btCurrent(m).num)
 	}
-	btSend(t, m, tea.MouseClickMsg{X: target.x0 + 1, Y: target.y, Button: tea.MouseLeft})
-	if !f.has("do:restart") {
-		t.Fatalf("the click did not restart the server: %v", f.calls)
+	if btPlain(t, m, 120, 32) != before {
+		t.Error("a click changed the frame")
 	}
-	if btCurrent(m).num != 8 {
-		t.Errorf("the click left the cursor on [%d]", btCurrent(m).num)
+
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+	btSend(t, m, tea.MouseClickMsg{X: 5, Y: 10, Button: tea.MouseLeft})
+	if m.scroll != 0 || m.view != btViewLogs {
+		t.Errorf("a click on the log page did something: scroll %d, view %v", m.scroll, m.view)
 	}
 }
 
-func TestBTMouseWheelScrollsAndMoves(t *testing.T) {
+// The wheel is reversed on purpose: the gesture carries the view with it, so
+// two fingers upwards walks towards the newest lines.
+func TestBTMouseWheelScrollsTheLogReversed(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	btSize(t, m, 120, 32)
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	if btCurrent(m).num != 2 {
-		t.Errorf("the wheel moved the cursor to [%d], want [2]", btCurrent(m).num)
+	if btCurrent(m).num != 1 || m.scroll != 0 {
+		t.Errorf("the wheel acted on the dashboard: cursor [%d], scroll %d", btCurrent(m).num, m.scroll)
 	}
+
 	m.setView(btViewDiag)
 	m.setView(btViewLogs)
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.pageScrollMax() < btWheelStep {
+		t.Fatalf("the test log is too short to scroll: max %d", m.pageScrollMax())
+	}
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if m.scroll != btWheelStep {
-		t.Errorf("the wheel scrolled to %d, want %d", m.scroll, btWheelStep)
+		t.Errorf("a gesture upwards scrolled to %d, want %d", m.scroll, btWheelStep)
+	}
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.scroll != 0 {
+		t.Errorf("a gesture downwards scrolled to %d, want 0", m.scroll)
+	}
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.scroll != 0 {
+		t.Errorf("the scroll went past the top: %d", m.scroll)
+	}
+}
+
+// Mouse reporting takes the mouse away from the terminal, and with it text
+// selection, so it is asked for only where the wheel scrolls something.
+func TestBTMouseReportingOnlyWhereTheWheelScrolls(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	for _, v := range []btView{btViewDash, btViewNet, btViewTS, btViewDiag} {
+		m.setView(v)
+		if mode := m.View().MouseMode; mode != tea.MouseModeNone {
+			t.Errorf("view %v asks for mouse mode %v, want none", v, mode)
+		}
+	}
+	for _, v := range []btView{btViewLogs, btViewStreams} {
+		m.setView(v)
+		if mode := m.View().MouseMode; mode != tea.MouseModeCellMotion {
+			t.Errorf("view %v asks for mouse mode %v, want cell motion", v, mode)
+		}
+	}
+	// A pop-up over a log page hands the mouse back, so its text can be
+	// copied too.
+	m.setView(btViewLogs)
+	btPress(t, m, "ctrl+q")
+	if m.modal != btModalStop {
+		t.Fatal("Ctrl+Q did not open the stop pop-up")
+	}
+	if mode := m.View().MouseMode; mode != tea.MouseModeNone {
+		t.Errorf("a pop-up asks for mouse mode %v, want none", mode)
 	}
 	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if m.scroll != 0 {
-		t.Errorf("scrolling back reached %d", m.scroll)
-	}
-}
-
-func TestBTClickDoesNothingThroughAPopUp(t *testing.T) {
-	m, f := newBTTest(t, true)
-	btSize(t, m, 120, 32)
-	btPress(t, m, "ctrl+q")
-	btSend(t, m, tea.MouseClickMsg{X: 5, Y: 20, Button: tea.MouseLeft})
-	if len(f.mutating()) != 0 {
-		t.Errorf("a click behind the pop-up did something: %v", f.mutating())
-	}
-	if m.modal != btModalStop {
-		t.Error("the click closed the pop-up")
+		t.Errorf("the wheel scrolled the page behind the pop-up: %d", m.scroll)
 	}
 }
 
