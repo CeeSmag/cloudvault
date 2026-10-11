@@ -51,6 +51,24 @@ All notable changes to this project are documented here. The format follows
   after a long transfer, and warns when a whole selection does not fit.
 
 ### Changed
+- The terminal dashboard is rewritten on [Bubble Tea](https://github.com/charmbracelet/bubbletea)
+  v2 (with lipgloss v2 and bubbles v2) and is what `cloudvault` opens with no
+  flags. It keeps the same `btop`-style look, the same panels and the same
+  numbered entries, and gains a visible cursor: `↑`/`↓` or `j`/`k` move the
+  highlighted row, `Enter` opens it, `Tab` switches between the two lists, and
+  typing a number moves the highlight to that entry (`1` then `0` for `[10]`,
+  `9` twice for `[99]`) rather than guessing after 350 ms whether a second
+  digit is coming. The mouse now works: a click opens the row under the
+  pointer and the wheel scrolls the logs, the streams and the report viewers.
+  Menus show one entry per row when the window allows it, so a state badge is
+  no longer truncated, and they scroll around the highlight instead of hiding
+  entries on a small terminal. Everything else is unchanged: the same six
+  pages, the same pop-ups, the same `Ctrl+Q` stop-and-exit, the same `[99]`
+  uninstall, and the sudo prompt and `[l]` journal viewer are still the only
+  two things that take the terminal.
+- The previous dashboard is still in the binary and still maintained for now:
+  `cloudvault --legacy-tui` opens it once, and `"legacy_tui": true` in
+  `~/.config/couldvault-config.json` opens it every time.
 - Dashboard `[10] Max Upload Size` now restarts the server itself after saving
   a new limit, so the limit applies right away instead of only after `[8]
   Restart Server`. The restart needs sudo and is skipped when the server is

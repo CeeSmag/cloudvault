@@ -66,44 +66,47 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 ```text
 ╭─┐ CloudVault v1.2.0 │ cloudvault-host │ Linux (8 Cores) │ Load: 0.27 │ 15:04:05 ┌────────────────────────────────────╮
 ╭─┐ CloudVault System ┌───┐ ● ONLINE ┌────────────────────╮  ╭─┐ Tailscale Mesh & Proxy ┌───┐ ● CONNECTED ┌────────────╮
-│ CPU     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   12.5%           │  │ IP Addr  192.0.2.10 (WireGuard)                         │
-│ RAM     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   39.7% (12.4G)   │  │ Endpoint https://cloudvault.example.ts.net              │
-│ Disk    [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   44.3% (931.5G)  │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
-│ Storage 412.3 / 931.5 GB │ Load 0.27 (8 cores)          │  │ Peers    1 online: cloudvault [Embedded]                │
-│ Net     ▲ 340.0 KB/s   ▼ 1.2 MB/s                       │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
-│ Daemon  PID 4242 (active) │ Port 127.0.0.1:8080         │  │ Traffic  ≤5M/s · 120s (WireGuard Mesh)                  │
-│ Uptime  System: 3d 04h 05m │ App: 01h 02m 03s           │  │                                                         │
-│                                                         │  │                                   ⣤⣤⡄                   │
-│                                                         │  │                                   ⣿⣿⡇                   │
-│                                                         │  │ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣿⣿⣇⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
+│ CPU      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   12.5%          │  │ IP Addr  192.0.2.10 (WireGuard)                         │
+│ RAM      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   39.7% (12.4G)  │  │ Endpoint https://cloudvault.example.ts.net              │
+│ Disk     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   44.3% (931.5G) │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
+│ Storage  412.3 / 931.5 GB │ Load 0.27                   │  │ Peers    1 online: cloudvault [Embedded]                │
+│ Net      ▲ 340.0 KB/s   ▼ 1.2 MB/s                      │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
+│ Daemon   PID 4242 │ Port 127.0.0.1:8080                 │  │ Traffic  ≤5M/s · 120s (WireGuard Mesh)                  │
+│ Uptime   System: 3d 04h 05m │ App: 01h 02m 03s          │  │                                                         │
+│                                                         │  │                                 ⡇                       │
+│                                                         │  │ ⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⣧⣄⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣠⣤⣤⣤⣤⣤⣤ │
 │                                                         │  │ Status   Serving Remote HTTPS Mesh                      │
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
 ╭─┐ First-Time Setup ┌───┐ ● 6/6 ready ┌───────────────────────────────────────────────────────────────────────────────╮
-│ [1] Set Master Password          [✓ Set]                                                                             │
-│ [2] Choose Storage Folder        [✓ ~/VaultStorage]                                                                  │
-│ [3] Start the Server             [✓ Running]                                                                         │
-│ [4] Start Automatically at Boot  [✓ On]                                                                              │
-│ [5] Local Network Access         [✓ Port 8080 open]                                                                  │
-│ [6] Remote Access (Tailscale)    [✓ Connected]                                                                       │
-╰─┘ steps in order • [1-6] open a step └───────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌─────────────────────────────────────────────────────────────────────────────────────────╮
-│ [7]  Open Web App          [o]                                                                                       │
-│ [8]  Restart Server        [r]                                                                                       │
-│ [9]  Stop Server           [x]                                                                                       │
-│ [10] Max Upload Size       [5000 MB]                                                                                 │
-│ [11] Keep Deleted Files    [30 days]                                                                                 │
-│ [12] Diagnostics & Logs    [d · debug log OFF]                                                                       │
-│ [13] Reset All Settings    [Caution]                                                                                 │
-│ [99] Uninstall CloudVault  [Danger]                                                                                  │
-╰─┘ [7-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
- ⠋ LIVE 1s │ [o] Web [r] Restart [d] Diagnostics [Ctrl+Q] Stop & Exit [q] Quit                                     │ > ▏
+│ ❯ [1] Set Master Password                                                                                    [✓ Set] │
+│   [2] Choose Storage Folder                                                                       [✓ …/VaultStorage] │
+│   [3] Start the Server                                                                                   [✓ Running] │
+│   [4] Start Automatically at Boot                                                                             [✓ On] │
+│   [5] Local Network Access                                                                          [○ This PC only] │
+│   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
+╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
+╭─┐ Quick Actions & Settings ┌───┐ [8 tools] ┌─────────────────────────────────────────────────────────────────────────╮
+│   [7]  Open Web App                                                                                              [o] │
+│   [8]  Restart Server                                                                                            [r] │
+│   [9]  Stop Server                                                                                               [x] │
+│   [10] Max Upload Size                                                                                     [5000 MB] │
+│   [11] Keep Deleted Files                                                                                  [30 days] │
+│   [12] Diagnostics & Logs                                                                        [d · debug log OFF] │
+│   [13] Reset All Settings                                                                                  [Caution] │
+│   [99] Uninstall CloudVault                                                                                 [Danger] │
+╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
+ ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
 
-The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). Type a number at the `>` prompt: `1` and `9` wait briefly for a second digit (`10`–`14`, `99`), and `Enter` runs the number immediately. The traffic graph always shows the last 120 seconds, with its scale shown next to it (for example `≤5M/s · 120s`).
+The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
+
+**Moving around.** One row is highlighted with `❯`. `↑`/`↓` (or `j`/`k`) move it, `Enter` opens it, `Tab`/`Shift+Tab` switch between the two lists, and `Home`/`End` jump to the ends. Typing a number moves the highlight straight to that entry — `1` then `0` lands on `[10]`, `9` twice on `[99]` — and `Enter` opens it, so nothing happens by accident and nothing waits on a timer. The mouse works too: click a row to open it, and the wheel scrolls the logs, the streams and the report viewers. The letter shortcuts in the table below still work from anywhere on the dashboard.
+
+The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). The previous one is still in the binary: `cloudvault --legacy-tui` opens it once, and `"legacy_tui": true` in the config file opens it every time.
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); once all are done and the window is short, the list folds into one line (the numbers keep working). **Quick Actions & Settings** (`[7]`–`[13]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[13]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
 
 | Key | Action | Description |
 |---|---|---|
@@ -123,9 +126,11 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order t
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
-| `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen. |
+| `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and an `Enter` confirmation (`Esc` cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen, and from inside any pop-up. |
+| `[m]` | **Refresh Now** | Re-reads the config and runs the probes again, instead of waiting for the next second. |
+| `[?]` | **Keys** | Shows the navigation keys in the footer. |
 
-**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[5]` Local Network Access and `[6]` Remote Access are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
+**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[5]` Local Network Access and `[6]` Remote Access are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`. Both give the terminal back exactly as they found it.
 
 ### System tray icon
 
@@ -286,6 +291,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | Flag | Default | Description |
 |---|---|---|
 | `--dashboard` | `false` | Force open the interactive terminal dashboard. |
+| `--legacy-tui` | `false` | Open the previous terminal dashboard instead of the current one (also `"legacy_tui": true` in the config file). |
 | `--server` | `false` | Run directly in headless web server mode (bypasses dashboard). |
 | `--tray` | `false` | Show the server status icon in the desktop system tray. |
 | `--install` | `false` | Force execute the PATH self-installation wizard. |
