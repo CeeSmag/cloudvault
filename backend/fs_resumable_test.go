@@ -387,3 +387,167 @@ func TestKeepAliveListener(t *testing.T) {
 		t.Errorf("wrapped Addr() = %s, want %s", wrapped.Addr(), baseLn.Addr())
 	}
 }
+
+func TestDownloadTransientDisruptionResilience(t *testing.T) {
+	newUploadTestRoot(t)
+
+	// 1. Test Setup:
+	// Seed a test file in rootDir (256 KB of deterministic data)
+	const totalSize = 256 * 1024   // 262144 bytes
+	const phase1Cutoff = 64 * 1024 // 65536 bytes
+	originalData := make([]byte, totalSize)
+	for i := range originalData {
+		originalData[i] = byte((i * 31) ^ (i >> 8))
+	}
+
+	testFileName := "testfile.bin"
+	filePath := filepath.Join(rootDir, testFileName)
+	if err := os.WriteFile(filePath, originalData, 0644); err != nil {
+		t.Fatalf("failed to seed test file: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(handleRawFile))
+	defer srv.Close()
+
+	// Initial probe to get ETag
+	probeReq, err := http.NewRequest(http.MethodGet, srv.URL+"?path=/"+testFileName, nil)
+	if err != nil {
+		t.Fatalf("failed to create probe request: %v", err)
+	}
+	probeResp, err := srv.Client().Do(probeReq)
+	if err != nil {
+		t.Fatalf("probe request failed: %v", err)
+	}
+	initialETag := probeResp.Header.Get("ETag")
+	probeResp.Body.Close()
+	if initialETag == "" {
+		t.Fatalf("initial ETag is empty")
+	}
+
+	// 2. Phase 1: Abrupt Client Disconnection Mid-Download
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+	}
+	client := &http.Client{Transport: tr}
+
+	req1, err := http.NewRequest(http.MethodGet, srv.URL+"?path=/"+testFileName, nil)
+	if err != nil {
+		t.Fatalf("failed to create phase 1 request: %v", err)
+	}
+	resp1, err := client.Do(req1)
+	if err != nil {
+		t.Fatalf("phase 1 request failed: %v", err)
+	}
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("phase 1 status = %d, want 200", resp1.StatusCode)
+	}
+
+	chunk1 := make([]byte, phase1Cutoff)
+	n, err := io.ReadFull(resp1.Body, chunk1)
+	if err != nil {
+		t.Fatalf("failed to read first %d bytes: %v", phase1Cutoff, err)
+	}
+	if n != phase1Cutoff {
+		t.Fatalf("read %d bytes, want %d", n, phase1Cutoff)
+	}
+
+	// Abruptly terminate the TCP connection mid-stream
+	_ = resp1.Body.Close()
+	tr.CloseIdleConnections()
+
+	// 3. Phase 2: Transient Disconnect & Reconnect with Range + ETag
+	time.Sleep(50 * time.Millisecond)
+
+	resumeClient := srv.Client()
+	resumeReq, err := http.NewRequest(http.MethodGet, srv.URL+"?path=/"+testFileName, nil)
+	if err != nil {
+		t.Fatalf("failed to create resume request: %v", err)
+	}
+	rangeHeaderVal := fmt.Sprintf("bytes=%d-", phase1Cutoff)
+	resumeReq.Header.Set("Range", rangeHeaderVal)
+	resumeReq.Header.Set("If-Match", initialETag)
+
+	resumeResp, err := resumeClient.Do(resumeReq)
+	if err != nil {
+		t.Fatalf("resume request failed: %v", err)
+	}
+	defer resumeResp.Body.Close()
+
+	if resumeResp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("resume status = %d, want 206 Partial Content", resumeResp.StatusCode)
+	}
+
+	expectedContentRange := fmt.Sprintf("bytes %d-%d/%d", phase1Cutoff, totalSize-1, totalSize)
+	if gotCR := resumeResp.Header.Get("Content-Range"); gotCR != expectedContentRange {
+		t.Errorf("Content-Range = %q, want %q", gotCR, expectedContentRange)
+	}
+
+	if gotETag := resumeResp.Header.Get("ETag"); gotETag != initialETag {
+		t.Errorf("ETag = %q, want %q", gotETag, initialETag)
+	}
+
+	if acceptRanges := resumeResp.Header.Get("Accept-Ranges"); acceptRanges != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want \"bytes\"", acceptRanges)
+	}
+
+	chunk2, err := io.ReadAll(resumeResp.Body)
+	if err != nil {
+		t.Fatalf("failed to read remaining bytes: %v", err)
+	}
+	expectedRemaining := totalSize - phase1Cutoff
+	if len(chunk2) != expectedRemaining {
+		t.Fatalf("len(chunk2) = %d, want %d", len(chunk2), expectedRemaining)
+	}
+
+	// 4. Phase 3: Data Integrity Verification
+	combined := append(chunk1, chunk2...)
+	if len(combined) != totalSize {
+		t.Fatalf("combined size = %d, want %d", len(combined), totalSize)
+	}
+	if !bytes.Equal(combined, originalData) {
+		t.Fatalf("combined data does not match original data")
+	}
+
+	// 5. Phase 4: Conditional Precondition Guard (ETag Mismatch)
+	// 5a. Stale ETag in header
+	mismatchReq, err := http.NewRequest(http.MethodGet, srv.URL+"?path=/"+testFileName, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchReq.Header.Set("Range", rangeHeaderVal)
+	mismatchReq.Header.Set("If-Match", "\"stale-etag-12345\"")
+
+	mismatchResp, err := srv.Client().Do(mismatchReq)
+	if err != nil {
+		t.Fatalf("mismatch request failed: %v", err)
+	}
+	mismatchResp.Body.Close()
+	if mismatchResp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("mismatch ETag status = %d, want 412 Precondition Failed", mismatchResp.StatusCode)
+	}
+
+	// 5b. Modified file content on disk with original ETag
+	modifiedData := append([]byte("mutated-data-prefix"), originalData[20:]...)
+	if err := os.WriteFile(filePath, modifiedData, 0644); err != nil {
+		t.Fatalf("failed to modify file: %v", err)
+	}
+	// Give mtime a slight nudge to guarantee strong ETag change
+	newMtime := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(filePath, newMtime, newMtime)
+
+	modifiedReq, err := http.NewRequest(http.MethodGet, srv.URL+"?path=/"+testFileName, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modifiedReq.Header.Set("Range", rangeHeaderVal)
+	modifiedReq.Header.Set("If-Match", initialETag)
+
+	modifiedResp, err := srv.Client().Do(modifiedReq)
+	if err != nil {
+		t.Fatalf("modified file request failed: %v", err)
+	}
+	modifiedResp.Body.Close()
+	if modifiedResp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("modified file with stale ETag status = %d, want 412 Precondition Failed", modifiedResp.StatusCode)
+	}
+}
