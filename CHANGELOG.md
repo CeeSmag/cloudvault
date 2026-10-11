@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   `GET /api/fs/upload/status?upload_id=<id>` (and `HEAD /api/fs/upload`) returns
   current `received_bytes` and `Upload-Offset`. Reconnecting with `Upload-Offset`
   appends remaining bytes directly to the spool file.
+- Explicit upload abort endpoint: `DELETE /api/fs/upload?upload_id=<id>` (and
+  `POST /api/fs/upload/abort`) immediately discards the active session and deletes
+  the temporary spool file from `<root>/.cache/uploads`.
 - Background stale upload spool reaper: runs every 5 minutes and purges orphaned
   files in `<root>/.cache/uploads` older than 30 minutes.
 - Download stream resilience: verified `Accept-Ranges: bytes` and `ETag` on

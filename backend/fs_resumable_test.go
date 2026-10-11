@@ -551,3 +551,120 @@ func TestDownloadTransientDisruptionResilience(t *testing.T) {
 		t.Errorf("modified file with stale ETag status = %d, want 412 Precondition Failed", modifiedResp.StatusCode)
 	}
 }
+
+func TestUploadAbortEndpoint(t *testing.T) {
+	newUploadTestRoot(t)
+
+	// 1. Start a resumable upload with 5 MB of data and interrupt midway
+	uploadID := "test-abort-uuid-5mb"
+	totalSize := 5 * 1024 * 1024       // 5 MB
+	interruptCutoff := 1 * 1024 * 1024 // 1 MB
+
+	data := make([]byte, totalSize)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("path", "/"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := mw.CreateFormFile("files", "large-payload.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write the initial portion
+	if _, err := part.Write(data[:interruptCutoff]); err != nil {
+		t.Fatal(err)
+	}
+
+	errReader := &errorAfterReader{
+		data: buf.Bytes(),
+		n:    buf.Len(),
+		err:  io.ErrUnexpectedEOF,
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/fs/upload", errReader)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Upload-ID", uploadID)
+
+	rec := httptest.NewRecorder()
+	handleUpload(rec, req)
+
+	// Verify active upload session exists and spool file is present on disk
+	active := getActiveUpload(uploadID)
+	if active == nil {
+		t.Fatalf("expected active upload session to exist after interrupted upload")
+	}
+	spoolPath := active.TmpPath
+	if _, err := os.Stat(spoolPath); err != nil {
+		t.Fatalf("expected spool file %s to exist on disk: %v", spoolPath, err)
+	}
+
+	// 2. Call DELETE /api/fs/upload?upload_id=<id>
+	abortReq := httptest.NewRequest(http.MethodDelete, "/api/fs/upload?upload_id="+uploadID, nil)
+	abortRec := httptest.NewRecorder()
+	dispatchFSAPI(abortRec, abortReq)
+
+	if abortRec.Code != http.StatusOK {
+		t.Fatalf("abort request status = %d, want 200, body: %s", abortRec.Code, abortRec.Body.String())
+	}
+
+	var abortResp struct {
+		Aborted  bool   `json:"aborted"`
+		UploadID string `json:"upload_id"`
+	}
+	if err := json.NewDecoder(abortRec.Body).Decode(&abortResp); err != nil {
+		t.Fatalf("failed to decode abort response: %v", err)
+	}
+	if !abortResp.Aborted || abortResp.UploadID != uploadID {
+		t.Errorf("unexpected abort response: %+v", abortResp)
+	}
+
+	// 3. Verify session removed from activeUploads map
+	if getActiveUpload(uploadID) != nil {
+		t.Errorf("active upload session should be removed after abort")
+	}
+
+	// 4. Verify spool file was deleted from disk
+	if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
+		t.Errorf("spool file %s should have been removed from disk", spoolPath)
+	}
+
+	// 5. Test missing upload_id returns 400 Bad Request
+	badReq := httptest.NewRequest(http.MethodDelete, "/api/fs/upload", nil)
+	badRec := httptest.NewRecorder()
+	dispatchFSAPI(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Errorf("missing upload_id status = %d, want 400", badRec.Code)
+	}
+
+	// 6. Test idempotent POST /api/fs/upload/abort?upload_id=<id> returns 200 even if already removed
+	idempReq := httptest.NewRequest(http.MethodPost, "/api/fs/upload/abort?upload_id="+uploadID, nil)
+	idempRec := httptest.NewRecorder()
+	dispatchFSAPI(idempRec, idempReq)
+	if idempRec.Code != http.StatusOK {
+		t.Errorf("idempotent abort status = %d, want 200", idempRec.Code)
+	}
+
+	// 7. Test defensive removal of orphaned .cache/uploads/<id>.tmp
+	spoolDir, err := uploadSpoolDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defensiveID := "test-defensive-orphan"
+	defensivePath := filepath.Join(spoolDir, defensiveID+".tmp")
+	if err := os.WriteFile(defensivePath, []byte("orphan"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	defReq := httptest.NewRequest(http.MethodDelete, "/api/fs/upload?upload_id="+defensiveID, nil)
+	defRec := httptest.NewRecorder()
+	dispatchFSAPI(defRec, defReq)
+	if defRec.Code != http.StatusOK {
+		t.Errorf("defensive abort status = %d, want 200", defRec.Code)
+	}
+	if _, err := os.Stat(defensivePath); !os.IsNotExist(err) {
+		t.Errorf("defensive orphan file should have been deleted from disk")
+	}
+}

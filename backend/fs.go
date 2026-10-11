@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -532,6 +533,42 @@ func handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"upload_id":      uploadID,
 		"received_bytes": receivedBytes,
+	})
+}
+
+// DELETE /api/fs/upload?upload_id=<id> or POST /api/fs/upload/abort?upload_id=<id>
+func handleUploadAbort(w http.ResponseWriter, r *http.Request) {
+	uploadID := r.URL.Query().Get("upload_id")
+	if uploadID == "" {
+		uploadID = r.Header.Get("Upload-ID")
+	}
+	if uploadID == "" {
+		writeError(w, r, http.StatusBadRequest, "Missing upload_id parameter or Upload-ID header")
+		return
+	}
+
+	active := getActiveUpload(uploadID)
+	if active != nil {
+		removeActiveUpload(uploadID)
+		_ = os.Remove(active.TmpPath)
+		log.Printf("INFO [UPLOAD] Aborted upload session %s (%s removed)", uploadID, active.TmpPath)
+		LogInfo("UPLOAD", "Aborted upload session %s (%s removed)", uploadID, active.TmpPath)
+	} else {
+		// Defensively check if .cache/uploads/<uploadID>.tmp exists
+		if spoolDir, err := uploadSpoolDir(); err == nil {
+			defensivePath := filepath.Join(spoolDir, uploadID+".tmp")
+			if _, err := os.Stat(defensivePath); err == nil {
+				_ = os.Remove(defensivePath)
+				log.Printf("INFO [UPLOAD] Aborted upload session %s (%s removed)", uploadID, defensivePath)
+				LogInfo("UPLOAD", "Aborted upload session %s (%s removed)", uploadID, defensivePath)
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"aborted":   true,
+		"upload_id": uploadID,
 	})
 }
 

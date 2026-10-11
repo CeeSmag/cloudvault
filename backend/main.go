@@ -332,6 +332,8 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/list" && isGetOrHead:
 		handleListDir(w, r)
+	case (path == "/upload" || path == "/upload/abort") && (r.Method == http.MethodDelete || (r.Method == http.MethodPost && path == "/upload/abort")):
+		handleUploadAbort(w, r)
 	case (path == "/upload/status" || path == "/upload/resume") && isGetOrHead:
 		handleUploadStatus(w, r)
 	case path == "/upload" && r.Method == http.MethodHead:

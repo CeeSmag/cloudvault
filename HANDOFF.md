@@ -76,8 +76,9 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
-- 2026-10-11: Resumable upload support added: `Upload-ID` and `Upload-Offset` in
-  `POST /api/fs/upload`, status probe at `GET /api/fs/upload/status?upload_id=…`
+- 2026-10-11: Resumable upload and abort support added: `Upload-ID` and `Upload-Offset` in
+  `POST /api/fs/upload`, `DELETE /api/fs/upload?upload_id=…` (or `POST /api/fs/upload/abort`)
+  to immediately abort and purge spool files, status probe at `GET /api/fs/upload/status?upload_id=…`
   and `HEAD /api/fs/upload`, partial spool preservation on network drop with
   10-minute grace period, 30-minute stale spool reaper in `<root>/.cache/uploads`,
   and 15s TCP keep-alive on listeners.
