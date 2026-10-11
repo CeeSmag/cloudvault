@@ -299,3 +299,49 @@ func TestBTEndpointNeverTurnsAnExplanationIntoAURL(t *testing.T) {
 		t.Error("an offline name is not shown as a link")
 	}
 }
+
+func TestBTBadgesStayNextToTheirLabels(t *testing.T) {
+	// A state badge belongs to the entry next to it, so it is placed one
+	// space after the longest label in the list rather than at the panel's
+	// right-hand edge, which on a wide terminal is half a screen away.
+	m, _ := newBTTest(t, true)
+	rows := strings.Split(btPlain(t, m, 120, 32), "\n")
+	labels := []string{
+		"Set Master Password", "Choose Storage Folder", "Start the Server",
+		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
+	}
+	column := -1
+	for _, label := range labels {
+		row := ""
+		for _, line := range rows {
+			if strings.Contains(line, label) {
+				row = line
+				break
+			}
+		}
+		if row == "" {
+			t.Fatalf("%q is not on the dashboard", label)
+		}
+		at := strings.Index(row, "[✓")
+		if at < 0 {
+			at = strings.Index(row, "[○")
+		}
+		if at < 0 {
+			t.Fatalf("%q has no state badge: %q", label, row)
+		}
+		// Measure in terminal cells, not bytes: the cursor mark and the tick
+		// are multi-byte, so byte offsets would differ per row.
+		at = btWidth(row[:at])
+		switch {
+		case column < 0:
+			column = at
+		case at != column:
+			t.Errorf("%q has its badge at column %d, the others at %d", label, at, column)
+		}
+	}
+	// The longest of those labels ends around column 34, so anything past
+	// the low 40s means the badge drifted away from the text again.
+	if column > 42 {
+		t.Errorf("the badge column is %d, too far from the labels", column)
+	}
+}

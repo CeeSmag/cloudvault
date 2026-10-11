@@ -142,9 +142,23 @@ func btNumTagWidth(items []btItem) int {
 	return w
 }
 
+// btLabelWidth is the width of the longest label in a list, which is the
+// column every badge in that list starts at.
+func btLabelWidth(items []btItem) int {
+	w := 0
+	for _, it := range items {
+		if n := btWidth(it.label); n > w {
+			w = n
+		}
+	}
+	return w
+}
+
 // btMenuRow draws one menu row w cells wide: the cursor, the number, the
-// label, and the item's state pushed to the right edge.
-func (m *btModel) btMenuRow(it btItem, w, numW int, selected bool) string {
+// label, and the item's state one space after the longest label in the list.
+// Lining the badges up on that column keeps them next to what they describe
+// instead of stranding them at the right-hand edge of a wide panel.
+func (m *btModel) btMenuRow(it btItem, w, numW, labelW int, selected bool) string {
 	if w <= 0 {
 		return ""
 	}
@@ -156,20 +170,28 @@ func (m *btModel) btMenuRow(it btItem, w, numW int, selected bool) string {
 	if selected {
 		mark = stKey.Render("❯") + " "
 	}
-	tag := btPad(fmt.Sprintf("[%d]", it.num), numW)
-	label := it.label
-	if selected {
-		label = stWhite.Render(label)
-	}
-	head := mark + stKey.Render(tag) + " "
+	head := mark + stKey.Render(btPad(fmt.Sprintf("[%d]", it.num), numW)) + " "
 	avail := w - btWidth(head)
 	if avail <= 0 {
 		return btFit(head, w)
 	}
-	if bw := btWidth(badge); badge != "" && bw+2 <= avail {
-		return btFit(head+btPad(btTrunc(label, avail-bw-1), avail-bw)+badge, w)
+	bw := btWidth(badge)
+	if badge == "" || bw+2 > avail {
+		// No room for the state; the label is the part worth keeping.
+		return btFit(head+m.btLabelText(it.label, avail, selected), w)
 	}
-	return btFit(head+btTrunc(label, avail), w)
+	col := min(max(labelW, 1), avail-bw-1)
+	return btFit(head+m.btLabelText(it.label, col, selected)+" "+badge, w)
+}
+
+// btLabelText fits a label to exactly w cells and highlights it when the
+// cursor is on it.
+func (m *btModel) btLabelText(label string, w int, selected bool) string {
+	text := btPad(btTrunc(label, w), w)
+	if selected {
+		return stWhite.Render(text)
+	}
+	return text
 }
 
 // btMenuBody lays a panel's items out as body rows and reports where each row
@@ -183,6 +205,7 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZo
 		return nil, nil
 	}
 	numW := btNumTagWidth(items)
+	labelW := btLabelWidth(items)
 	selSect, selIdx := m.sect, m.cursorAt()
 	selected := func(i int) bool { return sectIdx == selSect && i == selIdx }
 
@@ -194,11 +217,11 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZo
 		lines := make([]string, 0, half)
 		hits := make([]btZone, 0, len(items))
 		for r := 0; r < half; r++ {
-			left := m.btMenuRow(items[r], colW, numW, selected(r))
+			left := m.btMenuRow(items[r], colW, numW, labelW, selected(r))
 			hits = append(hits, btZone{y: r, x0: 0, x1: colW, sect: sectIdx, idx: r})
 			right := strings.Repeat(" ", max(rightW, 0))
 			if j := r + half; j < len(items) {
-				right = m.btMenuRow(items[j], rightW, numW, selected(j))
+				right = m.btMenuRow(items[j], rightW, numW, labelW, selected(j))
 				hits = append(hits, btZone{y: r, x0: colW + btMenuGap, x1: w, sect: sectIdx, idx: j})
 			}
 			lines = append(lines, left+stBorder.Render(" │ ")+right)
@@ -217,7 +240,7 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) ([]string, []btZo
 	lines := make([]string, 0, len(items))
 	hits := make([]btZone, 0, len(items))
 	for i, it := range items {
-		lines = append(lines, m.btMenuRow(it, w, numW, selected(start+i)))
+		lines = append(lines, m.btMenuRow(it, w, numW, labelW, selected(start+i)))
 		hits = append(hits, btZone{y: i, x0: 0, x1: w, sect: sectIdx, idx: start + i})
 	}
 	return lines, hits
