@@ -145,8 +145,12 @@ func (m *btModel) tsLines(inner, graphRows int) []string {
 	switch {
 	case s.TS.ServeURL != "":
 		endpoint = stCyan.Render(s.TS.ServeURL)
-	case s.TS.MagicDNS != "" && s.TS.MagicDNS != "Not configured":
+	case btIsHostname(s.TS.MagicDNS):
 		endpoint = stMuted.Render("https://" + s.TS.MagicDNS + " (offline)")
+	case s.TS.MagicDNS != "":
+		// The collector puts a human explanation here when there is no name
+		// yet, so it is shown as one rather than turned into a URL.
+		endpoint = stMuted.Render(s.TS.MagicDNS)
 	}
 	peers := stMuted.Render("None detected")
 	if s.TS.PeersCount > 0 {
@@ -178,6 +182,12 @@ func (m *btModel) tsLines(inner, graphRows int) []string {
 		rows = append(rows, btRow("Traffic", spark[0]+" "+stMuted.Render(label)))
 	}
 	return append(rows, btRow("Status", status))
+}
+
+// btIsHostname reports whether s is a name a URL can be built from, rather
+// than one of the explanations the collector puts in the same field.
+func btIsHostname(s string) bool {
+	return s != "" && strings.Contains(s, ".") && !strings.ContainsAny(s, " \t[]")
 }
 
 // trafficWindow resamples the last two minutes of traffic to the width of the

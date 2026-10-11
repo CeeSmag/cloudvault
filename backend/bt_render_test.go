@@ -273,3 +273,29 @@ func TestBTWriteSnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestBTEndpointNeverTurnsAnExplanationIntoAURL(t *testing.T) {
+	// The collector puts human text in MagicDNS when there is no name yet,
+	// and "https://Set up with [6] Remote Access" is not a link.
+	for _, placeholder := range []string{"Not configured", "Not enabled", "Set up with [6] Remote Access"} {
+		m, f := newBTTest(t, true)
+		f.snap.TS.ServeURL = ""
+		f.snap.TS.MagicDNS = placeholder
+		m.sync()
+		plain := btPlain(t, m, 160, 50)
+		if strings.Contains(plain, "https://"+placeholder[:6]) {
+			t.Errorf("%q was turned into a URL: %q", placeholder, plain)
+		}
+		if !strings.Contains(plain, placeholder[:6]) {
+			t.Errorf("%q was dropped instead of shown", placeholder)
+		}
+	}
+	// A real name still becomes one.
+	m, f := newBTTest(t, true)
+	f.snap.TS.ServeURL = ""
+	f.snap.TS.MagicDNS = "cloudvault.example.ts.net"
+	m.sync()
+	if !strings.Contains(btPlain(t, m, 160, 50), "https://cloudvault.example.ts.net (offline)") {
+		t.Error("an offline name is not shown as a link")
+	}
+}

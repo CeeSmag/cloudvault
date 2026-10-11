@@ -61,14 +61,17 @@ func resolveStorageDir(p string) string {
 
 // Config represents persistent application settings.
 type Config struct {
-	MasterPassword    string `json:"master_password"`
-	ListenAddr        string `json:"listen_addr"`
-	StorageDir        string `json:"storage_dir"`
-	TrashDir          string `json:"trash_dir"`
-	MaxUploadMB       int64  `json:"max_upload_mb"`
-	DiskReserveMB     int64  `json:"disk_reserve_mb"`
-	TrashTTLDays      int    `json:"trash_ttl_days"`
-	Debug             bool   `json:"debug"`
+	MasterPassword string `json:"master_password"`
+	ListenAddr     string `json:"listen_addr"`
+	StorageDir     string `json:"storage_dir"`
+	TrashDir       string `json:"trash_dir"`
+	MaxUploadMB    int64  `json:"max_upload_mb"`
+	DiskReserveMB  int64  `json:"disk_reserve_mb"`
+	TrashTTLDays   int    `json:"trash_ttl_days"`
+	Debug          bool   `json:"debug"`
+	// LegacyTUI opens the previous terminal dashboard instead of the
+	// current one. Same effect as --legacy-tui, but it sticks.
+	LegacyTUI         bool   `json:"legacy_tui,omitempty"`
 	TailscaleEnabled  bool   `json:"tailscale_enabled"`
 	TailscaleAuthKey  string `json:"tailscale_auth_key"`
 	TailscaleHostname string `json:"tailscale_hostname"`

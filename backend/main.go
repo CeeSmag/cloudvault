@@ -33,6 +33,7 @@ var (
 	maxUploadMB    int64
 	diskReserveMB  int64
 	forceDashboard bool
+	legacyTUI      bool
 	forceServer    bool
 	forceDebug     bool
 	forceTray      bool
@@ -48,6 +49,7 @@ func main() {
 	flag.Int64Var(&maxUploadMB, "max-upload", -1, "Maximum upload size in megabytes (0 = unlimited, bounded by free space)")
 	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
+	flag.BoolVar(&legacyTUI, "legacy-tui", false, "Open the previous terminal dashboard instead of the current one")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
@@ -96,14 +98,18 @@ func main() {
 	}
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
-	if forceDashboard || (!forceServer && !flagPasswordProvided) {
+	if forceDashboard || legacyTUI || (!forceServer && !flagPasswordProvided) {
 		checkAndPromptSelfInstall()
 		if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
 			os.Exit(1)
 		}
 		launchChecks(cfg, os.Stdout)
-		runInteractiveDashboard(cfg)
+		if useLegacyDashboard(legacyTUI, cfg) {
+			runInteractiveDashboard(cfg)
+		} else {
+			runBubbleDashboard(cfg)
+		}
 		return
 	}
 
@@ -387,4 +393,11 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, r, http.StatusNotFound, "Not found")
 	}
+}
+
+// useLegacyDashboard reports whether to open the previous terminal dashboard
+// instead of the current one: --legacy-tui asks for it once, legacy_tui in the
+// config asks for it every time.
+func useLegacyDashboard(flagSet bool, cfg *Config) bool {
+	return flagSet || (cfg != nil && cfg.LegacyTUI)
 }
