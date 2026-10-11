@@ -26,6 +26,7 @@ HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.
 ```
 
 ## Rules
+- On every implementation, you need to commit, build, and update bin (`scripts/build.sh` to update `./cloudvault`).
 - Never commit secrets, real hostnames, IP addresses or personal paths. Use
   placeholders such as `192.0.2.x`, `example.ts.net` and `test-password`.
 - The browser must never learn anything about the host: no absolute paths,

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Read `HANDOFF.md` first: it holds the server/client contract shared with the VaultDrive repo and short cross-repo notes.
 
-CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), WebDAV, a system-tray icon and a self-installer. The default branch is `master` (there is no `main`).
+CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), a system-tray icon and a self-installer. The default branch is `master` (there is no `main`).
 
 ## Commands
 
@@ -54,13 +54,12 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 - `/api/login`, `/api/logout`, `/api/ping` (public identity check), `/api/session`.
 - `/api/fs/*` goes to `dispatchFSAPI` (`fs.go`), and `/files/*` serves raw files with Range support. Both require auth. Every path is resolved inside the storage root, and `..`, NUL bytes and symlinks that escape the root are rejected.
 - `/api/system/*` (health, logs, debug, Tailscale, reset) is served only to authenticated requests coming directly from the local machine. The dashboard uses it, and remote or proxied requests get 404.
-- `/dav/` is WebDAV (`webdav.go`), authenticated with app passwords (`apppass.go`). The VaultDrive clients mount it.
 - `/` serves the SPA from `backend/ui/dist`, with `ui/fallback` used when the UI was not built.
-- `auth.go`: HMAC-signed `cv_session` cookie or Bearer/X-API-Key token. A per-IP throttle is shared by login, header passwords and WebDAV, and local requests are exempt. 401 bodies carry reason codes `no_password` and `bad_password`.
+- `auth.go`: HMAC-signed `cv_session` cookie or Bearer/X-API-Key token. A per-IP throttle is shared by login and header passwords, and local requests are exempt. 401 bodies carry reason codes `no_password` and `bad_password`.
 - `httpsec.go`: allowed methods per route, cross-site write rejection (403), CSP, no Server header, and generic JSON errors with a `request_id`. Responses must never reveal host details (absolute paths, OS info, raw errors); see `SECURITY.md`.
 - Trash (`trash.go`): items are moved to `.trash/` with an `<id>.meta.json` manifest, and an hourly worker purges them after 30 days.
 
-**Terminal dashboard** (`tui_*.go`, ported from the VaultDrive Linux client's TUI engine). `tui_app.go` holds the model, keys and menu dispatch ([1]–[7] First-Time Setup steps, [8]–[14] and [99] quick actions; the step indicators come from `setupSteps` in `tui_dashview.go`). `tui_canvas.go` is the frame engine and `tui_modals.go` the pop-ups (edit, confirm, typed, notice, picker, login). `tui_views.go` holds the sub-views (Local Network Access, Remote Access (Tailscale), Drive App Passwords), and `tui_dashview.go`/`tui_debugview.go` are the renderers. The UI only talks to the `dashBackend` interface (`tui_backend.go`), whose `realBackend` does all file, network, sudo and systemctl work. Sudo actions use `sudo -n` after `SudoReady`/`SudoAuth`, and `tui_data.go` runs the background collectors.
+**Terminal dashboard** (`tui_*.go`, ported from the VaultDrive Linux client's TUI engine). `tui_app.go` holds the model, keys and menu dispatch ([1]–[6] First-Time Setup steps, [7]–[13] and [99] quick actions; the step indicators come from `setupSteps` in `tui_dashview.go`). `tui_canvas.go` is the frame engine and `tui_modals.go` the pop-ups (edit, confirm, typed, login). `tui_views.go` holds the sub-views (Local Network Access, Remote Access (Tailscale)), and `tui_dashview.go`/`tui_debugview.go` are the renderers. The UI only talks to the `dashBackend` interface (`tui_backend.go`), whose `realBackend` does all file, network, sudo and systemctl work. Sudo actions use `sudo -n` after `SudoReady`/`SudoAuth`, and `tui_data.go` runs the background collectors.
 
 **Install and self-repair** (`install.go`, `selfheal.go`, `uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
 
@@ -72,6 +71,7 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 
 ## Conventions
 
+- On every implementation, you need to commit, build, and update bin (`scripts/build.sh` to update `./cloudvault`).
 - Never commit real hostnames, IPs, emails or personal paths. Use placeholders such as `192.0.2.x`, `example.ts.net`, `user@example.com` and `test-password`.
 - Before committing, run gofmt, go vet, `go test -race ./...`, the frontend checks and `scripts/build.sh`.
 - After building, the running service still uses the old installed copy until the new build is copied to `~/.local/lib/cloudvault/cloudvault` and `sudo systemctl restart cloudvault` runs. Check the result with `/api/ping`, which reports the version.
