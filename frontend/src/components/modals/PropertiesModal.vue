@@ -4,6 +4,8 @@ import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
 import type { FileItem, FileProperties } from '../../types'
 import { formatBytes, formatDate } from '../../utils'
+import { copyText } from '../../utils/clipboard'
+import { useToastStore } from '../../stores/toast'
 import FileIcon from '../common/FileIcon.vue'
 import { Info, X, Copy, Check } from 'lucide-vue-next'
 
@@ -39,13 +41,16 @@ onMounted(async () => {
   }
 })
 
-function copySha() {
-  if (properties.value?.sha256) {
-    navigator.clipboard.writeText(properties.value.sha256)
+async function copySha() {
+  const sha = properties.value?.sha256
+  if (!sha) return
+  if (await copyText(sha)) {
     copied.value = true
     setTimeout(() => {
       copied.value = false
     }, 2000)
+  } else {
+    useToastStore().error('Could not copy the checksum. Select it and copy it by hand.')
   }
 }
 </script>

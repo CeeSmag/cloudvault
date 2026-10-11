@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSystemStore } from '../../stores/system'
 import { useLayoutStore } from '../../stores/layout'
 import { formatBytes } from '../../utils'
+import { copyText } from '../../utils/clipboard'
+import { useToastStore } from '../../stores/toast'
 import {
   HardDrive,
   Trash2,
@@ -20,8 +22,16 @@ const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
 const layoutStore = useLayoutStore()
+const toast = useToastStore()
 
 const copiedTs = ref(false)
+
+/**
+ * While the drawer is closed on a phone it is only moved off-screen, so it
+ * stayed in the tab order and was read out by screen readers. `inert` takes
+ * it out of both until it is opened.
+ */
+const isHidden = computed(() => layoutStore.isMobile && !layoutStore.isMobileSidebarOpen)
 
 // Storage stats walk the whole vault on the server, so refresh them slowly
 // and only while the tab is visible; actions refresh them explicitly.
@@ -30,15 +40,21 @@ function refreshIfVisible() {
   if (!document.hidden) systemStore.fetchStats()
 }
 
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && layoutStore.isMobileSidebarOpen) layoutStore.closeMobileSidebar()
+}
+
 onMounted(async () => {
-  await systemStore.init()
   statsTimer = setInterval(refreshIfVisible, 60000)
   document.addEventListener('visibilitychange', refreshIfVisible)
+  window.addEventListener('keydown', onKeydown)
+  await systemStore.init()
 })
 
 onUnmounted(() => {
   if (statsTimer) clearInterval(statsTimer)
   document.removeEventListener('visibilitychange', refreshIfVisible)
+  window.removeEventListener('keydown', onKeydown)
 })
 
 const isFilesActive = computed(() => route.path === '/')
@@ -55,13 +71,16 @@ function navigateTo(path: string) {
   layoutStore.closeMobileSidebar()
 }
 
-function copyTailscaleUrl() {
-  if (systemStore.stats?.tailscale?.url) {
-    navigator.clipboard.writeText(systemStore.stats.tailscale.url)
+async function copyTailscaleUrl() {
+  const url = systemStore.stats?.tailscale?.url
+  if (!url) return
+  if (await copyText(url)) {
     copiedTs.value = true
     setTimeout(() => {
       copiedTs.value = false
     }, 2000)
+  } else {
+    toast.error('Could not copy the address. Select it and copy it by hand.')
   }
 }
 </script>
@@ -81,6 +100,7 @@ function copyTailscaleUrl() {
         v-if="layoutStore.isMobileSidebarOpen"
         @click="layoutStore.closeMobileSidebar"
         @touchstart.self.prevent="layoutStore.closeMobileSidebar"
+        @touchmove.self.prevent
         class="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs md:hidden"
       ></div>
     </transition>
@@ -88,7 +108,9 @@ function copyTailscaleUrl() {
     <!-- Sidebar Element (Desktop static, Mobile slide-over) -->
     <aside
       @click.stop
-      class="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-vault-900 border-r border-vault-800 shadow-2xl flex flex-col justify-between select-none transition-transform duration-300 ease-in-out md:static md:w-64 md:h-dvh md:translate-x-0 md:bg-vault-900/60 md:backdrop-blur-md md:shadow-none shrink-0"
+      :inert="isHidden || undefined"
+      :aria-hidden="isHidden || undefined"
+      class="fixed inset-y-0 left-0 z-50 overflow-y-auto overscroll-contain w-72 max-w-[85vw] bg-vault-900 border-r border-vault-800 shadow-2xl flex flex-col justify-between select-none transition-transform duration-300 ease-in-out md:static md:w-64 md:h-dvh md:translate-x-0 md:bg-vault-900/60 md:backdrop-blur-md md:shadow-none shrink-0"
       :class="layoutStore.isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
     >
       <!-- Top: Logo & Main Navigation -->

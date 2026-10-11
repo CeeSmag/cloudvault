@@ -159,20 +159,29 @@ export const useFileStore = defineStore('files', () => {
     await fetchDir(currentPath.value)
   }
 
+  /**
+   * Search the open folder and its subfolders on the server. Typing sends
+   * several of these, so only the newest answer is applied (a slow one for
+   * "ca" used to land after "cat" and show the wrong list).
+   */
   async function performServerSearch(query: string) {
+    const seq = ++loadSeq
     if (!query.trim()) {
       isServerSearching.value = false
-      return refresh()
+      return fetchDir(currentPath.value)
     }
     isLoading.value = true
     isServerSearching.value = true
     error.value = null
     try {
-      rawItems.value = await api.searchFiles(query, currentPath.value)
+      const items = await api.searchFiles(query, currentPath.value)
+      if (seq !== loadSeq) return
+      rawItems.value = items
     } catch (err) {
+      if (seq !== loadSeq) return
       error.value = errorMessage(err, 'Search failed')
     } finally {
-      isLoading.value = false
+      if (seq === loadSeq) isLoading.value = false
     }
   }
 
@@ -212,6 +221,7 @@ export const useFileStore = defineStore('files', () => {
         for (let i = start; i <= end; i++) {
           selectedPaths.value.add(items[i].path)
         }
+        lastSelectedPath.value = path
         return
       }
     }
@@ -327,12 +337,19 @@ export const useFileStore = defineStore('files', () => {
     await refresh()
   }
 
-  async function deleteSelected() {
+  /**
+   * Move the whole selection to the trash. Returns what happened so the
+   * caller can confirm it ("Moved 3 items") and name the ones that failed.
+   */
+  async function deleteSelected(): Promise<{ moved: number; failed: { path: string; message: string }[] }> {
     const paths = Array.from(selectedPaths.value)
-    if (paths.length === 0) return
-    await api.batchMoveToTrash(paths)
+    if (paths.length === 0) return { moved: 0, failed: [] }
+    const result = await api.batchMoveToTrash(paths)
     clearSelection()
+    // Reloading the folder drops the items that are gone and brings back the
+    // ones that could not be moved.
     await refresh()
+    return result
   }
 
   function triggerDownload(href: string, filename?: string) {

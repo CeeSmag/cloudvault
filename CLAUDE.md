@@ -26,6 +26,12 @@ npm run lint && npm run type-check && npm test && npm run build && npm run check
 npx vitest run src/stores/files.test.ts     # a single test file
 npm run dev                      # Vite on :5173, proxies /api and /files to the Go server
 
+# Browser tests for the web app (run inside frontend/, after scripts/build.sh)
+npm run test:e2e                 # PC + Android + iPhone viewports against ./cloudvault
+npm run test:e2e:pc              # one device family only (also :phone)
+npx playwright test e2e/files.spec.ts --project=android --reporter=line
+npx playwright install chromium  # once; needs Playwright >= 1.60 on Node >= 24.16
+
 # End-to-end HTTP test against ./cloudvault (port 8765, temporary storage)
 HOME="$(mktemp -d)" scripts/smoke-test.sh
 ```
@@ -34,6 +40,9 @@ Run the binary for manual testing only with a throwaway HOME and a port that is 
 ```bash
 HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792
 ```
+
+The browser tests drive the **built** binary, so `scripts/build.sh` has to run
+after a frontend change or they test the previous bundle.
 
 Optional env vars for scripts/tests are listed in `.env.example` (`CLOUDVAULT_OUT`, `CLOUDVAULT_BIN`, `CLOUDVAULT_TEST_PORT`, `CLOUDVAULT_TEST_VIDEO_DIR`, `CLOUDVAULT_SNAPSHOT_DIR`).
 
@@ -68,6 +77,18 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 **Tailscale** (`tailscale.go`, `hostname.go`, `qr.go`): embedded tsnet with an interactive login flow. The hostname is always `cloudvault[-suffix]`, because VaultDrive clients find servers by that prefix.
 
 **Other backend pieces**: `firewall.go` reads ufw state without sudo and toggles it with sudo. `tray*.go` is the fyne systray with Linux/other build tags. `thumbnail*.go` and `video.go` handle previews. `reset.go` handles Reset All, after which the server locks itself.
+
+**Web app tests**: `npm test` runs the Vitest component and store tests (jsdom,
+no browser); `src/test/helpers.ts` drives the same components at a phone and a
+desktop width with real mouse and touch events. `npm run test:e2e` runs
+Playwright against the real binary at three viewports (`frontend/e2e/`):
+`e2e/serve.sh` starts a throwaway server with its own temp HOME, storage and
+sample files, and `e2e/fixtures.ts` hides the per-device differences (double tap
+vs double click, action sheet vs pointer menu, overflow menu vs toolbar). The
+iPhone project runs on Chromium because Playwright's WebKit needs libraries
+Arch/CachyOS does not ship (libicu74, libenchant-2-2, libflite1,
+libmanette-0.2-0); install those and set `CLOUDVAULT_E2E_WEBKIT=1` to add the
+real Safari engine as well.
 
 **Frontend** (`frontend/src`): Vue 3 + TypeScript + Pinia + vue-router + Tailwind 4. `api/client.ts` is the single API client, `stores/` holds state (files, upload, auth, system, toast), and `views/` holds Explorer, Login and Trash. Vite builds into `backend/ui/dist` (not committed). A custom Vite plugin copies PDF.js cmaps, fonts and wasm into `dist/pdfjs`, so nothing loads from a CDN. Only `VITE_PUBLIC_*` env vars reach the bundle, and `check:bundle` fails if the built bundle contains host paths, internal addresses, tailnet names, secrets or source maps.
 

@@ -384,6 +384,7 @@ Wrong passwords on `/api/login` and in API headers (`Bearer`, `X-CloudVault-Toke
 ```text
 backend/    Go module: server, terminal dashboard, embedded UI (backend/ui/dist)
 frontend/   Vue 3 + Vite + Tailwind single-page app (builds into backend/ui/dist)
+frontend/e2e/  Playwright browser tests (PC, Android and iPhone viewports)
 scripts/    build.sh, smoke-test.sh, status.sh
 docs/       Project documentation and audit report
 ```
@@ -401,6 +402,24 @@ scripts/build.sh --backend  # rebuild only the Go binary
 (cd frontend && npm run lint && npm run type-check && npm test)
 scripts/smoke-test.sh                                    # end-to-end HTTP smoke test against ./cloudvault
 ```
+
+#### Browser tests for the web app
+The web interface is also driven in a real browser at three screen sizes — a PC
+(1440x900, mouse and keyboard), an Android phone and an iPhone (touch, no
+hover) — against the built binary, covering sign-in, browsing, search, sorting,
+both view modes, selection, copy/cut/paste, rename, trash and restore,
+uploads with conflicts, every preview type, the editor and the responsive
+layout:
+```bash
+scripts/build.sh                                # the tests use the built binary
+(cd frontend && npx playwright install chromium) # once
+(cd frontend && npm run test:e2e)                # all three devices
+(cd frontend && npm run test:e2e:phone)          # phones only
+```
+The test server runs with its own temporary HOME, storage and sample files, so
+a real installation is never touched. Playwright's WebKit build additionally
+needs `libicu74`, `libenchant-2-2`, `libflite1` and `libmanette-0.2-0`; with
+those installed, `CLOUDVAULT_E2E_WEBKIT=1` adds a real Safari-engine run.
 
 ### Frontend development
 ```bash

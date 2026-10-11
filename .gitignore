@@ -48,3 +48,9 @@ frontend/node_modules/
 filebrowser-*/
 btop-*/
 *.zip
+
+# Playwright browser tests
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/.playwright/

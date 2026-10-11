@@ -5,6 +5,7 @@ import type { FileItem } from '../../types'
 import { useFileStore } from '../../stores/files'
 import { useLayoutStore } from '../../stores/layout'
 import { formatBytes, getFileCategory, isPreviewable } from '../../utils'
+import { createActivator, createDoubleTapDetector } from '../../utils/tap'
 import FileIcon from '../common/FileIcon.vue'
 import { MoreVertical, Play } from 'lucide-vue-next'
 
@@ -28,9 +29,10 @@ const category = computed(() => getFileCategory(props.item))
 // page, audio cover art); anything without one falls back to the icon.
 const hasThumb = computed(() => ['image', 'video', 'pdf', 'audio'].includes(category.value))
 
-let lastTapTime = 0
+const isDoubleActivation = createDoubleTapDetector()
 
-function handleOpen() {
+// One gesture opens the item once, however many events it produces.
+const handleOpen = createActivator(() => {
   if (props.item.is_dir) {
     emit('navigate', props.item)
   } else if (isPreviewable(props.item)) {
@@ -44,7 +46,7 @@ function handleOpen() {
     a.click()
     document.body.removeChild(a)
   }
-}
+})
 
 function handleCardClick(e: MouseEvent) {
   // If user tapped checkbox or more-menu, do not handle card click
@@ -65,13 +67,8 @@ function handleCardClick(e: MouseEvent) {
 
   // 3. Double touch on mobile to open:
   // "1- on mobile phones to open a file or folder make it double touch."
-  const now = Date.now()
-  const isDoubleTap = (now - lastTapTime < 350) || (e.detail === 2)
-  lastTapTime = now
-
-  if (isDoubleTap) {
-    lastTapTime = 0
-    handleOpen()
+  if (isDoubleActivation(e)) {
+    handleOpen(e.timeStamp)
     return
   }
 
@@ -81,10 +78,12 @@ function handleCardClick(e: MouseEvent) {
   }
 }
 
-function handleDoubleClick() {
-  // Double-click opening on desktop (only when not in batch selection mode)
+function handleDoubleClick(e: MouseEvent) {
+  // Double-click opening on desktop (only when not in batch selection mode).
+  // The click handler above may already have opened it for this gesture;
+  // handleOpen drops the repeat.
   if (fileStore.selectedCount === 0) {
-    handleOpen()
+    handleOpen(e.timeStamp)
   }
 }
 </script>
@@ -161,8 +160,8 @@ function handleDoubleClick() {
         tabindex="0"
         role="button"
         :aria-label="item.is_dir ? `Open folder ${item.name}` : `Open ${item.name}`"
-        @keydown.enter.prevent="handleOpen"
-        @keydown.space.prevent="handleOpen"
+        @keydown.enter.prevent="handleOpen($event.timeStamp)"
+        @keydown.space.prevent="handleOpen($event.timeStamp)"
       >
         {{ item.name }}
       </span>

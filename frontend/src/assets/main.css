@@ -200,6 +200,16 @@
   }
 }
 
+/* Breadcrumbs and other strips that scroll sideways on phones: the bar is
+   draggable but the 5px scrollbar would sit on top of the path. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @utility markdown-body {
   @apply text-slate-200 text-base leading-relaxed wrap-break-word;
   & > * + * {

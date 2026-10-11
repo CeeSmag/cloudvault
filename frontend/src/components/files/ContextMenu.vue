@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed } from 'vue'
+import { onMounted, onUnmounted, computed, ref, watch, nextTick } from 'vue'
 import type { FileItem } from '../../types'
 import { isPreviewable, getFileCategory } from '../../utils'
 import {
@@ -53,7 +53,46 @@ const emit = defineEmits<{
 const isItemMenu = computed(() => props.item !== null)
 const canPreview = computed(() => (props.item ? isPreviewable(props.item) : false))
 
+// Desktop menu: open at the pointer, then measure and pull it back inside
+// the window. A long menu near the bottom edge used to be cut off.
+const EDGE = 8
+const menuEl = ref<HTMLElement | null>(null)
+const pos = ref<{ top: number; left: number }>({ top: 0, left: 0 })
+let openedAt = 0
+
+watch(
+  () => [props.visible, props.x, props.y] as const,
+  async ([visible]) => {
+    if (!visible) return
+    openedAt = performance.now()
+    pos.value = { top: props.y, left: props.x }
+    await nextTick()
+    const el = menuEl.value
+    if (!el) return
+    const { width, height } = el.getBoundingClientRect()
+    pos.value = {
+      left: Math.max(EDGE, Math.min(props.x, window.innerWidth - width - EDGE)),
+      top: Math.max(EDGE, Math.min(props.y, window.innerHeight - height - EDGE))
+    }
+  },
+  { immediate: true }
+)
+
 function handleDocumentClick() {
+  emit('close')
+}
+
+/**
+ * The pointer menu is anchored to a position in the page, so scrolling has to
+ * close it. The phone sheet is anchored to the screen instead and must stay:
+ * it used to vanish the moment the list glided on after the tap that opened
+ * it (or when the row had to be scrolled into view first).
+ */
+const SCROLL_GRACE_MS = 250
+
+function handleScroll() {
+  if (window.innerWidth < 640) return
+  if (performance.now() - openedAt < SCROLL_GRACE_MS) return
   emit('close')
 }
 
@@ -64,13 +103,13 @@ function handleKeyDown(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('click', handleDocumentClick)
   window.addEventListener('keydown', handleKeyDown)
-  window.addEventListener('scroll', handleDocumentClick, true)
+  window.addEventListener('scroll', handleScroll, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('click', handleDocumentClick)
   window.removeEventListener('keydown', handleKeyDown)
-  window.removeEventListener('scroll', handleDocumentClick, true)
+  window.removeEventListener('scroll', handleScroll, true)
 })
 </script>
 
@@ -86,8 +125,10 @@ onUnmounted(() => {
 
       <!-- Desktop Context Menu (sm+ screens) -->
       <div
-        class="hidden sm:block fixed z-50 min-w-52 bg-vault-900/95 backdrop-blur-xl border border-vault-700/80 rounded-2xl shadow-2xl shadow-black/80 py-1.5 select-none text-xs text-slate-200"
-        :style="{ top: `${y}px`, left: `${x}px` }"
+        ref="menuEl"
+        data-context-menu="pointer"
+        class="hidden sm:block fixed z-50 min-w-52 max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain bg-vault-900/95 backdrop-blur-xl border border-vault-700/80 rounded-2xl shadow-2xl shadow-black/80 py-1.5 select-none text-xs text-slate-200"
+        :style="{ top: `${pos.top}px`, left: `${pos.left}px` }"
         @click.stop
       >
         <!-- Mode 1: Context Menu for an Item -->
@@ -266,12 +307,14 @@ onUnmounted(() => {
     >
       <div
         v-if="visible"
+        data-context-menu="sheet"
         class="sm:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end"
         @click="emit('close')"
         @touchstart.self.prevent="emit('close')"
+        @touchmove.self.prevent
       >
         <div
-          class="bg-vault-900 border-t border-vault-700/80 rounded-t-3xl p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 animate-in slide-in-from-bottom duration-200"
+          class="bg-vault-900 border-t border-vault-700/80 rounded-t-3xl p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 max-h-[85dvh] overflow-y-auto overscroll-contain animate-in slide-in-from-bottom duration-200"
           @click.stop
         >
           <div class="w-12 h-1 bg-vault-700 rounded-full mx-auto mb-1"></div>
@@ -362,11 +405,27 @@ onUnmounted(() => {
             </button>
 
             <button
+              @click="emit('upload-folder'); emit('close')"
+              class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-slate-200"
+            >
+              <Upload :size="18" class="text-emerald-400" />
+              <span>Upload Folder</span>
+            </button>
+
+            <button
               @click="emit('new-folder'); emit('close')"
               class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-slate-200"
             >
               <FolderPlus :size="18" class="text-amber-400" />
               <span>New Folder</span>
+            </button>
+
+            <button
+              @click="emit('new-file'); emit('close')"
+              class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-slate-200"
+            >
+              <FilePlus :size="18" class="text-sky-400" />
+              <span>New File</span>
             </button>
 
             <button
@@ -376,6 +435,22 @@ onUnmounted(() => {
             >
               <ClipboardPaste :size="18" class="text-primary-400" />
               <span>Paste ({{ clipboardCount }} items)</span>
+            </button>
+
+            <button
+              @click="emit('select-all'); emit('close')"
+              class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-slate-200"
+            >
+              <CheckSquare :size="18" class="text-slate-400" />
+              <span>Select All</span>
+            </button>
+
+            <button
+              @click="emit('refresh'); emit('close')"
+              class="flex items-center gap-3 w-full px-4 py-3 rounded-xl hover:bg-vault-800 active:bg-vault-800 text-slate-200"
+            >
+              <RefreshCw :size="18" class="text-slate-400" />
+              <span>Refresh</span>
             </button>
 
             <button

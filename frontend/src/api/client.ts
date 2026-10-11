@@ -160,10 +160,24 @@ export const api = {
     })
   },
 
-  async batchMoveToTrash(paths: string[]): Promise<void> {
+  /**
+   * Move several items to the trash. The server has no batch route, so this
+   * walks the list; one failure no longer hides the rest (it used to stop at
+   * the first error and report nothing), and the names that failed come back
+   * so the caller can say what happened.
+   */
+  async batchMoveToTrash(paths: string[]): Promise<{ moved: number; failed: { path: string; message: string }[] }> {
+    const failed: { path: string; message: string }[] = []
+    let moved = 0
     for (const p of paths) {
-      await api.moveToTrash(p)
+      try {
+        await api.moveToTrash(p)
+        moved++
+      } catch (err) {
+        failed.push({ path: p, message: err instanceof Error ? err.message : 'Failed' })
+      }
     }
+    return { moved, failed }
   },
 
   // Trash Bin

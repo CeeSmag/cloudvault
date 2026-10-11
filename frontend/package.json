@@ -10,6 +10,9 @@
     "lint": "eslint .",
     "type-check": "vue-tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:pc": "playwright test --project=pc",
+    "test:e2e:phone": "playwright test --project=android --project=iphone",
     "check:bundle": "node scripts/check-bundle.mjs"
   },
   "dependencies": {
@@ -24,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.64.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vue/test-utils": "^2.5.1",

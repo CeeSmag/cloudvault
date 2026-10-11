@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
+import { useOptimizeStore } from '../stores/optimize'
 import { useToastStore } from '../stores/toast'
 import { collectDropped } from '../utils/uploadSources'
 import { api } from '../api/client'
@@ -35,7 +36,12 @@ const PreviewModal = defineAsyncComponent(() => import('../components/preview/Pr
 const fileStore = useFileStore()
 const route = useRoute()
 const uploadStore = useUploadStore()
+const optimizeStore = useOptimizeStore()
 const toast = useToastStore()
+
+// The upload and conversion windows sit over the bottom of a phone screen,
+// so the list gets enough room below to scroll clear of them.
+const hudVisible = computed(() => uploadStore.isVisible || optimizeStore.isHUDVisible)
 
 // Modals State
 const showNewModal = ref(false)
@@ -48,9 +54,7 @@ const isPasting = ref(false)
 const previewingItem = ref<FileItem | null>(null)
 
 watch(() => fileStore.previewItem, (val) => {
-  if (val) {
-    previewingItem.value = val
-  }
+  if (val) handlePreview(val)
 })
 
 // Context Menu State
@@ -110,15 +114,13 @@ function openNewItem(type: 'folder' | 'file') {
   showNewModal.value = true
 }
 
+// The menu measures itself and stays inside the window, so the pointer
+// position is passed through unchanged (fixed estimates used to push long
+// menus off the bottom edge).
 function handleContextMenu(event: MouseEvent, item: FileItem) {
   event.preventDefault()
   event.stopPropagation()
-  contextMenu.value = {
-    visible: true,
-    x: Math.min(event.clientX, window.innerWidth - 220),
-    y: Math.min(event.clientY, window.innerHeight - 300),
-    item
-  }
+  contextMenu.value = { visible: true, x: event.clientX, y: event.clientY, item }
 }
 
 function handleBackgroundContextMenu(event: MouseEvent) {
@@ -127,16 +129,7 @@ function handleBackgroundContextMenu(event: MouseEvent) {
     return
   }
   event.preventDefault()
-  const menuWidth = 220
-  const menuHeight = 320
-  const x = Math.min(event.clientX, window.innerWidth - menuWidth)
-  const y = Math.min(event.clientY, window.innerHeight - menuHeight)
-  contextMenu.value = {
-    visible: true,
-    x: Math.max(10, x),
-    y: Math.max(10, y),
-    item: null
-  }
+  contextMenu.value = { visible: true, x: event.clientX, y: event.clientY, item: null }
 }
 
 function handleMainClick(e: MouseEvent) {
@@ -185,21 +178,47 @@ function handleNavigate(item: FileItem) {
 }
 
 function handlePreview(item: FileItem) {
+  // The context menu's "Open Folder" sends folders here too; they are opened,
+  // not previewed (they used to land on the "No Preview Available" card).
+  if (item.is_dir) {
+    fileStore.loadPath(item.path)
+    return
+  }
   previewingItem.value = item
 }
 
+/** True for a drag that carries files (not selected text or a link). */
+function hasFiles(e: DragEvent): boolean {
+  const types = e.dataTransfer?.types
+  return !!types && Array.from(types).includes('Files')
+}
+
+// dragenter/dragleave also fire while the pointer crosses rows inside the
+// page, so they are counted: the overlay only disappears once the drag has
+// really left the window (it used to flicker over every row).
+let dragDepth = 0
+
+function handleDragEnter(e: DragEvent) {
+  if (!hasFiles(e)) return
+  dragDepth++
+  isDragging.value = true
+}
+
 function handleDragOver(e: DragEvent) {
+  if (!hasFiles(e)) return
   e.preventDefault()
   isDragging.value = true
 }
 
 function handleDragLeave(e: DragEvent) {
-  e.preventDefault()
-  isDragging.value = false
+  if (!hasFiles(e)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) isDragging.value = false
 }
 
 async function handleDrop(e: DragEvent) {
   e.preventDefault()
+  dragDepth = 0
   isDragging.value = false
   if (!e.dataTransfer) return
   // Dropped folders are walked so their subfolders are kept.
@@ -264,9 +283,12 @@ async function handleDeleteConfirm() {
   isDeleting.value = true
   try {
     if (fileStore.selectedPaths.has(item.path) && fileStore.selectedCount > 1) {
-      const n = fileStore.selectedCount
-      await fileStore.deleteSelected()
-      toast.success(`Moved ${n} items to the trash`)
+      const { moved, failed } = await fileStore.deleteSelected()
+      if (failed.length) {
+        toast.error(`Moved ${moved} item${moved === 1 ? '' : 's'} to the trash; ${failed.length} could not be moved.`)
+      } else {
+        toast.success(`Moved ${moved} item${moved === 1 ? '' : 's'} to the trash`)
+      }
     } else {
       await fileStore.deleteItem(item.path)
       toast.success(`Moved “${item.name}” to the trash`)
@@ -283,6 +305,7 @@ async function handleDeleteConfirm() {
 <template>
   <div
     class="flex-1 flex flex-col h-dvh overflow-hidden bg-vault-950 relative select-none"
+    @dragenter="handleDragEnter"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
     @drop="handleDrop"
@@ -329,7 +352,8 @@ async function handleDeleteConfirm() {
       id="main-content"
       tabindex="-1"
       aria-label="Files"
-      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-28 md:pb-24 focus:outline-hidden"
+      class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 focus:outline-hidden"
+      :class="hudVisible ? 'pb-[21rem] md:pb-28' : 'pb-28 md:pb-24'"
       @click="handleMainClick"
       @contextmenu.prevent="handleBackgroundContextMenu"
     >

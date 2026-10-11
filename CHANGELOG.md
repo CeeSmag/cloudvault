@@ -6,6 +6,56 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Browser tests for the web interface: Playwright drives the built binary at a
+  PC, an Android and an iPhone viewport (`cd frontend && npm run test:e2e`),
+  covering sign-in, browsing, search, sorting, both view modes, selection,
+  copy/cut/paste, rename, trash and restore, uploads with conflict handling,
+  every preview type, the text editor and the responsive layout. The test
+  server runs with its own temporary HOME and storage. The component and store
+  tests (`npm test`) were extended to drive the same components at a phone and
+  a desktop width with real mouse and touch events.
+- The picture viewer can be pinched to zoom and dragged to pan on a phone,
+  double-tap toggles between fit and 2x, the zoom level is shown and can be
+  reset, and Ctrl+wheel or +/-/0 zoom on a PC. A zoomed picture could not be
+  moved before, so most of it stayed off-screen.
+- The phone action sheet for a folder now offers the same entries as the PC
+  menu: Upload Folder, New File, Select All and Refresh.
+- Copying the Tailscale address or a checksum falls back to the older clipboard
+  method, so it also works over plain HTTP on the LAN, where the browser
+  clipboard API does not exist. A message says so if copying is impossible.
+- Closing the text editor with unsaved changes now asks first.
+- Trashing a whole selection asks for confirmation, like trashing one file,
+  and reports how many were moved and which could not be.
+
+### Fixed
+- Double-clicking (or double-tapping) a file opened it **twice**: previews
+  opened twice and files without a preview were downloaded twice.
+- A single tap right after closing a dialog or a menu could open a file by
+  itself, because browsers keep counting clicks across elements and the app
+  trusted that counter.
+- The phone action sheet closed again the instant the list glided on under it,
+  or when the row had to be scrolled into view first.
+- "Open Folder" in a folder's menu showed "No Preview Available" instead of
+  opening the folder.
+- The text editor kept listening for Ctrl+S after it was closed and saved a
+  file nobody had open any more.
+- Typing in the search box started a full server search per keystroke, and a
+  slow answer for an earlier query could replace the newer results.
+- The upload window covered the selection toolbar and the last rows of the
+  file list on a phone; both now stay reachable.
+- The closed navigation drawer on a phone stayed reachable with Tab and was
+  read out by screen readers; Escape now closes it as well.
+- The phone search bar did not always get the keyboard when opened, and sat
+  under the status bar on notched screens.
+- A context menu opened near the bottom of the window was cut off; it now
+  measures itself and stays inside the screen.
+- The drag-and-drop overlay flickered while dragging over the file list and
+  appeared for dragged text and links, not just files.
+- The breadcrumb strip showed a scrollbar on phones (the class that hides it
+  was never defined).
+- The upload conflict prompt is now a proper modal dialog: the keyboard stays
+  inside it and it cannot be dismissed without answering.
+- A video no longer overflows the player on a short phone screen.
 - Resumable upload spool management: `POST /api/fs/upload` supports `Upload-ID`
   and `Upload-Offset` headers. Dropped uploads preserve partial spools in
   `<root>/.cache/uploads` with a 10-minute grace period. Probe endpoint

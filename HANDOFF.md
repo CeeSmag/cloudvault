@@ -76,6 +76,13 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
+- 2026-10-12: Web-app only, no contract change. The web UI was gone over for
+  phone and PC browsers: double-click/double-tap no longer opens an item twice,
+  a tap right after closing a dialog no longer opens a file, the folder menu's
+  "Open Folder" works, the picture viewer pinches and pans, and the upload
+  window no longer covers the selection bar. Tests: `cd frontend && npm test`
+  and `npm run test:e2e` (Playwright at PC, Android and iPhone viewports
+  against the built binary).
 - 2026-10-11: The server's terminal dashboard was rewritten on Bubble Tea v2 (cursor
   navigation, same look; `--legacy-tui` keeps the old one). Nothing in the
   server <-> client contract changed: same routes, same auth, same `/api/system/*`
@@ -106,9 +113,6 @@ lives in both repos; when it changes, update both.
 - 2026-10-10: the drive reports real free space (`statfs` from `/api/fs/stats`);
   `client.Upload` streams, sends `conflict=overwrite` and `mtimes`, and maps
   413/507. `pkg/fuse` is still read-only: no Create/Write/Mkdir/Rename/Unlink.
-- 2026-10-09: VaultDrive's default mount point is `~/VaultDrive` (not
-  `~/VaultStorage`): distinct from the server's storage folder on purpose.
-- 2026-10-09: default server storage folder renamed to `~/VaultStorage`.
 
 ## Open questions
 

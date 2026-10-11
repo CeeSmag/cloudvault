@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import BaseDialog from '../common/BaseDialog.vue'
 import { useUploadStore } from '../../stores/upload'
 import { formatBytes, formatDate } from '../../utils'
 import {
@@ -27,19 +28,24 @@ function cancel() {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="uploadStore.activeConflict"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs select-none"
-    >
-    <div class="w-full max-w-md bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-6 text-slate-200">
+  <!-- The upload waits for an answer, so the dialog cannot be dismissed
+       (busy): Esc and the backdrop do nothing, Tab stays inside it, and the
+       first button is focused. One of the choices has to be made. -->
+  <BaseDialog
+    v-if="uploadStore.activeConflict"
+    role="alertdialog"
+    busy
+    width-class="max-w-md"
+    @close="() => {}"
+  >
+    <template #default="{ titleId }">
       <!-- Title -->
       <div class="flex items-center gap-3 mb-4">
         <div class="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
           <AlertTriangle :size="22" />
         </div>
         <div>
-          <h3 class="text-base font-semibold text-white">{{ isFolder ? 'Folder Already Exists' : 'File Already Exists' }}</h3>
+          <h3 :id="titleId" class="text-base font-semibold text-white">{{ isFolder ? 'Folder Already Exists' : 'File Already Exists' }}</h3>
           <p class="text-xs text-slate-400">{{ isFolder ? 'A folder with this name is already here' : 'Choose how to resolve this duplicate' }}</p>
         </div>
       </div>
@@ -136,7 +142,6 @@ function cancel() {
           Abort all uploads
         </button>
       </div>
-    </div>
-  </div>
-</Teleport>
+    </template>
+  </BaseDialog>
 </template>

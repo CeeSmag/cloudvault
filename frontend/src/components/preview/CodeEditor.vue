@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { api } from '../../api/client'
 import type { FileItem } from '../../types'
+import ConfirmModal from '../modals/ConfirmModal.vue'
 import { FileCode, Save, Download, X, WrapText, Check } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -23,6 +24,7 @@ const wordWrap = ref(true)
 const error = ref<string | null>(null)
 
 const isDirty = computed(() => content.value !== initialContent.value)
+const showDiscardConfirm = ref(false)
 
 onMounted(async () => {
   try {
@@ -37,6 +39,21 @@ onMounted(async () => {
 
   window.addEventListener('keydown', handleKeyShortcut)
 })
+
+// Without this the editor's Ctrl+S kept working after it was closed and saved
+// a file nobody had open any more.
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeyShortcut)
+})
+
+/** Closing with unsaved edits asks first; an easy mis-tap used to lose them. */
+function requestClose() {
+  if (isDirty.value) {
+    showDiscardConfirm.value = true
+    return
+  }
+  emit('close')
+}
 
 function handleKeyShortcut(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -123,9 +140,10 @@ const lineCount = computed(() => {
         </a>
 
         <button
-          @click="emit('close')"
+          @click="requestClose"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Close (Esc)"
+          aria-label="Close editor"
         >
           <X :size="20" />
         </button>
@@ -151,5 +169,16 @@ const lineCount = computed(() => {
         ></textarea>
       </div>
     </div>
+
+    <ConfirmModal
+      v-if="showDiscardConfirm"
+      title="Discard changes?"
+      :message="`“${item.name}” has unsaved changes. Close the editor and lose them?`"
+      confirm-text="Discard"
+      cancel-text="Keep editing"
+      danger
+      @confirm="showDiscardConfirm = false; emit('close')"
+      @cancel="showDiscardConfirm = false"
+    />
   </div>
 </template>

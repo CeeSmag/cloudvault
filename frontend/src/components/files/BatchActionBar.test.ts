@@ -1,13 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import BatchActionBar from './BatchActionBar.vue'
+import { api } from '../../api/client'
 import { useFileStore } from '../../stores/files'
+import { useUploadStore } from '../../stores/upload'
+import { useToastStore } from '../../stores/toast'
 import type { FileItem } from '../../types'
 
 const item = (name: string, is_dir = false): FileItem => ({
   name, path: '/' + name, is_dir, size: 10, mime_type: '', created_at: 0, modified_at: 0, permissions: ''
 })
+
+function dialogButton(label: string): HTMLButtonElement {
+  const b = Array.from(document.querySelectorAll('[role=alertdialog] button')).find((n) =>
+    n.textContent?.trim().startsWith(label)
+  )
+  if (!b) throw new Error(`no button "${label}"`)
+  return b as HTMLButtonElement
+}
 
 describe('selection download options', () => {
   let clicked: { href: string; download: string }[]
@@ -59,5 +70,111 @@ describe('selection download options', () => {
     w = mount(BatchActionBar)
     expect(w.find('[aria-label="Download selected files"]').exists()).toBe(false)
     expect(w.find('[aria-label="Download selection as one zip file"]').exists()).toBe(true)
+  })
+})
+
+describe('selection actions', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    vi.spyOn(api, 'getStats').mockResolvedValue({} as never)
+  })
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('shows how many items are selected and how big they are', () => {
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg'), item('b.pdf')]
+    store.selectAll()
+    const w = mount(BatchActionBar)
+    expect(w.text()).toContain('2')
+    expect(w.text()).toContain('20 B')
+  })
+
+  it('copies and cuts, saying where to paste', async () => {
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg')]
+    store.selectAll()
+    const w = mount(BatchActionBar, { attachTo: document.body })
+    await w.get('button[title="Copy"]').trigger('click')
+    expect(store.clipboard).toEqual({ op: 'copy', paths: ['/a.jpg'] })
+    expect(useToastStore().toasts.at(-1)?.message).toContain('1 item copied')
+    await w.get('button[title="Cut"]').trigger('click')
+    expect(store.clipboard.op).toBe('cut')
+    expect(useToastStore().toasts.at(-1)?.message).toContain('1 item cut')
+  })
+
+  it('asks before trashing the whole selection, and reports the result', async () => {
+    const trash = vi.spyOn(api, 'moveToTrash').mockResolvedValue({ success: true } as never)
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg'), item('b.pdf')]
+    store.selectAll()
+    const w = mount(BatchActionBar, { attachTo: document.body })
+    await w.get('button[aria-label="Move selection to Trash"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[role=alertdialog]')!.textContent).toContain('Move 2 selected items')
+    expect(trash).not.toHaveBeenCalled()
+    dialogButton('Move to Trash').click()
+    await flushPromises()
+    expect(trash).toHaveBeenCalledTimes(2)
+    expect(useToastStore().toasts.at(-1)?.message).toBe('Moved 2 items to the trash')
+  })
+
+  it('can be backed out of', async () => {
+    const trash = vi.spyOn(api, 'moveToTrash')
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg')]
+    store.selectAll()
+    const w = mount(BatchActionBar, { attachTo: document.body })
+    await w.get('button[aria-label="Move selection to Trash"]').trigger('click')
+    await flushPromises()
+    dialogButton('Cancel').click()
+    await flushPromises()
+    expect(trash).not.toHaveBeenCalled()
+    expect(store.selectedCount).toBe(1)
+  })
+
+  it('names the files it could not trash instead of stopping silently', async () => {
+    vi.spyOn(api, 'moveToTrash').mockImplementation(async (path: string) => {
+      if (path === '/b.pdf') throw new Error('Permission denied')
+      return { success: true } as never
+    })
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg'), item('b.pdf'), item('c.txt')]
+    store.selectAll()
+    const w = mount(BatchActionBar, { attachTo: document.body })
+    await w.get('button[aria-label="Move selection to Trash"]').trigger('click')
+    await flushPromises()
+    dialogButton('Move to Trash').click()
+    await flushPromises()
+    // All three were attempted, not just the ones before the failure.
+    expect(api.moveToTrash).toHaveBeenCalledTimes(3)
+    const toast = useToastStore().toasts.at(-1)!
+    expect(toast.kind).toBe('error')
+    expect(toast.message).toBe('Moved 2 items to the trash; 1 could not be moved.')
+  })
+
+  it('clears the selection', async () => {
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg')]
+    store.selectAll()
+    const w = mount(BatchActionBar)
+    await w.get('button[title="Deselect"]').trigger('click')
+    expect(store.selectedCount).toBe(0)
+  })
+
+  it('moves out of the way of the upload window on a phone', async () => {
+    const store = useFileStore()
+    store.rawItems = [item('a.jpg')]
+    store.selectAll()
+    const upload = useUploadStore()
+    const w = mount(BatchActionBar)
+    expect(w.get('.fixed').classes().join(' ')).toContain('bottom-[max(1rem,env(safe-area-inset-bottom))]')
+    upload.isVisible = true
+    await w.vm.$nextTick()
+    const classes = w.get('.fixed').classes().join(' ')
+    expect(classes).toContain('top-[calc(env(safe-area-inset-top)+3.75rem)]')
+    expect(classes).toContain('sm:bottom-[max(1rem,env(safe-area-inset-bottom))]')
   })
 })

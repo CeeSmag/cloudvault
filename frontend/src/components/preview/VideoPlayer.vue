@@ -168,7 +168,7 @@ async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
   await nextTick()
   if (videoRef.value) {
     videoRef.value.load()
-    videoRef.value.play().catch(() => {
+    videoRef.value.play()?.catch(() => {
       // Autoplay blocked: the user starts playback with the controls.
     })
   }
@@ -204,7 +204,7 @@ function setMode(mode: StreamMode) {
   isBuffering.value = true
   if (videoRef.value) {
     videoRef.value.load()
-    videoRef.value.play().catch(() => {})
+    videoRef.value.play()?.catch(() => {})
   }
 }
 
@@ -269,7 +269,7 @@ async function playOptimizedVersion() {
   if (videoRef.value) {
     videoRef.value.src = api.getRawUrl(targetPath)
     videoRef.value.load()
-    videoRef.value.play().catch((err) => {
+    videoRef.value.play()?.catch((err) => {
       console.warn('Direct play catch:', err)
     })
   }
@@ -576,7 +576,7 @@ async function triggerOptimize() {
         autoplay
         playsinline
         preload="auto"
-        class="max-h-[82vh] max-w-full rounded-xl shadow-2xl border border-vault-800/60 bg-black transition-opacity duration-200"
+        class="max-h-full max-w-full rounded-xl shadow-2xl border border-vault-800/60 bg-black transition-opacity duration-200"
         :class="{ 'opacity-60': isBuffering && !hasError, 'invisible': hasError }"
         :src="videoSrc"
         @waiting="isBuffering = true"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFileStore } from '../../stores/files'
 import { useAuthStore } from '../../stores/auth'
@@ -44,6 +44,7 @@ watch(
 
 const searchInput = ref<string>('')
 const isMobileSearchOpen = ref<boolean>(false)
+const mobileSearchEl = ref<HTMLInputElement | null>(null)
 const isMobileMenuOpen = ref<boolean>(false)
 const isDesktopSortOpen = ref<boolean>(false)
 const isSortModalOpen = ref<boolean>(false)
@@ -83,16 +84,42 @@ const emit = defineEmits<{
   (e: 'new-file'): void
 }>()
 
+// Each search walks the folder tree on the server, so the keystrokes are
+// let settle first: typing "report" now sends one search instead of six.
+const SEARCH_DEBOUNCE_MS = 250
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
 function onSearch() {
   fileStore.searchQuery = searchInput.value
-  fileStore.performServerSearch(searchInput.value)
+  const q = searchInput.value
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    fileStore.performServerSearch(q)
+  }, SEARCH_DEBOUNCE_MS)
 }
 
 function clearSearch() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
   searchInput.value = ''
   fileStore.searchQuery = ''
   fileStore.performServerSearch('')
   isMobileSearchOpen.value = false
+}
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+// Safari ignores `autofocus` on an element inserted later, so the field is
+// focused by hand when the phone search bar opens.
+async function openMobileSearch() {
+  isMobileSearchOpen.value = true
+  await nextTick()
+  mobileSearchEl.value?.focus()
 }
 
 function triggerFileUpload() {
@@ -149,18 +176,19 @@ function navigateUp() {
     <!-- Mobile Full-Width Search Overlay -->
     <div
       v-if="isMobileSearchOpen"
-      class="absolute inset-x-0 inset-y-0 bg-vault-900 z-40 px-3 flex items-center gap-2 md:hidden"
+      class="absolute inset-x-0 inset-y-0 bg-vault-900 z-40 px-3 flex items-center gap-2 md:hidden pt-[env(safe-area-inset-top)]"
     >
       <Search :size="16" class="text-slate-400 shrink-0" />
       <input
+        ref="mobileSearchEl"
         v-model="searchInput"
         @input="onSearch"
         @keydown.esc="clearSearch"
         type="search"
+        enterkeyhint="search"
         aria-label="Search files"
         placeholder="Search files in vault…"
-        autofocus
-        class="flex-1 bg-vault-950 border border-vault-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-primary-500"
+        class="flex-1 min-w-0 bg-vault-950 border border-vault-700 rounded-lg px-3 py-2 text-base text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-primary-500"
       />
       <button
         @click="clearSearch"
@@ -242,7 +270,7 @@ function navigateUp() {
     <div class="flex items-center gap-1 md:gap-1.5 shrink-0">
       <!-- Mobile Search Icon Button -->
       <button
-        @click="isMobileSearchOpen = true"
+        @click="openMobileSearch"
         class="p-2 md:hidden text-slate-300 hover:text-white hover:bg-vault-800 rounded-lg transition-colors"
         title="Search"
         aria-label="Search"
@@ -275,6 +303,7 @@ function navigateUp() {
       <button
         @click="triggerFileUpload"
         title="Upload Files"
+        aria-label="Upload Files"
         class="px-2.5 md:px-3 py-1.5 bg-primary-600 hover:bg-primary-500 active:bg-primary-700 text-white rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium shadow-md shadow-primary-900/30"
       >
         <Upload :size="15" />
@@ -406,6 +435,8 @@ function navigateUp() {
               class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs md:hidden"
               @click="isMobileMenuOpen = false"
               @touchstart.self.prevent="isMobileMenuOpen = false"
+              @touchmove.self.prevent
+              @keydown.esc="isMobileMenuOpen = false"
             >
               <div
                 class="absolute top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 w-56 bg-vault-900 border border-vault-700/80 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-200 select-none divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-150"
@@ -495,6 +526,7 @@ function navigateUp() {
               class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
               @click="isSortModalOpen = false"
               @touchstart.self.prevent="isSortModalOpen = false"
+              @touchmove.self.prevent
             >
               <div
                 class="w-full sm:max-w-sm bg-vault-900 border border-vault-700/80 rounded-t-3xl sm:rounded-2xl shadow-2xl p-4 sm:p-5 text-xs text-slate-200 select-none pb-[calc(env(safe-area-inset-bottom)+1.25rem)] sm:pb-5 animate-in fade-in slide-in-from-bottom duration-200 max-h-[85vh] overflow-y-auto"
