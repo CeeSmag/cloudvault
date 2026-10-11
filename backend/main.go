@@ -149,6 +149,8 @@ func runServer() {
 
 	// Start 30-day trash cleanup background worker
 	startTrashCleanerBackgroundWorker()
+	// Start stale upload spool reaper (every 5 minutes, 30m TTL for orphaned spools)
+	startUploadSpoolReaper()
 
 	mux := newRouter()
 
@@ -194,10 +196,25 @@ func runServer() {
 		close(done)
 	}()
 
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := listenTCPWithKeepAlive(listenAddr, 15*time.Second)
+	if err != nil {
+		log.Fatalf("Server failed to bind %s: %v", listenAddr, err)
+	}
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("Server terminated: %v", err)
 	}
 	<-done
+}
+
+func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener, error) {
+	lc := net.ListenConfig{
+		KeepAlive: keepAlive,
+	}
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return newKeepAliveListener(ln, keepAlive), nil
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -249,11 +266,6 @@ func newRouter() *http.ServeMux {
 	mux.Handle("/api/system/tailscale", system(allowMethods(handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
 	mux.Handle("/api/system/tailscale/login", system(allowMethods(handleTailscaleLogin, http.MethodPost)))
 	mux.Handle("/api/system/reset", system(allowMethods(handleSystemReset, http.MethodPost)))
-
-	// WebDAV for the drive app and other WebDAV clients (app-password auth)
-	dav := newDAVHandler()
-	mux.Handle(davPrefix, dav)
-	mux.Handle(davPrefix+"/", dav)
 
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(allowMethods(handleRawFile, http.MethodGet, http.MethodHead)))
@@ -320,7 +332,11 @@ func dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/list" && isGetOrHead:
 		handleListDir(w, r)
-	case path == "/upload" && r.Method == http.MethodPost:
+	case (path == "/upload/status" || path == "/upload/resume") && isGetOrHead:
+		handleUploadStatus(w, r)
+	case path == "/upload" && r.Method == http.MethodHead:
+		handleUploadStatus(w, r)
+	case (path == "/upload" || path == "/upload/resume") && r.Method == http.MethodPost:
 		handleUpload(w, r)
 	case (path == "/new" || path == "/mkdir") && r.Method == http.MethodPost:
 		handleNewItem(w, r)

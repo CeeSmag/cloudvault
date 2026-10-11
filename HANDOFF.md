@@ -59,10 +59,11 @@ lives in both repos; when it changes, update both.
   It is for the `cp -p` order (the time is set after the file is closed) and
   honors `If-Match`. Note the ETag covers size and mtime, so setting the time
   changes the tag: use the one this call answers.
-- WebDAV at `/dav/` is the other way in (e.g. OS network drives): HTTP Basic,
-  username ignored, password must be an app password from the dashboard
-  ("Drive App Passwords"); the master password does not work there. Being
-  removed: the client never used it.
+- WebDAV (`/dav/`) and app passwords are gone (removed 2026-10-10): the JSON
+  API above is the only way in and the master password the only credential.
+  `/dav/` is no longer a route, so it falls through to the web-app catch-all
+  like any other unknown path: `PROPFIND` and the other WebDAV methods get
+  405, a `GET` gets the SPA shell. Only `/api/*` answers a JSON 404.
 - 401 bodies carry a reason code: `no_password` or `bad_password`. Failed logins
   are throttled per IP (429 with Retry-After); 503 means the server is locked
   after Reset All.
@@ -75,6 +76,16 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
+- 2026-10-11: Resumable upload support added: `Upload-ID` and `Upload-Offset` in
+  `POST /api/fs/upload`, status probe at `GET /api/fs/upload/status?upload_id=…`
+  and `HEAD /api/fs/upload`, partial spool preservation on network drop with
+  10-minute grace period, 30-minute stale spool reaper in `<root>/.cache/uploads`,
+  and 15s TCP keep-alive on listeners.
+- 2026-10-10: WebDAV (`/dav/`) and app passwords were removed, with the
+  dashboard's `[7] Drive App Passwords`. Nothing the clients use changed --
+  they always signed in through `POST /api/login`. The quick actions moved up
+  a number: `[8]`-`[14]` are now `[7]`-`[13]` (Max Upload Size `[10]`, Reset
+  All `[13]`), and the setup steps are `[1]`-`[6]`.
 - 2026-10-10: the four write-path gaps above: `If-Match` on
   `upload`/`cut`/`trash` with ETags in the answers, 400 for a misnamed file
   part, `trash_bytes` in stats and `"permanent": true` on `trash`, and the new
@@ -85,7 +96,7 @@ lives in both repos; when it changes, update both.
   by the free space minus `disk_reserve_mb` (default 10 GB). `/api/fs/stats`
   gained `disk_reserve_bytes`, `upload_available_bytes` and
   `max_upload_bytes`; 507 `insufficient_storage` is now also what a too-big
-  upload gets when space (not the limit) is the problem, on `/dav/` too.
+  upload gets when space (not the limit) is the problem.
 - 2026-10-10: the drive reports real free space (`statfs` from `/api/fs/stats`);
   `client.Upload` streams, sends `conflict=overwrite` and `mtimes`, and maps
   413/507. `pkg/fuse` is still read-only: no Create/Write/Mkdir/Rename/Unlink.
@@ -95,12 +106,5 @@ lives in both repos; when it changes, update both.
 
 ## Open questions
 
-- Resumable upload (id + offset) is the one write-path ask still open: a
-  reconnect restarts from zero. The size half is done -- `max_upload_mb: 0` is
-  really unlimited (bounded by free space minus the 10 GB reserve), so a 40 GB
-  video can be pasted once the server sets it; the default is still 5000 MB,
-  and clients should read `max_upload_bytes` from `/api/fs/stats` rather than
-  assume. Everything else from that list (atomic uploads, 507, `If-Match`,
-  ETags in write answers, permanent delete, standalone mtime) is done.
 - `If-Match` is not wired into `/api/fs/rename`, `/api/fs/copy` or
   `/api/fs/content` yet; the drive does not use them. Say so if that changes.

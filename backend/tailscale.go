@@ -210,6 +210,7 @@ func (et *EmbeddedTailscale) listenTLS(ctx context.Context) {
 		go et.listenHTTP(ctx)
 		return
 	}
+	lnTLS = newKeepAliveListener(lnTLS, 15*time.Second)
 
 	et.mu.Lock()
 	et.listenerTLS = lnTLS
@@ -227,6 +228,7 @@ func (et *EmbeddedTailscale) listenHTTPRedirect(ctx context.Context) {
 		LogWarn("TSNET", "Could not bind HTTP redirect listener on :80: %v", err)
 		return
 	}
+	lnHTTP = newKeepAliveListener(lnHTTP, 15*time.Second)
 
 	et.mu.Lock()
 	et.listenerHTTP = lnHTTP
@@ -253,6 +255,7 @@ func (et *EmbeddedTailscale) listenHTTP(ctx context.Context) {
 		LogError("TSNET", err, "Failed to bind Tailscale HTTP listener on :80")
 		return
 	}
+	lnHTTP = newKeepAliveListener(lnHTTP, 15*time.Second)
 
 	et.mu.Lock()
 	et.listenerHTTP = lnHTTP

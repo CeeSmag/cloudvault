@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Resumable upload spool management: `POST /api/fs/upload` supports `Upload-ID`
+  and `Upload-Offset` headers. Dropped uploads preserve partial spools in
+  `<root>/.cache/uploads` with a 10-minute grace period. Probe endpoint
+  `GET /api/fs/upload/status?upload_id=<id>` (and `HEAD /api/fs/upload`) returns
+  current `received_bytes` and `Upload-Offset`. Reconnecting with `Upload-Offset`
+  appends remaining bytes directly to the spool file.
+- Background stale upload spool reaper: runs every 5 minutes and purges orphaned
+  files in `<root>/.cache/uploads` older than 30 minutes.
+- Download stream resilience: verified `Accept-Ranges: bytes` and `ETag` on
+  `handleRawFile`, and enabled 15-second TCP Keep-Alive on local and Tailscale listeners.
 - `If-Match` now works on the write endpoints too (`/api/fs/upload`,
   `/api/fs/cut`, `/api/fs/trash`), not only on `/api/fs/raw`: a tag that no
   longer matches answers `412` with the code `etag_mismatch` and changes
@@ -23,14 +33,12 @@ All notable changes to this project are documented here. The format follows
 - `/api/fs/stats` reports `trash_bytes` next to `trash_count`: the total size
   the trash manifests recorded, i.e. what emptying the trash would free.
 - `max_upload_mb: 0` now really means unlimited: the only bound is the free
-  disk space, minus the space kept for the system. Dashboard `[11] Max Upload
-  Size` accepts `0`, as does `--max-upload 0`; the web API and WebDAV apply
-  the same bound. Before, `0` rejected every upload on `/api/fs/upload`
+  disk space, minus the space kept for the system. Dashboard `[10] Max Upload
+  Size` accepts `0`, as does `--max-upload 0`. Before, `0` rejected every upload on `/api/fs/upload`
   although it was documented as unlimited.
 - New `disk_reserve_mb` setting (default `10240`, i.e. 10 GB): uploads never
   use the last 10 GB of the storage disk, so a full disk cannot take the
-  system down. The reserve applies to both the web API and WebDAV, with or
-  without a configured upload limit, and it is re-checked while a file is
+  system down. The reserve applies with or without a configured upload limit, and it is re-checked while a file is
   written, not only from `Content-Length`.
 - `/api/fs/stats` reports `disk_reserve_bytes`, `upload_available_bytes`
   (free space minus the reserve) and `max_upload_bytes` (the largest upload
@@ -40,8 +48,8 @@ All notable changes to this project are documented here. The format follows
   after a long transfer, and warns when a whole selection does not fit.
 
 ### Changed
-- Dashboard `[11] Max Upload Size` now restarts the server itself after saving
-  a new limit, so the limit applies right away instead of only after `[9]
+- Dashboard `[10] Max Upload Size` now restarts the server itself after saving
+  a new limit, so the limit applies right away instead of only after `[8]
   Restart Server`. The restart needs sudo and is skipped when the server is
   not running (it reads the limit at startup) and when the value did not
   change, so uploads in flight are not dropped for nothing.
@@ -52,7 +60,7 @@ All notable changes to this project are documented here. The format follows
   completes, so the destination no longer depends on the order a client sends
   the form fields in.
 - An upload that is refused for lack of space answers 507 with
-  `{"code":"insufficient_storage"}` (on WebDAV too); 413 now means only that
+  `{"code":"insufficient_storage"}`; 413 now means only that
   the configured `max_upload_mb` was exceeded.
 - New installs keep their files in `~/VaultStorage` instead of `~/cloudvault`.
   An existing `~/cloudvault` that really holds a storage (it has the `.trash`
@@ -94,6 +102,20 @@ All notable changes to this project are documented here. The format follows
   read/write timeouts, so long uploads and video streams are not cut).
 - SIGTERM / Ctrl+C shut the server down gracefully: running requests get up
   to 5 s to finish, then the embedded Tailscale node stops.
+
+### Removed
+- WebDAV (`/dav/`) and app passwords are gone, with the dashboard's
+  `[7] Drive App Passwords`. The endpoint only ever accepted an app password
+  created in that menu, and no client used it: VaultDrive and the web app sign
+  in through `POST /api/login` with the master password. `/dav/` is no longer
+  a route, so `PROPFIND` and the other WebDAV methods answer 405, and the
+  `app_passwords` key is dropped from the config file the next time it is
+  saved.
+- Because setup step `[7]` is gone, the Quick Actions moved up a number:
+  `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, `[10]` Max
+  Upload Size, `[11]` Keep Deleted Files, `[12]` Diagnostics & Logs,
+  `[13]` Reset All Settings, `[99]` Uninstall. The setup steps are `[1]`-`[6]`
+  and the letter keys (o, r, x, d, t, s, l, q) are unchanged.
 
 ### Added
 - Dashboard: a **First-Time Setup** list above the quick actions, with the
