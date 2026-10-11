@@ -172,32 +172,6 @@ func TestBearerBruteForceIsThrottled(t *testing.T) {
 	}
 }
 
-func TestWebDAVThrottleAndCodes(t *testing.T) {
-	srv, pass := setupDAV(t)
-	failedLoginsMu.Lock()
-	failedLogins = make(map[string][]time.Time)
-	failedLoginsMu.Unlock()
-	t.Cleanup(func() {
-		failedLoginsMu.Lock()
-		failedLogins = make(map[string][]time.Time)
-		failedLoginsMu.Unlock()
-	})
-	r := davDo(t, srv, "", "PROPFIND", "/dav/", "", nil)
-	if r.StatusCode != 401 || !strings.Contains(readBody(r), `"code":"no_password"`) {
-		t.Fatalf("no credentials: %d", r.StatusCode)
-	}
-	for i := 0; i < maxFailedLogins; i++ {
-		r = davDo(t, srv, "wrong", "PROPFIND", "/dav/", "", nil)
-		if i == 0 && !strings.Contains(readBody(r), `"code":"bad_password"`) {
-			t.Fatal("expected bad_password")
-		}
-	}
-	r = davDo(t, srv, pass, "PROPFIND", "/dav/", "", nil)
-	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
-		t.Fatalf("WebDAV brute force: %d", r.StatusCode)
-	}
-}
-
 func TestLoginRetryAfter(t *testing.T) {
 	failedLoginsMu.Lock()
 	failedLogins = map[string][]time.Time{}

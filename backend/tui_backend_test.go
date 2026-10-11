@@ -84,27 +84,6 @@ func TestRealBackendSetConfig(t *testing.T) {
 	}
 }
 
-func TestRealBackendAppPasswords(t *testing.T) {
-	b := realTestBackend(t)
-	plain, err := b.NewAppPassword("  Laptop  ")
-	if err != nil || plain == "" {
-		t.Fatal(err)
-	}
-	cfg := loadConfig()
-	if len(cfg.AppPasswords) != 1 || cfg.AppPasswords[0].Name != "Laptop" {
-		t.Fatalf("saved: %+v", cfg.AppPasswords)
-	}
-	if _, ok := checkAppPassword(plain); !ok {
-		t.Fatal("the shown password works")
-	}
-	if _, err := b.Do(actRevokeApp, "nope"); err == nil {
-		t.Fatal("unknown ID")
-	}
-	if _, err := b.Do(actRevokeApp, cfg.AppPasswords[0].ID); err != nil || len(loadConfig().AppPasswords) != 0 {
-		t.Fatalf("revoke: %v", err)
-	}
-}
-
 func TestRealBackendTailscaleToggleWhileServiceDown(t *testing.T) {
 	b := realTestBackend(t)
 	msg, err := b.Do(actTSHTTPS, "")

@@ -47,7 +47,6 @@ type dashBackend interface {
 	SudoAuth() error
 	FollowJournal()
 
-	NewAppPassword(name string) (string, error)
 	CanOpenBrowser() bool
 	OpenURL(url string) error
 	ExportReport() exportResult
@@ -70,7 +69,6 @@ const (
 	actResetAll     = "reset_all"
 	actFirewallOpen = "firewall_allow"
 	actFirewallShut = "firewall_block"
-	actRevokeApp    = "apppass_revoke" // arg: app password ID
 	actDebug        = "debug_toggle"
 )
 
@@ -290,14 +288,6 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Port %s blocked (%d firewall rule(s) removed).", listenPort(cfg.ListenAddr), len(removed)), nil
-	case actRevokeApp:
-		if !revokeAppPassword(&cfg, arg) {
-			return "", errors.New("no app password with that ID")
-		}
-		if err := saveConfig(&cfg); err != nil {
-			return "", fmt.Errorf("could not save: %w", err)
-		}
-		return "Revoked. Devices using it are signed out.", nil
 	case actDebug:
 		on := !(cfg.Debug || IsVerboseDebug())
 		SetVerboseDebug(on)
@@ -451,25 +441,6 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 		return msg + ` If the name is taken in your tailnet, Tailscale adds "-1".`, nil
 	}
 	return "", fmt.Errorf("unknown setting %q", key)
-}
-
-// NewAppPassword creates and saves an app password; the plain text is
-// returned once for the user to copy.
-func (b *realBackend) NewAppPassword(name string) (string, error) {
-	defer b.Refresh()
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "Drive"
-	}
-	if r := []rune(name); len(r) > 40 {
-		name = string(r[:40])
-	}
-	cfg := b.Config()
-	plain, _ := newAppPassword(&cfg, name)
-	if err := saveConfig(&cfg); err != nil {
-		return "", fmt.Errorf("could not save: %w", err)
-	}
-	return plain, nil
 }
 
 // ---------------------------------------------------------------------------

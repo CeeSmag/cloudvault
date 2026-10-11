@@ -55,8 +55,8 @@ const (
 )
 
 // loginRetryAfter returns how long ip must wait before trying a password
-// again (0 when it may try now). The /api/login, API-header and WebDAV
-// failures all count in this one per-IP limiter.
+// again (0 when it may try now). The /api/login and API-header failures
+// all count in this one per-IP limiter.
 func loginRetryAfter(ip string) time.Duration {
 	failedLoginsMu.Lock()
 	defer failedLoginsMu.Unlock()

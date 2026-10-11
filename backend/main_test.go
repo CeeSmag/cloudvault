@@ -14,7 +14,7 @@ var testHome string
 
 // TestMain points HOME and the XDG folders at a temporary directory before
 // any test runs, so no test can read or change the real ~/.config (the
-// CloudVault config, app passwords or the Tailscale login).
+// CloudVault config or the Tailscale login).
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "cloudvault-test-home-*")
 	if err != nil {

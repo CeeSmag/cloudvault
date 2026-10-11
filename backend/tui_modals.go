@@ -44,23 +44,6 @@ type typedBox struct {
 	onEmpty func(*dashApp)
 }
 
-// noticeBox shows a message until Enter or Esc.
-type noticeBox struct {
-	title string
-	lines []string
-}
-
-type pickOption struct {
-	label, detail string
-	run           func(*dashApp)
-}
-
-type pickerBox struct {
-	title, intro string
-	options      []pickOption
-	cursor       int
-}
-
 // loginState follows one Tailscale login on the server.
 type loginState struct {
 	force     bool
@@ -73,7 +56,7 @@ type loginState struct {
 
 func (a *dashApp) closeModal() {
 	a.modal = modalNone
-	a.edit, a.confirm, a.typed, a.notice, a.picker, a.login = nil, nil, nil, nil, nil, nil
+	a.edit, a.confirm, a.typed, a.login = nil, nil, nil, nil
 }
 
 func (a *dashApp) openEdit(f *editField) {
@@ -92,18 +75,6 @@ func (a *dashApp) askTyped(t *typedBox) {
 	a.closeModal()
 	a.typed = t
 	a.modal = modalTyped
-}
-
-func (a *dashApp) showNotice(title string, lines ...string) {
-	a.closeModal()
-	a.notice = &noticeBox{title: title, lines: lines}
-	a.modal = modalNotice
-}
-
-func (a *dashApp) openPicker(p *pickerBox) {
-	a.closeModal()
-	a.picker = p
-	a.modal = modalPicker
 }
 
 // ---------------------------------------------------------------------------
@@ -128,12 +99,6 @@ func (a *dashApp) handleModalKey(ev keyEvent) {
 		}
 	case modalTyped:
 		a.typedKey(ev)
-	case modalNotice:
-		if ev.kind == keyEnter || ev.kind == keyEsc || ev.is('q', 'Q') {
-			a.closeModal()
-		}
-	case modalPicker:
-		a.pickerKey(ev)
 	case modalLogin:
 		a.loginKey(ev)
 	case modalStop:
@@ -248,30 +213,6 @@ func (a *dashApp) typedKey(ev keyEvent) {
 	}
 }
 
-func (a *dashApp) pickerKey(ev keyEvent) {
-	p := a.picker
-	if p == nil || len(p.options) == 0 {
-		a.closeModal()
-		return
-	}
-	switch {
-	case ev.kind == keyEsc || ev.is('q', 'Q'):
-		a.closeModal()
-	case ev.kind == keyUp:
-		p.cursor = max(p.cursor-1, 0)
-	case ev.kind == keyDown:
-		p.cursor = min(p.cursor+1, len(p.options)-1)
-	case ev.kind == keyEnter:
-		run := p.options[p.cursor].run
-		a.closeModal()
-		run(a)
-	case ev.kind == keyRune && ev.r >= '1' && ev.r <= '9' && int(ev.r-'1') < len(p.options):
-		run := p.options[ev.r-'1'].run
-		a.closeModal()
-		run(a)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Ctrl+Q
 // ---------------------------------------------------------------------------
@@ -280,7 +221,7 @@ func stopLines() []string {
 	return []string{
 		colYellow + "Warning:" + ansiReset + " this STOPS the CloudVault service, not just the dashboard.",
 		"• The web app stops answering on every device.",
-		"• VaultDrive drives and WebDAV clients disconnect; uploads in progress fail.",
+		"• VaultDrive disconnects; uploads in progress fail.",
 		"• Remote access over Tailscale stops.",
 		"• The tray icon closes too.",
 		"",
@@ -362,7 +303,7 @@ func (a *dashApp) openResetAll() {
 		title: "Reset All Settings",
 		lines: []string{
 			"This deletes:",
-			"• the config file " + a.displayPath(a.b.Snapshot().ConfigFile) + ": master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings",
+			"• the config file " + a.displayPath(a.b.Snapshot().ConfigFile) + ": master password, port, storage path setting, upload and trash limits, Tailscale settings",
 			"• this server's Tailscale identity",
 			"",
 			colNeonGreen + "NOT touched:" + ansiReset + " your stored files (" + a.displayPath(a.cfg.StorageDir) + "), the trash, and the installed program and service.",
@@ -673,16 +614,6 @@ func (a *dashApp) modalBox(cols, rows int) []string {
 			}
 			return popup(t.title, w, append(body, keyCap("Esc")+" Cancel"))
 		}
-	case modalNotice:
-		if n := a.notice; n != nil {
-			w := modalWidth(cols, 70)
-			body := wrapLines(n.lines, w-4)
-			return popup(n.title, w, append(body, "", keyCap("Enter")+" Close"))
-		}
-	case modalPicker:
-		if p := a.picker; p != nil {
-			return a.pickerModal(p, cols)
-		}
 	case modalLogin:
 		if a.login != nil {
 			return a.loginModal(cols, rows)
@@ -693,36 +624,6 @@ func (a *dashApp) modalBox(cols, rows int) []string {
 		return popup("Stop CloudVault and Exit?", w, append(body, "", keyCap("Enter")+" Stop & exit    "+keyCap("Esc")+" Cancel"))
 	}
 	return nil
-}
-
-func (a *dashApp) pickerModal(p *pickerBox, cols int) []string {
-	w := modalWidth(cols, 72)
-	iw := w - 4
-	var body []string
-	if p.intro != "" {
-		body = append(body, wrapLines([]string{p.intro}, iw)...)
-		body = append(body, "")
-	}
-	for i, o := range p.options {
-		marker := "  "
-		if i == p.cursor {
-			marker = colBrightCyan + "› " + ansiReset
-		}
-		num := " "
-		if i < 9 {
-			num = colBrightCyan + fmt.Sprint(i+1) + ansiReset
-		}
-		line := fmt.Sprintf("%s%s  %s", marker, num, o.label)
-		if i == p.cursor {
-			line = ansiBold + line
-		}
-		body = append(body, line)
-		if o.detail != "" {
-			body = append(body, "     "+colMuted+o.detail+ansiReset)
-		}
-	}
-	body = append(body, "", keyCap("↑↓")+" Move  "+keyCap("Enter")+" Choose  "+keyCap("Esc")+" Cancel")
-	return popup(p.title, w, body)
 }
 
 func (a *dashApp) loginModal(cols, rows int) []string {

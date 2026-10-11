@@ -31,7 +31,6 @@ const (
 	viewStreams
 	viewTailscale // [6] Remote Access (Tailscale)
 	viewPort      // [5] Local Network Access
-	viewDrive     // [7] Drive App Passwords
 )
 
 type modalKind int
@@ -46,8 +45,6 @@ const (
 	modalEdit    // one line of text (secrets masked)
 	modalConfirm // Enter accepts, Esc cancels
 	modalTyped   // type a word (reset, uninstall, yes) to confirm
-	modalNotice  // a message to read; Enter or Esc closes
-	modalPicker  // choose from a list
 	modalLogin   // Tailscale QR code / web link login
 	modalStop    // Ctrl+Q
 )
@@ -72,13 +69,13 @@ const (
 	cmdWait        = 350 * time.Millisecond // wait for a 2nd digit after "1" / "9"
 	flashDuration  = 2500 * time.Millisecond
 	resultDuration = 6 * time.Second // results of actions stay a little longer
-	invalidOptHint = "Enter [1-7] setup, [8-14] actions, [99], or [q]."
+	invalidOptHint = "Enter [1-6] setup, [7-13] actions, [99], or [q]."
 )
 
-// dashCommands are the numbers the "[1-14] select" command line accepts.
+// dashCommands are the numbers the "[1-13] select" command line accepts.
 var dashCommands = map[string]bool{
-	"1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true,
-	"8": true, "9": true, "10": true, "11": true, "12": true, "13": true, "14": true, "99": true,
+	"1": true, "2": true, "3": true, "4": true, "5": true, "6": true,
+	"7": true, "8": true, "9": true, "10": true, "11": true, "12": true, "13": true, "99": true,
 }
 
 type dashApp struct {
@@ -94,8 +91,6 @@ type dashApp struct {
 	edit    *editField
 	confirm *confirmBox
 	typed   *typedBox
-	notice  *noticeBox
-	picker  *pickerBox
 	login   *loginState
 
 	cmd         string
@@ -300,7 +295,7 @@ func (a *dashApp) render(cols, rows int) *Canvas {
 		lines = a.renderLogStream(cols, rows)
 	case viewStreams:
 		lines = a.renderStreams(cols, rows)
-	case viewTailscale, viewPort, viewDrive:
+	case viewTailscale, viewPort:
 		lines = a.renderSubView(cols, rows)
 	default:
 		lines = a.renderDashboard(cols, rows)
@@ -344,7 +339,7 @@ func (a *dashApp) handleKey(ev keyEvent) {
 		if isBackKey(ev, true) {
 			a.setView(viewDebug)
 		}
-	case viewTailscale, viewPort, viewDrive:
+	case viewTailscale, viewPort:
 		a.handleSubViewKey(ev)
 	default:
 		a.handleDashKey(ev)
@@ -418,7 +413,7 @@ func (a *dashApp) commands() map[string]bool {
 	switch a.view {
 	case viewTailscale:
 		return numberSet(1, 6)
-	case viewPort, viewDrive:
+	case viewPort:
 		return numberSet(1, 2)
 	}
 	return dashCommands
@@ -433,7 +428,7 @@ func numberSet(lo, hi int) map[string]bool {
 }
 
 // evalCommand runs the typed number as soon as it is unambiguous; "1" and
-// "9" wait briefly for a second digit (10-14, 99) — Enter submits at once.
+// "9" wait briefly for a second digit (10-13, 99) — Enter submits at once.
 func (a *dashApp) evalCommand() {
 	cmds := a.commands()
 	extendable := false
@@ -482,8 +477,8 @@ func (a *dashApp) flashResult(msg string, err error) {
 	}
 }
 
-// dispatch maps a key / command on the main view to its action: [1]-[7]
-// are the First-Time Setup steps, [8]-[14] and [99] the Quick Actions.
+// dispatch maps a key / command on the main view to its action: [1]-[6]
+// are the First-Time Setup steps, [7]-[13] and [99] the Quick Actions.
 func (a *dashApp) dispatch(key string) {
 	switch key {
 	// First-Time Setup, in order.
@@ -495,7 +490,7 @@ func (a *dashApp) dispatch(key string) {
 			help: "Folder where CloudVault keeps the files, e.g. ~/VaultStorage. Existing files are not moved."})
 	case "3", "s", "start":
 		if s := a.b.Snapshot(); s.CVOnline {
-			a.showFlash("The server is already running. [9] restarts it, [10] stops it.", false, flashDuration)
+			a.showFlash("The server is already running. [8] restarts it, [9] stops it.", false, flashDuration)
 			return
 		}
 		a.privileged(actStart, "", "Starting CloudVault…", nil)
@@ -505,17 +500,15 @@ func (a *dashApp) dispatch(key string) {
 		a.setView(viewPort)
 	case "6", "t", "tailscale":
 		a.setView(viewTailscale)
-	case "7", "drive", "webdav":
-		a.setView(viewDrive)
 
 	// Quick Actions & Settings.
-	case "8", "o", "open":
+	case "7", "o", "open":
 		a.background(actOpenWeb, "", "Opening the web app…")
-	case "9", "r", "restart":
+	case "8", "r", "restart":
 		a.privileged(actRestart, "", "Restarting CloudVault…", nil)
-	case "10", "x", "stop":
+	case "9", "x", "stop":
 		a.privileged(actStop, "", "Stopping CloudVault…", nil)
-	case "11":
+	case "10":
 		help := "Largest file that can be uploaded, in megabytes. 0 = unlimited: uploads then use the free disk space"
 		if a.cfg.DiskReserveMB > 0 {
 			help += ", minus " + describeMB(a.cfg.DiskReserveMB) + " kept free for the system"
@@ -524,12 +517,12 @@ func (a *dashApp) dispatch(key string) {
 			help: help + ". Saving restarts the server so the new limit applies."}
 		f.submit = func(a *dashApp, value string) { a.saveMaxUpload(f, value) }
 		a.openEdit(f)
-	case "12":
+	case "11":
 		a.openEdit(&editField{key: setTrashTTL, title: "Keep Deleted Files (days)", current: fmt.Sprint(a.cfg.TrashTTLDays),
 			help: "Deleted files stay in the trash this many days, then they are removed for good."})
-	case "13", "d", "debug", "doctor":
+	case "12", "d", "debug", "doctor":
 		a.setView(viewDebug)
-	case "14", "reset":
+	case "13", "reset":
 		a.openResetAll()
 	case "99", "uninstall", "remove":
 		a.openUninstall()

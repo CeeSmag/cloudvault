@@ -18,7 +18,7 @@ type fakeBackend struct {
 	diag    diagSnapshot
 	net     *timeSeries
 	cfg     Config
-	calls   []string         // "do:start", "do:apppass_revoke:ab12", "set:ts_hostname=office", "suspend:sudo", ...
+	calls   []string         // "do:start", "do:firewall_allow", "set:ts_hostname=office", "suspend:sudo", ...
 	doErr   map[string]error // per action
 	setErr  map[string]error // per setting key
 	doMsg   map[string]string
@@ -65,7 +65,7 @@ func (f *fakeBackend) mutating() []string {
 	defer f.mu.Unlock()
 	var out []string
 	for _, c := range f.calls {
-		if strings.HasPrefix(c, "do:") || strings.HasPrefix(c, "set:") || strings.HasPrefix(c, "newapp:") {
+		if strings.HasPrefix(c, "do:") || strings.HasPrefix(c, "set:") {
 			out = append(out, c)
 		}
 	}
@@ -152,11 +152,7 @@ func (f *fakeBackend) SudoAuth() error {
 	}
 	return f.sudoErr
 }
-func (f *fakeBackend) FollowJournal() { f.record("journal") }
-func (f *fakeBackend) NewAppPassword(name string) (string, error) {
-	f.record("newapp:" + name)
-	return "abcd-efgh-ijkl-mnop", nil
-}
+func (f *fakeBackend) FollowJournal()       { f.record("journal") }
 func (f *fakeBackend) CanOpenBrowser() bool { return f.browser }
 func (f *fakeBackend) OpenURL(url string) error {
 	f.record("open:" + url)
@@ -182,7 +178,6 @@ func newTestApp(t *testing.T, populated bool) (*dashApp, *fakeBackend) {
 	now := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
 	if populated {
 		fb.cfg.TailscaleEnabled, fb.cfg.TailscaleHTTPS = true, true
-		fb.cfg.AppPasswords = []AppPassword{{ID: "ab12cd34", Name: "Windows 笔记本 💻", CreatedAt: now.Unix()}, {ID: "ef56ab78", Name: "phone", CreatedAt: now.Unix()}}
 		fb.snap = dashSnapshot{
 			Ready:    true,
 			CVOnline: true,

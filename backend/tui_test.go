@@ -31,7 +31,7 @@ func TestEveryWidthInBetween(t *testing.T) {
 	a, _ := newTestApp(t, true)
 	for cols := 1; cols <= 140; cols++ {
 		for _, rows := range []int{9, 10, 14, 20, 24, 29, 36, 45} {
-			for _, v := range []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort, viewDrive} {
+			for _, v := range []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort} {
 				a.view = v
 				assertCanvas(t, fmt.Sprintf("view%d", v), a.render(cols, rows), cols, rows)
 			}
@@ -62,13 +62,13 @@ func TestDashboardElementsPreserved(t *testing.T) {
 		"CloudVault System", "● ONLINE", "cloudvault.service", "CPU", "RAM", "Disk", "Storage", "Net", "Daemon", "Uptime",
 		"Tailscale Mesh & Proxy", "● CONNECTED", "wireguard mesh", "IP Addr", "Endpoint", "Proxy", "Peers", "SSL Cert", "Traffic", "Status",
 		"≤5M/s · 120s",
-		"First-Time Setup", "● 7/7 ready", "[1-7] open a step",
+		"First-Time Setup", "● 6/6 ready", "[1-6] open a step",
 		"[1] Set Master Password", "[2] Choose Storage Folder", "[3] Start the Server", "[4] Start Automatically at Boot",
-		"[5] Local Network Access", "[6] Remote Access (Tailscale)", "[7] Drive App Passwords",
-		"[✓ Set]", "[✓ Running]", "[✓ On]", "[○ This PC only]", "[✓ Connected]", "[✓ 2 saved]",
-		"Quick Actions & Settings", "[8-14] select • [99] uninstall",
-		"[8]  Open Web App", "[9]  Restart Server", "[10] Stop Server", "[11] Max Upload Size", "[12] Keep Deleted Files",
-		"[13] Diagnostics & Logs", "[14] Reset All Settings", "[99] Uninstall CloudVault",
+		"[5] Local Network Access", "[6] Remote Access (Tailscale)",
+		"[✓ Set]", "[✓ Running]", "[✓ On]", "[○ This PC only]", "[✓ Connected]",
+		"Quick Actions & Settings", "[7-13] select • [99] uninstall",
+		"[7]  Open Web App", "[8]  Restart Server", "[9]  Stop Server", "[10] Max Upload Size", "[11] Keep Deleted Files",
+		"[12] Diagnostics & Logs", "[13] Reset All Settings", "[99] Uninstall CloudVault",
 		"[5000 MB]", "[30 days]", "[Danger]",
 		"LIVE 1s", "[o] Web", "[r] Restart", "[d] Diagnostics", "[q] Quit", "> ",
 	} {
@@ -303,31 +303,30 @@ func TestCommandLineDispatch(t *testing.T) {
 		{keys: "5", view: viewPort},
 		{keys: "6", view: viewTailscale},
 		{keys: "t", view: viewTailscale},
-		{keys: "7", view: viewDrive},
-		{keys: "8", call: "do:open_web"},
+		{keys: "7", call: "do:open_web"},
 		{keys: "o", call: "do:open_web"},
-		{keys: "9", wait: true, call: "do:restart"},
-		{keys: "9\n", call: "do:restart"},
+		{keys: "8", call: "do:restart"},
 		{keys: "r", call: "do:restart"},
-		{keys: "10", call: "do:stop"},
+		{keys: "9", wait: true, call: "do:stop"},
+		{keys: "9\n", call: "do:stop"},
 		{keys: "x", call: "do:stop"},
-		{keys: "11", modal: modalEdit, edit: setMaxUpload},
-		{keys: "12", modal: modalEdit, edit: setTrashTTL},
-		{keys: "13", view: viewDebug},
+		{keys: "10", modal: modalEdit, edit: setMaxUpload},
+		{keys: "11", modal: modalEdit, edit: setTrashTTL},
+		{keys: "12", view: viewDebug},
 		{keys: "d", view: viewDebug},
 		{keys: "D", view: viewDebug},
-		{keys: "14", modal: modalTyped},
+		{keys: "13", modal: modalTyped},
 		{keys: "99", modal: modalTyped},
 		{keys: "l", call: "journal"},
 		{keys: "q", quit: true},
 		{keys: "Q", quit: true},
 		{keys: "m"},
 		{keys: "\n"},
+		{keys: "14", flash: true},
 		{keys: "15", flash: true},
-		{keys: "16", flash: true},
 		{keys: "0", flash: true},
 		{keys: "z", flash: true},
-		{keys: "1\x7f8", call: "do:open_web"}, // backspace edits the command line
+		{keys: "1\x7f7", call: "do:open_web"}, // backspace edits the command line
 		{keys: "1\x1b[A", wait: true, modal: modalEdit, edit: setPassword},
 		{keys: "\x1b[<64;40;25M"}, // mouse scroll is ignored
 	}
@@ -379,7 +378,7 @@ func TestPromptShowsTypedDigits(t *testing.T) {
 
 func TestDiagnosticCenterKeys(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	typeKeys(a, "13")
+	typeKeys(a, "12")
 	steps := []struct {
 		keys  string
 		view  viewKind
@@ -565,7 +564,7 @@ func TestLiveCollectorsWhileRendering(t *testing.T) {
 	a.setView(viewDebug)
 	deadline := time.Now().Add(2500 * time.Millisecond)
 	for i := 0; time.Now().Before(deadline); i++ {
-		a.view = []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort, viewDrive}[i%7]
+		a.view = []viewKind{viewDash, viewDebug, viewLogs, viewStreams, viewTailscale, viewPort}[i%6]
 		assertCanvas(t, "live", a.render(100, 30), 100, 30)
 		b.Refresh()
 		time.Sleep(50 * time.Millisecond)
@@ -595,13 +594,13 @@ func TestSetupStepIndicators(t *testing.T) {
 		}
 		return out
 	}
-	want := []stepStatus{stepDone, stepDone, stepDone, stepDone, stepOptional, stepDone, stepDone}
+	want := []stepStatus{stepDone, stepDone, stepDone, stepDone, stepOptional, stepDone}
 	if got := statusOf(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("populated: %v, want %v", got, want)
 	}
 
 	// Everything still to do on a fresh machine.
-	fb.cfg.MasterPassword, fb.cfg.AppPasswords, fb.cfg.ListenAddr = "", nil, "0.0.0.0:8080"
+	fb.cfg.MasterPassword, fb.cfg.ListenAddr = "", "0.0.0.0:8080"
 	fb.setSnap(func(s *dashSnapshot) {
 		s.StoreErr = "folder missing"
 		s.CVOnline, s.Sys = false, SystemdStatus{}
@@ -609,13 +608,13 @@ func TestSetupStepIndicators(t *testing.T) {
 		s.TSS, s.TSSErr = tsServiceStatus{}, errServiceDown.Error()
 	})
 	a.syncConfig()
-	want = []stepStatus{stepTodo, stepTodo, stepTodo, stepTodo, stepWrong, stepTodo, stepTodo}
+	want = []stepStatus{stepTodo, stepTodo, stepTodo, stepTodo, stepWrong, stepTodo}
 	if got := statusOf(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("fresh: %v, want %v", got, want)
 	}
 	text := stripANSI(strings.Join(frame(a, 160, 50), "\n"))
 	for _, s := range []string{"[✗ Not set]", "[✗ Folder missing]", "[✗ Stopped]", "[✗ Off]", "[⚠ Firewall blocks 8080]",
-		"[✗ Start server first]", "[✗ None yet]", "● 0/7 ready"} {
+		"[✗ Start server first]", "● 0/6 ready"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("fresh dashboard is missing %q", s)
 		}
@@ -659,7 +658,7 @@ func TestMenusHaveNoDuplicates(t *testing.T) {
 		}
 		seen[label], seen[num] = true, true
 	}
-	for _, v := range []viewKind{viewTailscale, viewPort, viewDrive} {
+	for _, v := range []viewKind{viewTailscale, viewPort} {
 		a.view = v
 		for _, it := range a.subView().items {
 			label := strings.TrimSpace(it.label[strings.Index(it.label, "]")+1:])
@@ -673,7 +672,7 @@ func TestMenusHaveNoDuplicates(t *testing.T) {
 func TestFinishedSetupCollapsesWhenShort(t *testing.T) {
 	a, _ := newTestApp(t, true)
 	// 80x24 has room for both menus in full.
-	if text := stripANSI(strings.Join(frame(a, 80, 24), "\n")); !strings.Contains(text, "[7] Drive App Passwords") {
+	if text := stripANSI(strings.Join(frame(a, 80, 24), "\n")); !strings.Contains(text, "[6] Remote Access") {
 		t.Fatalf("80x24 shows every setup step:\n%s", text)
 	}
 	// 60x16 does not: the finished list becomes one line.
@@ -682,7 +681,7 @@ func TestFinishedSetupCollapsesWhenShort(t *testing.T) {
 		t.Fatalf("60x16 collapses the finished setup list:\n%s", text)
 	}
 	// An unfinished list is never collapsed.
-	a.b.(*fakeBackend).cfg.AppPasswords = nil
+	a.b.(*fakeBackend).cfg.MasterPassword = ""
 	a.syncConfig()
 	if text := stripANSI(strings.Join(frame(a, 60, 16), "\n")); strings.Contains(text, "All steps done") {
 		t.Fatalf("an unfinished setup list stays:\n%s", text)

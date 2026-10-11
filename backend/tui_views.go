@@ -1,15 +1,13 @@
 package main
 
 // Sub-views with their own menu, like VaultDrive's tailscale_view.go: the
-// setup steps [5] Local Network Access, [6] Remote Access (Tailscale) and
-// [7] Drive App Passwords. Each shows a
-// live status panel and a numbered menu; numbers run the items, Esc / b / q
-// go back to the dashboard, and every question is a pop-up.
+// setup steps [5] Local Network Access and [6] Remote Access (Tailscale).
+// Each shows a live status panel and a numbered menu; numbers run the items,
+// Esc / b / q go back to the dashboard, and every question is a pop-up.
 
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 type subMenu struct {
@@ -24,8 +22,6 @@ func (a *dashApp) subView() subMenu {
 	switch a.view {
 	case viewPort:
 		return a.portView(s, cfg)
-	case viewDrive:
-		return a.driveView(s, cfg)
 	}
 	return a.tailscaleView(s, cfg)
 }
@@ -101,8 +97,6 @@ func (a *dashApp) dispatchSubView(c string) {
 		a.tailscaleAction(c)
 	case viewPort:
 		a.portAction(c)
-	case viewDrive:
-		a.driveAction(c)
 	}
 }
 
@@ -328,92 +322,6 @@ func (a *dashApp) portAction(c string) {
 			return
 		}
 		a.privileged(actFirewallOpen, "", "Allowing port "+port+" from your home network…", nil)
-	default:
-		a.setFlash(fmt.Sprintf("Invalid option: %s. Choose 1-2, or Esc to go back.", c))
-	}
-}
-
-// ---------------------------------------------------------------------------
-// [7] Drive App Passwords
-// ---------------------------------------------------------------------------
-
-func (a *dashApp) driveView(s dashSnapshot, cfg *Config) subMenu {
-	var lines []string
-	if s.TS.ServeURL != "" && s.TS.Connected {
-		lines = append(lines, fmt.Sprintf("%sTailscale%s  %s%s%s %s(other devices)%s", colMuted, ansiReset, ansiBrightGreen, strings.TrimRight(s.TS.ServeURL, "/"), ansiReset, colMuted, ansiReset))
-	}
-	for _, u := range s.LAN {
-		lines = append(lines, fmt.Sprintf("%sHome LAN%s   %s%s%s %s(plain HTTP)%s", colMuted, ansiReset, colCyan, u, ansiReset, colMuted, ansiReset))
-	}
-	lines = append(lines,
-		fmt.Sprintf("%sThis PC%s    %s", colMuted, ansiReset, getLocalWebURL(cfg.ListenAddr)),
-		fmt.Sprintf("%sWebDAV%s     the address followed by %s/ · any user name + an app password", colMuted, ansiReset, davPrefix),
-		Divider("APP PASSWORDS"))
-	if len(cfg.AppPasswords) == 0 {
-		lines = append(lines, colMuted+"none yet: create one with [1]"+ansiReset)
-	}
-	for _, ap := range cfg.AppPasswords {
-		lines = append(lines, fmt.Sprintf("%s%s%s  %s  %screated %s%s", colWhite, ap.ID, ansiReset, ap.Name, colMuted, time.Unix(ap.CreatedAt, 0).Format("2006-01-02"), ansiReset))
-	}
-	return subMenu{
-		title:  "Drive App Passwords",
-		badge:  fmt.Sprintf("%s● %d app password%s%s", colCyan, len(cfg.AppPasswords), map[bool]string{true: "", false: "s"}[len(cfg.AppPasswords) == 1], ansiReset),
-		sub:    "VaultDrive app / WebDAV",
-		status: lines,
-		items: []menuItem{
-			{"[1] Create an App Password", state(colNeonGreen, "create")},
-			{"[2] Revoke an App Password", state(colYellow, fmt.Sprintf("%d saved", len(cfg.AppPasswords)))},
-		},
-	}
-}
-
-func (a *dashApp) driveAction(c string) {
-	switch c {
-	case "1":
-		f := &editField{title: "New App Password", help: "A name for the device that will use it, e.g. Windows laptop."}
-		f.submit = func(a *dashApp, name string) {
-			a.async(func() (string, error) { return a.b.NewAppPassword(name) }, func(a *dashApp, plain string, err error) {
-				if err != nil {
-					if a.edit == f {
-						f.err = err.Error()
-					} else {
-						a.flashResult("", err)
-					}
-					return
-				}
-				label := strings.TrimSpace(name)
-				if label == "" {
-					label = "Drive"
-				}
-				a.showNotice("App password for \""+label+"\"",
-					"Enter it in the drive app now. It is shown only once (CloudVault stores only a hash).",
-					"",
-					"    "+ansiBold+colWhite+plain+ansiReset,
-					"",
-					colMuted+"Sign in with any user name and this password."+ansiReset)
-			})
-		}
-		a.openEdit(f)
-	case "2":
-		aps := a.cfg.AppPasswords
-		if len(aps) == 0 {
-			a.setFlash("There are no app passwords to revoke.")
-			return
-		}
-		p := &pickerBox{title: "Revoke an App Password", intro: "Devices using the revoked password are signed out."}
-		for _, ap := range aps {
-			ap := ap
-			p.options = append(p.options, pickOption{
-				label:  ap.Name,
-				detail: "ID " + ap.ID + " · created " + time.Unix(ap.CreatedAt, 0).Format("2006-01-02"),
-				run: func(a *dashApp) {
-					a.askConfirm(&confirmBox{title: "Revoke \"" + ap.Name + "\"?", accept: "Revoke",
-						lines:  []string{"Devices using this app password lose access to the drive until they get a new one."},
-						action: func(a *dashApp) { a.background(actRevokeApp, ap.ID, "") }})
-				},
-			})
-		}
-		a.openPicker(p)
 	default:
 		a.setFlash(fmt.Sprintf("Invalid option: %s. Choose 1-2, or Esc to go back.", c))
 	}

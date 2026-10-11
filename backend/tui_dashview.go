@@ -270,10 +270,10 @@ func (st setupStep) badge() string {
 	return state(colMuted, "○ "+st.detail)
 }
 
-// setupSteps are the first-time setup steps [1]-[7] in the order they are
+// setupSteps are the first-time setup steps [1]-[6] in the order they are
 // best done, each with its live status.
 func setupSteps(s dashSnapshot, cfg *Config) []setupStep {
-	steps := make([]setupStep, 0, 7)
+	steps := make([]setupStep, 0, 6)
 	add := func(label string, status stepStatus, detail string) {
 		steps = append(steps, setupStep{label, status, detail})
 	}
@@ -343,12 +343,6 @@ func setupSteps(s dashSnapshot, cfg *Config) []setupStep {
 		add("Remote Access (Tailscale)", stepDone, "Connected")
 	}
 
-	// [7] App passwords for VaultDrive / WebDAV.
-	if n := len(cfg.AppPasswords); n > 0 {
-		add("Drive App Passwords", stepDone, fmt.Sprintf("%d saved", n))
-	} else {
-		add("Drive App Passwords", stepTodo, "None yet")
-	}
 	return steps
 }
 
@@ -380,8 +374,8 @@ func shortPath(path string, n int) string {
 	return path
 }
 
-// menuItems returns the First-Time Setup steps ([1]-[7]) and the Quick
-// Actions & Settings ([8]-[14], [99]). No option appears in both.
+// menuItems returns the First-Time Setup steps ([1]-[6]) and the Quick
+// Actions & Settings ([7]-[13], [99]). No option appears in both.
 func menuItems(s dashSnapshot, cfg *Config) (setup, actions []menuItem) {
 	for i, st := range setupSteps(s, cfg) {
 		setup = append(setup, menuItem{fmt.Sprintf("[%d] %s", i+1, st.label), st.badge()})
@@ -400,13 +394,13 @@ func menuItems(s dashSnapshot, cfg *Config) (setup, actions []menuItem) {
 		debugState = state(colNeonGreen, "d · debug log ON")
 	}
 	actions = []menuItem{
-		{"[8]  Open Web App", webState},
-		{"[9]  Restart Server", state(colOrange, "r")},
-		{"[10] Stop Server", stopState},
-		{"[11] Max Upload Size", state(colWhite, describeConfiguredUpload(cfg))},
-		{"[12] Keep Deleted Files", state(colWhite, fmt.Sprintf("%d days", cfg.TrashTTLDays))},
-		{"[13] Diagnostics & Logs", debugState},
-		{"[14] Reset All Settings", state(colYellow, "Caution")},
+		{"[7]  Open Web App", webState},
+		{"[8]  Restart Server", state(colOrange, "r")},
+		{"[9]  Stop Server", stopState},
+		{"[10] Max Upload Size", state(colWhite, describeConfiguredUpload(cfg))},
+		{"[11] Keep Deleted Files", state(colWhite, fmt.Sprintf("%d days", cfg.TrashTTLDays))},
+		{"[12] Diagnostics & Logs", debugState},
+		{"[13] Reset All Settings", state(colYellow, "Caution")},
 		{"[99] Uninstall CloudVault", state(colRed, "Danger")},
 	}
 	return setup, actions
@@ -514,8 +508,8 @@ func menuBlock(s dashSnapshot, cfg *Config, w, h int, twoCol bool) []string {
 	if ok == total {
 		badge = fmt.Sprintf("%s● %d/%d ready%s", colNeonGreen, ok, total, ansiReset)
 	}
-	const setupTitle, setupSub = "First-Time Setup", "steps in order • [1-7] open a step"
-	const actTitle, actSub = "Quick Actions & Settings", "[8-14] select • [99] uninstall"
+	const setupTitle, setupSub = "First-Time Setup", "steps in order • [1-6] open a step"
+	const actTitle, actSub = "Quick Actions & Settings", "[7-13] select • [99] uninstall"
 
 	// One column reads best (the steps in a single list); use two only
 	// where one does not fit, the actions first.
@@ -526,7 +520,7 @@ func menuBlock(s dashSnapshot, cfg *Config, w, h int, twoCol bool) []string {
 	}
 	needS, needA := menuRows(setup, twoS), menuRows(actions, twoA)
 	if needS+needA > h && ok == total {
-		setup = []menuItem{{colNeonGreen + "✓ All steps done" + ansiReset + " · [1-7] still open each step", ""}}
+		setup = []menuItem{{colNeonGreen + "✓ All steps done" + ansiReset + " · [1-6] still open each step", ""}}
 		needS, twoS = 3, false
 	}
 	sh := needS

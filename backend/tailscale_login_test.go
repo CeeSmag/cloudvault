@@ -218,7 +218,7 @@ func TestResetAllSettings(t *testing.T) {
 		}
 	}
 
-	// The running server is locked: no sign-in, no API, no WebDAV.
+	// The running server is locked: no sign-in, no API.
 	if !serverLocked.Load() {
 		t.Fatal("server must be locked after a reset")
 	}

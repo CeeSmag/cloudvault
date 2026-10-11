@@ -34,7 +34,6 @@ func TestFrameFitsEveryTerminalSize(t *testing.T) {
 			{"tailscale", func() { a.setView(viewTailscale) }},
 			{"tailscale-down", func() { fb.setSnap(func(s *dashSnapshot) { s.TSSErr = errServiceDown.Error() }) }},
 			{"port", func() { fb.setSnap(func(s *dashSnapshot) { s.TSSErr = "" }); a.setView(viewPort) }},
-			{"drive", func() { a.setView(viewDrive) }},
 			{"edit", func() {
 				a.openEdit(&editField{key: setStorage, title: "Storage Directory", help: long, current: long, input: strings.Repeat("x", 300)})
 			}},
@@ -48,8 +47,6 @@ func TestFrameFitsEveryTerminalSize(t *testing.T) {
 			{"uninstall-error", func() { a.typed.err = long }},
 			{"reset-all", func() { a.openResetAll() }},
 			{"overwrite", func() { a.askOverwrite(fb.Snapshot().TSS, func(*dashApp) {}) }},
-			{"notice", func() { a.showNotice("App password for \"x\"", long, "", "abcd-efgh") }},
-			{"picker", func() { a.setView(viewDrive); a.dispatchSubView("2") }},
 			{"login-waiting", func() {
 				fb.setSnap(func(s *dashSnapshot) { s.TSS = tsServiceStatus{BackendState: tsStateNeedsLogin, LoginActive: true} })
 				a.startLogin(false)
@@ -127,7 +124,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 
 	// A new upload limit is saved and the server is restarted with it: it
 	// reads the limit at startup.
-	typeKeys(a, "11")
+	typeKeys(a, "10")
 	typeKeys(a, "750\n")
 	settle(a)
 	if !fb.has("set:max_upload_mb=750") || !fb.has("do:restart") || a.modal != modalNone || !strings.HasPrefix(a.flash, "✓") {
@@ -136,7 +133,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 
 	// The same limit again saves nothing and restarts nothing.
 	fb.reset()
-	typeKeys(a, "11")
+	typeKeys(a, "10")
 	typeKeys(a, fmt.Sprint(fb.Config().MaxUploadMB)+"\n")
 	settle(a)
 	if a.modal != modalNone || len(fb.mutating()) != 0 {
@@ -146,7 +143,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 	// With the server stopped there is nothing to restart.
 	fb.reset()
 	fb.setSnap(func(s *dashSnapshot) { s.CVOnline, s.Sys.Active = false, false })
-	typeKeys(a, "11")
+	typeKeys(a, "10")
 	typeKeys(a, "900\n")
 	settle(a)
 	if !fb.has("set:max_upload_mb=900") || fb.has("do:restart") || !strings.Contains(a.flash, "when the server starts") {
@@ -156,7 +153,7 @@ func TestEditorSavesAndEscCancels(t *testing.T) {
 
 	// A refused value keeps the editor open with the reason.
 	fb.setErr[setTrashTTL] = fmt.Errorf("enter a whole number of days, e.g. 30")
-	typeKeys(a, "12")
+	typeKeys(a, "11")
 	typeKeys(a, "abc\n")
 	settle(a)
 	if a.modal != modalEdit || !strings.Contains(a.edit.err, "whole number") {
@@ -211,7 +208,7 @@ func TestSudoPromptOnlySuspendsWhenNeeded(t *testing.T) {
 
 	a, fb = newTestApp(t, true)
 	fb.sudoOK, fb.sudoErr = false, fmt.Errorf("3 incorrect password attempts")
-	typeKeys(a, "10")
+	typeKeys(a, "9\n")
 	settle(a)
 	if fb.has("do:stop") || !a.flashBad {
 		t.Fatalf("no sudo: nothing runs, %v %q", fb.calls, a.flash)
@@ -578,12 +575,12 @@ func TestResetNodeConfirm(t *testing.T) {
 
 func TestResetAllThenNewPassword(t *testing.T) {
 	a, fb := newTestApp(t, true)
-	typeKeys(a, "14")
+	typeKeys(a, "13")
 	if a.modal != modalTyped || a.typed.word != "reset" {
 		t.Fatal("reset all needs the typed word")
 	}
 	text := boxText(a)
-	for _, want := range []string{"master password, app passwords", "Tailscale identity", "NOT touched"} {
+	for _, want := range []string{"master password, port", "Tailscale identity", "NOT touched"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("warning is missing %q", want)
 		}
@@ -598,7 +595,7 @@ func TestResetAllThenNewPassword(t *testing.T) {
 		t.Fatal("Esc changes nothing")
 	}
 
-	typeKeys(a, "14")
+	typeKeys(a, "13")
 	typeKeys(a, "reset\n")
 	settle(a)
 	if !fb.has("do:reset_all") || a.modal != modalEdit || a.edit.title != "New Master Password" {
@@ -626,7 +623,7 @@ func TestResetAllThenNewPassword(t *testing.T) {
 
 	// Esc at the password says the service will not start.
 	a, fb = newTestApp(t, true)
-	typeKeys(a, "14")
+	typeKeys(a, "13")
 	typeKeys(a, "reset\n")
 	settle(a)
 	typeKeys(a, "\x1b")
@@ -636,7 +633,7 @@ func TestResetAllThenNewPassword(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// [5] Local Network Access and [7] Drive App Passwords
+// [5] Local Network Access
 // ---------------------------------------------------------------------------
 
 func TestPortViewFirewall(t *testing.T) {
@@ -681,49 +678,5 @@ func TestPortViewFirewall(t *testing.T) {
 	settle(a)
 	if !fb.has("set:listen_addr=0.0.0.0:8080") {
 		t.Fatalf("listen: %v", fb.calls)
-	}
-}
-
-func TestDriveAccessView(t *testing.T) {
-	a, fb := newTestApp(t, true)
-	typeKeys(a, "7")
-	text := stripANSI(strings.Join(frame(a, 120, 40), "\n"))
-	for _, want := range []string{"Drive App Passwords", "https://cloudvault.example.ts.net", "http://192.0.2.10:8080", "/dav/", "ab12cd34", "phone"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("drive view is missing %q", want)
-		}
-	}
-	typeKeys(a, "1")
-	typeKeys(a, "Laptop\n")
-	settle(a)
-	if !fb.has("newapp:Laptop") || a.modal != modalNotice {
-		t.Fatalf("new: %v %d", fb.calls, a.modal)
-	}
-	if !strings.Contains(stripANSI(strings.Join(frame(a, 120, 40), "\n")), "abcd-efgh-ijkl-mnop") {
-		t.Fatal("the new password is shown once")
-	}
-	typeKeys(a, "\n")
-	if a.modal != modalNone {
-		t.Fatal("Enter closes the notice")
-	}
-
-	typeKeys(a, "2")
-	if a.modal != modalPicker || len(a.picker.options) != 2 {
-		t.Fatal("revoke lists the app passwords")
-	}
-	typeKeys(a, "\x1b[B\n") // second entry
-	if a.modal != modalConfirm {
-		t.Fatal("revoking asks first")
-	}
-	typeKeys(a, "\x1b")
-	settle(a)
-	if fb.has("do:apppass_revoke:ef56ab78") {
-		t.Fatal("Esc changes nothing")
-	}
-	typeKeys(a, "2")
-	typeKeys(a, "2\n")
-	settle(a)
-	if !fb.has("do:apppass_revoke:ef56ab78") {
-		t.Fatalf("revoke: %v", fb.calls)
 	}
 }

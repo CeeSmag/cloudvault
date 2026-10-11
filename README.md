@@ -78,25 +78,24 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │                                                         │  │ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣿⣿⣇⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
 │                                                         │  │ Status   Serving Remote HTTPS Mesh                      │
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
-╭─┐ First-Time Setup ┌───┐ ● 6/7 ready ┌───────────────────────────────────────────────────────────────────────────────╮
+╭─┐ First-Time Setup ┌───┐ ● 6/6 ready ┌───────────────────────────────────────────────────────────────────────────────╮
 │ [1] Set Master Password          [✓ Set]                                                                             │
 │ [2] Choose Storage Folder        [✓ ~/VaultStorage]                                                                  │
 │ [3] Start the Server             [✓ Running]                                                                         │
 │ [4] Start Automatically at Boot  [✓ On]                                                                              │
 │ [5] Local Network Access         [✓ Port 8080 open]                                                                  │
 │ [6] Remote Access (Tailscale)    [✓ Connected]                                                                       │
-│ [7] Drive App Passwords          [✗ None yet]                                                                        │
-╰─┘ steps in order • [1-7] open a step └───────────────────────────────────────────────────────────────────────────────╯
+╰─┘ steps in order • [1-6] open a step └───────────────────────────────────────────────────────────────────────────────╯
 ╭─┐ Quick Actions & Settings ┌─────────────────────────────────────────────────────────────────────────────────────────╮
-│ [8]  Open Web App          [o]                                                                                       │
-│ [9]  Restart Server        [r]                                                                                       │
-│ [10] Stop Server           [x]                                                                                       │
-│ [11] Max Upload Size       [5000 MB]                                                                                 │
-│ [12] Keep Deleted Files    [30 days]                                                                                 │
-│ [13] Diagnostics & Logs    [d · debug log OFF]                                                                       │
-│ [14] Reset All Settings    [Caution]                                                                                 │
+│ [7]  Open Web App          [o]                                                                                       │
+│ [8]  Restart Server        [r]                                                                                       │
+│ [9]  Stop Server           [x]                                                                                       │
+│ [10] Max Upload Size       [5000 MB]                                                                                 │
+│ [11] Keep Deleted Files    [30 days]                                                                                 │
+│ [12] Diagnostics & Logs    [d · debug log OFF]                                                                       │
+│ [13] Reset All Settings    [Caution]                                                                                 │
 │ [99] Uninstall CloudVault  [Danger]                                                                                  │
-╰─┘ [8-14] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
+╰─┘ [7-13] select • [99] uninstall └───────────────────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [o] Web [r] Restart [d] Diagnostics [Ctrl+Q] Stop & Exit [q] Quit                                     │ > ▏
 ```
 
@@ -104,7 +103,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[7]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*6/7 ready*); once all are done and the window is short, the list folds into one line (the numbers keep working). **Quick Actions & Settings** (`[8]`–`[14]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); once all are done and the window is short, the list folds into one line (the numbers keep working). **Quick Actions & Settings** (`[7]`–`[13]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
 
 | Key | Action | Description |
 |---|---|---|
@@ -114,20 +113,19 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[7]`) is the order t
 | `[4]` | **Start Automatically at Boot** | Turns `systemctl enable/disable cloudvault` on or off. |
 | `[5]` | **Local Network Access** | Sub-menu: `[1]` who can connect (`0.0.0.0:8080` default = local network, `127.0.0.1:8080` = this computer only, shown as ○ optional); `[2]` allows or blocks the port in ufw (needs sudo): *allow* adds a rule for your home network only (tagged `cloudvault`), *block* lists and removes every rule that allows the port, after confirmation. ⚠ when the firewall blocks the port. |
 | `[6]` / `[t]` | **Remote Access (Tailscale)** | Sub-menu: turn Tailscale on/off, log in (QR code or link), optional auth key, device name, HTTPS certificate, forget this device (see [below](#remote-access-tailscale-submenu-6)). ○ while Tailscale is off. |
-| `[7]` | **Drive App Passwords** | Sub-menu: the addresses for the VaultDrive app / WebDAV, and creating or revoking app passwords. |
-| `[8]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
-| `[9]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
-| `[10]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
-| `[11]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. Saving a new value restarts the server (needs sudo), because it reads the limit at startup. |
-| `[12]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
-| `[13]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
-| `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
+| `[7]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
+| `[8]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
+| `[9]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
+| `[10]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. Saving a new value restarts the server (needs sudo), because it reads the limit at startup. |
+| `[11]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
+| `[12]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
+| `[13]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
 | `Ctrl+Q` | **Stop & Exit** | Stops the CloudVault service, closes the tray icon and exits the dashboard, after a warning and a `y` confirmation (anything else cancels). Startup at boot is **not** changed, and the next time the dashboard opens it starts the service and the tray again. Works from every dashboard screen. |
 
-**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[5]` Local Network Access, `[6]` Remote Access and `[7]` Drive App Passwords are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
+**Pop-ups, not prompts.** Every setting and question opens as a pop-up over the live dashboard, which keeps updating underneath: values in an editor (secrets masked; `Enter` saves, `Esc` cancels without changes), toggles flash their result in the footer, `[5]` Local Network Access and `[6]` Remote Access are sub-views with their own menu, and dangerous actions ask for confirmation or a typed word. Only two things hand the terminal over: the **sudo password** prompt (when an action needs administrator rights and sudo has no cached credentials) and following the logs live with `[l]`.
 
 ### System tray icon
 
@@ -162,13 +160,13 @@ The top line shows the login state: *Logged in as `<account>` (`<tailnet>`), IP 
 
 - **Re-login overwrites the existing login.** When the server is already logged in, `[2]` (and saving a key with `[3]`) first warns that the current Tailscale identity is deleted and a new device registered, and continues only when you type `yes`. VaultDrive clients lose the connection until the new login completes; remove the old device in the Tailscale admin console, otherwise the new one may be named `cloudvault-1`.
 - **Hostname rule:** input is lower-cased; spaces, dots and underscores become `-`; other characters are dropped; a typed `cloudvault-` prefix is not doubled; the full name is at most 63 characters. Blank keeps the current name, `-` returns to plain `cloudvault`. Older configs with a name lacking the prefix are fixed at startup (`myserver` → `cloudvault-myserver`, with a warning in the log). A new name applies when the node restarts; Tailscale adds `-1` if the name is already taken in the tailnet.
-- **Reset All Settings** (dashboard `[14]`, type `reset` to confirm) deletes the config file (master password, app passwords, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
+- **Reset All Settings** (dashboard `[13]`, type `reset` to confirm) deletes the config file (master password, port, storage path setting, upload and trash limits, Tailscale settings) and the Tailscale identity. Stored files, the trash and the installed program or service are **not** touched. A running service stops its Tailscale node first and then refuses all access until it is set up again (new master password) and restarted.
 
 ---
 
 ### Local network access
 
-CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `http://<this-pc's-ip>:8080` (the dashboard's `[3] Start the Server` and `[7] Drive App Passwords` show the exact addresses). If a firewall is active, allow the port from your home network only, for example with ufw:
+CloudVault listens on `0.0.0.0:8080` by default, so devices at home can open `http://<this-pc's-ip>:8080` (the dashboard's `[3] Start the Server` and `[5] Local Network Access` show the exact addresses). If a firewall is active, allow the port from your home network only, for example with ufw:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
@@ -178,14 +176,7 @@ The dashboard does this for you: `[5] Local Network Access` → `[2]`.
 
 Local network access is **plain HTTP**: passwords and files are not encrypted on your Wi-Fi. Tailscale (above) is encrypted, connects directly when both devices are at home, and also works away from home. To allow only this computer, set `127.0.0.1:8080` in `[5]` → `[1]`. Reserve the PC's address in your router so it does not change.
 
-## 4. Drive Access (WebDAV)
-
-CloudVault serves the storage over WebDAV at `/dav/` (e.g. `https://cloudvault.example.ts.net/dav/`) for the **CloudVault Drive** Windows app, which mounts it as a drive letter, and for any WebDAV client (macOS Finder, Linux file managers, rclone).
-
-- Sign in with an **app password** from dashboard option `[7] Drive App Passwords` (any user name). App passwords are random, shown once, stored only as a hash, and can be revoked individually; the master password is not accepted here.
-- Same path sandbox as the web app; the trash and cache folders are hidden; deleting moves items to the CloudVault trash; uploads keep their modification time and respect the upload size limit; failed sign-ins are rate limited.
-
-## 5. Complete System Uninstaller (`[99]`)
+## 4. Complete System Uninstaller (`[99]`)
 
 To completely remove CloudVault and all associated components, select Option `[99]` from the dashboard. The uninstaller executes an automated cleanup:
 
@@ -201,7 +192,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 6. Web Application & Features
+## 5. Web Application & Features
 
 ### Core Runtime & POSIX Metadata
 - **Single Static Binary**: Built with Go and `//go:embed`, bundling the HTML, CSS, JavaScript and icons of the web UI into one portable executable.
@@ -246,7 +237,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ---
 
-## 7. Persistent Configuration (`~/.config/couldvault-config.json`)
+## 6. Persistent Configuration (`~/.config/couldvault-config.json`)
 
 All configuration is stored dynamically in `/home/[user]/.config/couldvault-config.json` and auto-reloaded:
 
@@ -284,7 +275,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 
 ---
 
-## 8. Optional CLI Overrides (Headless & Automation)
+## 7. Optional CLI Overrides (Headless & Automation)
 
 While running `cloudvault` interactively is recommended, command-line flags remain available for headless scripts, Docker containers, and CI/CD pipelines:
 
@@ -308,7 +299,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 
 ---
 
-## 9. REST API Specification
+## 8. REST API Specification
 
 ### Authentication Endpoints
 - `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","auth_required":true}`. Lets clients such as VaultDrive confirm that an address is a CloudVault server; it reveals nothing else (no host name, paths, users or Tailscale details).
@@ -373,11 +364,11 @@ Some errors add a machine-readable `code`:
 | `401` | `bad_password` | Credentials were sent but did not match. |
 | `429` | `rate_limited` | Too many wrong passwords from this IP; retry after the `Retry-After` seconds. |
 
-Wrong passwords on `/api/login`, in API headers (`Bearer`, `X-CloudVault-Token`, `X-API-Key`) and on WebDAV all count towards one limit of 10 per minute per IP. Requests made directly from the server machine itself (the dashboard) are not throttled; requests through a proxy are.
+Wrong passwords on `/api/login` and in API headers (`Bearer`, `X-CloudVault-Token`, `X-API-Key`) all count towards one limit of 10 per minute per IP. Requests made directly from the server machine itself (the dashboard) are not throttled; requests through a proxy are.
 
 ---
 
-## 10. Building from Source & Testing
+## 9. Building from Source & Testing
 
 ### Repository layout
 ```text
