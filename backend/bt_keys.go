@@ -6,6 +6,12 @@ package main
 // pop-up takes every other key. Otherwise the page decides, on top of the
 // navigation every page shares: arrows or j/k move the cursor, Tab moves
 // between panels, Enter opens, and a number moves the cursor to that item.
+//
+// The scroll keys are also the mouse: the dashboard never captures the mouse,
+// so the terminal turns wheel notches and two-finger gestures into arrow keys
+// (see btEnableAltScroll). Everything long scrolls through one place,
+// scrollSurface, so a new long page only has to name its offset there to be
+// scrollable by the keyboard and by the wheel at once.
 
 import (
 	"strings"
@@ -124,21 +130,58 @@ func (m *btModel) pageKey(key string) tea.Cmd {
 	return nil
 }
 
-// textPageKey handles the scrolling pages (live logs, active streams).
-func (m *btModel) textPageKey(key string) tea.Cmd {
+// scrollSurface is the offset the scroll keys move right now, with how far
+// it may go: the open pop-up when it has more lines than it can show, the
+// open long page otherwise. A new scrolling view belongs here.
+func (m *btModel) scrollSurface() (*int, int, bool) {
+	if m.modal != btModalNone {
+		switch m.modal {
+		case btModalDoctor, btModalErrors, btModalExport:
+			return &m.modalScroll, m.modalScrollMax(), true
+		}
+		return nil, 0, false
+	}
+	switch m.view {
+	case btViewLogs, btViewStreams:
+		return &m.scroll, m.pageScrollMax(), true
+	}
+	return nil, 0, false
+}
+
+// btScrollKey moves the current scroll surface and reports whether the key
+// was used. One line for an arrow (so one line per wheel notch), ten for a
+// page key, and Home/End reach the ends.
+func (m *btModel) btScrollKey(key string) bool {
+	at, limit, ok := m.scrollSurface()
+	if !ok {
+		return false
+	}
 	switch key {
 	case "up", "k":
-		m.scroll = max(m.scroll-1, 0)
+		*at--
 	case "down", "j":
-		m.scroll = min(m.scroll+1, m.pageScrollMax())
+		*at++
 	case "pgup":
-		m.scroll = max(m.scroll-10, 0)
+		*at -= 10
 	case "pgdown":
-		m.scroll = min(m.scroll+10, m.pageScrollMax())
+		*at += 10
 	case "home":
-		m.scroll = 0
+		*at = 0
 	case "end":
-		m.scroll = m.pageScrollMax()
+		*at = limit
+	default:
+		return false
+	}
+	*at = min(max(*at, 0), max(limit, 0))
+	return true
+}
+
+// textPageKey handles the scrolling pages (live logs, active streams).
+func (m *btModel) textPageKey(key string) tea.Cmd {
+	if m.btScrollKey(key) {
+		return nil
+	}
+	switch key {
 	case "esc", "q", "b", "enter", "space":
 		m.back()
 	case "ctrl+c":

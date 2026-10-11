@@ -942,83 +942,19 @@ func TestBTInfoPopUpScrolls(t *testing.T) {
 	}
 }
 
-// The mouse only ever scrolls a log page, and it does nothing anywhere else:
-// off the log pages the terminal keeps the mouse so a drag selects text.
-func TestBTMouseClickDoesNothing(t *testing.T) {
+// The dashboard never captures the mouse: the terminal keeps it, so text can
+// be selected by dragging on every page, and no mouse message can arrive.
+func TestBTMouseIsLeftToTheTerminal(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	before := btPlain(t, m, 120, 32)
-	for _, at := range [][2]int{{5, 8}, {5, 20}, {60, 25}} {
-		btSend(t, m, tea.MouseClickMsg{X: at[0], Y: at[1], Button: tea.MouseLeft})
-	}
-	if len(f.mutating()) != 0 {
-		t.Errorf("a click ran something: %v", f.mutating())
-	}
-	if btCurrent(m).num != 1 {
-		t.Errorf("a click moved the cursor to [%d]", btCurrent(m).num)
-	}
-	if btPlain(t, m, 120, 32) != before {
-		t.Error("a click changed the frame")
-	}
-
-	m.setView(btViewDiag)
-	m.setView(btViewLogs)
-	btSend(t, m, tea.MouseClickMsg{X: 5, Y: 10, Button: tea.MouseLeft})
-	if m.scroll != 0 || m.view != btViewLogs {
-		t.Errorf("a click on the log page did something: scroll %d, view %v", m.scroll, m.view)
-	}
-}
-
-// The wheel is reversed on purpose: the gesture carries the view with it, so
-// two fingers upwards walks towards the newest lines.
-func TestBTMouseWheelScrollsTheLogReversed(t *testing.T) {
-	m, _ := newBTTest(t, true)
-	btSize(t, m, 120, 32)
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	if btCurrent(m).num != 1 || m.scroll != 0 {
-		t.Errorf("the wheel acted on the dashboard: cursor [%d], scroll %d", btCurrent(m).num, m.scroll)
-	}
-
-	m.setView(btViewDiag)
-	m.setView(btViewLogs)
-	if m.pageScrollMax() < btWheelStep {
-		t.Fatalf("the test log is too short to scroll: max %d", m.pageScrollMax())
-	}
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	if m.scroll != btWheelStep {
-		t.Errorf("a gesture upwards scrolled to %d, want %d", m.scroll, btWheelStep)
-	}
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	if m.scroll != 0 {
-		t.Errorf("a gesture downwards scrolled to %d, want 0", m.scroll)
-	}
-	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	if m.scroll != 0 {
-		t.Errorf("the scroll went past the top: %d", m.scroll)
-	}
-}
-
-// Mouse reporting takes the mouse away from the terminal, and with it text
-// selection, so it is asked for only where the wheel scrolls something.
-func TestBTMouseReportingOnlyWhereTheWheelScrolls(t *testing.T) {
-	m, _ := newBTTest(t, true)
-	btSize(t, m, 120, 32)
-	for _, v := range []btView{btViewDash, btViewNet, btViewTS, btViewDiag} {
+	views := []btView{btViewDash, btViewNet, btViewTS, btViewDiag, btViewLogs, btViewStreams}
+	for _, v := range views {
 		m.setView(v)
 		if mode := m.View().MouseMode; mode != tea.MouseModeNone {
 			t.Errorf("view %v asks for mouse mode %v, want none", v, mode)
 		}
 	}
-	for _, v := range []btView{btViewLogs, btViewStreams} {
-		m.setView(v)
-		if mode := m.View().MouseMode; mode != tea.MouseModeCellMotion {
-			t.Errorf("view %v asks for mouse mode %v, want cell motion", v, mode)
-		}
-	}
-	// A pop-up over a log page hands the mouse back, so its text can be
-	// copied too.
-	m.setView(btViewLogs)
+	m.setView(btViewDash)
 	btPress(t, m, "ctrl+q")
 	if m.modal != btModalStop {
 		t.Fatal("Ctrl+Q did not open the stop pop-up")
@@ -1026,10 +962,116 @@ func TestBTMouseReportingOnlyWhereTheWheelScrolls(t *testing.T) {
 	if mode := m.View().MouseMode; mode != tea.MouseModeNone {
 		t.Errorf("a pop-up asks for mouse mode %v, want none", mode)
 	}
+	btPress(t, m, "esc")
+
+	// Mouse messages would only arrive if the mode above were ever set, and
+	// nothing acts on one.
+	before := btPlain(t, m, 120, 32)
+	for _, msg := range []tea.Msg{
+		tea.MouseClickMsg{X: 5, Y: 8, Button: tea.MouseLeft},
+		tea.MouseClickMsg{X: 60, Y: 25, Button: tea.MouseLeft},
+		tea.MouseReleaseMsg{X: 60, Y: 25, Button: tea.MouseLeft},
+		tea.MouseMotionMsg{X: 61, Y: 26, Button: tea.MouseLeft},
+		tea.MouseWheelMsg{Button: tea.MouseWheelUp},
+		tea.MouseWheelMsg{Button: tea.MouseWheelDown},
+	} {
+		btSend(t, m, msg)
+	}
+	if len(f.mutating()) != 0 {
+		t.Errorf("a mouse message ran something: %v", f.mutating())
+	}
+	if btCurrent(m).num != 1 {
+		t.Errorf("a mouse message moved the cursor to [%d]", btCurrent(m).num)
+	}
+	if btPlain(t, m, 120, 32) != before {
+		t.Error("a mouse message changed the frame")
+	}
+
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
 	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if m.scroll != 0 {
-		t.Errorf("the wheel scrolled the page behind the pop-up: %d", m.scroll)
+		t.Errorf("a wheel message scrolled the log page to %d", m.scroll)
 	}
+}
+
+// Everything long scrolls the same way, with the arrow keys the terminal also
+// sends for a wheel notch or a two-finger gesture.
+func TestBTArrowsScrollEveryLongSurface(t *testing.T) {
+	cases := []struct {
+		name string
+		open func(m *btModel)
+		at   func(m *btModel) int
+		max  func(m *btModel) int
+	}{
+		{name: "live logs",
+			open: func(m *btModel) { m.setView(btViewDiag); m.setView(btViewLogs) },
+			at:   func(m *btModel) int { return m.scroll },
+			max:  (*btModel).pageScrollMax},
+		{name: "active streams",
+			open: func(m *btModel) { m.setView(btViewDiag); m.setView(btViewStreams) },
+			at:   func(m *btModel) int { return m.scroll },
+			max:  (*btModel).pageScrollMax},
+		{name: "health check",
+			open: func(m *btModel) { m.modal, m.modalScroll = btModalDoctor, 0 },
+			at:   func(m *btModel) int { return m.modalScroll },
+			max:  (*btModel).modalScrollMax},
+		{name: "recent errors",
+			open: func(m *btModel) { m.modal, m.modalScroll = btModalErrors, 0 },
+			at:   func(m *btModel) int { return m.modalScroll },
+			max:  (*btModel).modalScrollMax},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, _ := newBTTest(t, true)
+			// Small enough that every one of them has more lines than it
+			// can show at once.
+			btSize(t, m, 80, 10)
+			c.open(m)
+			if c.max(m) == 0 {
+				t.Fatalf("%s has nothing to scroll", c.name)
+			}
+			btPress(t, m, "down")
+			if c.at(m) != 1 {
+				t.Errorf("one line down reached %d, want 1", c.at(m))
+			}
+			btPress(t, m, "up", "up")
+			if c.at(m) != 0 {
+				t.Errorf("scrolling back past the top reached %d, want 0", c.at(m))
+			}
+			btPress(t, m, "pgdown")
+			if want := min(10, c.max(m)); c.at(m) != want {
+				t.Errorf("a page down reached %d, want %d", c.at(m), want)
+			}
+			btPress(t, m, "end")
+			if c.at(m) != c.max(m) {
+				t.Errorf("End reached %d, want %d", c.at(m), c.max(m))
+			}
+			btPress(t, m, "down", "pgdown")
+			if c.at(m) != c.max(m) {
+				t.Errorf("scrolling past the end reached %d, want %d", c.at(m), c.max(m))
+			}
+			btPress(t, m, "home")
+			if c.at(m) != 0 {
+				t.Errorf("Home reached %d, want 0", c.at(m))
+			}
+		})
+	}
+
+	// A surface with nothing to scroll stays put instead of drifting into
+	// empty rows.
+	t.Run("short pop-up", func(t *testing.T) {
+		m, _ := newBTTest(t, true)
+		btSize(t, m, 80, 10)
+		m.modal = btModalExport
+		if m.modalScrollMax() != 0 {
+			t.Skip("the export report is long enough to scroll in this fixture")
+		}
+		btPress(t, m, "down", "pgdown", "end")
+		if m.modalScroll != 0 {
+			t.Errorf("a pop-up with nothing to scroll moved to %d", m.modalScroll)
+		}
+	})
 }
 
 func TestBTFlashFadesOnItsOwn(t *testing.T) {

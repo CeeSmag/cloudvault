@@ -235,19 +235,11 @@ func (m *btModel) confirmKey(msg tea.KeyPressMsg) tea.Cmd {
 
 // infoKey scrolls a report viewer and closes it.
 func (m *btModel) infoKey(msg tea.KeyPressMsg) tea.Cmd {
-	switch btKeyName(msg) {
-	case "up", "k":
-		m.modalScroll = max(m.modalScroll-1, 0)
-	case "down", "j":
-		m.modalScroll = min(m.modalScroll+1, m.modalScrollMax())
-	case "pgup":
-		m.modalScroll = max(m.modalScroll-10, 0)
-	case "pgdown":
-		m.modalScroll = min(m.modalScroll+10, m.modalScrollMax())
-	case "home":
-		m.modalScroll = 0
-	case "end":
-		m.modalScroll = m.modalScrollMax()
+	key := btKeyName(msg)
+	if m.btScrollKey(key) {
+		return nil
+	}
+	switch key {
 	case "enter", "esc", "q", "b", "space":
 		m.closeModal()
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -42,5 +43,22 @@ func TestBTModelSurvivesTheRealConstructor(t *testing.T) {
 	frame := m.render(100, 30)
 	if frame == "" {
 		t.Error("the dashboard rendered nothing on a real backend")
+	}
+}
+
+// The dashboard asks the terminal to turn wheel notches into arrow keys
+// (DEC private mode 1007) instead of capturing the mouse, and puts the
+// setting back on the way out. This is what lets text be selected by dragging
+// while the wheel still scrolls the long pages.
+func TestBTAltScrollIsEnabledAndRestored(t *testing.T) {
+	var out bytes.Buffer
+	restore := btEnableAltScroll(&out)
+	if got := out.String(); got != "\x1b[?1007s\x1b[?1007h" {
+		t.Fatalf("starting wrote %q", got)
+	}
+	out.Reset()
+	restore()
+	if got := out.String(); got != "\x1b[?1007r" {
+		t.Errorf("restoring wrote %q", got)
 	}
 }

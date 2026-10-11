@@ -174,18 +174,20 @@ func (m *btModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, btRefreshCmd(m.b)
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
-	case tea.MouseWheelMsg:
-		return m, m.onWheel(msg.Mouse())
 	}
 	return m, nil
 }
 
 // View renders the current frame. The highlighted row is the cursor, so the
 // terminal's own cursor stays hidden.
+//
+// The mouse is never captured (see btEnableAltScroll): with mouse reporting
+// off the terminal keeps the mouse, so text can be selected by dragging on
+// every page, and the wheel reaches the dashboard as arrow keys.
 func (m *btModel) View() tea.View {
 	v := tea.NewView(m.render(m.cols, m.rows))
 	v.AltScreen = true
-	v.MouseMode = m.mouseMode()
+	v.MouseMode = tea.MouseModeNone
 	v.WindowTitle = "CloudVault"
 	return v
 }

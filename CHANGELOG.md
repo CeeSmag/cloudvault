@@ -58,11 +58,12 @@ All notable changes to this project are documented here. The format follows
   highlighted row, `Enter` opens it, `Tab` switches between the two lists, and
   typing a number moves the highlight to that entry (`1` then `0` for `[10]`,
   `9` twice for `[99]`) rather than guessing after 350 ms whether a second
-  digit is coming. The mouse is left to the terminal, so text
-  can be selected out of the dashboard by dragging as in any other program;
-  the only place it is read is the Live Logs and Active Streams pages, where
-  the wheel and a two-finger gesture scroll the text in the direction of the
-  gesture (hold `Shift` to select text there). Menus show one entry per row when the window allows it, so a state badge is
+  digit is coming. The mouse is never captured, so it stays
+  the terminal's: text can be selected out of any page by dragging, as in any
+  other program. The wheel and two-finger gestures still scroll the live logs,
+  the active streams and the report viewers, because the dashboard turns on
+  the terminal's alternate scroll (wheel notches arrive as arrow keys) while
+  it is open and restores it on exit. Menus show one entry per row when the window allows it, so a state badge is
   no longer truncated, and they scroll around the highlight instead of hiding
   entries on a small terminal. Everything else is unchanged: the same six
   pages, the same pop-ups, the same `Ctrl+Q` stop-and-exit, the same `[99]`

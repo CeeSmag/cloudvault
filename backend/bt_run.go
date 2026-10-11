@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"regexp"
@@ -33,8 +34,15 @@ func runBubbleDashboard(cfg *Config) {
 	b := newRealBackend(cfg)
 	b.Start(ctx)
 
+	// The mouse is deliberately left to the terminal: capturing it would stop
+	// the terminal from selecting and copying text out of the dashboard.
+	// Alternate scroll keeps the wheel working by sending arrow keys instead
+	// of mouse reports. Same arrangement as the VaultDrive Linux client.
+	restoreScroll := btEnableAltScroll(os.Stdout)
+
 	m := newBTModel(b)
 	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	restoreScroll()
 
 	// Let the collectors and the update subscription stop before anything
 	// else; the terminal is already restored by Bubble Tea at this point.
@@ -56,6 +64,19 @@ func runBubbleDashboard(cfg *Config) {
 		current := b.Config()
 		runFullUninstall(&current, m.deleteStorage)
 	}
+}
+
+// btEnableAltScroll asks the terminal to translate wheel notches into arrow
+// keys while the alternate screen is up (DEC private mode 1007), after saving
+// whatever the terminal had set, and returns a function that puts the setting
+// back. This is what keeps the wheel and a two-finger gesture scrolling the
+// long pages while click-drag selection stays with the terminal. Terminals
+// that do not implement the save (XTSAVE) simply keep the mode enabled
+// afterwards; terminals that do not implement 1007 at all ignore both, and
+// only the keyboard scrolls.
+func btEnableAltScroll(w io.Writer) func() {
+	_, _ = io.WriteString(w, "\x1b[?1007s\x1b[?1007h")
+	return func() { _, _ = io.WriteString(w, "\x1b[?1007r") }
 }
 
 // btStructuredLine matches a line the app has already put in the log buffer
