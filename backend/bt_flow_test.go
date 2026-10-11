@@ -1,0 +1,1048 @@
+package main
+
+// Interaction tests.
+//
+// Every one of these drives the model the way a person would - keys and
+// clicks in, frames and recorded backend calls out - so what is asserted is
+// the behaviour, not the implementation. The things worth being strict about
+// are: nothing destructive happens without the typed word, nothing privileged
+// happens without the sudo step, and the only two moments the terminal is
+// handed over are the sudo prompt and the journal viewer.
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// btGoto moves the cursor onto a numbered item by typing its number.
+func btGoto(t *testing.T, m *btModel, num string) {
+	t.Helper()
+	btType(t, m, num)
+}
+
+// btCurrent is the item the cursor is on.
+func btCurrent(m *btModel) btItem {
+	items := m.items()
+	if len(items) == 0 {
+		return btItem{}
+	}
+	return items[m.cursorAt()]
+}
+
+func TestBTCursorMovesAndWraps(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	if got := btCurrent(m).num; got != 1 {
+		t.Fatalf("cursor starts on [%d], want [1]", got)
+	}
+	btPress(t, m, "down", "down")
+	if got := btCurrent(m).num; got != 3 {
+		t.Fatalf("after two downs the cursor is on [%d], want [3]", got)
+	}
+	btPress(t, m, "j")
+	if got := btCurrent(m).num; got != 4 {
+		t.Fatalf("j moved to [%d], want [4]", got)
+	}
+	btPress(t, m, "up", "k")
+	if got := btCurrent(m).num; got != 2 {
+		t.Fatalf("up/k moved to [%d], want [2]", got)
+	}
+	// Wrapping keeps every item two keys away on a short list.
+	btPress(t, m, "up", "up")
+	if got := btCurrent(m).num; got != 6 {
+		t.Fatalf("wrapping up reached [%d], want [6]", got)
+	}
+	btPress(t, m, "down")
+	if got := btCurrent(m).num; got != 1 {
+		t.Fatalf("wrapping down reached [%d], want [1]", got)
+	}
+	btPress(t, m, "end")
+	if got := btCurrent(m).num; got != 6 {
+		t.Fatalf("end reached [%d], want [6]", got)
+	}
+	btPress(t, m, "home")
+	if got := btCurrent(m).num; got != 1 {
+		t.Fatalf("home reached [%d], want [1]", got)
+	}
+}
+
+func TestBTTabSwitchesPanelAndRemembersTheRow(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "down", "down") // setup [3]
+	btPress(t, m, "tab")
+	if m.sect != 1 {
+		t.Fatalf("tab left the cursor in panel %d", m.sect)
+	}
+	if got := btCurrent(m).num; got != 7 {
+		t.Fatalf("tab landed on [%d], want [7]", got)
+	}
+	btPress(t, m, "down") // actions [8]
+	btPress(t, m, "shift+tab")
+	if m.sect != 0 || btCurrent(m).num != 3 {
+		t.Fatalf("shift+tab returned to panel %d item [%d], want panel 0 item [3]", m.sect, btCurrent(m).num)
+	}
+	btPress(t, m, "tab")
+	if got := btCurrent(m).num; got != 8 {
+		t.Fatalf("the actions panel forgot its row: [%d], want [8]", got)
+	}
+}
+
+func TestBTDigitsMoveTheCursorAndEnterOpens(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+
+	// A single digit moves, it does not act.
+	btGoto(t, m, "9")
+	if got := btCurrent(m).num; got != 9 {
+		t.Fatalf("typing 9 landed on [%d]", got)
+	}
+	if calls := f.mutating(); len(calls) != 0 {
+		t.Fatalf("typing a digit changed something: %v", calls)
+	}
+	// A second digit refines it: 9 then 9 is [99], not [9].
+	btGoto(t, m, "9")
+	if got := btCurrent(m).num; got != 99 {
+		t.Fatalf("typing 99 landed on [%d]", got)
+	}
+	// 1 then 0 is [10].
+	btPress(t, m, "esc")
+	btGoto(t, m, "10")
+	if got := btCurrent(m).num; got != 10 {
+		t.Fatalf("typing 10 landed on [%d]", got)
+	}
+	// A digit that cannot continue starts over rather than doing nothing.
+	btGoto(t, m, "7")
+	if got := btCurrent(m).num; got != 7 {
+		t.Fatalf("typing 7 after 10 landed on [%d]", got)
+	}
+	// Enter is what acts.
+	f.reset()
+	btPress(t, m, "enter")
+	if !f.has("do:open_web") {
+		t.Fatalf("Enter on [7] did not open the web app: %v", f.calls)
+	}
+	// Moving the cursor clears the pending digits.
+	btGoto(t, m, "1")
+	btPress(t, m, "down")
+	if m.digits != "" {
+		t.Errorf("moving the cursor kept the pending digits %q", m.digits)
+	}
+}
+
+func TestBTEnterOnEverySetupStep(t *testing.T) {
+	type want struct {
+		call  string
+		modal btModalKind
+		view  btView
+	}
+	cases := map[string]want{
+		"1": {modal: btModalEdit},
+		"2": {modal: btModalEdit},
+		"3": {call: "do:start"},
+		"4": {call: "do:startup"},
+		"5": {view: btViewNet},
+		"6": {view: btViewTS},
+	}
+	for num, exp := range cases {
+		m, f := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		if num == "3" {
+			// [3] only starts a server that is not already running.
+			f.snap.CVOnline = false
+			m.sync()
+		}
+		btGoto(t, m, num)
+		btPress(t, m, "enter")
+		if exp.call != "" && !f.has(exp.call) {
+			t.Errorf("[%s] did not record %q: %v", num, exp.call, f.calls)
+		}
+		if exp.modal != btModalNone && m.modal != exp.modal {
+			t.Errorf("[%s] opened modal %d, want %d", num, m.modal, exp.modal)
+		}
+		if exp.view != btViewDash && m.view != exp.view {
+			t.Errorf("[%s] opened view %d, want %d", num, m.view, exp.view)
+		}
+	}
+}
+
+func TestBTStartSaysSoWhenAlreadyRunning(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "3")
+	btPress(t, m, "enter")
+	if len(f.mutating()) != 0 {
+		t.Fatalf("[3] restarted a running server: %v", f.mutating())
+	}
+	if !strings.Contains(m.flash, "already running") {
+		t.Errorf("flash = %q", m.flash)
+	}
+}
+
+func TestBTEnterOnEveryAction(t *testing.T) {
+	cases := map[string]struct {
+		call  string
+		modal btModalKind
+		view  btView
+	}{
+		"7":  {call: "do:open_web"},
+		"8":  {call: "do:restart"},
+		"9":  {call: "do:stop"},
+		"10": {modal: btModalEdit},
+		"11": {modal: btModalEdit},
+		"12": {view: btViewDiag},
+		"13": {modal: btModalTyped},
+		"99": {modal: btModalTyped},
+	}
+	for num, exp := range cases {
+		m, f := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		btGoto(t, m, num)
+		if got := btCurrent(m).num; strings.Contains(num, "9") && num == "99" && got != 99 {
+			t.Fatalf("[99] not reachable: landed on [%d]", got)
+		}
+		btPress(t, m, "enter")
+		if exp.call != "" && !f.has(exp.call) {
+			t.Errorf("[%s] did not record %q: %v", num, exp.call, f.calls)
+		}
+		if exp.modal != btModalNone && m.modal != exp.modal {
+			t.Errorf("[%s] opened modal %d, want %d", num, m.modal, exp.modal)
+		}
+		if exp.view != btViewDash && m.view != exp.view {
+			t.Errorf("[%s] opened view %d, want %d", num, m.view, exp.view)
+		}
+	}
+}
+
+func TestBTLetterShortcutsStillWork(t *testing.T) {
+	cases := map[string]struct {
+		call  string
+		view  btView
+		modal btModalKind
+	}{
+		"o": {call: "do:open_web"},
+		"r": {call: "do:restart"},
+		"x": {call: "do:stop"},
+		"t": {view: btViewTS},
+		"d": {view: btViewDiag},
+		"m": {call: "refresh"},
+		"l": {call: "journal"},
+	}
+	for key, exp := range cases {
+		m, f := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		btPress(t, m, key)
+		if exp.call != "" && !f.has(exp.call) {
+			t.Errorf("%q did not record %q: %v", key, exp.call, f.calls)
+		}
+		if exp.view != btViewDash && m.view != exp.view {
+			t.Errorf("%q opened view %d, want %d", key, m.view, exp.view)
+		}
+		if exp.modal != btModalNone && m.modal != exp.modal {
+			t.Errorf("%q opened modal %d", key, m.modal)
+		}
+	}
+	// s starts a stopped server.
+	m, f := newBTTest(t, true)
+	f.snap.CVOnline = false
+	m.sync()
+	btSize(t, m, 120, 32)
+	btPress(t, m, "s")
+	if !f.has("do:start") {
+		t.Errorf("s did not start the server: %v", f.calls)
+	}
+	// q leaves without touching the service.
+	m, f = newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "q")
+	if !m.quitting || m.exit != btExitNormal || m.exitMsg != "" {
+		t.Errorf("q left exit=%v quitting=%v msg=%q", m.exit, m.quitting, m.exitMsg)
+	}
+	if len(f.mutating()) != 0 {
+		t.Errorf("q changed something: %v", f.mutating())
+	}
+}
+
+func TestBTUnknownKeySaysWhatWorks(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "z")
+	if !strings.Contains(m.flash, "[1-6]") || !m.flashBad {
+		t.Errorf("flash = %q bad=%v", m.flash, m.flashBad)
+	}
+}
+
+func TestBTEditorSavesAndEscCancels(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "11")
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit {
+		t.Fatal("[11] did not open the editor")
+	}
+	btType(t, m, "45")
+	btPress(t, m, "enter")
+	if !f.has("set:trash_ttl_days=45") {
+		t.Fatalf("the editor did not save: %v", f.calls)
+	}
+	if m.modal != btModalNone {
+		t.Error("the editor stayed open after saving")
+	}
+	if !strings.HasPrefix(m.flash, "✓") {
+		t.Errorf("flash after saving = %q", m.flash)
+	}
+
+	// Esc changes nothing.
+	f.reset()
+	btGoto(t, m, "11")
+	btPress(t, m, "enter")
+	btType(t, m, "99")
+	btPress(t, m, "esc")
+	if calls := f.mutating(); len(calls) != 0 {
+		t.Fatalf("Esc saved anyway: %v", calls)
+	}
+	if m.modal != btModalNone {
+		t.Error("Esc left the editor open")
+	}
+
+	// An empty editor keeps the current setting rather than clearing it.
+	f.reset()
+	btGoto(t, m, "11")
+	btPress(t, m, "enter", "enter")
+	if calls := f.mutating(); len(calls) != 0 {
+		t.Fatalf("an empty save changed something: %v", calls)
+	}
+}
+
+func TestBTEditorKeepsTheErrorInsideItself(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.setErr[setTrashTTL] = errBTTest
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "11")
+	btPress(t, m, "enter")
+	btType(t, m, "nonsense")
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit {
+		t.Fatal("a rejected value closed the editor")
+	}
+	if m.edit.err == "" {
+		t.Error("the editor shows no error")
+	}
+	if !strings.Contains(btModalText(m, 120, 32), errBTTest.Error()) {
+		t.Errorf("the error is not on screen: %q", btModalText(m, 120, 32))
+	}
+	// Typing again clears it, so the message belongs to the value that caused it.
+	btType(t, m, "4")
+	if m.edit.err != "" {
+		t.Error("the error outlived the value")
+	}
+}
+
+func TestBTSecretEditorHidesWhatIsTyped(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "1")
+	btPress(t, m, "enter")
+	btType(t, m, "hunter2")
+	text := btModalText(m, 120, 32)
+	if strings.Contains(text, "hunter2") {
+		t.Fatalf("the password is on screen: %q", text)
+	}
+	if !strings.Contains(text, "•••") {
+		t.Errorf("the password field shows nothing: %q", text)
+	}
+}
+
+func TestBTMaxUploadRestartsTheServer(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "10")
+	btPress(t, m, "enter")
+	btType(t, m, "200")
+	btPress(t, m, "enter")
+	if !f.has("set:max_upload_mb=200") {
+		t.Fatalf("the limit was not saved: %v", f.calls)
+	}
+	if !f.has("do:restart") {
+		t.Fatalf("a saved limit did not restart the running server: %v", f.calls)
+	}
+
+	// With the server stopped there is nothing to restart.
+	m, f = newBTTest(t, true)
+	f.snap.CVOnline = false
+	m.sync()
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "10")
+	btPress(t, m, "enter")
+	btType(t, m, "200")
+	btPress(t, m, "enter")
+	if f.has("do:restart") {
+		t.Errorf("a stopped server was restarted: %v", f.calls)
+	}
+	if !strings.Contains(m.flash, "when the server starts") {
+		t.Errorf("flash = %q", m.flash)
+	}
+}
+
+func TestBTSudoIsAskedForOnlyWhenNeeded(t *testing.T) {
+	// Credentials cached: no hand-over at all.
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "r")
+	if f.has("suspend:sudo") {
+		t.Errorf("asked for sudo although it was ready: %v", f.calls)
+	}
+	if !f.has("do:restart") {
+		t.Errorf("the restart did not run: %v", f.calls)
+	}
+
+	// Not cached: exactly one hand-over, then the action.
+	m, f = newBTTest(t, true)
+	f.sudoOK = false
+	btSize(t, m, 120, 32)
+	btPress(t, m, "r")
+	if !f.has("suspend:sudo") || !f.has("sudo-auth") {
+		t.Fatalf("no sudo prompt: %v", f.calls)
+	}
+	if !f.has("do:restart") {
+		t.Fatalf("the restart did not follow the sudo prompt: %v", f.calls)
+	}
+
+	// Refused: nothing is changed and the reason is on screen.
+	m, f = newBTTest(t, true)
+	f.sudoOK = false
+	f.sudoErr = errBTTest
+	btSize(t, m, 120, 32)
+	btPress(t, m, "r")
+	if calls := f.mutating(); len(calls) != 0 {
+		t.Fatalf("a refused sudo prompt still changed something: %v", calls)
+	}
+	if !strings.Contains(m.flash, "Administrator rights (sudo) were not granted") {
+		t.Errorf("flash = %q", m.flash)
+	}
+
+	// An action that needs no rights never asks.
+	m, f = newBTTest(t, true)
+	f.sudoOK = false
+	btSize(t, m, 120, 32)
+	btPress(t, m, "o")
+	if f.has("suspend:sudo") {
+		t.Errorf("opening the web app asked for sudo: %v", f.calls)
+	}
+}
+
+func TestBTOnlySudoAndTheJournalTakeTheTerminal(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.sudoOK = false
+	btSize(t, m, 120, 32)
+	// Walk every page and open every pop-up.
+	for _, view := range btAllViews {
+		m.gotoView(view)
+		for _, key := range []string{"1", "2", "3", "4", "5", "6", "enter", "esc", "7", "8", "9", "o", "r", "x", "d", "t", "m", "l", "z"} {
+			btPress(t, m, key)
+			if m.modal != btModalNone {
+				btPress(t, m, "esc")
+			}
+		}
+	}
+	for _, call := range f.calls {
+		if !strings.HasPrefix(call, "suspend:") {
+			continue
+		}
+		if call != "suspend:sudo" && call != "suspend:journal" {
+			t.Errorf("something else took the terminal: %q", call)
+		}
+	}
+}
+
+func TestBTJournalNeedsARunningService(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.snap.Sys.Active = false
+	m.sync()
+	btSize(t, m, 120, 32)
+	btPress(t, m, "l")
+	if f.has("journal") {
+		t.Errorf("followed a journal with no service: %v", f.calls)
+	}
+	if !strings.Contains(m.flash, "not running") {
+		t.Errorf("flash = %q", m.flash)
+	}
+}
+
+func TestBTCtrlQAsksThenStopsAndExits(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "ctrl+q")
+	if m.modal != btModalStop {
+		t.Fatal("Ctrl+Q did not ask first")
+	}
+	// Cancelling leaves the service alone.
+	btPress(t, m, "esc")
+	if calls := f.mutating(); len(calls) != 0 {
+		t.Fatalf("cancelling stopped the service: %v", calls)
+	}
+	if !strings.Contains(m.flash, "keeps running") {
+		t.Errorf("flash = %q", m.flash)
+	}
+	if m.quitting {
+		t.Error("cancelling still quit")
+	}
+	// Confirming stops it and leaves.
+	f.doMsg[actStopForExit] = "CloudVault is stopped."
+	btPress(t, m, "ctrl+q", "enter")
+	if !f.has("do:stop_for_exit") {
+		t.Fatalf("the service was not stopped: %v", f.calls)
+	}
+	if !m.quitting || m.exitMsg != "CloudVault is stopped." {
+		t.Errorf("exit = %v msg = %q", m.quitting, m.exitMsg)
+	}
+}
+
+func TestBTCtrlQReachesThroughAPopUp(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "1")
+	btPress(t, m, "enter")
+	btType(t, m, "secret")
+	btPress(t, m, "ctrl+q")
+	if m.modal != btModalStop {
+		t.Fatalf("Ctrl+Q did not get through the editor (modal %d)", m.modal)
+	}
+	if m.edit != nil {
+		t.Error("the editor is still holding the typed value")
+	}
+}
+
+func TestBTUninstallNeedsBothWords(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "99")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped {
+		t.Fatal("[99] did not ask for the word")
+	}
+	// The wrong word is refused and the field is cleared.
+	btType(t, m, "yes")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped || m.typed.err == "" {
+		t.Fatalf("the wrong word was accepted (modal %d)", m.modal)
+	}
+	if m.quitting {
+		t.Fatal("the wrong word started the uninstall")
+	}
+	// The right word moves on to the question about the files.
+	btType(t, m, "uninstall")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped || !strings.Contains(btModalText(m, 120, 32), "Keep your files") {
+		t.Fatalf("the files question did not come up: %q", btModalText(m, 120, 32))
+	}
+	// Enter keeps them.
+	btPress(t, m, "enter")
+	if m.exit != btExitUninstall || !m.quitting {
+		t.Fatalf("exit = %v quitting = %v", m.exit, m.quitting)
+	}
+	if m.deleteStorage {
+		t.Error("Enter deleted the files")
+	}
+	if len(f.mutating()) != 0 {
+		t.Errorf("the uninstall ran inside the dashboard: %v", f.mutating())
+	}
+
+	// Typing the second word deletes them.
+	m, _ = newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "99")
+	btPress(t, m, "enter")
+	btType(t, m, "uninstall")
+	btPress(t, m, "enter")
+	btType(t, m, "delete-storage")
+	btPress(t, m, "enter")
+	if !m.deleteStorage || m.exit != btExitUninstall {
+		t.Errorf("deleteStorage = %v exit = %v", m.deleteStorage, m.exit)
+	}
+}
+
+func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "13")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped {
+		t.Fatal("[13] did not ask for the word")
+	}
+	btType(t, m, "reset")
+	btPress(t, m, "enter")
+	if !f.has("do:reset_all") {
+		t.Fatalf("the reset did not run: %v", f.calls)
+	}
+	if m.modal != btModalEdit {
+		t.Fatalf("the reset did not ask for a new password (modal %d)", m.modal)
+	}
+	btType(t, m, "new-password")
+	btPress(t, m, "enter")
+	if !f.has("set:master_password=new-password") {
+		t.Fatalf("the new password was not saved: %v", f.calls)
+	}
+	if m.modal != btModalConfirm {
+		t.Fatalf("no restart was offered (modal %d)", m.modal)
+	}
+	btPress(t, m, "enter")
+	if !f.has("do:restart") {
+		t.Errorf("the restart did not run: %v", f.calls)
+	}
+}
+
+func TestBTFirewallBlockAsksFirstAndListsTheRules(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewNet)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	if m.modal != btModalConfirm {
+		t.Fatalf("blocking the port did not ask first (modal %d)", m.modal)
+	}
+	text := btModalText(m, 120, 32)
+	for _, want := range []string{"Block port 8080?", "192.0.2.0/24", "cloudvault"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the question does not mention %q: %q", want, text)
+		}
+	}
+	btPress(t, m, "esc")
+	if len(f.mutating()) != 0 {
+		t.Fatalf("cancelling changed the firewall: %v", f.mutating())
+	}
+	btPress(t, m, "enter")
+	if m.modal != btModalConfirm {
+		t.Fatal("the question did not come back")
+	}
+	btPress(t, m, "enter")
+	if !f.has("do:firewall_block") {
+		t.Errorf("the port was not blocked: %v", f.calls)
+	}
+
+	// With the port already blocked the entry opens it, no question needed.
+	m, f = newBTTest(t, true)
+	f.snap.FW.Allowed = nil
+	m.sync()
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewNet)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	if !f.has("do:firewall_allow") {
+		t.Errorf("the port was not opened: %v", f.calls)
+	}
+}
+
+func TestBTFirewallSaysWhenThereIsNoUfw(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.snap.FW = fwState{}
+	m.sync()
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewNet)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	if len(f.mutating()) != 0 {
+		t.Fatalf("changed a firewall that is not installed: %v", f.mutating())
+	}
+	if !strings.Contains(m.flash, "No ufw firewall") {
+		t.Errorf("flash = %q", m.flash)
+	}
+}
+
+func TestBTTailscaleEntriesDoWhatTheySay(t *testing.T) {
+	cases := map[string]string{"1": "do:ts_enabled", "5": "do:ts_https"}
+	for num, call := range cases {
+		m, f := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		m.gotoView(btViewTS)
+		btGoto(t, m, num)
+		btPress(t, m, "enter")
+		if !f.has(call) {
+			t.Errorf("[%s] did not record %q: %v", num, call, f.calls)
+		}
+	}
+	// Forgetting the device asks first.
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "6")
+	btPress(t, m, "enter")
+	if m.modal != btModalConfirm {
+		t.Fatalf("[6] did not ask first (modal %d)", m.modal)
+	}
+	btPress(t, m, "enter")
+	if !f.has("do:ts_reset_node") {
+		t.Errorf("the node was not reset: %v", f.calls)
+	}
+}
+
+func TestBTLoginWarnsBeforeReplacingOne(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped {
+		t.Fatalf("logging in again did not warn (modal %d)", m.modal)
+	}
+	if !strings.Contains(btModalText(m, 120, 32), "user@example.com") {
+		t.Errorf("the warning does not name the account: %q", btModalText(m, 120, 32))
+	}
+	btPress(t, m, "esc")
+	if len(f.mutating()) != 0 {
+		t.Fatalf("cancelling started a login: %v", f.mutating())
+	}
+	btPress(t, m, "enter")
+	btType(t, m, "yes")
+	btPress(t, m, "enter")
+	if !f.has("do:ts_login:force") {
+		t.Fatalf("the forced login did not run: %v", f.calls)
+	}
+	if m.modal != btModalLogin {
+		t.Errorf("no login pop-up (modal %d)", m.modal)
+	}
+}
+
+func TestBTLoginFlowFromLinkToDone(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.snap.TSS = tsServiceStatus{Enabled: true, BackendState: "NeedsLogin"}
+	m.sync()
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	if !f.has("do:ts_login") || m.modal != btModalLogin {
+		t.Fatalf("the login did not start: %v (modal %d)", f.calls, m.modal)
+	}
+	// Waiting for a link.
+	if !strings.Contains(btModalText(m, 120, 32), "Getting a login link") {
+		t.Errorf("waiting state = %q", btModalText(m, 120, 32))
+	}
+	// The link arrives: the QR code and the URL are both offered.
+	f.snap.TSS.AuthURL = "https://login.tailscale.com/a/0123456789abcdef"
+	m.sync()
+	btSend(t, m, btTickMsg(btClock))
+	text := btModalText(m, 160, 50)
+	if !strings.Contains(text, "login.tailscale.com") {
+		t.Errorf("the link is not shown: %q", text)
+	}
+	// o opens it in a browser and records that it was opened.
+	btPress(t, m, "o")
+	if !f.has("open:"+f.snap.TSS.AuthURL) || !f.has("do:ts_opened_link") {
+		t.Fatalf("o did not open the link: %v", f.calls)
+	}
+	// r asks for another link.
+	f.reset()
+	btPress(t, m, "r")
+	if !f.has("do:ts_login") {
+		t.Fatalf("r did not ask for a new link: %v", f.calls)
+	}
+	// The node logs in: the pop-up holds for a moment, then closes itself.
+	f.snap.TSS.BackendState = "Running"
+	f.snap.TSS.LoginName = "user@example.com"
+	f.snap.TSS.AuthURL = ""
+	m.sync()
+	btSend(t, m, btTickMsg(btClock))
+	if m.modal != btModalLogin {
+		t.Fatal("the pop-up closed before showing that it worked")
+	}
+	if !strings.Contains(btModalText(m, 120, 32), "Logged in as user@example.com") {
+		t.Errorf("success state = %q", btModalText(m, 120, 32))
+	}
+	later := btClock.Add(btLoginHold + time.Second)
+	m.now = func() time.Time { return later }
+	btSend(t, m, btTickMsg(later))
+	if m.modal != btModalNone {
+		t.Errorf("the pop-up did not close (modal %d)", m.modal)
+	}
+	if !strings.Contains(m.flash, "Logged in to Tailscale as user@example.com") {
+		t.Errorf("flash = %q", m.flash)
+	}
+}
+
+func TestBTLoginEscCancelsTheAttempt(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.snap.TSS = tsServiceStatus{Enabled: true, BackendState: "NeedsLogin"}
+	m.sync()
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "2")
+	btPress(t, m, "enter")
+	f.reset()
+	btPress(t, m, "esc")
+	if !f.has("do:ts_login_cancel") {
+		t.Errorf("Esc did not cancel the login: %v", f.calls)
+	}
+	if m.modal != btModalNone {
+		t.Error("Esc left the pop-up open")
+	}
+}
+
+func TestBTAuthKeyWarnsWhileLoggedIn(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "3")
+	btPress(t, m, "enter")
+	btType(t, m, "tskey-auth-example")
+	btPress(t, m, "enter")
+	if m.modal != btModalTyped {
+		t.Fatalf("replacing a login did not warn (modal %d)", m.modal)
+	}
+	btType(t, m, "yes")
+	btPress(t, m, "enter")
+	if !f.has("set:ts_auth_key_replace=tskey-auth-example") {
+		t.Errorf("the key was not saved as a replacement: %v", f.calls)
+	}
+
+	// With no login in place it is saved straight away.
+	m, f = newBTTest(t, true)
+	f.snap.TSS = tsServiceStatus{Enabled: true, BackendState: "NeedsLogin"}
+	m.sync()
+	btSize(t, m, 120, 32)
+	m.gotoView(btViewTS)
+	btGoto(t, m, "3")
+	btPress(t, m, "enter")
+	btType(t, m, "tskey-auth-example")
+	btPress(t, m, "enter")
+	if !f.has("set:ts_auth_key=tskey-auth-example") {
+		t.Errorf("the key was not saved: %v", f.calls)
+	}
+}
+
+func TestBTDiagnosticToolsOpen(t *testing.T) {
+	cases := map[string]struct {
+		modal btModalKind
+		view  btView
+		call  string
+	}{
+		"1": {modal: btModalDoctor},
+		"2": {view: btViewLogs},
+		"3": {modal: btModalErrors},
+		"4": {view: btViewStreams},
+		"5": {call: "do:debug_toggle"},
+		"6": {modal: btModalExport},
+	}
+	for num, exp := range cases {
+		m, f := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		m.setView(btViewDiag)
+		btGoto(t, m, num)
+		btPress(t, m, "enter")
+		if exp.modal != btModalNone && m.modal != exp.modal {
+			t.Errorf("[%s] opened modal %d, want %d", num, m.modal, exp.modal)
+		}
+		if exp.view != btViewDash && m.view != exp.view {
+			t.Errorf("[%s] opened view %d, want %d", num, m.view, exp.view)
+		}
+		if exp.call != "" && !f.has(exp.call) {
+			t.Errorf("[%s] did not record %q: %v", num, exp.call, f.calls)
+		}
+	}
+}
+
+func TestBTExportReportsWhereItWrote(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.setView(btViewDiag)
+	btGoto(t, m, "6")
+	btPress(t, m, "enter")
+	text := btModalText(m, 120, 32)
+	if !strings.Contains(text, "cloudvault-diagnostics.txt") || !strings.Contains(text, "2048 bytes") {
+		t.Errorf("the export says = %q", text)
+	}
+}
+
+func TestBTBackLeavesEveryPage(t *testing.T) {
+	for _, view := range []btView{btViewNet, btViewTS, btViewDiag} {
+		for _, key := range []string{"esc", "q", "b"} {
+			m, _ := newBTTest(t, true)
+			btSize(t, m, 120, 32)
+			m.setView(view)
+			btPress(t, m, key)
+			if m.view != btViewDash {
+				t.Errorf("%q did not leave %s", key, btViewNames[view])
+			}
+			if m.quitting {
+				t.Errorf("%q quit instead of going back", key)
+			}
+		}
+	}
+	// The logs and streams pages go back to diagnostics, not to the dashboard.
+	for _, view := range []btView{btViewLogs, btViewStreams} {
+		m, _ := newBTTest(t, true)
+		btSize(t, m, 120, 32)
+		m.setView(btViewDiag)
+		m.setView(view)
+		btPress(t, m, "enter")
+		if m.view != btViewDiag {
+			t.Errorf("%s did not return to diagnostics", btViewNames[view])
+		}
+	}
+}
+
+func TestBTScrollingPagesScroll(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 20)
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+	before := btPlain(t, m, 120, 20)
+	btPress(t, m, "down", "down", "down")
+	if m.scroll == 0 {
+		t.Fatal("the page did not scroll")
+	}
+	if after := btPlain(t, m, 120, 20); after == before {
+		t.Error("scrolling changed nothing on screen")
+	}
+	btPress(t, m, "home")
+	if m.scroll != 0 {
+		t.Errorf("home left the scroll at %d", m.scroll)
+	}
+	// Scrolling up at the top stays at the top.
+	btPress(t, m, "up", "pgup")
+	if m.scroll != 0 {
+		t.Errorf("scrolling above the top reached %d", m.scroll)
+	}
+	// Scrolling down stops at the end rather than running off it.
+	for i := 0; i < 200; i++ {
+		btPress(t, m, "pgdown")
+	}
+	if got, want := m.scroll, m.pageScrollMax(); got != want {
+		t.Errorf("scrolled to %d, want the end at %d", got, want)
+	}
+	// A page that fits does not scroll at all.
+	m.setView(btViewStreams)
+	btPress(t, m, "down", "pgdown")
+	if m.view == btViewStreams && m.pageScrollMax() == 0 && m.scroll != 0 {
+		t.Errorf("a page that fits scrolled to %d", m.scroll)
+	}
+}
+
+func TestBTInfoPopUpScrolls(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 24)
+	m.setView(btViewDiag)
+	btGoto(t, m, "3")
+	btPress(t, m, "enter")
+	first := btModalText(m, 120, 24)
+	btPress(t, m, "down", "down", "pgdown")
+	if m.modalScroll == 0 {
+		t.Fatal("the pop-up did not scroll")
+	}
+	if btModalText(m, 120, 24) == first {
+		t.Error("scrolling changed nothing in the pop-up")
+	}
+	btPress(t, m, "enter")
+	if m.modal != btModalNone {
+		t.Error("Enter did not close the viewer")
+	}
+}
+
+func TestBTMouseClickOpensTheRowUnderThePointer(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	zones := m.screen(120, 32).zones
+	if len(zones) == 0 {
+		t.Fatal("no clickable rows")
+	}
+	// Find the row for [8] Restart Server and click it.
+	var target btZone
+	found := false
+	for _, z := range zones {
+		secs := m.sections()
+		if z.sect < len(secs) && z.idx < len(secs[z.sect].items) && secs[z.sect].items[z.idx].num == 8 {
+			target, found = z, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("[8] has no clickable row")
+	}
+	btSend(t, m, tea.MouseClickMsg{X: target.x0 + 1, Y: target.y, Button: tea.MouseLeft})
+	if !f.has("do:restart") {
+		t.Fatalf("the click did not restart the server: %v", f.calls)
+	}
+	if btCurrent(m).num != 8 {
+		t.Errorf("the click left the cursor on [%d]", btCurrent(m).num)
+	}
+}
+
+func TestBTMouseWheelScrollsAndMoves(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if btCurrent(m).num != 2 {
+		t.Errorf("the wheel moved the cursor to [%d], want [2]", btCurrent(m).num)
+	}
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.scroll != btWheelStep {
+		t.Errorf("the wheel scrolled to %d, want %d", m.scroll, btWheelStep)
+	}
+	btSend(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.scroll != 0 {
+		t.Errorf("scrolling back reached %d", m.scroll)
+	}
+}
+
+func TestBTClickDoesNothingThroughAPopUp(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btPress(t, m, "ctrl+q")
+	btSend(t, m, tea.MouseClickMsg{X: 5, Y: 20, Button: tea.MouseLeft})
+	if len(f.mutating()) != 0 {
+		t.Errorf("a click behind the pop-up did something: %v", f.mutating())
+	}
+	if m.modal != btModalStop {
+		t.Error("the click closed the pop-up")
+	}
+}
+
+func TestBTFlashFadesOnItsOwn(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.setFlash("something happened", false, btFlashHint)
+	if !strings.Contains(btPlain(t, m, 120, 32), "something happened") {
+		t.Fatal("the flash is not in the footer")
+	}
+	later := btClock.Add(btFlashHint + time.Second)
+	m.now = func() time.Time { return later }
+	btSend(t, m, btTickMsg(later))
+	if m.flash != "" {
+		t.Errorf("the flash outlived its welcome: %q", m.flash)
+	}
+}
+
+func TestBTFailureIsReportedNotSwallowed(t *testing.T) {
+	m, f := newBTTest(t, true)
+	f.doErr[actRestart] = errBTTest
+	btSize(t, m, 120, 32)
+	btPress(t, m, "r")
+	if !strings.HasPrefix(m.flash, "✗") || !strings.Contains(m.flash, errBTTest.Error()) {
+		t.Errorf("flash = %q", m.flash)
+	}
+	if !m.flashBad {
+		t.Error("a failure was not marked as one")
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(btFrameOf(t, m, 120, 32), "\n")), errBTTest.Error()) {
+		t.Error("the failure is not on screen")
+	}
+}
+
+func TestBTDataMessageRefreshesTheSnapshot(t *testing.T) {
+	m, f := newBTTest(t, false)
+	btSize(t, m, 120, 32)
+	if strings.Contains(btPlain(t, m, 120, 32), "● ONLINE") {
+		t.Fatal("an empty backend reads as online")
+	}
+	btPopulate(f)
+	_, _ = m.Update(btDataMsg{})
+	if !strings.Contains(btPlain(t, m, 120, 32), "● ONLINE") {
+		t.Error("new data did not reach the screen")
+	}
+}

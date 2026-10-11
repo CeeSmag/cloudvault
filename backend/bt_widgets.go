@@ -23,6 +23,10 @@ const btGraphWindow = 120 * time.Second
 // flat line instead of amplifying a few stray bytes into a mountain range.
 const btMinGraphScale = 1000.0
 
+// btHoldFor is how long a graph keeps drawing the last known value when no
+// sample arrives: one missed collector tick, no more.
+const btHoldFor = 3 * time.Second
+
 // btSpinnerFrames is the "live" spinner in the footer.
 var btSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -63,7 +67,8 @@ func btMeter(pct float64, w int) string {
 // btBrailleCell returns the braille rune for a pair of columns filled from
 // the bottom: left gets l dots, right gets r dots, each 0..4. The rune is
 // built from the braille dot bits rather than a lookup table, so the 25
-// combinations cannot drift apart.
+// combinations cannot drift apart. An empty cell is a plain space, which
+// every font draws the same.
 func btBrailleCell(l, r int) rune {
 	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows top..bottom, left column
 	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows top..bottom, right column
@@ -75,6 +80,9 @@ func btBrailleCell(l, r int) rune {
 			return 4
 		}
 		return n
+	}
+	if clamp(l) == 0 && clamp(r) == 0 {
+		return ' '
 	}
 	var mask rune
 	for i := 0; i < clamp(l); i++ {
@@ -144,9 +152,13 @@ func btBraille(vals []float64, scale float64, w, h int) []string {
 
 // btResample maps samples onto n evenly spaced buckets covering
 // (end-window, end]. Several samples in one bucket collapse to their maximum,
-// so a one-second burst survives being squeezed into a narrow graph; gaps
-// between samples are interpolated, and buckets older than the first sample
-// are NaN, which draws as empty rather than as zero traffic.
+// so a one-second burst survives being squeezed into a narrow graph. A bucket
+// no sample fell into holds the last value for up to three seconds (one
+// missed collector tick) and is NaN after that, so a stopped collector leaves
+// a gap instead of a flat line - as does history that does not exist yet.
+//
+// Both the samples and the buckets are walked once, because this runs for
+// every frame at every width.
 func btResample(samples []tsSample, end time.Time, window time.Duration, n int) []float64 {
 	out := make([]float64, max(n, 0))
 	if n <= 0 {
@@ -154,7 +166,7 @@ func btResample(samples []tsSample, end time.Time, window time.Duration, n int) 
 	}
 	start := end.Add(-window)
 	step := window / time.Duration(n)
-	next := 0
+	next, last := 0, -1
 	for i := range out {
 		bucketEnd := start.Add(step * time.Duration(i+1))
 		peak := math.NaN()
@@ -162,35 +174,19 @@ func btResample(samples []tsSample, end time.Time, window time.Duration, n int) 
 			if math.IsNaN(peak) || samples[next].V > peak {
 				peak = samples[next].V
 			}
+			last = next
 			next++
 		}
-		if !math.IsNaN(peak) {
+		switch {
+		case !math.IsNaN(peak):
 			out[i] = peak
-			continue
+		case last < 0 || bucketEnd.Sub(samples[last].T) > btHoldFor:
+			out[i] = math.NaN()
+		default:
+			out[i] = samples[last].V
 		}
-		out[i] = btHoldValue(samples, bucketEnd)
 	}
 	return out
-}
-
-// btHoldValue is the value to draw for a bucket no sample fell into: the last
-// known value for up to three seconds (one missed collector tick), then NaN,
-// so a stopped collector leaves a gap instead of a flat line.
-func btHoldValue(samples []tsSample, at time.Time) float64 {
-	last := -1
-	for i := range samples {
-		if samples[i].T.After(at) {
-			break
-		}
-		last = i
-	}
-	if last < 0 {
-		return math.NaN()
-	}
-	if at.Sub(samples[last].T) > 3*time.Second {
-		return math.NaN()
-	}
-	return samples[last].V
 }
 
 // btNiceCeil rounds up to the next 1, 2 or 5 times a power of ten, so a graph

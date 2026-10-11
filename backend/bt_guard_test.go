@@ -70,9 +70,14 @@ func btMentions(src, token string) bool {
 
 func TestBTRunsNoPrivilegedCommandsItself(t *testing.T) {
 	// Every sudo/systemctl/ufw call goes through dashBackend, which TestMain
-	// stubs. A command built here would escape that and could touch the real
-	// system during a test run.
-	banned := []string{"os/exec", "exec.Command", "systemctl", "sudo ", "ufw ", "journalctl"}
+	// stubs. Reaching for one of these would escape that and could touch the
+	// real system during a test run. (Those words appear in what the
+	// dashboard tells the user, so the check is about the ways to run a
+	// command, not about the words.)
+	banned := []string{
+		"os/exec", "exec.Command", "exec.CommandContext", "syscall.Exec",
+		"runPrivileged", "runPrivilegedOutput", "systemctlQuery",
+	}
 	for path, src := range btSourceFiles(t) {
 		for _, bad := range banned {
 			if strings.Contains(src, bad) {

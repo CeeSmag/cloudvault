@@ -130,7 +130,7 @@ func TestBTBrailleCell(t *testing.T) {
 		l, r int
 		want rune
 	}{
-		{0, 0, '⠀'},
+		{0, 0, ' '},
 		{1, 0, '⡀'},
 		{0, 1, '⢀'},
 		{2, 0, '⡄'},
@@ -158,11 +158,11 @@ func TestBTBrailleGraphShape(t *testing.T) {
 			btLines(t, rows, w, h, "braille")
 		}
 	}
-	// A trickle still lights a dot; nothing stays blank.
-	if rows := btBraille([]float64{0, 0}, 1000, 1, 1); ansi.Strip(rows[0]) != "⠀" {
-		t.Errorf("idle cell = %q, want blank braille", ansi.Strip(rows[0]))
+	// An idle link draws a blank; a trickle still lights a dot.
+	if rows := btBraille([]float64{0, 0}, 1000, 1, 1); ansi.Strip(rows[0]) != " " {
+		t.Errorf("idle cell = %q, want a blank", ansi.Strip(rows[0]))
 	}
-	if rows := btBraille([]float64{1, 1}, 1e9, 1, 1); ansi.Strip(rows[0]) == "⠀" {
+	if rows := btBraille([]float64{1, 1}, 1e9, 1, 1); strings.TrimSpace(ansi.Strip(rows[0])) == "" {
 		t.Error("a trickle drew nothing")
 	}
 }
