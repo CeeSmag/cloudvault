@@ -890,35 +890,111 @@ func TestBTScrollingPagesScroll(t *testing.T) {
 	btSize(t, m, 120, 20)
 	m.setView(btViewDiag)
 	m.setView(btViewLogs)
+
+	// The log opens live, at the newest line, so there is nothing below it.
+	if m.scroll != 0 {
+		t.Fatalf("the log opened at offset %d, want the live edge", m.scroll)
+	}
 	before := btPlain(t, m, 120, 20)
-	btPress(t, m, "down", "down", "down")
-	if m.scroll == 0 {
-		t.Fatal("the page did not scroll")
+	btPress(t, m, "down", "pgdown")
+	if m.scroll != 0 {
+		t.Errorf("scrolling past the live edge reached %d", m.scroll)
+	}
+
+	// Up walks into older lines.
+	btPress(t, m, "up", "up", "up")
+	if m.scroll != 3 {
+		t.Fatalf("three lines up reached %d, want 3", m.scroll)
 	}
 	if after := btPlain(t, m, 120, 20); after == before {
 		t.Error("scrolling changed nothing on screen")
 	}
+	btPress(t, m, "down")
+	if m.scroll != 2 {
+		t.Errorf("one line back down reached %d, want 2", m.scroll)
+	}
+
+	// End returns to live, Home reaches the oldest line there is.
+	btPress(t, m, "end")
+	if m.scroll != 0 {
+		t.Errorf("End left the offset at %d", m.scroll)
+	}
 	btPress(t, m, "home")
-	if m.scroll != 0 {
-		t.Errorf("home left the scroll at %d", m.scroll)
+	if got, want := m.scroll, m.pageScrollMax(); got != want {
+		t.Errorf("Home reached %d, want the oldest at %d", got, want)
 	}
-	// Scrolling up at the top stays at the top.
-	btPress(t, m, "up", "pgup")
-	if m.scroll != 0 {
-		t.Errorf("scrolling above the top reached %d", m.scroll)
-	}
-	// Scrolling down stops at the end rather than running off it.
 	for i := 0; i < 200; i++ {
-		btPress(t, m, "pgdown")
+		btPress(t, m, "up")
 	}
 	if got, want := m.scroll, m.pageScrollMax(); got != want {
-		t.Errorf("scrolled to %d, want the end at %d", got, want)
+		t.Errorf("scrolling past the oldest line reached %d, want %d", got, want)
 	}
+
 	// A page that fits does not scroll at all.
 	m.setView(btViewStreams)
 	btPress(t, m, "down", "pgdown")
 	if m.view == btViewStreams && m.pageScrollMax() == 0 && m.scroll != 0 {
 		t.Errorf("a page that fits scrolled to %d", m.scroll)
+	}
+}
+
+// The log reads newest first: the page opens on the newest line and the
+// oldest is only a scroll away, not the other way round.
+func TestBTLogsOpenOnTheNewestLine(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	btSize(t, m, 120, 20)
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+
+	newest, oldest := "(119ms)", "(0ms)"
+	live := btPlain(t, m, 120, 20)
+	if !strings.Contains(live, newest) {
+		t.Error("the log did not open on its newest line")
+	}
+	if strings.Contains(live, oldest) {
+		t.Error("the log opened on its oldest line")
+	}
+	btPress(t, m, "home")
+	top := btPlain(t, m, 120, 20)
+	if !strings.Contains(top, oldest) {
+		t.Error("Home did not reach the oldest line")
+	}
+	if strings.Contains(top, newest) {
+		t.Error("the newest line is still on screen at the oldest end")
+	}
+}
+
+// Reading older lines is not interrupted by new ones arriving: the rows stay
+// where they are, and only a live view follows the newest line.
+func TestBTLogsHoldStillWhileNewLinesArrive(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 20)
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+	btRefreshForTest(m) // the baseline row count
+
+	btPress(t, m, "up", "up", "up", "up", "up")
+	parked := btPageBody(t, m, 120, 20)
+	was := m.scroll
+
+	btAppendLogLines(f, 4, "a")
+	btRefreshForTest(m)
+	if m.scroll != was+4 {
+		t.Errorf("the offset moved to %d, want %d", m.scroll, was+4)
+	}
+	if now := btPageBody(t, m, 120, 20); now != parked {
+		t.Error("new lines moved the view that was being read")
+	}
+
+	// Live again: the newest line is what is shown.
+	btPress(t, m, "end")
+	btAppendLogLines(f, 1, "b")
+	btRefreshForTest(m)
+	if m.scroll != 0 {
+		t.Errorf("a live view scrolled to %d", m.scroll)
+	}
+	if got := btPlain(t, m, 120, 20); !strings.Contains(got, "new line b1") {
+		t.Error("a live view did not follow the newest line")
 	}
 }
 
@@ -995,8 +1071,40 @@ func TestBTMouseIsLeftToTheTerminal(t *testing.T) {
 	}
 }
 
+// A long log line is shown whole, over as many rows as it needs: a cut-off
+// path or error message is the one thing a log must not do.
+func TestBTLogsShowLongLinesWhole(t *testing.T) {
+	m, f := newBTTest(t, true)
+	long := "15:04:05 ERROR [FS] upload of /home/user/VaultStorage/movies/" +
+		"an-extremely-long-file-name-nobody-would-ever-type-by-hand.mkv failed: " +
+		"write: no space left on device (507)"
+	btAppendLogLine(f, long)
+	btRefreshForTest(m)
+	m.setView(btViewDiag)
+	m.setView(btViewLogs)
+
+	for _, cols := range []int{80, 100, 140} {
+		frame := btPlain(t, m, cols, 24)
+		if strings.Contains(frame, "…") {
+			t.Errorf("at %d cols the log page truncated a line", cols)
+		}
+		words := strings.Fields(strings.ReplaceAll(long, "-", " "))
+		for _, word := range []string{words[0], "an", "mkv", "device", "(507)"} {
+			if !strings.Contains(frame, word) {
+				t.Errorf("at %d cols %q is missing from the log page", cols, word)
+			}
+		}
+		// The whole path has to be there, even broken over rows.
+		flat := strings.ReplaceAll(strings.Join(strings.Fields(frame), ""), "…", "")
+		if !strings.Contains(flat, "nobody-would-ever-type-by-hand.mkv") {
+			t.Errorf("at %d cols the long name did not survive wrapping", cols)
+		}
+	}
+}
+
 // Everything long scrolls the same way, with the arrow keys the terminal also
-// sends for a wheel notch or a two-finger gesture.
+// sends for a wheel notch or a two-finger gesture. The live log is anchored
+// to the other end and has its own tests above.
 func TestBTArrowsScrollEveryLongSurface(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1004,10 +1112,6 @@ func TestBTArrowsScrollEveryLongSurface(t *testing.T) {
 		at   func(m *btModel) int
 		max  func(m *btModel) int
 	}{
-		{name: "live logs",
-			open: func(m *btModel) { m.setView(btViewDiag); m.setView(btViewLogs) },
-			at:   func(m *btModel) int { return m.scroll },
-			max:  (*btModel).pageScrollMax},
 		{name: "active streams",
 			open: func(m *btModel) { m.setView(btViewDiag); m.setView(btViewStreams) },
 			at:   func(m *btModel) int { return m.scroll },

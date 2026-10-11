@@ -63,7 +63,10 @@ All notable changes to this project are documented here. The format follows
   other program. The wheel and two-finger gestures still scroll the live logs,
   the active streams and the report viewers, because the dashboard turns on
   the terminal's alternate scroll (wheel notches arrive as arrow keys) while
-  it is open and restores it on exit. Menus show one entry per row when the window allows it, so a state badge is
+  it is open and restores it on exit. Live Logs opens on the newest line and
+  follows it, scrolling up for older entries (`End` returns to live, `Home`
+  goes to the oldest), holds the lines being read still while new ones arrive,
+  and wraps a line too long for the window instead of cutting it off. Menus show one entry per row when the window allows it, so a state badge is
   no longer truncated, and they scroll around the highlight instead of hiding
   entries on a small terminal. Everything else is unchanged: the same six
   pages, the same pop-ups, the same `Ctrl+Q` stop-and-exit, the same `[99]`

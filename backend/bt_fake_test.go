@@ -387,6 +387,45 @@ func btModalText(m *btModel, cols, rows int) string {
 // errBTTest is a stand-in failure from the backend.
 var errBTTest = errors.New("something went wrong")
 
+// btRefreshForTest is what the model does when the collectors report new
+// data. The message itself cannot be sent through Update in a test, because
+// the command it returns waits on the collector channel.
+func btRefreshForTest(m *btModel) {
+	m.sync()
+	m.holdLogView()
+}
+
+// btAppendLogLines adds n new journal lines, the way a live log grows. The
+// tag makes each batch recognisable on screen.
+func btAppendLogLines(f *btFake, n int, tag string) {
+	for i := 1; i <= n; i++ {
+		btAppendLogLine(f, fmt.Sprintf("15:02:%02d cloudvault: new line %s%d", i, tag, i))
+	}
+}
+
+// btAppendLogLine adds one journal line as it is.
+func btAppendLogLine(f *btFake, line string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.diag.LogLines = append(f.diag.LogLines, line)
+}
+
+// btPageBody is the open panel's rows as plain text, without the header, the
+// panel's own title and subtitle rows or the footer - the part a scroll is
+// supposed to move.
+func btPageBody(t *testing.T, m *btModel, cols, rows int) string {
+	t.Helper()
+	frame := btFrameOf(t, m, cols, rows)
+	if len(frame) < 5 {
+		return ""
+	}
+	body := make([]string, 0, len(frame))
+	for _, row := range frame[2 : len(frame)-2] {
+		body = append(body, ansi.Strip(row))
+	}
+	return strings.Join(body, "\n")
+}
+
 // btFakeLogLines is the sort of journal history the logs page has to scroll.
 func btFakeLogLines() []string {
 	lines := make([]string, 0, 120)

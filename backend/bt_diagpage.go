@@ -208,25 +208,45 @@ func (m *btModel) recentErrors() []LogEntry {
 
 // textPageScreen draws the live logs or the active streams: one panel filling
 // the window, scrolled by the arrow keys or the wheel.
+//
+// The log is anchored to the bottom, the way a log reads: it opens on the
+// newest line and the offset counts the lines hidden below the window, so
+// scrolling up walks into older entries and End comes back to live. The
+// streams page is a list of what is running now, so it stays anchored to the
+// top.
 func (m *btModel) textPageScreen(cols, rows int) []string {
 	body := rows - 2
 	title, badge, lines := m.logsContent(cols - 4)
-	mode := "LIVE STREAM"
+	mode, tail := "LIVE STREAM", true
 	if m.view == btViewStreams {
 		title, badge, lines = m.streamsContent(cols - 4)
-		mode = "STREAM MONITOR"
+		mode, tail = "STREAM MONITOR", false
 	}
 
 	visible := max(body-2, 1)
-	scroll := min(m.scroll, max(len(lines)-visible, 0))
-	window := lines
+	off := min(max(m.scroll, 0), max(len(lines)-visible, 0))
+	window, first := lines, 0
 	if len(window) > visible {
-		window = window[scroll : scroll+visible]
+		if tail {
+			end := len(lines) - off
+			first = max(end-visible, 0)
+			window = lines[first:end]
+		} else {
+			first = off
+			window = lines[off : off+visible]
+		}
 	}
 	sub := "[q / b / ↵] return to diagnostics"
-	if len(lines) > visible {
+	switch {
+	case len(lines) <= visible:
+	case tail && off == 0:
+		sub = fmt.Sprintf("live • %d lines • ↑ older • [q / b / ↵] return", len(lines))
+	case tail:
+		sub = fmt.Sprintf("scrolled −%d • %d-%d of %d • [End] live • [q / b / ↵] return",
+			off, first+1, first+len(window), len(lines))
+	default:
 		sub = fmt.Sprintf("%d-%d of %d • ↑↓ scroll • [q / b / ↵] return",
-			scroll+1, scroll+len(window), len(lines))
+			first+1, first+len(window), len(lines))
 	}
 	panel := btPanel(title, badge, sub, cols, body, window)
 
@@ -239,6 +259,10 @@ func (m *btModel) textPageScreen(cols, rows int) []string {
 		{key: "↑↓", label: "Scroll", style: stKey, prio: 60},
 		{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
 		{key: "q/b/↵", label: "Return", style: stKey, prio: 1000},
+	}
+	if tail {
+		hints[0] = btHint{key: "↑↓", label: "Older/Newer", style: stKey, prio: 60}
+		hints = append(hints, btHint{key: "Home/End", label: "Oldest/Live", style: stKey, prio: 20})
 	}
 	out := append([]string{m.header(cols, segs)}, btFrame(panel, cols, body)...)
 	return append(out, m.footer(cols, mode, hints))
@@ -258,9 +282,31 @@ func (m *btModel) logsContent(inner int) (string, string, []string) {
 	}
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, btTrunc(line, inner))
+		out = append(out, btLogRows(line, inner)...)
 	}
 	return "Live Activity & Event Stream", stGreen.Render("● STREAMING (1s)"), out
+}
+
+// btLogIndent is how far the rest of a long log line is set in, so a wrapped
+// entry reads as one entry and not as several.
+const btLogIndent = 2
+
+// btLogRows breaks one log line into the rows it needs. A log line is worth
+// reading whole - a cut-off path or error says nothing - so it wraps instead
+// of being truncated.
+func btLogRows(line string, inner int) []string {
+	if inner <= 0 {
+		return nil
+	}
+	if inner <= btLogIndent+8 {
+		// Too narrow to set anything in; wrap on the full width instead.
+		return btWrap(line, inner)
+	}
+	rows := btWrap(line, inner-btLogIndent)
+	for i := 1; i < len(rows); i++ {
+		rows[i] = strings.Repeat(" ", btLogIndent) + rows[i]
+	}
+	return rows
 }
 
 // btLogLine formats one buffered log entry.

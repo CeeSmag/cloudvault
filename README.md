@@ -104,6 +104,8 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 
 **Mouse and selection.** The dashboard never captures the mouse, so it stays the terminal's: dragging selects text on every page and copying it out works exactly as it does anywhere else. Nothing needs a click, since every entry has a number. The wheel and a two-finger gesture still scroll everything long — the live logs, the active streams and the report viewers — because the dashboard asks the terminal to turn wheel notches into arrow keys while it is open (DEC private mode 1007, restored on exit), which also means the scroll direction and speed are your terminal's, one line a notch. A terminal that does not do this leaves the keyboard: `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the same views.
 
+**Live Logs.** The page opens on the newest line and keeps following it, like `journalctl -f`: scroll up for older entries, `End` to come back to live, `Home` for the oldest line in the window. While you are scrolled up the lines you are reading stay put, however much arrives meanwhile, and the panel's bottom bar says `live` or `scrolled −12`. A line too long for the window wraps onto as many rows as it needs, set in by two spaces, so a long path or error is never cut off.
+
 The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). The previous one is still in the binary: `cloudvault --legacy-tui` opens it once, and `"legacy_tui": true` in the config file opens it every time.
 
 ### Dashboard Menu Options

@@ -130,49 +130,79 @@ func (m *btModel) pageKey(key string) tea.Cmd {
 	return nil
 }
 
-// scrollSurface is the offset the scroll keys move right now, with how far
-// it may go: the open pop-up when it has more lines than it can show, the
-// open long page otherwise. A new scrolling view belongs here.
-func (m *btModel) scrollSurface() (*int, int, bool) {
+// btScroll is one scrollable surface: where its offset lives, how far it may
+// go, and which end it is anchored to.
+type btScroll struct {
+	at  *int
+	max int
+	// tail anchors the window to the bottom: the offset counts the lines
+	// hidden below it, so 0 is the live edge and a bigger offset is older.
+	// A log reads that way; a list of current work does not.
+	tail bool
+}
+
+// scrollSurface is what the scroll keys move right now: the open pop-up when
+// it has more lines than it can show, the open long page otherwise. A new
+// scrolling view belongs here, and it is then scrollable by the keyboard and
+// by the wheel at once.
+func (m *btModel) scrollSurface() (btScroll, bool) {
 	if m.modal != btModalNone {
 		switch m.modal {
 		case btModalDoctor, btModalErrors, btModalExport:
-			return &m.modalScroll, m.modalScrollMax(), true
+			return btScroll{at: &m.modalScroll, max: m.modalScrollMax()}, true
 		}
-		return nil, 0, false
+		return btScroll{}, false
 	}
 	switch m.view {
-	case btViewLogs, btViewStreams:
-		return &m.scroll, m.pageScrollMax(), true
+	case btViewLogs:
+		return btScroll{at: &m.scroll, max: m.pageScrollMax(), tail: true}, true
+	case btViewStreams:
+		return btScroll{at: &m.scroll, max: m.pageScrollMax()}, true
 	}
-	return nil, 0, false
+	return btScroll{}, false
 }
 
 // btScrollKey moves the current scroll surface and reports whether the key
 // was used. One line for an arrow (so one line per wheel notch), ten for a
-// page key, and Home/End reach the ends.
+// page key, and Home/End reach the ends. On a tailing surface the keys keep
+// their meaning on screen rather than on the offset: up walks into older
+// lines, End returns to the live edge.
 func (m *btModel) btScrollKey(key string) bool {
-	at, limit, ok := m.scrollSurface()
+	s, ok := m.scrollSurface()
 	if !ok {
 		return false
 	}
+	step := func(lines int) {
+		if s.tail {
+			lines = -lines
+		}
+		*s.at += lines
+	}
 	switch key {
 	case "up", "k":
-		*at--
+		step(-1)
 	case "down", "j":
-		*at++
+		step(1)
 	case "pgup":
-		*at -= 10
+		step(-10)
 	case "pgdown":
-		*at += 10
+		step(10)
 	case "home":
-		*at = 0
+		if s.tail {
+			*s.at = s.max // the oldest line there is
+			break
+		}
+		*s.at = 0
 	case "end":
-		*at = limit
+		if s.tail {
+			*s.at = 0 // back to live
+			break
+		}
+		*s.at = s.max
 	default:
 		return false
 	}
-	*at = min(max(*at, 0), max(limit, 0))
+	*s.at = min(max(*s.at, 0), max(s.max, 0))
 	return true
 }
 

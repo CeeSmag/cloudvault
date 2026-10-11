@@ -100,6 +100,7 @@ type btModel struct {
 
 	scroll      int // scroll offset of the open page
 	modalScroll int // scroll offset of the open pop-up
+	logRows     int // log rows at the last refresh, so a scrolled-up view can hold still
 
 	flash      string
 	flashBad   bool
@@ -144,6 +145,22 @@ func (m *btModel) sync() {
 	m.cfg = m.b.Config()
 }
 
+// holdLogView keeps the lines being read in place when new ones arrive. The
+// log offset counts the rows hidden below the window, so without this every
+// new entry would slide a scrolled-up view one row towards the present. At
+// the live edge nothing moves and the page keeps following the newest line.
+func (m *btModel) holdLogView() {
+	if m.view != btViewLogs || m.cols <= 4 {
+		m.logRows = 0
+		return
+	}
+	_, _, rows := m.logsContent(m.cols - 4)
+	if m.scroll > 0 && m.logRows > 0 && len(rows) > m.logRows {
+		m.scroll = min(m.scroll+len(rows)-m.logRows, max(m.pageScrollMax(), 0))
+	}
+	m.logRows = len(rows)
+}
+
 // Init starts the clock and subscribes to the collectors. The collectors
 // themselves are started by the caller, so a test can drive the model without
 // probing the machine.
@@ -162,6 +179,7 @@ func (m *btModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onTick(time.Time(msg))
 	case btDataMsg:
 		m.sync()
+		m.holdLogView()
 		return m, btWaitUpdated(m.b, m.done)
 	case btResultMsg:
 		return m, m.onResult(msg)

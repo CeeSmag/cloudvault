@@ -391,3 +391,39 @@ func TestBTWrapRespectsWidth(t *testing.T) {
 		t.Errorf("cursor row = %q", ansi.Strip(row))
 	}
 }
+
+// A log line is worth reading whole, so a long one wraps onto as many rows as
+// it needs instead of being cut off.
+func TestBTLogRowsWrapInsteadOfTruncating(t *testing.T) {
+	long := "15:04:05 ERROR [FS] upload of /home/user/VaultStorage/movies/a-very-long-file-name-that-keeps-going.mkv failed: write: no space left on device"
+	rows := btLogRows(long, 48)
+	if len(rows) < 3 {
+		t.Fatalf("a %d-cell line became %d rows at width 48", btWidth(long), len(rows))
+	}
+	for i, row := range rows {
+		if w := btWidth(row); w > 48 {
+			t.Errorf("row %d is %d cells wide, want at most 48: %q", i, w, row)
+		}
+		if i > 0 && !strings.HasPrefix(row, strings.Repeat(" ", btLogIndent)) {
+			t.Errorf("row %d is not set in under the first: %q", i, row)
+		}
+	}
+	// Nothing is lost: a line may break after a space or a dash, so compare
+	// without the spacing.
+	strip := func(s string) string { return strings.ReplaceAll(s, " ", "") }
+	if got := strip(strings.Join(rows, "")); got != strip(long) {
+		t.Errorf("wrapping lost text:\n got %q\nwant %q", got, strip(long))
+	}
+	if strings.Contains(strings.Join(rows, ""), "…") {
+		t.Error("a wrapped line still shows the truncation mark")
+	}
+
+	// One row that fits is left exactly as it was.
+	if rows := btLogRows("short line", 40); len(rows) != 1 || rows[0] != "short line" {
+		t.Errorf("a short line became %q", rows)
+	}
+	// A window too narrow to set anything in still wraps rather than cutting.
+	if rows := btLogRows("abcdef ghijkl mnopqr", 6); len(rows) < 3 {
+		t.Errorf("a narrow window produced %q", rows)
+	}
+}
