@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- WebDAV is back at `/dav/`, so CloudVault can be mounted as a drive again:
+  by VaultDrive for Windows (rclone + WinFsp) and by any WebDAV client,
+  including Windows "Map network drive" and macOS Finder. It takes the
+  **master password** -- as HTTP Basic with any user name, or in the headers
+  the JSON API already accepts (`Authorization: Bearer`, `X-CloudVault-Token`,
+  `X-API-Key`). The drive app passwords removed with it are *not* back: there
+  is one credential. Failed sign-ins count against the same per-IP limit as
+  `/api/login`, with no exemption for the server's own machine, and a browser
+  session cookie is deliberately not enough. Everything else is as it was:
+  the path sandbox, `.trash` and `.cache` hidden, `DELETE` into the CloudVault
+  trash, `PUT` bounded by `max_upload_mb` and the free-space reserve, and
+  `X-OC-Mtime` to keep modification times.
+- `/dav/` answers the space properties from RFC 4331
+  (`quota-used-bytes`, `quota-available-bytes`), so a mounted drive shows its
+  real size, used space and free space. Without them rclone reports a
+  placeholder petabyte. Used is the storage folder's own size and free is what
+  an upload may still use, the same numbers `/api/fs/stats` gives; the
+  measurement is cached for a minute so opening a folder does not walk the
+  whole vault.
 - Browser tests for the web interface: Playwright drives the built binary at a
   PC, an Android and an iPhone viewport (`cd frontend && npm run test:e2e`),
   covering sign-in, browsing, search, sorting, both view modes, selection,

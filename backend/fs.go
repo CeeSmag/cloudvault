@@ -1946,12 +1946,12 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /api/fs/stats
-func handleStats(w http.ResponseWriter, r *http.Request) {
-	var totalBytes int64 = 0
-	var fileCount int = 0
-	var dirCount int = 0
+// vaultTotals measures what the vault actually holds: the files a client can
+// see, without the trash, the thumbnail cache or half-finished uploads.
+// It walks the whole storage folder, so callers that run often should keep
+// the answer rather than ask again (see webdav.go).
+func vaultTotals() (totalBytes int64, fileCount, dirCount int) {
 	cleanRoot := filepath.Clean(rootDir)
-
 	filepath.Walk(rootDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
@@ -1976,6 +1976,11 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	return totalBytes, fileCount, dirCount
+}
+
+func handleStats(w http.ResponseWriter, r *http.Request) {
+	totalBytes, fileCount, dirCount := vaultTotals()
 
 	// trash_bytes is what emptying the trash would free: the sizes the trash
 	// manifests recorded when each item was moved there.

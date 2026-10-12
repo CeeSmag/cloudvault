@@ -344,6 +344,31 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `GET` | `/api/fs/video/optimize?path=<FILE>` | Checks background video conversion progress and speed |
 | `DELETE` | `/api/fs/video/optimize?path=<FILE>` | Cancels in-flight video conversion job |
 
+### WebDAV (`/dav/`)
+The storage is also served over WebDAV, so it can be mounted as a drive instead of used through the web app. This is how the Windows VaultDrive app (rclone + WinFsp) reaches your files, and any other WebDAV client works too.
+
+Sign-in uses the **master password** — the same one as the web app. There is no separate drive credential: app passwords were removed and have not come back. Two forms are accepted:
+
+- **HTTP Basic** with *any* user name and the master password as the password. An unauthenticated request answers `401` with `WWW-Authenticate: Basic realm="CloudVault"`, which is what makes an operating system show its password box.
+- **The JSON API's own headers**: `Authorization: Bearer <session token or master password>`, `X-CloudVault-Token` or `X-API-Key`.
+
+| Client | How to connect |
+|---|---|
+| Windows, *Map network drive* | `https://cloudvault.example.ts.net/dav/` — any user name, master password |
+| macOS Finder, *Go → Connect to Server* | `https://cloudvault.example.ts.net/dav/` — any user name, master password |
+| rclone | `type = webdav`, `url = …/dav`, `user` = anything, `pass` = master password (through `rclone obscure`) — or leave both empty and set `bearer_token` to the master password instead |
+| VaultDrive for Windows | Finds the server itself and asks only for the master password |
+
+Behaviour worth knowing:
+
+- Paths go through the same sandbox as the web API, and `.trash` and `.cache` do not exist as far as WebDAV is concerned.
+- `DELETE` moves an item to the **CloudVault trash** (restorable for 30 days), it does not erase it.
+- `PUT` obeys `max_upload_mb` and the free-space reserve: `413` when the configured limit is the problem, `507` when space is.
+- `X-OC-Mtime` on a `PUT` preserves the file's modification time, so copies keep their dates.
+- Failed sign-ins count against the same per-IP limit as `POST /api/login` (10 a minute, then `429` with `Retry-After`). Unlike the dashboard's API, requests from this machine get no exemption.
+- `If-Match` and resumable uploads are JSON-API features and are not offered over WebDAV.
+- The RFC 4331 space properties (`quota-used-bytes`, `quota-available-bytes`) are answered, so a mounted drive shows a real size, used space and free space rather than the placeholder figure clients use when a server will not say. Used is the storage folder's own size and free is what an upload may still use, so the capacity a drive reports is the two added together. The measurement is cached for a minute.
+
 ### System & Diagnostics API (local only)
 These endpoints serve the terminal dashboard. They require authentication **and** a direct request from the
 same machine (loopback, no proxy headers); requests through Tailscale, a reverse proxy or the network get `404`.

@@ -253,6 +253,13 @@ func authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// masterPasswordMatches reports whether pass is the master password, in
+// constant time so the comparison leaks nothing about it. An unset master
+// password matches nothing.
+func masterPasswordMatches(pass string) bool {
+	return masterPassword != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(masterPassword)) == 1
+}
+
 // hasValidSession checks if the incoming HTTP request carries a verified session via:
 // 1. Authorization: Bearer <token or master_password> header (standard API / desktop client)
 // 2. X-CloudVault-Token / X-API-Key headers (alternative client headers)

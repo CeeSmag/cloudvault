@@ -1,9 +1,10 @@
 # HANDOFF
 
-Short notes shared between the AI sessions that work on CloudVault (the
+Short notes shared between the AI sessions that work on CloudVault (this
 server) and VaultDrive (the client). Keep this file under ~60 lines: replace old
 entries instead of adding history (git keeps that). The same "Contract" section
-lives in both repos; when it changes, update both.
+lives in both repos; when it changes, update both. The Windows client repo is
+<https://github.com/CeeSmag/vaultdrive-w11>.
 
 ## Contract (server <-> client)
 
@@ -59,11 +60,31 @@ lives in both repos; when it changes, update both.
   It is for the `cp -p` order (the time is set after the file is closed) and
   honors `If-Match`. Note the ETag covers size and mtime, so setting the time
   changes the tag: use the one this call answers.
-- WebDAV (`/dav/`) and app passwords are gone (removed 2026-10-10): the JSON
-  API above is the only way in and the master password the only credential.
-  `/dav/` is no longer a route, so it falls through to the web-app catch-all
-  like any other unknown path: `PROPFIND` and the other WebDAV methods get
-  405, a `GET` gets the SPA shell. Only `/api/*` answers a JSON 404.
+- WebDAV is back at `/dav/` (restored 2026-10-12) for the Windows VaultDrive
+  (rclone + WinFsp) and for any other WebDAV client. App passwords are **not**
+  back and will not be: `/dav/` takes the master password, either as HTTP
+  Basic with any user name -- what Windows "Map network drive", macOS Finder
+  and rclone's user/pass send -- or in the JSON API's own headers
+  (`Authorization: Bearer`, `X-CloudVault-Token`, `X-API-Key`). An
+  unauthenticated request gets 401 with
+  `WWW-Authenticate: Basic realm="CloudVault"`, which is what makes those
+  dialogs ask. Failed `/dav/` sign-ins count against the same per-IP limit as
+  `/api/login` (10 a minute, then 429 with `Retry-After`), with no exemption
+  for requests from the server's own machine. Otherwise `/dav/` behaves as it
+  did before: same path sandbox, `.trash` and `.cache` hidden, `DELETE` moves
+  to the CloudVault trash, `PUT` honours `max_upload_mb` and the free-space
+  reserve (413 for the limit, 507 for space) and `X-OC-Mtime` to keep
+  modification times. `If-Match` and resumable upload are JSON-API only.
+- Since 2026-10-13 `/dav/` answers the RFC 4331 space properties, so a mounted
+  drive shows a real size instead of rclone's "unknown" fallback of 1 PB. A
+  `PROPFIND` whose `<D:prop>` asks *only* for `quota-available-bytes` and/or
+  `quota-used-bytes` (what rclone's `About()` sends) is answered with
+  `quota-used-bytes` = `vault_bytes` and `quota-available-bytes` =
+  `upload_available_bytes`, the same numbers `/api/fs/stats` reports, so a
+  drive's capacity reads as used + still-uploadable. Any other `PROPFIND`,
+  including one that mixes these with other properties, is served by the
+  WebDAV library as before and reports them missing. The vault measurement is
+  cached for a minute, so the figure can be that stale.
 - 401 bodies carry a reason code: `no_password` or `bad_password`. Failed logins
   are throttled per IP (429 with Retry-After); 503 means the server is locked
   after Reset All.
@@ -76,6 +97,15 @@ lives in both repos; when it changes, update both.
 
 ## Recent changes (newest first)
 
+- 2026-10-13: `/dav/` answers the RFC 4331 space properties (see the contract
+  above). Before this a mounted drive showed 1 PB, because rclone falls back to
+  that when a server will not say how full it is. No client change needed.
+- 2026-10-12: `/dav/` restored, authenticated with the master password (see the
+  contract above); app passwords stay gone. The Windows VaultDrive needs no
+  credential of its own any more: it sends the master password as HTTP Basic.
+  Clients should find servers with `GET /api/ping` rather than by probing
+  `/dav/`, because a wrong password counts against the sign-in limit and
+  `/api/ping` needs none. Tests: `go test -run TestWebDAV ./...`.
 - 2026-10-12: Web-app only, no contract change. The web UI was gone over for
   phone and PC browsers: double-click/double-tap no longer opens an item twice,
   a tap right after closing a dialog no longer opens a file, the folder menu's
@@ -94,11 +124,6 @@ lives in both repos; when it changes, update both.
   and `HEAD /api/fs/upload`, partial spool preservation on network drop with
   10-minute grace period, 30-minute stale spool reaper in `<root>/.cache/uploads`,
   and 15s TCP keep-alive on listeners.
-- 2026-10-10: WebDAV (`/dav/`) and app passwords were removed, with the
-  dashboard's `[7] Drive App Passwords`. Nothing the clients use changed --
-  they always signed in through `POST /api/login`. The quick actions moved up
-  a number: `[8]`-`[14]` are now `[7]`-`[13]` (Max Upload Size `[10]`, Reset
-  All `[13]`), and the setup steps are `[1]`-`[6]`.
 - 2026-10-10: the four write-path gaps above: `If-Match` on
   `upload`/`cut`/`trash` with ETags in the answers, 400 for a misnamed file
   part, `trash_bytes` in stats and `"permanent": true` on `trash`, and the new

@@ -273,6 +273,12 @@ func newRouter() *http.ServeMux {
 	mux.Handle("/api/system/tailscale/login", system(allowMethods(handleTailscaleLogin, http.MethodPost)))
 	mux.Handle("/api/system/reset", system(allowMethods(handleSystemReset, http.MethodPost)))
 
+	// WebDAV for the VaultDrive apps and any other WebDAV client. It takes the
+	// master password, as HTTP Basic or in the JSON API's own headers.
+	dav := newDAVHandler()
+	mux.Handle(davPrefix, dav)
+	mux.Handle(davPrefix+"/", dav)
+
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", authMiddleware(allowMethods(handleRawFile, http.MethodGet, http.MethodHead)))
 
