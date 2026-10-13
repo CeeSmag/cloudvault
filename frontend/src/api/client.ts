@@ -144,11 +144,19 @@ export const api = {
     })
   },
 
-  async moveItems(paths: string[], dest: string): Promise<{ success: boolean; moved: string[] }> {
+  async moveItems(
+    paths: string[],
+    dest: string,
+    overwrite?: boolean
+  ): Promise<{ success: boolean; moved: string[]; failed?: { path: string; error: string; code: string }[] }> {
+    const payload: { paths: string[]; dest: string; overwrite?: boolean } = { paths, dest }
+    if (overwrite !== undefined) {
+      payload.overwrite = overwrite
+    }
     return request('/api/fs/cut', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths, dest })
+      body: JSON.stringify(payload)
     })
   },
 

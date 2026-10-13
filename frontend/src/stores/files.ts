@@ -325,14 +325,29 @@ export const useFileStore = defineStore('files', () => {
     clipboard.value = { op: null, paths: [] }
   }
 
-  async function pasteClipboard(destPath: string = currentPath.value) {
+  async function pasteClipboard(destPath: string = currentPath.value, overwrite?: boolean) {
     if (!clipboard.value.op || clipboard.value.paths.length === 0) return
     const { op, paths } = clipboard.value
     if (op === 'copy') {
       await api.copyItems(paths, destPath)
     } else if (op === 'cut') {
-      await api.moveItems(paths, destPath)
-      clipboard.value = { op: null, paths: [] }
+      const res =
+        overwrite !== undefined
+          ? await api.moveItems(paths, destPath, overwrite)
+          : await api.moveItems(paths, destPath)
+      if (res.failed && res.failed.length > 0) {
+        const failedPaths = new Set(res.failed.map((f) => f.path))
+        clipboard.value.paths = clipboard.value.paths.filter((p) => failedPaths.has(p))
+        if (res.failed.length === paths.length) {
+          const err = Object.assign(
+            new Error(res.failed[0].error || 'Destination item already exists'),
+            { code: res.failed[0].code }
+          )
+          throw err
+        }
+      } else {
+        clipboard.value = { op: null, paths: [] }
+      }
     }
     await refresh()
   }

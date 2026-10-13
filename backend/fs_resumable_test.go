@@ -251,7 +251,7 @@ func TestSpoolReaper(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Stale active upload older than 10 minutes
+	// 1. Stale active upload older than 24 hours
 	staleUploadID := "test-stale-upload"
 	staleFile, err := os.CreateTemp(spoolDir, uploadTempPrefix+"*")
 	if err != nil {
@@ -261,12 +261,13 @@ func TestSpoolReaper(t *testing.T) {
 	staleFile.Close()
 
 	registerActiveUpload(&ActiveUpload{
-		UploadID:  staleUploadID,
-		TmpPath:   stalePath,
-		DestDir:   rootDir,
-		Filename:  "stale.txt",
-		CreatedAt: time.Now().Add(-15 * time.Minute),
-		BytesRcvd: 0,
+		UploadID:     staleUploadID,
+		TmpPath:      stalePath,
+		DestDir:      rootDir,
+		Filename:     "stale.txt",
+		CreatedAt:    time.Now().Add(-25 * time.Hour),
+		LastActivity: time.Now().Add(-25 * time.Hour),
+		BytesRcvd:    0,
 	})
 
 	// 2. Fresh active upload

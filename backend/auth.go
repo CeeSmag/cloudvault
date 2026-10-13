@@ -420,6 +420,10 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 			"token-expired-code",
 			"token-expiry",
 			"not-found-codes",
+			"resume-if-match",
+			"upload-session-idle-expiry",
+			"upload-session-persistent",
+			"cut-no-overwrite",
 		},
 	}
 	if Commit != "" {

@@ -81,9 +81,13 @@ func TestPingIsPublicAndMinimal(t *testing.T) {
 		t.Fatalf("features missing or empty: %v", body["features"])
 	}
 	expectedFeatures := map[string]bool{
-		"token-expired-code": false,
-		"token-expiry":       false,
-		"not-found-codes":    false,
+		"token-expired-code":         false,
+		"token-expiry":               false,
+		"not-found-codes":            false,
+		"resume-if-match":            false,
+		"upload-session-idle-expiry": false,
+		"upload-session-persistent":  false,
+		"cut-no-overwrite":           false,
 	}
 	for _, f := range features {
 		if s, ok := f.(string); ok {

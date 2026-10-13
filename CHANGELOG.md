@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Phase 2 write integrity & resumable upload enhancements:
+  - Feature flags announced in `/api/ping`: `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`.
+  - Resumable upload resilience: `Upload-ID` validation regex (`[A-Za-z0-9_-]{1,64}`), destination directory required at session start, and atomic single-writer concurrency lock (409 `upload_in_progress`).
+  - Persistent upload sessions via sidecars (`<upload_id>.meta.json`) in spool cache, supporting server restart recovery, 24-hour inactivity idle expiry, and preservation of timestamps across resume requests.
+  - Double `If-Match` validation on upload resume: checked at start of resume (fail-fast) and before final commit; mismatch returns 412 `etag_mismatch` and cleans spool.
+  - Collision protection on `/api/fs/cut`: moves to existing destinations return 409 `destination_exists` unless `"overwrite": true` is provided. Batch moves return detailed per-path results (`moved` and `failed`).
+  - `If-Match` validation support extended to `/api/fs/rename`, `/api/fs/copy`, and `/api/fs/content`.
 - Discovery & build metadata in `/api/ping`: reports `commit` and granular `features` array (`token-expired-code`, `token-expiry`, `not-found-codes`), and stamped via `-ldflags` during build.
 - Distinct `token_expired` (401) response code for expired HMAC session tokens; expired tokens no longer count toward the failed sign-in rate limiter. Identical invalid session token bursts are counted at most once per minute.
 - `expires_at` (Unix ms) timestamp returned in `POST /api/login` and `GET /api/session` responses.

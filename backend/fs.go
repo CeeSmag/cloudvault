@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,12 +52,9 @@ func fileETag(info os.FileInfo) string {
 	return fmt.Sprintf("\"%d-%d\"", info.Size(), info.ModTime().UnixNano())
 }
 
-// ifMatchTarget checks a write request's If-Match header against the item at
-// fullPath and returns that item's current ETag. ok is false when the header
-// is set and the item is gone or carries a different tag; callers answer that
-// with writeETagMismatch. A request without the header always passes.
-func ifMatchTarget(r *http.Request, fullPath string) (etag string, ok bool) {
-	header := strings.TrimSpace(r.Header.Get("If-Match"))
+// matchETag checks an If-Match header value against the item at fullPath.
+func matchETag(header, fullPath string) (etag string, ok bool) {
+	header = strings.TrimSpace(header)
 	info, statErr := os.Stat(fullPath)
 	if statErr == nil {
 		etag = fileETag(info)
@@ -69,11 +69,23 @@ func ifMatchTarget(r *http.Request, fullPath string) (etag string, ok bool) {
 		return etag, true
 	}
 	for _, tag := range strings.Split(header, ",") {
-		if strings.TrimPrefix(strings.TrimSpace(tag), "W/") == etag {
+		cleanTag := strings.TrimSpace(tag)
+		if strings.TrimPrefix(cleanTag, "W/") == etag || cleanTag == etag {
 			return etag, true
 		}
 	}
 	return etag, false
+}
+
+// ifMatchTarget checks a write request's If-Match header against the item at
+// fullPath and returns that item's current ETag. ok is false when the header
+// is set and the item is gone or carries a different tag; callers answer that
+// with writeETagMismatch. A request without the header always passes.
+func ifMatchTarget(r *http.Request, fullPath string) (etag string, ok bool) {
+	if r == nil {
+		return matchETag("", fullPath)
+	}
+	return matchETag(r.Header.Get("If-Match"), fullPath)
 }
 
 // writeETagMismatch answers a write whose If-Match no longer matches, so a
@@ -379,35 +391,144 @@ func moveUploadIntoPlace(tmpPath, destFile string, guard *reserveGuard) error {
 
 // ActiveUpload tracks an ongoing or interrupted upload spool session.
 type ActiveUpload struct {
-	UploadID  string    `json:"upload_id"`
-	TmpPath   string    `json:"tmp_path"`
-	DestDir   string    `json:"dest_dir"`
-	Filename  string    `json:"filename"`
-	CreatedAt time.Time `json:"created_at"`
-	BytesRcvd int64     `json:"bytes_rcvd"`
+	UploadID     string    `json:"upload_id"`
+	TmpPath      string    `json:"tmp_path"`
+	DestDir      string    `json:"dest_dir"`
+	Filename     string    `json:"filename"`
+	CreatedAt    time.Time `json:"created_at"`
+	LastActivity time.Time `json:"last_activity"`
+	BytesRcvd    int64     `json:"bytes_rcvd"`
+	IfMatch      string    `json:"if_match,omitempty"`
+	Mtimes       []string  `json:"mtimes,omitempty"`
+	Conflict     string    `json:"conflict,omitempty"`
+	InProgress   int32     `json:"-"`
 }
 
 var (
-	activeUploadsMu sync.RWMutex
-	activeUploads   = make(map[string]*ActiveUpload)
+	validUploadIDRegex  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	activeUploadsMu     sync.RWMutex
+	activeUploads       = make(map[string]*ActiveUpload)
+	activeUploadIdleTTL = 24 * time.Hour
 )
 
+func isValidUploadID(id string) bool {
+	return validUploadIDRegex.MatchString(id)
+}
+
+func uploadMetaPath(spoolDir, uploadID string) string {
+	return filepath.Join(spoolDir, uploadID+".meta.json")
+}
+
+func saveUploadMeta(u *ActiveUpload) error {
+	if u == nil || u.UploadID == "" || !isValidUploadID(u.UploadID) {
+		return nil
+	}
+	spoolDir, err := uploadSpoolDir()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	metaPath := uploadMetaPath(spoolDir, u.UploadID)
+	tmpFile := metaPath + ".tmp"
+	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmpFile, metaPath)
+}
+
+func loadUploadMeta(spoolDir, uploadID string) (*ActiveUpload, error) {
+	if !isValidUploadID(uploadID) {
+		return nil, errors.New("invalid upload ID")
+	}
+	metaPath := uploadMetaPath(spoolDir, uploadID)
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		return nil, err
+	}
+	var u ActiveUpload
+	if err := json.Unmarshal(data, &u); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func deleteUploadMeta(uploadID string) {
+	if !isValidUploadID(uploadID) {
+		return
+	}
+	if spoolDir, err := uploadSpoolDir(); err == nil {
+		_ = os.Remove(uploadMetaPath(spoolDir, uploadID))
+		_ = os.Remove(uploadMetaPath(spoolDir, uploadID) + ".tmp")
+	}
+}
+
 func getActiveUpload(uploadID string) *ActiveUpload {
+	if !isValidUploadID(uploadID) {
+		return nil
+	}
 	activeUploadsMu.RLock()
-	defer activeUploadsMu.RUnlock()
-	return activeUploads[uploadID]
+	u := activeUploads[uploadID]
+	activeUploadsMu.RUnlock()
+	if u != nil {
+		return u
+	}
+
+	spoolDir, err := uploadSpoolDir()
+	if err != nil {
+		return nil
+	}
+	loaded, err := loadUploadMeta(spoolDir, uploadID)
+	if err != nil || loaded == nil {
+		return nil
+	}
+	if _, err := os.Stat(loaded.TmpPath); err != nil {
+		deleteUploadMeta(uploadID)
+		return nil
+	}
+	lastAct := loaded.LastActivity
+	if lastAct.IsZero() {
+		lastAct = loaded.CreatedAt
+	}
+	if time.Since(lastAct) > activeUploadIdleTTL {
+		_ = os.Remove(loaded.TmpPath)
+		deleteUploadMeta(uploadID)
+		return nil
+	}
+
+	activeUploadsMu.Lock()
+	if existing := activeUploads[uploadID]; existing != nil {
+		activeUploadsMu.Unlock()
+		return existing
+	}
+	activeUploads[uploadID] = loaded
+	activeUploadsMu.Unlock()
+	return loaded
 }
 
 func registerActiveUpload(u *ActiveUpload) {
+	if u == nil || u.UploadID == "" {
+		return
+	}
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = time.Now()
+	}
+	if u.LastActivity.IsZero() {
+		u.LastActivity = u.CreatedAt
+	}
 	activeUploadsMu.Lock()
-	defer activeUploadsMu.Unlock()
 	activeUploads[u.UploadID] = u
+	activeUploadsMu.Unlock()
+	_ = saveUploadMeta(u)
 }
 
 func removeActiveUpload(uploadID string) {
 	activeUploadsMu.Lock()
-	defer activeUploadsMu.Unlock()
 	delete(activeUploads, uploadID)
+	activeUploadsMu.Unlock()
+	deleteUploadMeta(uploadID)
 }
 
 func isNetworkError(err error) bool {
@@ -440,23 +561,30 @@ func isNetworkError(err error) bool {
 }
 
 const (
-	activeUploadGracePeriod = 10 * time.Minute
-	spoolOrphanMaxAge       = 30 * time.Minute
+	spoolOrphanMaxAge = 30 * time.Minute
 )
 
-// cleanExpiredActiveUploads evicts sessions that have exceeded the 10-minute grace period.
+// cleanExpiredActiveUploads evicts sessions that have exceeded the 24-hour idle period.
 func cleanExpiredActiveUploads(now time.Time) {
 	activeUploadsMu.Lock()
 	defer activeUploadsMu.Unlock()
 	for id, u := range activeUploads {
-		if now.Sub(u.CreatedAt) > activeUploadGracePeriod {
+		if atomic.LoadInt32(&u.InProgress) > 0 {
+			continue // active writer protects from reaping
+		}
+		lastAct := u.LastActivity
+		if lastAct.IsZero() {
+			lastAct = u.CreatedAt
+		}
+		if now.Sub(lastAct) > activeUploadIdleTTL {
 			delete(activeUploads, id)
 			_ = os.Remove(u.TmpPath)
+			deleteUploadMeta(id)
 		}
 	}
 }
 
-// reapStaleUploadSpools removes expired active uploads (>10m) and orphaned spool files in .cache/uploads (>30m).
+// reapStaleUploadSpools removes idle expired active uploads (>24h) and orphaned spool files in .cache/uploads (>30m).
 func reapStaleUploadSpools() {
 	now := time.Now()
 	cleanExpiredActiveUploads(now)
@@ -471,8 +599,45 @@ func reapStaleUploadSpools() {
 		return
 	}
 
+	claimedTmp := make(map[string]bool)
+
+	activeUploadsMu.RLock()
+	for _, u := range activeUploads {
+		if u.TmpPath != "" {
+			claimedTmp[filepath.Base(u.TmpPath)] = true
+		}
+	}
+	activeUploadsMu.RUnlock()
+
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".meta.json") {
+			continue
+		}
+		uploadID := strings.TrimSuffix(entry.Name(), ".meta.json")
+		loaded, err := loadUploadMeta(dir, uploadID)
+		if err != nil || loaded == nil {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+			continue
+		}
+		lastAct := loaded.LastActivity
+		if lastAct.IsZero() {
+			lastAct = loaded.CreatedAt
+		}
+		if now.Sub(lastAct) > activeUploadIdleTTL {
+			_ = os.Remove(loaded.TmpPath)
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		} else {
+			if loaded.TmpPath != "" {
+				claimedTmp[filepath.Base(loaded.TmpPath)] = true
+			}
+		}
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasSuffix(entry.Name(), ".meta.json") || strings.HasSuffix(entry.Name(), ".meta.json.tmp") {
+			continue
+		}
+		if claimedTmp[entry.Name()] {
 			continue
 		}
 		info, err := entry.Info()
@@ -507,6 +672,10 @@ func handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "Missing upload_id parameter or Upload-ID header")
 		return
 	}
+	if !isValidUploadID(uploadID) {
+		writeErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
 
 	active := getActiveUpload(uploadID)
 	if active == nil {
@@ -519,6 +688,8 @@ func handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 		receivedBytes = fi.Size()
 		activeUploadsMu.Lock()
 		active.BytesRcvd = receivedBytes
+		active.LastActivity = time.Now()
+		_ = saveUploadMeta(active)
 		activeUploadsMu.Unlock()
 	}
 
@@ -546,6 +717,10 @@ func handleUploadAbort(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "Missing upload_id parameter or Upload-ID header")
 		return
 	}
+	if !isValidUploadID(uploadID) {
+		writeErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
 
 	active := getActiveUpload(uploadID)
 	if active != nil {
@@ -562,6 +737,7 @@ func handleUploadAbort(w http.ResponseWriter, r *http.Request) {
 				log.Printf("INFO [UPLOAD] Aborted upload session %s (%s removed)", uploadID, defensivePath)
 				LogInfo("UPLOAD", "Aborted upload session %s (%s removed)", uploadID, defensivePath)
 			}
+			deleteUploadMeta(uploadID)
 		}
 	}
 
@@ -574,6 +750,11 @@ func handleUploadAbort(w http.ResponseWriter, r *http.Request) {
 
 // handleResumeUpload handles resuming an upload session from Upload-Offset.
 func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string, uploadOffset int64) {
+	if !isValidUploadID(uploadID) {
+		writeErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
+
 	effective, available := uploadLimit()
 	if effective >= 0 {
 		if r.ContentLength > 0 && uploadOffset+r.ContentLength > effective {
@@ -589,6 +770,14 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 		return
 	}
 
+	if !atomic.CompareAndSwapInt32(&active.InProgress, 0, 1) {
+		writeErrorCode(w, r, http.StatusConflict, "Upload session is currently in progress", "upload_in_progress")
+		return
+	}
+	defer atomic.StoreInt32(&active.InProgress, 0)
+
+	active.LastActivity = time.Now()
+
 	fi, err := os.Stat(active.TmpPath)
 	if err != nil {
 		removeActiveUpload(uploadID)
@@ -599,6 +788,22 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 	if fi.Size() != uploadOffset {
 		writeErrorCode(w, r, http.StatusConflict, fmt.Sprintf("Upload-Offset mismatch: server has %d, request sent %d", fi.Size(), uploadOffset), "offset_mismatch")
 		return
+	}
+
+	// Update If-Match if provided in resume request
+	if reqMatch := strings.TrimSpace(r.Header.Get("If-Match")); reqMatch != "" {
+		active.IfMatch = reqMatch
+	}
+
+	// Check 1: Double If-Match validation at resume start (fail-fast before receiving chunk bytes)
+	if active.IfMatch != "" && active.DestDir != "" && active.Filename != "" {
+		targetFile := filepath.Join(active.DestDir, active.Filename)
+		if _, ok := matchETag(active.IfMatch, targetFile); !ok {
+			_ = os.Remove(active.TmpPath)
+			removeActiveUpload(uploadID)
+			writeETagMismatch(w, r)
+			return
+		}
 	}
 
 	out, err := os.OpenFile(active.TmpPath, os.O_WRONLY|os.O_APPEND, 0644)
@@ -661,6 +866,8 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 			if nfi, nerr := os.Stat(active.TmpPath); nerr == nil {
 				activeUploadsMu.Lock()
 				active.BytesRcvd = nfi.Size()
+				active.LastActivity = time.Now()
+				_ = saveUploadMeta(active)
 				activeUploadsMu.Unlock()
 			}
 			return
@@ -674,6 +881,8 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 	if nfi, nerr := os.Stat(active.TmpPath); nerr == nil {
 		activeUploadsMu.Lock()
 		active.BytesRcvd = nfi.Size()
+		active.LastActivity = time.Now()
+		_ = saveUploadMeta(active)
 		activeUploadsMu.Unlock()
 	}
 
@@ -711,8 +920,22 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 	if conflictMode == "" {
 		conflictMode = r.URL.Query().Get("conflict")
 	}
+	if conflictMode == "" && active.Conflict != "" {
+		conflictMode = active.Conflict
+	}
 	if conflictMode == "" {
 		conflictMode = "overwrite"
+	}
+
+	// Check 2: Double If-Match validation right before moveUploadIntoPlace
+	targetFile := filepath.Join(destDir, filename)
+	if active.IfMatch != "" {
+		if _, ok := matchETag(active.IfMatch, targetFile); !ok {
+			_ = os.Remove(active.TmpPath)
+			removeActiveUpload(uploadID)
+			writeETagMismatch(w, r)
+			return
+		}
 	}
 
 	destFile, finalName, ok := resolveConflictFilename(destDir, filename, conflictMode)
@@ -739,6 +962,9 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 
 	setFileCreatedAttr(destFile, time.Now().UnixMilli())
 	mtimes := values["mtimes"]
+	if len(mtimes) == 0 {
+		mtimes = active.Mtimes
+	}
 	if len(mtimes) > 0 && mtimes[0] != "" {
 		var ts int64
 		if _, err := fmt.Sscanf(mtimes[0], "%d", &ts); err == nil && ts > 0 {
@@ -803,7 +1029,18 @@ func (l *keepAliveListener) Accept() (net.Conn, error) {
 // POST /api/fs/upload
 func handleUpload(w http.ResponseWriter, r *http.Request) {
 	uploadID := strings.TrimSpace(r.Header.Get("Upload-ID"))
+	if uploadID == "" {
+		uploadID = strings.TrimSpace(r.URL.Query().Get("upload_id"))
+	}
+	if uploadID != "" && !isValidUploadID(uploadID) {
+		writeErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
+
 	offsetStr := strings.TrimSpace(r.Header.Get("Upload-Offset"))
+	if offsetStr == "" {
+		offsetStr = strings.TrimSpace(r.URL.Query().Get("upload_offset"))
+	}
 	var uploadOffset int64 = 0
 	if offsetStr != "" {
 		var err error
@@ -817,6 +1054,16 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	if uploadID != "" && uploadOffset > 0 {
 		handleResumeUpload(w, r, uploadID, uploadOffset)
 		return
+	}
+
+	if uploadID != "" {
+		if act := getActiveUpload(uploadID); act != nil {
+			if !atomic.CompareAndSwapInt32(&act.InProgress, 0, 1) {
+				writeErrorCode(w, r, http.StatusConflict, "Upload session is currently in progress", "upload_in_progress")
+				return
+			}
+			defer atomic.StoreInt32(&act.InProgress, 0)
+		}
 	}
 
 	// An upload is bounded by max_upload_mb (0 = unlimited) and always by the
@@ -915,6 +1162,28 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		var destDir string
+		if uploadID != "" {
+			targetPath := firstFormValue(values, "path")
+			if targetPath == "" {
+				targetPath = r.URL.Query().Get("path")
+			}
+			if targetPath == "" {
+				part.Close()
+				cleanup(false)
+				writeErrorCode(w, r, http.StatusBadRequest, "Destination path required for resumable upload", "destination_required")
+				return
+			}
+			var dErr error
+			destDir, dErr = safePath(targetPath)
+			if dErr != nil {
+				part.Close()
+				cleanup(false)
+				writeErrorCode(w, r, http.StatusBadRequest, "Invalid destination path", "invalid_path")
+				return
+			}
+		}
+
 		out, err := os.CreateTemp(spoolDir, uploadTempPrefix+"*")
 		if err != nil {
 			part.Close()
@@ -929,14 +1198,35 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		// even when the write fails half way.
 		spooled = append(spooled, spooledUpload{tmpPath: out.Name(), filename: cleanFilename})
 		if uploadID != "" {
+			conflictMode := firstFormValue(values, "conflict")
+			if conflictMode == "" {
+				conflictMode = r.URL.Query().Get("conflict")
+			}
+			if conflictMode == "" {
+				conflictMode = "overwrite"
+			}
+			mtimes := values["mtimes"]
+			if len(mtimes) == 0 && r.URL.Query().Get("mtimes") != "" {
+				mtimes = []string{r.URL.Query().Get("mtimes")}
+			}
 			registerActiveUpload(&ActiveUpload{
-				UploadID:  uploadID,
-				TmpPath:   out.Name(),
-				DestDir:   "",
-				Filename:  cleanFilename,
-				CreatedAt: time.Now(),
-				BytesRcvd: 0,
+				UploadID:     uploadID,
+				TmpPath:      out.Name(),
+				DestDir:      destDir,
+				Filename:     cleanFilename,
+				CreatedAt:    time.Now(),
+				LastActivity: time.Now(),
+				BytesRcvd:    0,
+				IfMatch:      strings.TrimSpace(r.Header.Get("If-Match")),
+				Mtimes:       mtimes,
+				Conflict:     conflictMode,
+				InProgress:   1,
 			})
+			defer func() {
+				if act := getActiveUpload(uploadID); act != nil {
+					atomic.StoreInt32(&act.InProgress, 0)
+				}
+			}()
 		}
 
 		_, copyErr := uploadCopy(guardedWriter{w: out, g: guard}, part)
@@ -951,15 +1241,9 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 					activeUploadsMu.Lock()
 					if act := activeUploads[uploadID]; act != nil {
 						act.BytesRcvd = fi.Size()
-						if p := firstFormValue(values, "path"); p != "" {
-							if d, err := safePath(p); err == nil {
-								act.DestDir = d
-							}
-						} else if qp := r.URL.Query().Get("path"); qp != "" {
-							if d, err := safePath(qp); err == nil {
-								act.DestDir = d
-							}
-						}
+						act.LastActivity = time.Now()
+						atomic.StoreInt32(&act.InProgress, 0)
+						_ = saveUploadMeta(act)
 					}
 					activeUploadsMu.Unlock()
 				}
@@ -1255,6 +1539,11 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := ifMatchTarget(r, srcPath); !ok {
+		writeETagMismatch(w, r)
+		return
+	}
+
 	destPath, err := safePath(destRel)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "Invalid destination path")
@@ -1271,8 +1560,15 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	resp := map[string]interface{}{"success": true, "new_path": destRel}
+	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
+		tag := fileETag(info)
+		w.Header().Set("ETag", tag)
+		resp["etag"] = tag
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "new_path": destRel})
+	json.NewEncoder(w).Encode(resp)
 }
 
 // POST /api/fs/copy
@@ -1298,10 +1594,20 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch != "" && (req.Src == "" || len(req.Paths) > 0) {
+		writeError(w, r, http.StatusBadRequest, "If-Match works on a single src copy only")
+		return
+	}
+
 	if req.Src != "" {
 		srcPath, err := safePath(req.Src)
 		if err != nil {
 			writeError(w, r, http.StatusBadRequest, "Invalid source path")
+			return
+		}
+		if _, ok := ifMatchTarget(r, srcPath); !ok {
+			writeETagMismatch(w, r)
 			return
 		}
 		finalDest := destPath
@@ -1312,6 +1618,15 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusInternalServerError, "Failed to copy item")
 			return
 		}
+		resp := map[string]interface{}{"success": true}
+		if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
+			tag := fileETag(info)
+			w.Header().Set("ETag", tag)
+			resp["etag"] = tag
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+		return
 	}
 
 	for _, p := range req.Paths {
@@ -1327,12 +1642,19 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
 }
 
+type failedCutItem struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
 // POST /api/fs/cut
 func handleCut(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Src   string   `json:"src"`
-		Dest  string   `json:"dest"`
-		Paths []string `json:"paths"`
+		Src       string   `json:"src"`
+		Dest      string   `json:"dest"`
+		Paths     []string `json:"paths"`
+		Overwrite bool     `json:"overwrite"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, r, http.StatusBadRequest, "Invalid request payload")
@@ -1357,7 +1679,11 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	movedDest := ""
+	if req.Src == "" && len(req.Paths) == 0 {
+		writeError(w, r, http.StatusBadRequest, "Source path or paths required")
+		return
+	}
+
 	if req.Src != "" {
 		srcPath, err := safePath(req.Src)
 		if err != nil {
@@ -1376,6 +1702,15 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 			finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 		}
+		if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
+			if _, err := os.Lstat(finalDest); err == nil {
+				if !req.Overwrite {
+					writeErrorCode(w, r, http.StatusConflict, "Destination item already exists", "destination_exists")
+					return
+				}
+				_ = os.RemoveAll(finalDest)
+			}
+		}
 		if err := os.Rename(srcPath, finalDest); err != nil {
 			if copyErr := handleCopyInternal(srcPath, finalDest); copyErr != nil {
 				writeFSError(w, r, copyErr, "Failed to move item")
@@ -1383,31 +1718,82 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = os.RemoveAll(srcPath)
 		}
-		movedDest = finalDest
-	}
 
-	for _, p := range req.Paths {
-		srcPath, err := safePath(p)
-		if err != nil {
-			continue
+		resp := map[string]interface{}{
+			"success": true,
+			"moved":   []string{req.Src},
 		}
-		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		if err := os.Rename(srcPath, finalDest); err != nil {
-			if copyErr := handleCopyInternal(srcPath, finalDest); copyErr == nil {
-				_ = os.RemoveAll(srcPath)
-			}
-		}
-	}
-
-	resp := map[string]interface{}{"success": true}
-	if movedDest != "" {
-		if info, err := os.Stat(movedDest); err == nil && !info.IsDir() {
+		if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 			tag := fileETag(info)
 			w.Header().Set("ETag", tag)
 			resp["etag"] = tag
 		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+		return
 	}
 
+	moved := []string{}
+	var failed []failedCutItem
+
+	for _, p := range req.Paths {
+		srcPath, err := safePath(p)
+		if err != nil {
+			failed = append(failed, failedCutItem{
+				Path:  p,
+				Error: "Invalid source path",
+				Code:  "invalid_path",
+			})
+			continue
+		}
+		if _, err := os.Stat(srcPath); err != nil {
+			code := "not_found"
+			if errors.Is(err, fs.ErrPermission) || os.IsPermission(err) {
+				code = "permission_denied"
+			}
+			failed = append(failed, failedCutItem{
+				Path:  p,
+				Error: "Source item not found",
+				Code:  code,
+			})
+			continue
+		}
+		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
+		if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
+			if _, err := os.Lstat(finalDest); err == nil {
+				if !req.Overwrite {
+					failed = append(failed, failedCutItem{
+						Path:  p,
+						Error: "Destination item already exists",
+						Code:  "destination_exists",
+					})
+					continue
+				}
+				_ = os.RemoveAll(finalDest)
+			}
+		}
+		if err := os.Rename(srcPath, finalDest); err != nil {
+			if copyErr := handleCopyInternal(srcPath, finalDest); copyErr != nil {
+				failed = append(failed, failedCutItem{
+					Path:  p,
+					Error: copyErr.Error(),
+					Code:  "move_failed",
+				})
+				continue
+			}
+			_ = os.RemoveAll(srcPath)
+		}
+		moved = append(moved, p)
+	}
+
+	if failed == nil {
+		failed = []failedCutItem{}
+	}
+	resp := map[string]interface{}{
+		"success": len(failed) == 0,
+		"moved":   moved,
+		"failed":  failed,
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
 }
@@ -1872,6 +2258,11 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if _, ok := ifMatchTarget(r, fullPath); !ok {
+			writeETagMismatch(w, r)
+			return
+		}
+
 		// Atomic write to temporary file and rename
 		tmpPath := fullPath + ".tmp"
 		if err := os.WriteFile(tmpPath, []byte(req.Content), 0644); err != nil {
@@ -1884,8 +2275,15 @@ func handleFileContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		resp := map[string]interface{}{"success": true}
+		if info, err := os.Stat(fullPath); err == nil {
+			tag := fileETag(info)
+			w.Header().Set("ETag", tag)
+			resp["etag"] = tag
+		}
+
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
+		json.NewEncoder(w).Encode(resp)
 		return
 	}
 

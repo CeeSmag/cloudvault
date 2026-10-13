@@ -11,7 +11,7 @@ lives in both repos; when it changes, update both. The Windows client repo is
 - Discovery: the server's Tailscale hostname is always `cloudvault` or
   `cloudvault-<suffix>`; clients find servers by that prefix. LAN default port 8080.
 - `GET /api/ping` (no auth): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"features":[…]}`.
-  Features currently announced: `token-expired-code`, `token-expiry`, `not-found-codes`.
+  Features currently announced: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`.
 - VaultDrive (Linux) uses the JSON API: `POST /api/login` with the master
   password returns a session token, sent as `Authorization: Bearer <token>`;
   `GET /api/session` checks it. Files: `/api/fs/list`, `/api/fs/raw` (HTTP
@@ -49,12 +49,21 @@ lives in both repos; when it changes, update both. The Windows client repo is
   30-day purge, unless the request carries `"permanent": true`, which deletes
   outright. Uploads stream to disk and are spooled in `<root>/.cache/uploads`,
   which is hidden from listings like `.trash`.
-- Since 2026-10-10 `If-Match` works on `upload` (single file only; the tag is
-  checked against the name the client sent), `cut` (single `src` only, checked
-  against the source) and `trash`, as it already did on `raw`. A tag that no
-  longer matches -- or an item the server no longer has -- answers 412 with
-  `{"code":"etag_mismatch"}` and changes nothing; `*` means "must exist".
-  `cut` answers the moved file's `ETag` too.
+- Resumable uploads (`Upload-ID`): IDs must match `^[A-Za-z0-9_-]{1,64}$` (400
+  `invalid_upload_id` otherwise). Active upload sessions persist in sidecars
+  `<id>.meta.json` across server restarts and expire on 24 hours of inactivity
+  (`upload-session-idle-expiry`), while orphan spool sweeps (30m) leave claimed
+  spools alone. Concurrent writers to the same session return 409 `upload_in_progress`.
+  Resumes validate `If-Match` twice: at start of resume (fail-fast) and before final
+  move into place (`resume-if-match`). Mismatches return 412 `etag_mismatch` and drop
+  the spool. Initial `mtimes` are preserved for raw-body resumes.
+- `POST /api/fs/cut` (`cut-no-overwrite`): moves onto an existing destination return
+  409 `destination_exists` unless `"overwrite": true` is set. Batch moves (`paths`)
+  guard against accidental overwrite and return per-path results:
+  `{"success": bool, "moved": [...], "failed": [{"path": "...", "error": "...", "code": "..."}]}`.
+- `If-Match` works on `upload`, `cut`, `trash`, `raw`, `rename`, `copy`, and `content`.
+  A tag that no longer matches answers 412 with `{"code":"etag_mismatch"}` and changes
+  nothing; `*` means "must exist". Successful writes return the updated `ETag`.
 - `POST /api/fs/touch` (alias `/api/fs/times`) sets a modification time on its
   own: `{"path","mtime_ms","atime_ms"?}` in Unix ms, `atime_ms` optional, and
   it answers `{"success":true,"modified_at",…,"etag"}` plus the `ETag` header.
@@ -104,6 +113,12 @@ lives in both repos; when it changes, update both. The Windows client repo is
 
 ## Recent changes (newest first)
 
+- 2026-10-13: Phase 2 server contract & write integrity improvements:
+  - Resumable upload resilience: `Upload-ID` sanitized to `[A-Za-z0-9_-]{1,64}` (400 `invalid_upload_id`), destination path required at session start (`destination_required`), single-writer concurrency lock (409 `upload_in_progress`).
+  - Upload session persistence & idle expiry: sessions persist in sidecars `<id>.meta.json` across server restarts; 24h idle TTL (`upload-session-idle-expiry`, `upload-session-persistent`). Initial `mtimes` preserved on resume.
+  - Double `If-Match` validation on resume (`resume-if-match`): pre-checked at resume start (fail-fast) and checked before final commit; drops spool on 412 `etag_mismatch`.
+  - Overwrite protection on `/api/fs/cut` (`cut-no-overwrite`): single move returns 409 `destination_exists` unless `"overwrite": true`; batch moves report per-path results `{"success", "moved", "failed"}`.
+  - `If-Match` wired to `/api/fs/rename`, `/api/fs/copy`, and `/api/fs/content`.
 - 2026-10-13: Phase 1 server contract improvements:
   - `/api/ping` reports commit SHA and feature flags (`features`: `["token-expired-code", "token-expiry", "not-found-codes"]`), with `Version` bumped to `1.2.1`.
   - Expired session tokens return 401 with code `token_expired` without counting toward the 10-attempt failed login limiter; bursts of identical invalid tokens deduplicated per minute.
