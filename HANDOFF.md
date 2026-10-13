@@ -11,7 +11,9 @@ lives in both repos; when it changes, update both. The Windows client repo is
 - Discovery: the server's Tailscale hostname is always `cloudvault` or
   `cloudvault-<suffix>`; clients find servers by that prefix. LAN default port 8080.
 - `GET /api/ping` (no auth): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"features":[…]}`.
-  Features currently announced: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`.
+  Features currently announced: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`, `dir-etag`, `list-paging`, `os-junk-filter` (when enabled).
+- Directory listings (`GET /api/fs/list`): `item_count` is opt-in via `?item_count=1` to avoid child traversals. Alphabetical cursor paging via `?limit=N&cursor=name` sends `X-Next-Cursor` header for subsequent pages (`list-paging`). Listing responses include a strong `ETag` and answer matching `If-None-Match` with 304 `Not Modified`. Directory entries include `dir_etag` (`dir-etag`), allowing clients to skip unchanged directory trees without recursion.
+- Server-side OS junk filtering (`os-junk-filter`): when enabled (`ignore_os_junk: true` or `-ignore-os-junk`), metadata junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `._*`, `$RECYCLE.BIN`, `.~lock.*`) is hidden from listings, search, and WebDAV, and discarded on upload with skipped filenames reported in `"skipped": [...]`.
 - VaultDrive (Linux) uses the JSON API: `POST /api/login` with the master
   password returns a session token, sent as `Authorization: Bearer <token>`;
   `GET /api/session` checks it. Files: `/api/fs/list`, `/api/fs/raw` (HTTP
@@ -113,6 +115,11 @@ lives in both repos; when it changes, update both. The Windows client repo is
 
 ## Recent changes (newest first)
 
+- 2026-10-13: Phase 3 server performance, directory caching & hygiene improvements:
+  - Opt-in `item_count` (`?item_count=1`) avoids expensive recursive child reads on directory listings.
+  - Paged directory listings (`list-paging`): `?limit=N` and `?cursor=str` with alphabetical sorting and `X-Next-Cursor` response header. Response body remains `[]FileInfo` for full backwards compatibility.
+  - Strong directory listing caching (`dir-etag`): listing `ETag` header with `If-None-Match` -> 304 `Not Modified` response; directory entries carry `dir_etag` (`"dir-%x-%d"`) reflecting child changes.
+  - Server-side OS junk filtering (`os-junk-filter`): when enabled (`ignore_os_junk: true` or `-ignore-os-junk`), hides `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `._*`, `$RECYCLE.BIN`, `.~lock.*` from listings, searches, and WebDAV; discards them on upload and returns `"skipped": [...]`.
 - 2026-10-13: Phase 2 server contract & write integrity improvements:
   - Resumable upload resilience: `Upload-ID` sanitized to `[A-Za-z0-9_-]{1,64}` (400 `invalid_upload_id`), destination path required at session start (`destination_required`), single-writer concurrency lock (409 `upload_in_progress`).
   - Upload session persistence & idle expiry: sessions persist in sidecars `<id>.meta.json` across server restarts; 24h idle TTL (`upload-session-idle-expiry`, `upload-session-persistent`). Initial `mtimes` preserved on resume.

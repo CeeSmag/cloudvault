@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +45,8 @@ type FileInfo struct {
 	// ETag is the file's version tag, the same value /files and
 	// /api/fs/raw send in the ETag header (files only).
 	ETag string `json:"etag,omitempty"`
+	// DirETag tracks changes to a directory's entries (directories only).
+	DirETag string `json:"dir_etag,omitempty"`
 }
 
 // fileETag is a strong version tag for a file: size and modification time.
@@ -190,7 +194,74 @@ func getFileBirthtime(fullPath string, fi os.FileInfo) int64 {
 	return fi.ModTime().UnixMilli()
 }
 
-func getFileInfo(fullPath, relPath string) (FileInfo, error) {
+var ignoreOSJunk atomic.Bool
+
+func setIgnoreOSJunk(v bool) {
+	ignoreOSJunk.Store(v)
+}
+
+func getIgnoreOSJunk() bool {
+	return ignoreOSJunk.Load()
+}
+
+var defaultOSJunkNames = map[string]bool{
+	"Thumbs.db":       true,
+	"ehthumbs.db":     true,
+	".DS_Store":       true,
+	"$RECYCLE.BIN":    true,
+	".Spotlight-V100": true,
+	".Trashes":        true,
+	".fseventsd":      true,
+}
+
+func isOSJunk(name string) bool {
+	if !getIgnoreOSJunk() {
+		return false
+	}
+	if defaultOSJunkNames[name] {
+		return true
+	}
+	lower := strings.ToLower(name)
+	if lower == "thumbs.db" || lower == "ehthumbs.db" || lower == ".ds_store" || lower == "$recycle.bin" {
+		return true
+	}
+	if strings.HasPrefix(name, "._") {
+		return true
+	}
+	if strings.HasPrefix(name, ".~lock.") {
+		return true
+	}
+	return false
+}
+
+// checkNoneMatch checks an If-None-Match header value against the provided etag.
+func checkNoneMatch(header, etag string) bool {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return false
+	}
+	if header == "*" {
+		return true
+	}
+	cleanETag := strings.TrimPrefix(etag, "W/")
+	for _, tag := range strings.Split(header, ",") {
+		cleanTag := strings.TrimPrefix(strings.TrimSpace(tag), "W/")
+		if cleanTag == cleanETag || cleanTag == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func getFileInfo(fullPath, relPath string, includeItemCount ...bool) (FileInfo, error) {
+	withCount := false
+	if len(includeItemCount) > 0 {
+		withCount = includeItemCount[0]
+	}
+	return getFileInfoWithItemCount(fullPath, relPath, withCount)
+}
+
+func getFileInfoWithItemCount(fullPath, relPath string, includeItemCount bool) (FileInfo, error) {
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		return FileInfo{}, err
@@ -212,11 +283,15 @@ func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 	}
 
 	itemCount := 0
+	dirETag := ""
 	if info.IsDir() {
-		if entries, err := os.ReadDir(fullPath); err == nil {
-			for _, e := range entries {
-				if e.Name() != ".trash" && e.Name() != ".cache" {
-					itemCount++
+		dirETag = fmt.Sprintf("\"dir-%x-%d\"", info.ModTime().UnixNano(), info.Size())
+		if includeItemCount {
+			if entries, err := os.ReadDir(fullPath); err == nil {
+				for _, e := range entries {
+					if e.Name() != ".trash" && e.Name() != ".cache" && !isOSJunk(e.Name()) {
+						itemCount++
+					}
 				}
 			}
 		}
@@ -248,6 +323,7 @@ func getFileInfo(fullPath, relPath string) (FileInfo, error) {
 		Permissions: permStr,
 		ItemCount:   itemCount,
 		ETag:        etag,
+		DirETag:     dirETag,
 	}, nil
 }
 
@@ -264,11 +340,23 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	dirInfo, err := os.Stat(fullPath)
+	if err != nil {
+		writeFSError(w, r, err, "Failed to read directory")
+		return
+	}
+	if !dirInfo.IsDir() {
+		writeError(w, r, http.StatusBadRequest, "Path is not a directory")
+		return
+	}
+
 	entries, err := os.ReadDir(fullPath)
 	if err != nil {
 		writeFSError(w, r, err, "Failed to read directory")
 		return
 	}
+
+	includeItemCount := r.URL.Query().Get("item_count") == "1"
 
 	var result []FileInfo
 	cleanRoot := filepath.Clean(rootDir)
@@ -284,13 +372,18 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		// Filter OS junk if enabled
+		if isOSJunk(entry.Name()) {
+			continue
+		}
+
 		childFullPath := filepath.Join(fullPath, entry.Name())
 		childRelPath := filepath.ToSlash(filepath.Join(targetRel, entry.Name()))
 		if !strings.HasPrefix(childRelPath, "/") {
 			childRelPath = "/" + childRelPath
 		}
 
-		fi, err := getFileInfo(childFullPath, childRelPath)
+		fi, err := getFileInfoWithItemCount(childFullPath, childRelPath, includeItemCount)
 		if err == nil {
 			result = append(result, fi)
 		}
@@ -298,6 +391,48 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 
 	if result == nil {
 		result = []FileInfo{}
+	}
+
+	// Stable alphabetical sorting by Name
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Name < result[j].Name
+	})
+
+	// Cursor-based filtering
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		filtered := make([]FileInfo, 0, len(result))
+		for _, item := range result {
+			if item.Name > cursor {
+				filtered = append(filtered, item)
+			}
+		}
+		result = filtered
+	}
+
+	// Paging limit
+	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
+		if limit, err := strconv.Atoi(limitStr); err == nil && limit > 0 {
+			if len(result) > limit {
+				nextCursor := result[limit-1].Name
+				w.Header().Set("X-Next-Cursor", nextCursor)
+				result = result[:limit]
+			}
+		}
+	}
+
+	// Strong ETag for the directory listing
+	h := sha256.New()
+	fmt.Fprintf(h, "dir:%d:%d\n", dirInfo.Size(), dirInfo.ModTime().UnixNano())
+	fmt.Fprintf(h, "query:%s\n", r.URL.RawQuery)
+	for _, item := range result {
+		fmt.Fprintf(h, "%s:%t:%d:%d\n", item.Name, item.IsDir, item.SizeBytes, item.ModifiedAt)
+	}
+	listingETag := fmt.Sprintf("\"%x\"", h.Sum(nil)[:16])
+	w.Header().Set("ETag", listingETag)
+
+	if checkNoneMatch(r.Header.Get("If-None-Match"), listingETag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -785,6 +920,19 @@ func handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string,
 		return
 	}
 
+	if isOSJunk(active.Filename) {
+		_ = os.Remove(active.TmpPath)
+		removeActiveUpload(uploadID)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":  true,
+			"uploaded": []string{},
+			"skipped":  []string{active.Filename},
+			"etags":    map[string]string{},
+		})
+		return
+	}
+
 	if fi.Size() != uploadOffset {
 		writeErrorCode(w, r, http.StatusConflict, fmt.Sprintf("Upload-Offset mismatch: server has %d, request sent %d", fi.Size(), uploadOffset), "offset_mismatch")
 		return
@@ -1094,6 +1242,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	// own size. The form fields are applied once the whole body arrived, so
 	// the destination does not depend on the order a client sends them in.
 	var spooled []spooledUpload
+	var skipped []string
 	values := map[string][]string{}
 	guard := newReserveGuard()
 	cleanup := func(netDrop bool) {
@@ -1160,6 +1309,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 			}
 			writeError(w, r, http.StatusBadRequest, "Invalid file name in upload")
 			return
+		}
+
+		if isOSJunk(cleanFilename) {
+			_, _ = io.Copy(io.Discard, part)
+			part.Close()
+			skipped = append(skipped, cleanFilename)
+			continue
 		}
 
 		var destDir string
@@ -1265,6 +1421,17 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		cleanup(false)
 		if uploadID != "" {
 			removeActiveUpload(uploadID)
+		}
+		if len(skipped) > 0 {
+			resp := map[string]interface{}{
+				"success":  true,
+				"uploaded": []string{},
+				"skipped":  skipped,
+				"etags":    map[string]string{},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(resp)
+			return
 		}
 		writeError(w, r, http.StatusBadRequest, "No file part named \"files\" in the upload")
 		return
@@ -1386,6 +1553,9 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		"success":  true,
 		"uploaded": uploaded,
 		"etags":    etags,
+	}
+	if len(skipped) > 0 {
+		resp["skipped"] = skipped
 	}
 	if len(uploaded) == 1 {
 		if tag := etags[uploaded[0]]; tag != "" {
@@ -2181,7 +2351,7 @@ func handleProperties(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fi, err := getFileInfo(fullPath, relPath)
+	fi, err := getFileInfo(fullPath, relPath, true)
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "File not found")
 		return
@@ -2322,6 +2492,12 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
 			return filepath.SkipDir
 		}
+		if isOSJunk(info.Name()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 
 		name := strings.ToLower(info.Name())
 		if query != "" && !strings.Contains(name, query) {
@@ -2367,6 +2543,12 @@ func vaultTotals() (totalBytes int64, fileCount, dirCount int) {
 		}
 		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
 			return filepath.SkipDir
+		}
+		if isOSJunk(info.Name()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		// Uploads still being written are hidden from listings, so counting
 		// them here would report files the client cannot see.

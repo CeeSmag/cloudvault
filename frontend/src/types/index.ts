@@ -9,6 +9,8 @@ export interface FileItem {
   modified_at: string | number
   permissions: string
   item_count?: number
+  etag?: string
+  dir_etag?: string
 }
 
 export interface TrashItem {

@@ -140,6 +140,9 @@ func (vaultDAVFS) resolve(name string) (string, error) {
 }
 
 func isHiddenFromDAV(full string) bool {
+	if isOSJunk(filepath.Base(full)) {
+		return true
+	}
 	root := filepath.Clean(rootDir)
 	hidden := []string{filepath.Join(root, ".trash"), filepath.Join(root, ".cache")}
 	if trashDirPath != "" {

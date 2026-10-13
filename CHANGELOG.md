@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Phase 3 performance, directory caching & hygiene enhancements:
+  - Feature flags announced in `/api/ping`: `dir-etag`, `list-paging`, and conditionally `os-junk-filter` when enabled.
+  - Opt-in `item_count` (`?item_count=1`) avoids subfolder `os.ReadDir` traversal during directory listings, improving directory read latency.
+  - Cursor-based paged listings (`list-paging`): `?limit=N` and `?cursor=str` with stable alphabetical sort by `Name` and `X-Next-Cursor` response header. Response payload remains `[]FileInfo` for full backwards compatibility.
+  - Directory listing caching (`dir-etag`): directory listing responses include a strong `ETag` computed from directory mtime, query string, and child metadata; returns 304 `Not Modified` on matching `If-None-Match`.
+  - Directory entry tags: directory items in `FileInfo` responses carry `dir_etag` (`"dir-%x-%d"`), allowing clients to detect subfolder changes without recursive scanning.
+  - Server-side OS metadata junk filtering (`os-junk-filter`): when enabled via config (`ignore_os_junk: true`) or CLI flag (`-ignore-os-junk`), ignores `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `._*`, `$RECYCLE.BIN`, `.~lock.*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd` from directory listings, search, WebDAV, and stats; upload parts matching OS junk are discarded and reported in `"skipped": [...]`.
 - Phase 2 write integrity & resumable upload enhancements:
   - Feature flags announced in `/api/ping`: `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`.
   - Resumable upload resilience: `Upload-ID` validation regex (`[A-Za-z0-9_-]{1,64}`), destination directory required at session start, and atomic single-writer concurrency lock (409 `upload_in_progress`).

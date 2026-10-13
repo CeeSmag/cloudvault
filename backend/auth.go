@@ -412,19 +412,25 @@ func hasValidSession(r *http.Request) bool {
 // supported capabilities.
 func handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	features := []string{
+		"token-expired-code",
+		"token-expiry",
+		"not-found-codes",
+		"resume-if-match",
+		"upload-session-idle-expiry",
+		"upload-session-persistent",
+		"cut-no-overwrite",
+		"dir-etag",
+		"list-paging",
+	}
+	if getIgnoreOSJunk() {
+		features = append(features, "os-junk-filter")
+	}
 	resp := map[string]any{
 		"app":           "cloudvault",
 		"version":       Version,
 		"auth_required": true,
-		"features": []string{
-			"token-expired-code",
-			"token-expiry",
-			"not-found-codes",
-			"resume-if-match",
-			"upload-session-idle-expiry",
-			"upload-session-persistent",
-			"cut-no-overwrite",
-		},
+		"features":      features,
 	}
 	if Commit != "" {
 		resp["commit"] = Commit

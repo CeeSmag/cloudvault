@@ -102,8 +102,11 @@ export const api = {
   },
 
   // File System
-  async listFiles(path: string = '/'): Promise<FileItem[]> {
-    return request<FileItem[]>(`/api/fs/list?path=${encodeURIComponent(path)}`)
+  async listFiles(path: string = '/', itemCount: boolean = true): Promise<FileItem[]> {
+    const url = itemCount
+      ? `/api/fs/list?path=${encodeURIComponent(path)}&item_count=1`
+      : `/api/fs/list?path=${encodeURIComponent(path)}`
+    return request<FileItem[]>(url)
   },
 
   async searchFiles(query: string, path: string = '/'): Promise<FileItem[]> {

@@ -26,17 +26,18 @@ import (
 var uiFS embed.FS
 
 var (
-	masterPassword string
-	listenAddr     string
-	rootDir        string
-	trashDirPath   string
-	maxUploadMB    int64
-	diskReserveMB  int64
-	forceDashboard bool
-	legacyTUI      bool
-	forceServer    bool
-	forceDebug     bool
-	forceTray      bool
+	masterPassword   string
+	listenAddr       string
+	rootDir          string
+	trashDirPath     string
+	maxUploadMB      int64
+	diskReserveMB    int64
+	forceDashboard   bool
+	legacyTUI        bool
+	forceServer      bool
+	forceDebug       bool
+	forceTray        bool
+	flagIgnoreOSJunk bool
 )
 
 func main() {
@@ -55,6 +56,7 @@ func main() {
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
+	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", false, "Filter out OS metadata junk files like Thumbs.db and .DS_Store")
 	flag.Parse()
 
 	if forceTray {
@@ -96,6 +98,10 @@ func main() {
 	if forceDebug || cfg.Debug {
 		SetVerboseDebug(true)
 	}
+	if flagIgnoreOSJunk {
+		cfg.IgnoreOSJunk = true
+	}
+	setIgnoreOSJunk(cfg.IgnoreOSJunk)
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
 	if forceDashboard || legacyTUI || (!forceServer && !flagPasswordProvided) {
@@ -161,6 +167,10 @@ func runServer() {
 	mux := newRouter()
 
 	cfg := loadConfig()
+	if flagIgnoreOSJunk {
+		cfg.IgnoreOSJunk = true
+	}
+	setIgnoreOSJunk(cfg.IgnoreOSJunk)
 	ttlDays := cfg.TrashTTLDays
 	if ttlDays <= 0 {
 		ttlDays = 30

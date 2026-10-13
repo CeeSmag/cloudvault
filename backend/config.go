@@ -79,6 +79,7 @@ type Config struct {
 	// How the Tailscale node last logged in: "auth_key", "interactive"
 	// (QR code or web link) or "web_link" (link opened from the dashboard).
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
+	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
 }
 
 // defaultDiskReserveMB is the free space CloudVault never fills with
@@ -109,6 +110,7 @@ func defaultConfig() *Config {
 		TailscaleAuthKey:  "",
 		TailscaleHostname: tailscaleHostnamePrefix,
 		TailscaleHTTPS:    true,
+		IgnoreOSJunk:      false,
 	}
 }
 
