@@ -427,3 +427,48 @@ func TestBTLogRowsWrapInsteadOfTruncating(t *testing.T) {
 		t.Errorf("a narrow window produced %q", rows)
 	}
 }
+
+func TestBTBrailleRightAligned(t *testing.T) {
+	// A 5-cell sparkline has 10 sample slots (2 per cell).
+	// When given only 2 samples, the first 4 cells should be blank,
+	// and the 5th cell should contain the samples.
+	w := 5
+	vals := []float64{1000, 1000}
+	rows := btBraille(vals, 1000, w, 1)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	plain := ansi.Strip(rows[0])
+	runes := []rune(plain)
+	if len(runes) != w {
+		t.Fatalf("row has %d runes, want %d: %q", len(runes), w, plain)
+	}
+	for i := 0; i < w-1; i++ {
+		if runes[i] != ' ' {
+			t.Errorf("cell %d = %q, want space ' ' (left padding)", i, string(runes[i]))
+		}
+	}
+	if runes[w-1] == ' ' {
+		t.Errorf("rightmost cell is empty; expected populated braille rune")
+	}
+}
+
+func TestBTBrailleTakesNewestSamples(t *testing.T) {
+	// If 20 samples are passed to a 5-cell (10-slot) sparkline,
+	// it should take the 10 newest samples, not the oldest.
+	vals := make([]float64, 20)
+	// First 10 samples: idle (0)
+	// Last 10 samples: busy (1000)
+	for i := 10; i < 20; i++ {
+		vals[i] = 1000
+	}
+	rows := btBraille(vals, 1000, 5, 1)
+	plain := ansi.Strip(rows[0])
+	// If it took the oldest 10, the output would be all spaces.
+	// Since it takes the newest 10, all cells should be non-space.
+	for i, r := range []rune(plain) {
+		if r == ' ' {
+			t.Errorf("cell %d is blank; newest samples were not prioritized", i)
+		}
+	}
+}

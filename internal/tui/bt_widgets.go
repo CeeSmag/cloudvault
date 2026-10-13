@@ -116,20 +116,30 @@ func btTotalDots(v, scale float64, h int) int {
 }
 
 // btBraille draws vals as an h-row braille graph w cells wide. It expects
-// 2*w values (two samples per cell); missing or NaN values draw as a gap.
+// 2*w values (two samples per cell, chronologically ordered oldest to newest).
+// Missing or NaN values draw as a gap. Time flows left-to-right, so the right
+// edge is always the most recent moment.
+//
 // A multi-row graph is coloured per row, cool at the bottom and hot at the
-// top, so height reads as intensity; a single-row graph has no height to
-// speak of, so each cell takes the colour of its own value instead.
+// top, so height reads as intensity; a single-row sparkline takes the colour
+// of each cell's own peak value.
 func btBraille(vals []float64, scale float64, w, h int) []string {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
-	totals := make([]int, 2*w)
-	for i := range totals {
-		if i < len(vals) {
-			totals[i] = btTotalDots(vals[i], scale, h)
-		}
+	n := 2 * w
+	// When more samples than cells are passed, take the newest 2*w samples
+	// so the right edge stays anchored at the present.
+	if len(vals) > n {
+		vals = vals[len(vals)-n:]
 	}
+	totals := make([]int, n)
+	// Right-align: if fewer samples than n exist, pad the left with empty dots (0)
+	offset := n - len(vals)
+	for i, v := range vals {
+		totals[offset+i] = btTotalDots(v, scale, h)
+	}
+
 	out := make([]string, 0, h)
 	for row := 0; row < h; row++ {
 		var sb strings.Builder
@@ -137,13 +147,17 @@ func btBraille(vals []float64, scale float64, w, h int) []string {
 		for cell := 0; cell < w; cell++ {
 			l := btDots(totals[2*cell], row, h)
 			r := btDots(totals[2*cell+1], row, h)
-			glyph := string(btBrailleCell(l, r))
-			if h == 1 {
-				peak := math.Max(float64(max(l, 0)), float64(max(r, 0))) / 4
-				sb.WriteString(btGradient(peak).Render(glyph))
+			glyph := btBrailleCell(l, r)
+			if glyph == ' ' {
+				sb.WriteRune(' ')
 				continue
 			}
-			sb.WriteString(rowStyle.Render(glyph))
+			if h == 1 {
+				peak := math.Max(float64(max(l, 0)), float64(max(r, 0))) / 4
+				sb.WriteString(btGradient(peak).Render(string(glyph)))
+				continue
+			}
+			sb.WriteString(rowStyle.Render(string(glyph)))
 		}
 		out = append(out, sb.String())
 	}

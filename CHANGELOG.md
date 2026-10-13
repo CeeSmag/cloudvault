@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   - Frontend Vue 3 single-page application source moved to standard `web/` directory.
   - Root `go.mod` and `go.sum` managing dependencies across the entire repository.
   - Build scripts and CI workflows updated to compile from repository root.
+- Dashboard traffic visualization improvements (Bubble Tea TUI):
+  - Fixed inline sparkline sample truncation bug where the most recent 85+ seconds of live traffic were cut off; sparklines now resample directly across the available cell width to show real-time live bursts.
+  - Ensured braille graphs and sparklines are strictly right-aligned with the present moment at the far right and past history stretching to the left.
+  - Added styled bracket boundaries (`[...]`) around inline sparklines to prevent disjointed floating glyphs during idle link periods.
+  - Balanced dashboard status panel vertical height allocations and eliminated awkward single-line dead zones on medium terminal window heights.
+  - Optimized ANSI escape generation for multi-row braille graphs by emitting plain spaces without redundant foreground color escape codes.
 - Phase 3 performance, directory caching & hygiene enhancements:
   - Feature flags announced in `/api/ping`: `dir-etag`, `list-paging`, and conditionally `os-junk-filter` when enabled.
   - Opt-in `item_count` (`?item_count=1`) avoids subfolder `os.ReadDir` traversal during directory listings, improving directory read latency.

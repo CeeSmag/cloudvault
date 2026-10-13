@@ -96,7 +96,7 @@ func (m *btModel) cvBadge() string {
 }
 
 // cvLines are the service status rows.
-func (m *btModel) cvLines(inner int) []string {
+func (m *btModel) cvLines(inner, extra int) []string {
 	s := m.snap
 	mw := btMeterWidth(inner)
 	mem := s.Met
@@ -110,7 +110,7 @@ func (m *btModel) cvLines(inner int) []string {
 		storage = fmt.Sprintf("%.1f / %.1f GB %s %s", s.Storage.UsedGB, s.Storage.TotalGB,
 			stBorder.Render("│"), stMuted.Render(fmt.Sprintf("Load %.2f", mem.Load1m)))
 	}
-	return []string{
+	rows := []string{
 		btRow("CPU", fmt.Sprintf("%s  %5.1f%%", btMeter(s.CPUPct, mw), s.CPUPct)),
 		btRow("RAM", fmt.Sprintf("%s  %5.1f%% %s", btMeter(mem.MemPct, mw), mem.MemPct,
 			stMuted.Render(fmt.Sprintf("(%.1fG)", mem.MemTotalGB)))),
@@ -123,6 +123,19 @@ func (m *btModel) cvLines(inner int) []string {
 		btRow("Uptime", fmt.Sprintf("%s %s %s", stMuted.Render("System: ")+s.Uptime,
 			stBorder.Render("│"), stMuted.Render("App: ")+s.CVUptime)),
 	}
+	if extra >= 2 {
+		folder := s.Storage.Path
+		if folder == "" {
+			folder = "default"
+		}
+		rows = append(rows, btRow("Folder", stMuted.Render(btFit(folder, max(inner-btLabelW-1, 4)))))
+		engine := fmt.Sprintf("%s %s %s",
+			stWhite.Render(strconv.Itoa(mem.Goroutines)+" routines"),
+			stBorder.Render("│"),
+			stMuted.Render(strconv.Itoa(max(mem.CloudThreads, 1))+" threads"))
+		rows = append(rows, btRow("Engine", engine))
+	}
+	return rows
 }
 
 // tsBadge is the mesh's state.
@@ -171,15 +184,26 @@ func (m *btModel) tsLines(inner, graphRows int) []string {
 		btRow("Peers", peers),
 		btRow("SSL Cert", cert),
 	}
-	vals, scale := m.trafficWindow(inner)
 	if graphRows >= 2 {
+		vals, scale := m.trafficWindow(inner)
 		rows = append(rows, btRow("Traffic", stMuted.Render("≤"+btRateShort(scale)+" · 120s (WireGuard Mesh)")))
 		rows = append(rows, btBraille(vals, scale, inner, graphRows)...)
 	} else {
+		// Calculate available width for inline sparkline with styled brackets [···]
+		// Overheads: label column (btLabelW = 8) + 1 space between label and value + brackets (2) + 1 space before text
+		approxLabelW := 12
+		cells := max(inner-btLabelW-approxLabelW-4, 4)
+		vals, scale := m.trafficWindow(cells)
 		label := "≤" + btRateShort(scale) + " · 120s"
-		cells := max(inner-btLabelW-btWidth(label)-3, 4)
+		actualCells := max(inner-btLabelW-btWidth(label)-4, 4)
+		if actualCells != cells {
+			cells = actualCells
+			vals, scale = m.trafficWindow(cells)
+			label = "≤" + btRateShort(scale) + " · 120s"
+		}
 		spark := btBraille(vals, scale, cells, 1)
-		rows = append(rows, btRow("Traffic", spark[0]+" "+stMuted.Render(label)))
+		sparkWidget := stBorder.Render("[") + spark[0] + stBorder.Render("]")
+		rows = append(rows, btRow("Traffic", sparkWidget+" "+stMuted.Render(label)))
 	}
 	return append(rows, btRow("Status", status))
 }
@@ -229,15 +253,17 @@ func (m *btModel) dashScreen(cols, rows int) []string {
 	case btLayoutWide:
 		lw := (cols - 2) / 2
 		rw := cols - 2 - lw
-		ph := max(body-menuH, btStatusPanelH)
-		left := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", lw, ph, m.cvLines(lw-4))
+		spare := max(body-menuH-btStatusPanelH, 0)
+		gr := btGraphRows(rw-4, spare)
+		ph := btStatusPanelH + gr
+		left := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", lw, ph, m.cvLines(lw-4, gr))
 		right := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", rw, ph,
-			m.tsLines(rw-4, min(ph-btStatusPanelH, 10)))
+			m.tsLines(rw-4, gr))
 		lines = btHJoin(2, left, right)
 		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
 	case btLayoutStacked:
-		gr := min(max(body-menuH-2*btStatusPanelH, 0), 10)
-		cv := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, btStatusPanelH, m.cvLines(cols-4))
+		gr := btGraphRows(cols-4, max(body-menuH-2*btStatusPanelH, 0))
+		cv := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, btStatusPanelH, m.cvLines(cols-4, 0))
 		ts := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", cols, btStatusPanelH+gr,
 			m.tsLines(cols-4, gr))
 		lines = btVStack(cv, ts)
