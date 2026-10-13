@@ -59,7 +59,7 @@ export default defineConfig({
     }
   },
   build: {
-    outDir: '../backend/ui/dist',
+    outDir: '../cmd/cloudvault/ui/dist',
     emptyOutDir: true,
     // Never ship source maps: they would expose the original sources.
     sourcemap: false,

@@ -1,0 +1,323 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"cloudvault/internal/api"
+	"cloudvault/internal/auth"
+	"cloudvault/internal/config"
+	"cloudvault/internal/diag"
+	"cloudvault/internal/storage"
+	"cloudvault/internal/storage/junk"
+	"cloudvault/internal/tailscale"
+	"cloudvault/internal/tray"
+	"cloudvault/internal/tui"
+)
+
+// uiFS holds the web UI. scripts/build.sh (or `npm run build` in frontend/)
+// writes the production bundle to cmd/cloudvault/ui/dist before `go build`.
+//
+//go:embed all:ui
+var uiFS embed.FS
+
+var (
+	masterPassword   string
+	listenAddr       string
+	rootDir          string
+	trashDirPath     string
+	maxUploadMB      int64
+	diskReserveMB    int64
+	forceDashboard   bool
+	legacyTUI        bool
+	forceServer      bool
+	forceDebug       bool
+	forceTray        bool
+	flagIgnoreOSJunk bool
+)
+
+func main() {
+	cfg := config.LoadConfig()
+
+	flag.StringVar(&masterPassword, "password", "", "Master password for web access")
+	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
+	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
+	flag.StringVar(&trashDirPath, "trash-dir", "", "Trash directory path (default: <dir>/.trash)")
+	flag.Int64Var(&maxUploadMB, "max-upload", -1, "Maximum upload size in megabytes (0 = unlimited, bounded by free space)")
+	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
+	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
+	flag.BoolVar(&legacyTUI, "legacy-tui", false, "Open the previous terminal dashboard instead of the current one")
+	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
+	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
+	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
+	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
+	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
+	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", false, "Filter out OS metadata junk files like Thumbs.db and .DS_Store")
+	flag.Parse()
+
+	if forceTray {
+		tray.Run(tray.Callbacks{
+			CheckStatus: func() (bool, error) {
+				online, _ := checkCloudVaultStatus(cfg.ListenAddr)
+				return online, nil
+			},
+			LaunchDash: func() {
+				_ = tray.OpenDashboardInTerminal()
+			},
+			LaunchWeb: func() {
+				_ = openWebAppInBrowser(cfg.ListenAddr)
+			},
+		})
+		return
+	}
+
+	// Handle explicit install flag
+	if forceInstall {
+		checkAndPromptSelfInstall()
+		return
+	}
+
+	// Apply CLI overrides if specified
+	flagPasswordProvided := masterPassword != ""
+	if masterPassword != "" {
+		cfg.MasterPassword = masterPassword
+	}
+	if listenAddr != "" {
+		cfg.ListenAddr = listenAddr
+	}
+	if rootDir != "" {
+		cfg.StorageDir = rootDir
+	}
+	if trashDirPath != "" {
+		cfg.TrashDir = trashDirPath
+	}
+	// -1 means the flag was not passed; --max-upload 0 asks for unlimited,
+	// and --disk-reserve 0 for no reserve.
+	if maxUploadMB >= 0 {
+		cfg.MaxUploadMB = maxUploadMB
+	}
+	if diskReserveMB >= 0 {
+		cfg.DiskReserveMB = diskReserveMB
+	}
+	if forceDebug {
+		cfg.Debug = true
+	}
+	if forceDebug || cfg.Debug {
+		diag.SetVerboseDebug(true)
+	}
+	if flagIgnoreOSJunk {
+		cfg.IgnoreOSJunk = true
+	}
+	junk.SetIgnoreOSJunk(cfg.IgnoreOSJunk)
+
+	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
+	if forceDashboard || legacyTUI || (!forceServer && !flagPasswordProvided) {
+		checkAndPromptSelfInstall()
+		if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
+			os.Exit(1)
+		}
+		tui.LaunchChecks(cfg, os.Stdout)
+		if tui.UseLegacyDashboard(legacyTUI, cfg) {
+			tui.RunInteractiveDashboard(cfg)
+		} else {
+			tui.RunBubbleDashboard(cfg)
+		}
+		return
+	}
+
+	// Server mode
+	masterPassword = cfg.MasterPassword
+	listenAddr = cfg.ListenAddr
+	rootDir = cfg.StorageDir
+	trashDirPath = cfg.TrashDir
+	maxUploadMB = cfg.MaxUploadMB
+	diskReserveMB = cfg.DiskReserveMB
+
+	if masterPassword == "" {
+		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
+		fmt.Fprintln(os.Stderr, "Run './cloudvault' in an interactive terminal to configure it, or pass --password <PASSWORD>.")
+		os.Exit(1)
+	}
+
+	runServer(cfg)
+}
+
+func runServer(cfg *config.Config) {
+	// Resolve absolute paths
+	rootDir = config.ResolveStorageDir(rootDir)
+
+	if trashDirPath == "" {
+		trashDirPath = filepath.Join(rootDir, ".trash")
+	} else {
+		trashDirPath = config.ResolveStorageDir(trashDirPath)
+	}
+
+	ttlDays := cfg.TrashTTLDays
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
+
+	store, err := storage.New(storage.Options{
+		RootDir:       rootDir,
+		TrashDir:      trashDirPath,
+		MaxUploadMB:   maxUploadMB,
+		DiskReserveMB: diskReserveMB,
+		TrashTTLDays:  ttlDays,
+		IgnoreOSJunk:  cfg.IgnoreOSJunk,
+	})
+	if err != nil {
+		log.Fatalf("Failed to initialize storage: %v", err)
+	}
+
+	stopCleaners := make(chan struct{})
+	store.StartTrashCleanerWorker(stopCleaners)
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				store.ReapStaleUploadSpools()
+			case <-stopCleaners:
+				return
+			}
+		}
+	}()
+
+	authMgr := auth.NewManager()
+	if err := authMgr.Init(); err != nil {
+		log.Fatalf("Failed to initialize auth manager: %v", err)
+	}
+
+	tsMgr := tailscale.NewManager(tailscale.ManagerOptions{
+		LogInfo:  func(f string, a ...any) { diag.LogInfo("TSNET", f, a...) },
+		LogWarn:  func(f string, a ...any) { diag.LogWarn("TSNET", f, a...) },
+		LogError: func(err error, f string, a ...any) { diag.LogError("TSNET", err, f, a...) },
+		LogDebug: func(f string, a ...any) { diag.LogDebug("TSNET", f, a...) },
+	})
+
+	server, err := api.NewServer(api.ServerOptions{
+		Storage:     store,
+		AuthManager: authMgr,
+		Tailscale:   tsMgr,
+		Config:      cfg,
+		UIFS:        uiFS,
+		OnReset: func() error {
+			return nil
+		},
+		OnSaveConfig: func(c *config.Config) error {
+			return config.SaveConfig(c)
+		},
+	})
+	if err != nil {
+		log.Fatalf("Failed to initialize API server: %v", err)
+	}
+
+	handler := server.Routes()
+
+	log.Printf("====================================================")
+	log.Printf("  CloudVault File Manager is running!               ")
+	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
+	log.Printf("  Storage:    %s                                    ", rootDir)
+	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
+	log.Printf("  Max Upload: %s                                    ", store.DescribeUploadLimit())
+	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
+	log.Printf("====================================================")
+
+	diag.LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, diag.IsVerboseDebug())
+
+	if tsMgr != nil && cfg.TailscaleEnabled {
+		if err := tsMgr.Start(handler, cfg, false); err != nil {
+			diag.LogWarn("TSNET", "Could not start embedded Tailscale: %v", err)
+		} else {
+			diag.LogInfo("TSNET", "Embedded Tailscale initialized (Hostname: '%s', HTTPS: %v)", cfg.TailscaleHostname, cfg.TailscaleHTTPS)
+		}
+	}
+
+	httpServer := &http.Server{
+		Addr:              listenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		<-sigChan
+		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
+		close(stopCleaners)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(ctx); err != nil {
+			diag.LogWarn("SYSTEM", "Requests still running after 5s were cut off: %v", err)
+		}
+		if tsMgr != nil {
+			tsMgr.Stop()
+		}
+		close(done)
+	}()
+
+	ln, err := listenTCPWithKeepAlive(listenAddr, 15*time.Second)
+	if err != nil {
+		log.Fatalf("Server failed to bind %s: %v", listenAddr, err)
+	}
+	if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("Server terminated: %v", err)
+	}
+	<-done
+}
+
+func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener, error) {
+	lc := net.ListenConfig{
+		KeepAlive: keepAlive,
+	}
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return tailscale.NewKeepAliveListener(ln, keepAlive), nil
+}
+
+func checkCloudVaultStatus(addr string) (bool, string) {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	hostAddr := dialListenAddr(addr)
+	targetURL := "http://" + hostAddr + "/"
+
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false, targetURL
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, targetURL
+	}
+	_ = resp.Body.Close()
+
+	return true, targetURL
+}
+
+func openWebAppInBrowser(listenAddr string) error {
+	opener := "xdg-open"
+	if p, err := exec.LookPath(opener); err == nil {
+		cmd := exec.Command(p, getLocalWebURL(listenAddr))
+		return tray.StartDetached(cmd)
+	}
+	return fmt.Errorf("no browser opener found")
+}

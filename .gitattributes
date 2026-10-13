@@ -11,4 +11,4 @@
 *.zip      binary
 
 frontend/package-lock.json linguist-generated=true -diff
-backend/go.sum             linguist-generated=true
+go.sum                     linguist-generated=true

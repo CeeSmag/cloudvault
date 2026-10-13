@@ -1,0 +1,177 @@
+package api
+
+import (
+	"errors"
+	"io/fs"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"cloudvault/internal/auth"
+	"cloudvault/internal/config"
+	"cloudvault/internal/diag"
+	"cloudvault/internal/storage"
+	"cloudvault/internal/tailscale"
+	"cloudvault/internal/webdav"
+)
+
+type ServerOptions struct {
+	Storage      *storage.Storage
+	AuthManager  *auth.Manager
+	Tailscale    *tailscale.Manager
+	Config       *config.Config
+	UIFS         fs.FS
+	OnReset      func() error
+	OnSaveConfig func(*config.Config) error
+}
+
+type Server struct {
+	storage       *storage.Storage
+	authMgr       *auth.Manager
+	tailscale     *tailscale.Manager
+	webdavHandler http.Handler
+	cfgMu         sync.RWMutex
+	cfg           *config.Config
+	locked        atomic.Bool
+	startTime     time.Time
+	uiFS          fs.FS
+	routesHandler http.Handler
+	onReset       func() error
+	onSaveConfig  func(*config.Config) error
+	tsLogin       loginState
+}
+
+// NewServer initializes a new Server instance.
+func NewServer(opts ServerOptions) (*Server, error) {
+	if opts.Storage == nil {
+		return nil, errors.New("storage is required")
+	}
+	if opts.AuthManager == nil {
+		return nil, errors.New("auth manager is required")
+	}
+	cfg := opts.Config
+	if cfg == nil {
+		cfg = config.DefaultConfig()
+	}
+
+	s := &Server{
+		storage:      opts.Storage,
+		authMgr:      opts.AuthManager,
+		tailscale:    opts.Tailscale,
+		cfg:          cfg,
+		startTime:    time.Now(),
+		uiFS:         opts.UIFS,
+		onReset:      opts.OnReset,
+		onSaveConfig: opts.OnSaveConfig,
+	}
+
+	dav := webdav.NewHandler(webdav.Options{
+		Prefix:            webdav.DefaultPrefix,
+		Storage:           s.storage,
+		AuthManager:       s.authMgr,
+		GetMasterPassword: s.masterPassword,
+		IsLocked:          s.isLocked,
+		LogWarn: func(subsystem, format string, args ...any) {
+			diag.LogWarn(subsystem, format, args...)
+		},
+	})
+	s.webdavHandler = dav
+
+	return s, nil
+}
+
+// Routes builds the hardened HTTP router for CloudVault.
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+
+	// Public auth endpoints
+	mux.HandleFunc("/api/login", AllowMethods(s.handleLogin, http.MethodPost))
+	mux.HandleFunc("/api/logout", AllowMethods(s.handleLogout, http.MethodPost))
+	mux.HandleFunc("/api/ping", AllowMethods(s.handlePing, http.MethodGet, http.MethodHead))
+	mux.Handle("/api/session", s.AuthMiddleware(AllowMethods(s.handleSession, http.MethodGet, http.MethodHead)))
+
+	// Protected file system API dispatcher
+	mux.Handle("/api/fs", s.AuthMiddleware(http.HandlerFunc(s.dispatchFSAPI)))
+	mux.Handle("/api/fs/", s.AuthMiddleware(http.HandlerFunc(s.dispatchFSAPI)))
+
+	// System diagnostics, logs, debug toggle and Tailscale control
+	system := func(h http.HandlerFunc) http.Handler { return s.LocalOnly(s.AuthMiddleware(h)) }
+	mux.Handle("/api/system/health", system(AllowMethods(s.handleSystemHealth, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/debug", system(AllowMethods(s.handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/logs", system(AllowMethods(s.handleSystemLogs, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/logs/clear", system(AllowMethods(s.handleSystemLogsClear, http.MethodPost)))
+	mux.Handle("/api/system/tailscale", system(AllowMethods(s.handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))
+	mux.Handle("/api/system/reset", system(AllowMethods(s.handleSystemReset, http.MethodPost)))
+
+	// WebDAV
+	mux.Handle(webdav.DefaultPrefix, s.webdavHandler)
+	mux.Handle(webdav.DefaultPrefix+"/", s.webdavHandler)
+
+	// Direct raw file access endpoint (with byte range streaming)
+	mux.Handle("/files/", s.AuthMiddleware(AllowMethods(s.handleRawFile, http.MethodGet, http.MethodHead)))
+
+	// Unknown API paths are JSON 404s, not the SPA shell
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		WriteError(w, r, http.StatusNotFound, "Not found")
+	})
+
+	// Static UI assets from the embedded filesystem
+	var uiRoot fs.FS
+	if s.uiFS != nil {
+		var err error
+		uiRoot, err = fs.Sub(s.uiFS, "ui/dist")
+		if err == nil {
+			_, err = fs.Stat(uiRoot, "index.html")
+		}
+		if err != nil {
+			diag.LogWarn("SYSTEM", "Web UI is not built into this binary; run scripts/build.sh")
+			uiRoot, _ = fs.Sub(s.uiFS, "ui/fallback")
+		}
+	}
+	mux.Handle("/", SPAHandler(uiRoot))
+
+	handler := RequestIDMiddleware(SecurityHeadersMiddleware(DebugLoggingMiddleware(
+		RecoverMiddleware(SameOriginWritesMiddleware(mux)))))
+
+	s.routesHandler = handler
+	return handler
+}
+
+func (s *Server) config() *config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if s.cfg == nil {
+		return config.DefaultConfig()
+	}
+	cp := *s.cfg
+	return &cp
+}
+
+func (s *Server) saveConfig(cfg *config.Config) error {
+	s.cfgMu.Lock()
+	s.cfg = cfg
+	s.cfgMu.Unlock()
+	if s.onSaveConfig != nil {
+		return s.onSaveConfig(cfg)
+	}
+	return nil
+}
+
+func (s *Server) masterPassword() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if s.cfg == nil {
+		return ""
+	}
+	return s.cfg.MasterPassword
+}
+
+func (s *Server) isLocked() bool {
+	return s.locked.Load()
+}
+
+func (s *Server) SetLocked(locked bool) {
+	s.locked.Store(locked)
+}

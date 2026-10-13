@@ -1,0 +1,95 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"cloudvault/internal/storage"
+)
+
+func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.storage.ListTrash()
+		if err != nil {
+			WriteError(w, r, http.StatusInternalServerError, "Failed to list trash items")
+			return
+		}
+		if items == nil {
+			items = []storage.TrashItem{}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+
+	case http.MethodPost:
+		path := r.URL.Path
+		if strings.HasSuffix(path, "/restore") {
+			var req struct {
+				ID string `json:"id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+				WriteError(w, r, http.StatusBadRequest, "Invalid request, id required")
+				return
+			}
+			if err := s.storage.RestoreTrash(req.ID); err != nil {
+				WriteError(w, r, http.StatusInternalServerError, "Failed to restore item from trash")
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Restored successfully"})
+			return
+		}
+
+		var req struct {
+			Path      string `json:"path"`
+			Permanent bool   `json:"permanent"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+			WriteError(w, r, http.StatusBadRequest, "Invalid request, path required")
+			return
+		}
+
+		ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+
+		if req.Permanent {
+			if err := s.storage.RemovePermanently(req.Path); err != nil {
+				WriteFSError(w, r, err, "Failed to delete item")
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "permanent": true})
+			return
+		}
+
+		item, err := s.storage.MoveToTrash(req.Path, ifMatch)
+		if err != nil {
+			WriteFSError(w, r, err, "Failed to move item to trash")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "item": item})
+
+	case http.MethodDelete:
+		id := r.URL.Query().Get("id")
+		all := r.URL.Query().Get("all")
+		if all == "true" {
+			if err := s.storage.EmptyTrash(); err != nil {
+				WriteError(w, r, http.StatusInternalServerError, "Failed to empty trash")
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Trash emptied"})
+			return
+		}
+		if id != "" {
+			if err := s.storage.DeletePermanentlyFromTrash(id); err != nil {
+				WriteError(w, r, http.StatusInternalServerError, "Failed to delete item from trash")
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Item deleted permanently"})
+			return
+		}
+		WriteError(w, r, http.StatusBadRequest, "Provide id or all=true")
+
+	default:
+		WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
+	}
+}

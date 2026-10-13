@@ -1,0 +1,141 @@
+package auth
+
+import (
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestTokenLifecycle(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+
+	// Valid token
+	tok, exp := mgr.CreateSessionToken(time.Hour)
+	if tok == "" || exp <= 0 {
+		t.Fatalf("CreateSessionToken returned invalid token=%q exp=%d", tok, exp)
+	}
+
+	status, expGot := mgr.CheckSessionToken(tok)
+	if status != TokenValid {
+		t.Errorf("expected TokenValid, got %v", status)
+	}
+	if expGot != exp {
+		t.Errorf("expGot = %d, want %d", expGot, exp)
+	}
+
+	// Expired token
+	tokExp, expExp := mgr.CreateSessionToken(-time.Minute)
+	statusExp, expExpGot := mgr.CheckSessionToken(tokExp)
+	if statusExp != TokenExpired {
+		t.Errorf("expected TokenExpired, got %v", statusExp)
+	}
+	if expExpGot != expExp {
+		t.Errorf("expExpGot = %d, want %d", expExpGot, expExp)
+	}
+
+	// Invalid token
+	statusBad, _ := mgr.CheckSessionToken("invalid-base64-or-sig")
+	if statusBad != TokenInvalid {
+		t.Errorf("expected TokenInvalid, got %v", statusBad)
+	}
+}
+
+func TestAuthenticateCandidate(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	masterPw := "correct-master-password"
+
+	// 1. Correct master password
+	res := mgr.AuthenticateCandidate(masterPw, masterPw)
+	if res.Status != StatusValid {
+		t.Errorf("master password authenticate status = %v, want StatusValid", res.Status)
+	}
+
+	// 2. Wrong master password
+	resWrong := mgr.AuthenticateCandidate("wrong-password", masterPw)
+	if resWrong.Status != StatusBadPassword {
+		t.Errorf("wrong password authenticate status = %v, want StatusBadPassword", resWrong.Status)
+	}
+
+	// 3. Valid session token
+	tok, _ := mgr.CreateSessionToken(time.Hour)
+	resTok := mgr.AuthenticateCandidate(tok, masterPw)
+	if resTok.Status != StatusValid || resTok.ExpiresAt <= 0 {
+		t.Errorf("valid token authenticate status = %v, expires = %d", resTok.Status, resTok.ExpiresAt)
+	}
+
+	// 4. Expired session token
+	tokExp, _ := mgr.CreateSessionToken(-time.Minute)
+	resExp := mgr.AuthenticateCandidate(tokExp, masterPw)
+	if resExp.Status != StatusExpired || resExp.ExpiresAt <= 0 {
+		t.Errorf("expired token authenticate status = %v, expires = %d", resExp.Status, resExp.ExpiresAt)
+	}
+
+	// 5. Empty candidate
+	resEmpty := mgr.AuthenticateCandidate("", masterPw)
+	if resEmpty.Status != StatusNoPassword {
+		t.Errorf("empty authenticate status = %v, want StatusNoPassword", resEmpty.Status)
+	}
+}
+
+func TestAuthenticateRequest(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	masterPw := "my-master-password"
+
+	// Bearer header
+	req1 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req1.Header.Set("Authorization", "Bearer "+masterPw)
+	if res := mgr.AuthenticateRequest(req1, masterPw); res.Status != StatusValid {
+		t.Errorf("Bearer masterPw status = %v, want StatusValid", res.Status)
+	}
+
+	// Basic Auth
+	req2 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req2.SetBasicAuth("admin", masterPw)
+	if res := mgr.AuthenticateRequest(req2, masterPw); res.Status != StatusValid {
+		t.Errorf("Basic auth status = %v, want StatusValid", res.Status)
+	}
+
+	// Cookie
+	tok, _ := mgr.CreateSessionToken(time.Hour)
+	req3 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req3.AddCookie(&http.Cookie{Name: "cv_session", Value: tok})
+	if res := mgr.AuthenticateRequest(req3, masterPw); res.Status != StatusValid {
+		t.Errorf("Cookie auth status = %v, want StatusValid", res.Status)
+	}
+}
+
+func TestRateLimitingAndBurstDeduplication(t *testing.T) {
+	mgr := NewManager()
+	ip := "192.0.2.100"
+
+	// 9 failed attempts: not yet throttled
+	for i := 0; i < 9; i++ {
+		mgr.RecordFailedLogin(ip)
+	}
+	if wait := mgr.LoginRetryAfter(ip); wait > 0 {
+		t.Errorf("unexpected throttle at 9 attempts: %v", wait)
+	}
+
+	// 10th failed attempt: throttled
+	mgr.RecordFailedLogin(ip)
+	if wait := mgr.LoginRetryAfter(ip); wait <= 0 {
+		t.Errorf("expected throttle at 10 attempts, got %v", wait)
+	}
+
+	// Burst deduplication for invalid session tokens
+	ip2 := "192.0.2.101"
+	invalidTok := base64.URLEncoding.EncodeToString([]byte("session:12345|badbadbad"))
+	// Send 20 attempts with same invalid token within 1 minute
+	for i := 0; i < 20; i++ {
+		mgr.RecordFailedCredentialLogin(ip2, invalidTok)
+	}
+	// Should only be counted once, so not throttled
+	if wait := mgr.LoginRetryAfter(ip2); wait > 0 {
+		t.Errorf("identical invalid token burst was not deduplicated: wait=%v", wait)
+	}
+}

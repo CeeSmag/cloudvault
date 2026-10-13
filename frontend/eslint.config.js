@@ -5,7 +5,7 @@ import vueParser from 'vue-eslint-parser'
 import globals from 'globals'
 
 export default [
-  { ignores: ['dist/**', '../backend/**', 'node_modules/**', 'coverage/**'] },
+  { ignores: ['dist/**', '../backend/**', '../cmd/**', '../internal/**', 'node_modules/**', 'coverage/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...pluginVue.configs['flat/recommended'],

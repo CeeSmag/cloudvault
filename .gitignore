@@ -2,6 +2,7 @@
 /cloudvault
 backend/cloudvault
 backend/ui/dist/
+cmd/cloudvault/ui/dist/
 frontend/dist/
 coverage/
 *.test

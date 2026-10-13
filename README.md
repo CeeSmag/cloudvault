@@ -407,11 +407,12 @@ Wrong passwords on `/api/login` and in API headers (`Bearer`, `X-CloudVault-Toke
 
 ### Repository layout
 ```text
-backend/    Go module: server, terminal dashboard, embedded UI (backend/ui/dist)
-frontend/   Vue 3 + Vite + Tailwind single-page app (builds into backend/ui/dist)
-frontend/e2e/  Playwright browser tests (PC, Android and iPhone viewports)
-scripts/    build.sh, smoke-test.sh, status.sh
-docs/       Project documentation and audit report
+cmd/cloudvault/  Main application entrypoint and embedded UI assets (ui/dist)
+internal/        Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav
+frontend/        Vue 3 + Vite + Tailwind single-page app (builds into cmd/cloudvault/ui/dist)
+frontend/e2e/    Playwright browser tests (PC, Android and iPhone viewports)
+scripts/         build.sh, smoke-test.sh, status.sh
+docs/            Project documentation and audit report
 ```
 
 ### Build
@@ -423,9 +424,9 @@ scripts/build.sh --backend  # rebuild only the Go binary
 
 ### Test
 ```bash
-(cd backend && go vet ./... && go test -race ./...)     # Go unit/integration tests
+go vet ./... && go test -race ./...                         # Go unit/integration tests
 (cd frontend && npm run lint && npm run type-check && npm test)
-scripts/smoke-test.sh                                    # end-to-end HTTP smoke test against ./cloudvault
+scripts/smoke-test.sh                                       # end-to-end HTTP smoke test against ./cloudvault
 ```
 
 #### Browser tests for the web app
@@ -448,8 +449,8 @@ those installed, `CLOUDVAULT_E2E_WEBKIT=1` adds a real Safari-engine run.
 
 ### Frontend development
 ```bash
-(cd backend && go run . --server)   # API on port 8080 (all networks)
-(cd frontend && npm run dev)        # Vite dev server on :5173, proxies /api and /files
+go run ./cmd/cloudvault --server   # API on port 8080 (all networks)
+(cd frontend && npm run dev)       # Vite dev server on :5173, proxies /api and /files
 ```
 
 ## License

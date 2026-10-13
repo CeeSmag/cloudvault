@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const dist = fileURLToPath(new URL('../../backend/ui/dist', import.meta.url))
+const dist = fileURLToPath(new URL('../../cmd/cloudvault/ui/dist', import.meta.url))
 
 const rules = [
   ['source map file', (f) => f.endsWith('.map')],

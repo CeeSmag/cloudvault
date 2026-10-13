@@ -1,0 +1,107 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"cloudvault/internal/auth"
+)
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if s.isLocked() {
+		WriteError(w, r, http.StatusServiceUnavailable, "CloudVault was reset. Set it up again in the dashboard, then restart the service.")
+		return
+	}
+
+	ip := auth.ClientIP(r)
+	if wait := s.authMgr.LoginRetryAfter(ip); wait > 0 {
+		WriteRateLimited(w, r, wait, "Too many failed sign-in attempts. Please wait 1 minute.")
+		return
+	}
+
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+
+	masterPass := s.masterPassword()
+	res := s.authMgr.AuthenticateCandidate(req.Password, masterPass)
+	if res.Status != auth.StatusValid {
+		s.authMgr.RecordFailedLogin(ip)
+		WriteErrorCode(w, r, http.StatusUnauthorized, "Invalid master password", "bad_password")
+		return
+	}
+
+	token, expiresAtMs := s.authMgr.CreateSessionToken(7 * 24 * time.Hour)
+
+	secureCookie := r.TLS != nil
+	http.SetCookie(w, &http.Cookie{
+		Name:     "cv_session",
+		Value:    token,
+		Path:     "/",
+		MaxAge:   7 * 24 * 3600,
+		HttpOnly: true,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success":    true,
+		"token":      token,
+		"expires_at": expiresAtMs,
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "cv_session",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"message": "Logged out successfully",
+	})
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	authRes := s.authMgr.AuthenticateRequest(r, s.masterPassword())
+	resp := map[string]any{"authenticated": true}
+	if authRes.ExpiresAt > 0 {
+		resp["expires_at"] = authRes.ExpiresAt
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	features := []string{
+		"resumable_uploads",
+		"video_streaming",
+		"trash_management",
+		"extended_thumbnails",
+		"webdav_quota",
+		"directory_etags",
+		"sha256_checksums",
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"app":      "cloudvault",
+		"status":   "ok",
+		"features": features,
+	})
+}

@@ -3,19 +3,20 @@
 ## Layout
 | Path | What lives there |
 |---|---|
-| `backend/` | Go module: HTTP server, file API, terminal dashboard, embedded UI |
+| `cmd/cloudvault/` | Main application entrypoint and embedded UI distribution assets |
+| `internal/` | Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav |
 | `frontend/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
 | `scripts/` | `build.sh`, `smoke-test.sh`, `status.sh` |
 | `docs/` | Documentation and the audit report |
 
 ## Setup
-- Go (version in `backend/go.mod`) and Node.js 20+.
+- Go (version in `go.mod`) and Node.js 20+.
 - `cd frontend && npm ci`
 
 ## Everyday commands
 ```bash
 scripts/build.sh                                   # UI + binary -> ./cloudvault
-(cd backend && go vet ./... && go test -race ./...)
+go vet ./... && go test -race ./...
 (cd frontend && npm run lint && npm run type-check && npm test && npm run build)
 scripts/smoke-test.sh                              # end-to-end against ./cloudvault
 ```

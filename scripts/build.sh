@@ -4,7 +4,7 @@
 # The binary is written to <repo>/cloudvault, the path the systemd unit and the
 # /usr/local/bin symlink created by the installer point to.
 #   scripts/build.sh            # frontend + backend
-#   scripts/build.sh --backend  # backend only (reuses backend/ui/dist)
+#   scripts/build.sh --backend  # backend only (reuses cmd/cloudvault/ui/dist)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,5 +21,5 @@ if [[ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]]; then
 fi
 
 echo "==> Building backend -> $OUT (commit: $COMMIT)"
-(cd "$ROOT/backend" && go build -trimpath -ldflags "-s -w -X main.Commit=${COMMIT} -X main.Version=1.2.1+${COMMIT}" -o "$OUT" .)
+(cd "$ROOT" && go build -trimpath -ldflags "-s -w -X main.Commit=${COMMIT} -X main.Version=1.2.1+${COMMIT} -X cloudvault/internal/config.Commit=${COMMIT} -X cloudvault/internal/config.Version=1.2.1+${COMMIT}" -o "$OUT" ./cmd/cloudvault)
 echo "==> Done"

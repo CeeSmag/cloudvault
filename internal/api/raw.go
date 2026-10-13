@@ -1,0 +1,127 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"cloudvault/internal/storage"
+)
+
+var (
+	streamCancelsMu sync.Mutex
+	streamCancels   = make(map[string]context.CancelFunc)
+)
+
+func registerStream(id string, cancel context.CancelFunc) {
+	streamCancelsMu.Lock()
+	streamCancels[id] = cancel
+	streamCancelsMu.Unlock()
+}
+
+func unregisterStream(id string) {
+	streamCancelsMu.Lock()
+	delete(streamCancels, id)
+	streamCancelsMu.Unlock()
+}
+
+func cancelStream(id string) bool {
+	streamCancelsMu.Lock()
+	cancel, ok := streamCancels[id]
+	if ok {
+		delete(streamCancels, id)
+	}
+	streamCancelsMu.Unlock()
+	if ok && cancel != nil {
+		cancel()
+		return true
+	}
+	return false
+}
+
+func (s *Server) handleAbortStream(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		StreamID string `json:"stream_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.StreamID == "" {
+		WriteError(w, r, http.StatusBadRequest, "stream_id required")
+		return
+	}
+
+	aborted := cancelStream(req.StreamID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success":   true,
+		"aborted":   aborted,
+		"stream_id": req.StreamID,
+	})
+}
+
+func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
+	relPath := r.URL.Query().Get("path")
+	if relPath == "" {
+		relPath = r.URL.Path
+		if len(relPath) >= 6 && relPath[:6] == "/files" {
+			relPath = relPath[6:]
+		} else if len(relPath) >= 11 && relPath[:11] == "/api/fs/raw" {
+			relPath = relPath[11:]
+		}
+	}
+	if unesc, err := url.PathUnescape(relPath); err == nil && unesc != "" {
+		relPath = unesc
+	}
+
+	fullPath, err := s.storage.SafePath(relPath)
+	if err != nil {
+		WriteError(w, r, http.StatusBadRequest, "Invalid path")
+		return
+	}
+
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		WriteError(w, r, http.StatusInternalServerError, "Failed to read file")
+		return
+	}
+	if info.IsDir() {
+		WriteError(w, r, http.StatusBadRequest, "Cannot download directory directly")
+		return
+	}
+
+	file, err := os.Open(fullPath)
+	if err != nil {
+		WriteError(w, r, http.StatusInternalServerError, "Failed to open file")
+		return
+	}
+	defer file.Close()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	streamID := r.URL.Query().Get("stream_id")
+	if streamID != "" {
+		registerStream(streamID, cancel)
+		defer unregisterStream(streamID)
+	}
+
+	mimeType := storage.ResolveMimeType(info.Name())
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Content-Security-Policy", RawFileCSP)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	if r.URL.Query().Get("download") == "true" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(fullPath)))
+	}
+
+	w.Header().Set("ETag", storage.FileETag(info))
+
+	http.ServeContent(w, r.WithContext(ctx), info.Name(), info.ModTime(), file)
+}

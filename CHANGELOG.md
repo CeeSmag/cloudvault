@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Reorganized codebase into idiomatic Go standard project layout:
+  - Application entrypoint in `cmd/cloudvault/main.go` embedding UI bundle in `cmd/cloudvault/ui/dist`.
+  - Domain packages extracted into `internal/`: `config`, `auth`, `storage` (with `storage/junk`), `webdav`, `tailscale`, `system`, `tray`, `diag`, `api`, and `tui`.
+  - Root `go.mod` and `go.sum` managing dependencies across the entire repository.
+  - Build scripts and CI workflows updated to compile from repository root.
 - Phase 3 performance, directory caching & hygiene enhancements:
   - Feature flags announced in `/api/ping`: `dir-etag`, `list-paging`, and conditionally `os-junk-filter` when enabled.
   - Opt-in `item_count` (`?item_count=1`) avoids subfolder `os.ReadDir` traversal during directory listings, improving directory read latency.
