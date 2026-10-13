@@ -98,10 +98,52 @@ func headerCredentials(r *http.Request) bool {
 		strings.TrimSpace(r.Header.Get("X-API-Key")) != ""
 }
 
+var (
+	failedTokensMu sync.Mutex
+	failedTokens   = make(map[[32]byte]time.Time)
+)
+
 func recordFailedLogin(ip string) {
 	failedLoginsMu.Lock()
 	defer failedLoginsMu.Unlock()
 	failedLogins[ip] = append(failedLogins[ip], time.Now())
+}
+
+// looksLikeSessionToken reports whether raw is shaped like a CloudVault HMAC session token:
+// base64-encoded "session:<expires>|<sig>".
+func looksLikeSessionToken(raw string) bool {
+	b, err := base64.URLEncoding.DecodeString(raw)
+	if err != nil {
+		return false
+	}
+	parts := strings.SplitN(string(b), "|", 2)
+	return len(parts) == 2 && strings.HasPrefix(parts[0], "session:")
+}
+
+// recordFailedCredentialLogin records a failed attempt for ip.
+// If cred looks like an HMAC session token, bursts of identical invalid tokens
+// (such as from client background requests after a server key reset) are counted
+// at most once per minute. Raw password guesses (like dictionary attacks) are always counted.
+func recordFailedCredentialLogin(ip, cred string) {
+	if cred != "" && looksLikeSessionToken(cred) {
+		h := sha256.Sum256([]byte(cred))
+		now := time.Now()
+		failedTokensMu.Lock()
+		last, seen := failedTokens[h]
+		if seen && now.Sub(last) < loginWindowDur {
+			failedTokensMu.Unlock()
+			return
+		}
+		failedTokens[h] = now
+		cutoff := now.Add(-loginWindowDur)
+		for k, t := range failedTokens {
+			if t.Before(cutoff) {
+				delete(failedTokens, k)
+			}
+		}
+		failedTokensMu.Unlock()
+	}
+	recordFailedLogin(ip)
 }
 
 func createSessionToken(duration time.Duration) string {
@@ -114,26 +156,44 @@ func createSessionToken(duration time.Duration) string {
 	return base64.URLEncoding.EncodeToString([]byte(payload))
 }
 
-func verifySessionToken(token string) bool {
+type tokenStatus int
+
+const (
+	tokenValid tokenStatus = iota
+	tokenExpired
+	tokenInvalid
+)
+
+// checkSessionToken validates the HMAC signature and expiration of a session token.
+func checkSessionToken(token string) (tokenStatus, int64) {
 	raw, err := base64.URLEncoding.DecodeString(token)
 	if err != nil {
-		return false
+		return tokenInvalid, 0
 	}
 	parts := strings.SplitN(string(raw), "|", 2)
 	if len(parts) != 2 {
-		return false
+		return tokenInvalid, 0
 	}
 	mac := hmac.New(sha256.New, sessionSecret)
 	mac.Write([]byte(parts[0]))
 	expectedSig := fmt.Sprintf("%x", mac.Sum(nil))
 	if !hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
-		return false
+		return tokenInvalid, 0
 	}
 	var expires int64
 	if _, err := fmt.Sscanf(parts[0], "session:%d", &expires); err != nil {
-		return false
+		return tokenInvalid, 0
 	}
-	return time.Now().Unix() <= expires
+	expiresMs := expires * 1000
+	if time.Now().Unix() > expires {
+		return tokenExpired, expiresMs
+	}
+	return tokenValid, expiresMs
+}
+
+func verifySessionToken(token string) bool {
+	status, _ := checkSessionToken(token)
+	return status == tokenValid
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +235,9 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isHTTPS := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-	token := createSessionToken(7 * 24 * time.Hour)
+	const sessionDuration = 7 * 24 * time.Hour
+	token := createSessionToken(sessionDuration)
+	expiresAtMs := time.Now().Add(sessionDuration).UnixMilli()
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cv_session",
 		Value:    token,
@@ -187,9 +249,10 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Authenticated successfully",
-		"token":   token,
+		"success":    true,
+		"message":    "Authenticated successfully",
+		"token":      token,
+		"expires_at": expiresAtMs,
 	})
 }
 
@@ -210,11 +273,80 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSession is a cheap "am I signed in?" probe for the web UI. It sits
-// behind authMiddleware, so reaching it means the session is valid.
+type authResult struct {
+	status      tokenStatus
+	expiresAtMs int64
+	rawCred     string
+	hasCred     bool
+}
+
+// authenticateRequest inspects headers and cookies to verify the request's credentials.
+func authenticateRequest(r *http.Request) authResult {
+	// 1. Authorization: Bearer <token or master_password>
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+		if token != "" {
+			if masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1 {
+				return authResult{status: tokenValid, hasCred: true}
+			}
+			st, exp := checkSessionToken(token)
+			if st == tokenValid {
+				return authResult{status: tokenValid, expiresAtMs: exp, rawCred: token, hasCred: true}
+			}
+			if st == tokenExpired {
+				return authResult{status: tokenExpired, expiresAtMs: exp, rawCred: token, hasCred: true}
+			}
+			return authResult{status: tokenInvalid, rawCred: token, hasCred: true}
+		}
+	}
+
+	// 2. X-CloudVault-Token / X-API-Key
+	if token := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); token != "" {
+		if masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1 {
+			return authResult{status: tokenValid, hasCred: true}
+		}
+		st, exp := checkSessionToken(token)
+		if st == tokenValid {
+			return authResult{status: tokenValid, expiresAtMs: exp, rawCred: token, hasCred: true}
+		}
+		if st == tokenExpired {
+			return authResult{status: tokenExpired, expiresAtMs: exp, rawCred: token, hasCred: true}
+		}
+		return authResult{status: tokenInvalid, rawCred: token, hasCred: true}
+	}
+	if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" {
+		if masterPassword != "" && subtle.ConstantTimeCompare([]byte(key), []byte(masterPassword)) == 1 {
+			return authResult{status: tokenValid, hasCred: true}
+		}
+		return authResult{status: tokenInvalid, rawCred: key, hasCred: true}
+	}
+
+	// 3. Browser session cookie: cv_session
+	if cookie, err := r.Cookie("cv_session"); err == nil && cookie.Value != "" {
+		st, exp := checkSessionToken(cookie.Value)
+		if st == tokenValid {
+			return authResult{status: tokenValid, expiresAtMs: exp, hasCred: true}
+		}
+		if st == tokenExpired {
+			return authResult{status: tokenExpired, expiresAtMs: exp, rawCred: cookie.Value, hasCred: true}
+		}
+		return authResult{status: tokenInvalid, rawCred: cookie.Value, hasCred: true}
+	}
+
+	return authResult{status: tokenInvalid, hasCred: false}
+}
+
+// handleSession is a cheap "am I signed in?" probe for the web UI and desktop clients. It sits
+// behind authMiddleware, so reaching it means the session is valid. It returns expires_at if known.
 func handleSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"authenticated":true}`))
+	authRes := authenticateRequest(r)
+	resp := map[string]any{"authenticated": true}
+	if authRes.expiresAtMs > 0 {
+		resp["expires_at"] = authRes.expiresAtMs
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func authMiddleware(next http.Handler) http.Handler {
@@ -236,20 +368,27 @@ func authMiddleware(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if !hasValidSession(r) {
-			code := "bad_password"
-			if !headerCredentials(r) {
-				if _, err := r.Cookie("cv_session"); err != nil {
-					code = "no_password"
-				}
-			}
-			if throttled {
-				recordFailedLogin(ip)
-			}
-			writeErrorCode(w, r, http.StatusUnauthorized, "Unauthorized: authentication required", code)
+
+		authRes := authenticateRequest(r)
+		if authRes.status == tokenValid {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+
+		if authRes.status == tokenExpired {
+			// Token signature verified but expired: an expired session is not a guess,
+			// so do not count it against the failed sign-in rate limiter.
+			writeErrorCode(w, r, http.StatusUnauthorized, "Session token expired", "token_expired")
+			return
+		}
+
+		code := "bad_password"
+		if !authRes.hasCred {
+			code = "no_password"
+		} else if throttled {
+			recordFailedCredentialLogin(ip, authRes.rawCred)
+		}
+		writeErrorCode(w, r, http.StatusUnauthorized, "Unauthorized: authentication required", code)
 	})
 }
 
@@ -265,46 +404,26 @@ func masterPasswordMatches(pass string) bool {
 // 2. X-CloudVault-Token / X-API-Key headers (alternative client headers)
 // 3. cv_session cookie (browser web app)
 func hasValidSession(r *http.Request) bool {
-	// 1. Authorization: Bearer <token or master_password>
-	authHeader := r.Header.Get("Authorization")
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		if token != "" {
-			if verifySessionToken(token) {
-				return true
-			}
-			if masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1 {
-				return true
-			}
-		}
-	}
-
-	// 2. X-CloudVault-Token / X-API-Key
-	if token := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); token != "" {
-		if verifySessionToken(token) || (masterPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterPassword)) == 1) {
-			return true
-		}
-	}
-	if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" {
-		if masterPassword != "" && subtle.ConstantTimeCompare([]byte(key), []byte(masterPassword)) == 1 {
-			return true
-		}
-	}
-
-	// 3. Browser session cookie: cv_session
-	cookie, err := r.Cookie("cv_session")
-	return err == nil && verifySessionToken(cookie.Value)
+	return authenticateRequest(r).status == tokenValid
 }
 
 // handlePing serves GET/HEAD /api/ping without authentication so clients
-// (VaultDrive) can tell a CloudVault server from any other web server. It
-// reveals only the app name and version: no host, paths, users or Tailscale
-// details.
+// (VaultDrive) can tell a CloudVault server from any other web server and discover
+// supported capabilities.
 func handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"app":           "cloudvault",
 		"version":       Version,
 		"auth_required": true,
-	})
+		"features": []string{
+			"token-expired-code",
+			"token-expiry",
+			"not-found-codes",
+		},
+	}
+	if Commit != "" {
+		resp["commit"] = Commit
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }

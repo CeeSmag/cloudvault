@@ -352,7 +352,7 @@ func handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 
 		item, err := moveToTrash(req.Path)
 		if err != nil {
-			writeError(w, r, http.StatusInternalServerError, "Failed to move item to trash")
+			writeFSError(w, r, err, "Failed to move item to trash")
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "item": item})

@@ -67,14 +67,38 @@ func TestPingIsPublicAndMinimal(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"app": "cloudvault", "version": Version, "auth_required": true}
-	if len(body) != len(want) {
-		t.Fatalf("ping must contain only %v, got %v", want, body)
+	if body["app"] != "cloudvault" {
+		t.Fatalf("app = %v, want cloudvault", body["app"])
 	}
-	for k, v := range want {
-		if body[k] != v {
-			t.Fatalf("%s = %v, want %v", k, body[k], v)
+	if body["version"] != Version {
+		t.Fatalf("version = %v, want %v", body["version"], Version)
+	}
+	if body["auth_required"] != true {
+		t.Fatalf("auth_required = %v, want true", body["auth_required"])
+	}
+	features, ok := body["features"].([]any)
+	if !ok || len(features) == 0 {
+		t.Fatalf("features missing or empty: %v", body["features"])
+	}
+	expectedFeatures := map[string]bool{
+		"token-expired-code": false,
+		"token-expiry":       false,
+		"not-found-codes":    false,
+	}
+	for _, f := range features {
+		if s, ok := f.(string); ok {
+			if _, tracked := expectedFeatures[s]; tracked {
+				expectedFeatures[s] = true
+			}
 		}
+	}
+	for feat, found := range expectedFeatures {
+		if !found {
+			t.Fatalf("features missing %q: %v", feat, features)
+		}
+	}
+	if Commit != "" && body["commit"] != Commit {
+		t.Fatalf("commit = %v, want %v", body["commit"], Commit)
 	}
 	raw := strings.ToLower(w.Body.String())
 	for _, leak := range []string{"/home", "tailscale", "ts.net", "hostname", "user", rootDir} {
@@ -100,6 +124,8 @@ func TestUnauthorizedCodes(t *testing.T) {
 		{"wrong token header", map[string]string{"X-CloudVault-Token": "nope"}, "bad_password"},
 		{"wrong api key", map[string]string{"X-API-Key": "nope"}, "bad_password"},
 		{"stale cookie", map[string]string{"Cookie": "cv_session=expired.value"}, "bad_password"},
+		{"expired bearer", map[string]string{"Authorization": "Bearer " + createSessionToken(-1*time.Hour)}, "token_expired"},
+		{"expired cookie", map[string]string{"Cookie": "cv_session=" + createSessionToken(-1*time.Hour)}, "token_expired"},
 	}
 	for _, c := range cases {
 		w := serve(h, http.MethodGet, "/api/fs/list?path=/", remote, c.hdr)

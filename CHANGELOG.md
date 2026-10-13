@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Discovery & build metadata in `/api/ping`: reports `commit` and granular `features` array (`token-expired-code`, `token-expiry`, `not-found-codes`), and stamped via `-ldflags` during build.
+- Distinct `token_expired` (401) response code for expired HMAC session tokens; expired tokens no longer count toward the failed sign-in rate limiter. Identical invalid session token bursts are counted at most once per minute.
+- `expires_at` (Unix ms) timestamp returned in `POST /api/login` and `GET /api/session` responses.
+- Structured filesystem error mapping (`writeFSError`): returns 404 with code `not_found` and 403 with code `permission_denied` across `/api/fs/list`, `/api/fs/trash`, `/api/fs/raw`, and `/api/fs/cut`.
 - WebDAV is back at `/dav/`, so CloudVault can be mounted as a drive again:
   by VaultDrive for Windows (rclone + WinFsp) and by any WebDAV client,
   including Windows "Map network drive" and macOS Finder. It takes the

@@ -15,6 +15,11 @@ if [[ "${1:-}" != "--backend" ]]; then
     (cd "$ROOT/frontend" && npm ci --no-audit --no-fund && npm run build)
 fi
 
-echo "==> Building backend -> $OUT"
-(cd "$ROOT/backend" && go build -trimpath -ldflags "-s -w" -o "$OUT" .)
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
+if [[ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]]; then
+    COMMIT="${COMMIT}-dirty"
+fi
+
+echo "==> Building backend -> $OUT (commit: $COMMIT)"
+(cd "$ROOT/backend" && go build -trimpath -ldflags "-s -w -X main.Commit=${COMMIT} -X main.Version=1.2.1+${COMMIT}" -o "$OUT" .)
 echo "==> Done"

@@ -12,11 +12,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"runtime"
 	"strconv"
@@ -63,6 +65,22 @@ func writeErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, cod
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code, "request_id": requestID(r)})
+}
+
+// writeFSError maps filesystem errors to structured HTTP responses:
+// 404 with code "not_found" for missing files/directories,
+// 403 with code "permission_denied" for permission errors,
+// and status 500 with code "internal_error" for unexpected errors.
+// defaultMsg is preserved in the "error" field for human-readable compatibility.
+func writeFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err):
+		writeErrorCode(w, r, http.StatusNotFound, defaultMsg, "not_found")
+	case errors.Is(err, fs.ErrPermission) || os.IsPermission(err):
+		writeErrorCode(w, r, http.StatusForbidden, "Permission denied", "permission_denied")
+	default:
+		writeErrorCode(w, r, http.StatusInternalServerError, defaultMsg, "internal_error")
+	}
 }
 
 // writeRateLimited answers 429 with Retry-After (whole seconds, at least 1).

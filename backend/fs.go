@@ -254,7 +254,7 @@ func handleListDir(w http.ResponseWriter, r *http.Request) {
 
 	entries, err := os.ReadDir(fullPath)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "Failed to read directory")
+		writeFSError(w, r, err, "Failed to read directory")
 		return
 	}
 
@@ -1364,6 +1364,10 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusBadRequest, "Invalid source path")
 			return
 		}
+		if _, err := os.Stat(srcPath); err != nil {
+			writeFSError(w, r, err, "Failed to move item")
+			return
+		}
 		if _, ok := ifMatchTarget(r, srcPath); !ok {
 			writeETagMismatch(w, r)
 			return
@@ -1374,7 +1378,7 @@ func handleCut(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := os.Rename(srcPath, finalDest); err != nil {
 			if copyErr := handleCopyInternal(srcPath, finalDest); copyErr != nil {
-				writeError(w, r, http.StatusInternalServerError, "Failed to move item")
+				writeFSError(w, r, copyErr, "Failed to move item")
 				return
 			}
 			_ = os.RemoveAll(srcPath)
@@ -1604,14 +1608,18 @@ func handleRawFile(w http.ResponseWriter, r *http.Request) {
 
 	file, err := os.Open(fullPath)
 	if err != nil {
-		http.NotFound(w, r)
+		writeFSError(w, r, err, "File not found")
 		return
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+	if err != nil {
+		writeFSError(w, r, err, "File not found")
+		return
+	}
+	if info.IsDir() {
+		writeErrorCode(w, r, http.StatusBadRequest, "Cannot download directory as raw file", "is_directory")
 		return
 	}
 

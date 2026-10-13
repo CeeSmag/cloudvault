@@ -58,7 +58,7 @@ func TestDashboardElementsPreserved(t *testing.T) {
 	a, _ := newTestApp(t, true)
 	text := stripANSI(strings.Join(frame(a, 160, 50), "\n"))
 	for _, want := range []string{
-		"CloudVault v1.2.0", "test-host-名前", "Example Linux 1.0", "Load: 1.23", "15:04:05",
+		"CloudVault v" + Version, "test-host-名前", "Example Linux 1.0", "Load: 1.23", "15:04:05",
 		"CloudVault System", "● ONLINE", "cloudvault.service", "CPU", "RAM", "Disk", "Storage", "Net", "Daemon", "Uptime",
 		"Tailscale Mesh & Proxy", "● CONNECTED", "wireguard mesh", "IP Addr", "Endpoint", "Proxy", "Peers", "SSL Cert", "Traffic", "Status",
 		"≤5M/s · 120s",

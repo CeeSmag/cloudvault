@@ -10,7 +10,8 @@ lives in both repos; when it changes, update both. The Windows client repo is
 
 - Discovery: the server's Tailscale hostname is always `cloudvault` or
   `cloudvault-<suffix>`; clients find servers by that prefix. LAN default port 8080.
-- `GET /api/ping` (no auth): `{"app":"cloudvault","version":"…","auth_required":true}`.
+- `GET /api/ping` (no auth): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"features":[…]}`.
+  Features currently announced: `token-expired-code`, `token-expiry`, `not-found-codes`.
 - VaultDrive (Linux) uses the JSON API: `POST /api/login` with the master
   password returns a session token, sent as `Authorization: Bearer <token>`;
   `GET /api/session` checks it. Files: `/api/fs/list`, `/api/fs/raw` (HTTP
@@ -85,9 +86,15 @@ lives in both repos; when it changes, update both. The Windows client repo is
   including one that mixes these with other properties, is served by the
   WebDAV library as before and reports them missing. The vault measurement is
   cached for a minute, so the figure can be that stale.
-- 401 bodies carry a reason code: `no_password` or `bad_password`. Failed logins
-  are throttled per IP (429 with Retry-After); 503 means the server is locked
-  after Reset All.
+- 401 bodies carry a reason code: `no_password`, `bad_password`, or `token_expired`.
+  An expired HMAC session token answers 401 `token_expired` and is not counted against
+  the failed sign-in rate limiter (10 per minute per IP, then 429 with Retry-After). Bursts
+  of identical invalid session tokens are counted at most once per minute to prevent lockouts
+  if the server session key changes. `POST /api/login` and `GET /api/session` return
+  `expires_at` (Unix ms).
+- Missing items return 404 with code `not_found`, and permission errors return 403
+  with code `permission_denied` across `/api/fs/list`, `/api/fs/trash`, `/api/fs/raw`,
+  and `/api/fs/cut`, replacing ambiguous 500s and plain-text 404s.
 - Default folders (new installs only; existing configs keep their paths):
   server storage `~/VaultStorage` (was `~/cloudvault`), VaultDrive mount point
   `~/VaultDrive` (was `~/CloudVault`). The names differ on purpose: the
@@ -97,6 +104,11 @@ lives in both repos; when it changes, update both. The Windows client repo is
 
 ## Recent changes (newest first)
 
+- 2026-10-13: Phase 1 server contract improvements:
+  - `/api/ping` reports commit SHA and feature flags (`features`: `["token-expired-code", "token-expiry", "not-found-codes"]`), with `Version` bumped to `1.2.1`.
+  - Expired session tokens return 401 with code `token_expired` without counting toward the 10-attempt failed login limiter; bursts of identical invalid tokens deduplicated per minute.
+  - `POST /api/login` and `GET /api/session` return `expires_at` (Unix ms).
+  - Missing paths return 404 `not_found` and permission errors return 403 `permission_denied` in `list`, `trash`, `raw`, and `cut`. Tests: `go test -race ./...`.
 - 2026-10-13: `/dav/` answers the RFC 4331 space properties (see the contract
   above). Before this a mounted drive showed 1 PB, because rclone falls back to
   that when a server will not say how full it is. No client change needed.
