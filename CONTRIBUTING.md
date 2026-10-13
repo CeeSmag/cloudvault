@@ -5,19 +5,19 @@
 |---|---|
 | `cmd/cloudvault/` | Main application entrypoint and embedded UI distribution assets |
 | `internal/` | Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav |
-| `frontend/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
+| `web/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
 | `scripts/` | `build.sh`, `smoke-test.sh`, `status.sh` |
 | `docs/` | Documentation and the audit report |
 
 ## Setup
 - Go (version in `go.mod`) and Node.js 20+.
-- `cd frontend && npm ci`
+- `cd web && npm ci`
 
 ## Everyday commands
 ```bash
 scripts/build.sh                                   # UI + binary -> ./cloudvault
 go vet ./... && go test -race ./...
-(cd frontend && npm run lint && npm run type-check && npm test && npm run build)
+(cd web && npm run lint && npm run type-check && npm test && npm run build)
 scripts/smoke-test.sh                              # end-to-end against ./cloudvault
 ```
 Run the app against a throwaway home directory while developing so your real

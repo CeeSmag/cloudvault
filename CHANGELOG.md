@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 - Reorganized codebase into idiomatic Go standard project layout:
   - Application entrypoint in `cmd/cloudvault/main.go` embedding UI bundle in `cmd/cloudvault/ui/dist`.
   - Domain packages extracted into `internal/`: `config`, `auth`, `storage` (with `storage/junk`), `webdav`, `tailscale`, `system`, `tray`, `diag`, `api`, and `tui`.
+  - Frontend Vue 3 single-page application source moved to standard `web/` directory.
   - Root `go.mod` and `go.sum` managing dependencies across the entire repository.
   - Build scripts and CI workflows updated to compile from repository root.
 - Phase 3 performance, directory caching & hygiene enhancements:

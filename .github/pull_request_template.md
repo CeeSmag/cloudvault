@@ -2,7 +2,7 @@
 
 ## How it was tested
 - [ ] `go vet ./... && go test -race ./...` (backend)
-- [ ] `npm run lint && npm run type-check && npm test && npm run build` (frontend)
+- [ ] `(cd web && npm run lint && npm run type-check && npm test && npm run build)` (web UI)
 - [ ] `scripts/smoke-test.sh`
 
 ## Checklist

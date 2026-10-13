@@ -21,12 +21,12 @@ go test -race ./...              # CI uses -race -short (-short skips the slow T
 go test -race -run TestName ./...   # a single test
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...   # CI also runs this and govulncheck
 
-# Frontend (run inside frontend/)
+# Frontend (run inside web/)
 npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle
 npx vitest run src/stores/files.test.ts     # a single test file
 npm run dev                      # Vite on :5173, proxies /api and /files to the Go server
 
-# Browser tests for the web app (run inside frontend/, after scripts/build.sh)
+# Browser tests for the web app (run inside web/, after scripts/build.sh)
 npm run test:e2e                 # PC + Android + iPhone viewports against ./cloudvault
 npm run test:e2e:pc              # one device family only (also :phone)
 npx playwright test e2e/files.spec.ts --project=android --reporter=line
@@ -80,7 +80,7 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 **Web app tests**: `npm test` runs the Vitest component and store tests (jsdom,
 no browser); `src/test/helpers.ts` drives the same components at a phone and a
 desktop width with real mouse and touch events. `npm run test:e2e` runs
-Playwright against the real binary at three viewports (`frontend/e2e/`):
+Playwright against the real binary at three viewports (`web/e2e/`):
 `e2e/serve.sh` starts a throwaway server with its own temp HOME, storage and
 sample files, and `e2e/fixtures.ts` hides the per-device differences (double tap
 vs double click, action sheet vs pointer menu, overflow menu vs toolbar). The
@@ -89,12 +89,12 @@ Arch/CachyOS does not ship (libicu74, libenchant-2-2, libflite1,
 libmanette-0.2-0); install those and set `CLOUDVAULT_E2E_WEBKIT=1` to add the
 real Safari engine as well.
 
-**Frontend** (`frontend/src`): Vue 3 + TypeScript + Pinia + vue-router + Tailwind 4. `api/client.ts` is the single API client, `stores/` holds state (files, upload, auth, system, toast), and `views/` holds Explorer, Login and Trash. Vite builds into `backend/ui/dist` (not committed). A custom Vite plugin copies PDF.js cmaps, fonts and wasm into `dist/pdfjs`, so nothing loads from a CDN. Only `VITE_PUBLIC_*` env vars reach the bundle, and `check:bundle` fails if the built bundle contains host paths, internal addresses, tailnet names, secrets or source maps.
+**Web app** (`web/src`): Vue 3 + TypeScript + Pinia + vue-router + Tailwind 4. `api/client.ts` is the single API client, `stores/` holds state (files, upload, auth, system, toast), and `views/` holds Explorer, Login and Trash. Vite builds into `cmd/cloudvault/ui/dist` (not committed). A custom Vite plugin copies PDF.js cmaps, fonts and wasm into `dist/pdfjs`, so nothing loads from a CDN. Only `VITE_PUBLIC_*` env vars reach the bundle, and `check:bundle` fails if the built bundle contains host paths, internal addresses, tailnet names, secrets or source maps.
 
 ## Conventions
 
 - On every implementation, you need to commit, build, and update bin (`scripts/build.sh` to update `./cloudvault`).
 - Never commit real hostnames, IPs, emails or personal paths. Use placeholders such as `192.0.2.x`, `example.ts.net`, `user@example.com` and `test-password`.
-- Before committing, run gofmt, go vet, `go test -race ./...`, the frontend checks and `scripts/build.sh`.
+- Before committing, run gofmt, go vet, `go test -race ./...`, the web checks and `scripts/build.sh`.
 - After building, the running service still uses the old installed copy until the new build is copied to `~/.local/lib/cloudvault/cloudvault` and `sudo systemctl restart cloudvault` runs. Check the result with `/api/ping`, which reports the version.
 - Update `CHANGELOG.md` and the README sections when user-visible behaviour changes.

@@ -409,8 +409,8 @@ Wrong passwords on `/api/login` and in API headers (`Bearer`, `X-CloudVault-Toke
 ```text
 cmd/cloudvault/  Main application entrypoint and embedded UI assets (ui/dist)
 internal/        Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav
-frontend/        Vue 3 + Vite + Tailwind single-page app (builds into cmd/cloudvault/ui/dist)
-frontend/e2e/    Playwright browser tests (PC, Android and iPhone viewports)
+web/             Vue 3 + Vite + Tailwind single-page app (builds into cmd/cloudvault/ui/dist)
+web/e2e/         Playwright browser tests (PC, Android and iPhone viewports)
 scripts/         build.sh, smoke-test.sh, status.sh
 docs/            Project documentation and audit report
 ```
@@ -425,7 +425,7 @@ scripts/build.sh --backend  # rebuild only the Go binary
 ### Test
 ```bash
 go vet ./... && go test -race ./...                         # Go unit/integration tests
-(cd frontend && npm run lint && npm run type-check && npm test)
+(cd web && npm run lint && npm run type-check && npm test)
 scripts/smoke-test.sh                                       # end-to-end HTTP smoke test against ./cloudvault
 ```
 
@@ -438,9 +438,9 @@ uploads with conflicts, every preview type, the editor and the responsive
 layout:
 ```bash
 scripts/build.sh                                # the tests use the built binary
-(cd frontend && npx playwright install chromium) # once
-(cd frontend && npm run test:e2e)                # all three devices
-(cd frontend && npm run test:e2e:phone)          # phones only
+(cd web && npx playwright install chromium)     # once
+(cd web && npm run test:e2e)                    # all three devices
+(cd web && npm run test:e2e:phone)              # phones only
 ```
 The test server runs with its own temporary HOME, storage and sample files, so
 a real installation is never touched. Playwright's WebKit build additionally
@@ -450,7 +450,7 @@ those installed, `CLOUDVAULT_E2E_WEBKIT=1` adds a real Safari-engine run.
 ### Frontend development
 ```bash
 go run ./cmd/cloudvault --server   # API on port 8080 (all networks)
-(cd frontend && npm run dev)       # Vite dev server on :5173, proxies /api and /files
+(cd web && npm run dev)            # Vite dev server on :5173, proxies /api and /files
 ```
 
 ## License

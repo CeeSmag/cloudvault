@@ -10,7 +10,7 @@ See [CLAUDE.md](file:///path/to/cloudvault/CLAUDE.md) for architecture, commands
 - Keep commits focused and provide descriptive commit messages.
 - Always verify changes before committing:
   - Backend: `gofmt -l .`, `go vet ./...`, `go test -race ./...`
-  - Frontend: `npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle`
+  - Web UI: `(cd web && npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle)`
   - Build: `scripts/build.sh` (or `scripts/build.sh --backend` when only backend files changed) to ensure `./cloudvault` is rebuilt and up to date.
 
 ## Conventions & Safety Rules

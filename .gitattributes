@@ -10,5 +10,5 @@
 *.webp     binary
 *.zip      binary
 
-frontend/package-lock.json linguist-generated=true -diff
+web/package-lock.json      linguist-generated=true -diff
 go.sum                     linguist-generated=true

@@ -28,7 +28,7 @@ import (
 	"cloudvault/internal/tui"
 )
 
-// uiFS holds the web UI. scripts/build.sh (or `npm run build` in frontend/)
+// uiFS holds the web UI. scripts/build.sh (or `npm run build` in web/)
 // writes the production bundle to cmd/cloudvault/ui/dist before `go build`.
 //
 //go:embed all:ui

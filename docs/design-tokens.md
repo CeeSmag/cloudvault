@@ -1,7 +1,7 @@
 # Design tokens
 
-The web UI's colours come from one palette, `frontend/src/assets/palette.css`.
-The `@theme` block in `frontend/src/assets/main.css` (Tailwind 4) maps palette values onto the Tailwind colour
+The web UI's colours come from one palette, `web/src/assets/palette.css`.
+The `@theme` block in `web/src/assets/main.css` (Tailwind 4) maps palette values onto the Tailwind colour
 scales the components use, so every component follows the palette without
 per-component overrides. A few shades are blends
 between two palette colours where the palette has no value of its own.
