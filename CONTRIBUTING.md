@@ -27,6 +27,7 @@ HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.
 ```
 
 ## Rules
+- **Architecture & Coding Standards**: Follow [RULES.md](RULES.md) for Go standard layout (`cmd/` and `internal/`), domain-driven organization (no generic `utils`), `%w` error wrapping, and concurrency standards.
 - On every implementation, you need to commit, build, and update bin (`scripts/build.sh` to update `./cloudvault`).
 - Never commit secrets, real hostnames, IP addresses or personal paths. Use
   placeholders such as `192.0.2.x`, `example.ts.net` and `test-password`.

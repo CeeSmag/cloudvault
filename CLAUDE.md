@@ -3,6 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Read `HANDOFF.md` first: it holds the server/client contract shared with the VaultDrive repo and short cross-repo notes.
+Always follow [RULES.md](RULES.md) for mandatory Go project layout (`cmd/` and `internal/`), domain-driven packages (no generic `utils`), `%w` error wrapping, and `go test -race` concurrency standards.
 
 CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), a system-tray icon and a self-installer. The default branch is `main` (renamed from `master` on 2026-10-12; there is no `master` any more).
 

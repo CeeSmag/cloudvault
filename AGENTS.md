@@ -2,7 +2,15 @@
 
 This file provides guidance for AI coding agents working in this repository.
 
-See [CLAUDE.md](file:///path/to/cloudvault/CLAUDE.md) for architecture, commands, and test safety rules.
+> [!IMPORTANT]
+> **Mandatory Architecture & Coding Rules**: All AI coding agents **MUST ALWAYS** follow the Go project structure, coding standards, and architecture rules codified in [RULES.md](RULES.md).
+> - **Standard Layout**: Application entrypoint in `cmd/cloudvault/`, all private domain logic in `internal/`. Entrypoints remain thin; no business logic in `cmd/`.
+> - **No Generic Packages**: Strictly forbidden to create or use generic packages such as `utils`, `helpers`, `common`, `shared`, `misc`, or `base`. Organize strictly by domain (e.g. `internal/storage`, `internal/auth`, `internal/api`).
+> - **Proper Error Wrapping**: Always wrap errors with contextual action information using `%w` (`fmt.Errorf("failed to <action>: %w", err)`) to preserve error inspection chains (`errors.Is`, `errors.As`). Never discard errors.
+> - **Race Detection & Concurrency**: Always verify with `go test -race ./...`. Never introduce unsynchronized mutable globals.
+> - **Test Isolation & Safety**: Never touch host configuration or services (`~/.config/couldvault-config.json`, systemd, Tailscale, ufw). Always isolate via `t.TempDir()`.
+
+See [RULES.md](RULES.md) for complete specifications, and [CLAUDE.md](CLAUDE.md) for architecture, commands, and test safety rules.
 
 ## Mandatory Implementation Workflow
 

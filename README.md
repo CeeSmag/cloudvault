@@ -415,7 +415,10 @@ web/             Vue 3 + Vite + Tailwind single-page app (builds into cmd/cloudv
 web/e2e/         Playwright browser tests (PC, Android and iPhone viewports)
 scripts/         build.sh, smoke-test.sh, status.sh
 docs/            Client API reference (client-api.md) and design tokens (design-tokens.md)
+RULES.md         Mandatory Go architecture, domain-driven structure, and coding rules
 ```
+
+See [RULES.md](RULES.md) for architecture rules, standard layout specifications, domain-driven guidelines, and Go coding standards.
 
 ### Build
 Requires Go 1.27+ and Node.js 20+:
