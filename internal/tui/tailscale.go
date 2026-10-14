@@ -158,29 +158,6 @@ func syncTailscaleWithRunningServer(cfg *Config, resetNode bool) (string, error)
 	return resp.Hostname, nil
 }
 
-// loginStateLine is the status line at the top of the Tailscale menu.
-func loginStateLine(st tsServiceStatus, err error) string {
-	switch {
-	case err != nil:
-		return fmt.Sprintf("%s%v%s", colYellow, err, ansiReset)
-	case st.loggedIn():
-		who := st.LoginName
-		if who == "" {
-			who = "unknown account"
-		}
-		if st.Tailnet != "" {
-			who += " (" + st.Tailnet + ")"
-		}
-		return fmt.Sprintf("%sLogged in as %s, IP %s%s", colNeonGreen, who, st.IP, ansiReset)
-	case st.BackendState == tsStateNeedsMachineAuth:
-		return fmt.Sprintf("%sWaiting for login approval%s", colOrange, ansiReset)
-	case st.LoginActive || st.AuthURL != "":
-		return fmt.Sprintf("%sWaiting for login approval%s", colOrange, ansiReset)
-	default:
-		return fmt.Sprintf("%sNot logged in%s", colYellow, ansiReset)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // The submenu
 // ---------------------------------------------------------------------------

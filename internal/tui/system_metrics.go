@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"os"
@@ -18,9 +17,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
-
-	"golang.org/x/sys/unix"
 )
 
 // btop-grade TrueColor and ANSI terminal palette
@@ -53,100 +49,6 @@ const (
 	ansiRed          = colRed
 	ansiBrightRed    = colRed
 )
-
-type winsize struct {
-	Row    uint16
-	Col    uint16
-	Xpixel uint16
-	Ypixel uint16
-}
-
-// getTerminalSize queries both columns and rows via kernel ioctl (zero subprocess forks).
-func getTerminalSize() (int, int) {
-	ws := &winsize{}
-	ret, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
-	if int(ret) >= 0 && ws.Col > 0 && ws.Row > 0 {
-		return int(ws.Col), int(ws.Row)
-	}
-	retIn, _, _ := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(ws)))
-	if int(retIn) >= 0 && ws.Col > 0 && ws.Row > 0 {
-		return int(ws.Col), int(ws.Row)
-	}
-	return 120, 24
-}
-
-var (
-	termInitMu    sync.Mutex
-	isAltScreenOn bool
-	origTermios   *unix.Termios
-	isTerminalRaw bool
-)
-
-// enterAltScreen switches to the xterm alternate screen buffer, clears it, and homes the cursor.
-// It also disables Alternate Scroll Mode (\033[?1007l) and mouse reporting to prevent touchpad scroll
-// gestures from generating cursor escape codes (^[OA, ^[OB) in terminal emulators like Alacritty.
-func enterAltScreen() {
-	termInitMu.Lock()
-	defer termInitMu.Unlock()
-	if !isAltScreenOn {
-		os.Stdout.WriteString("\033[?1049h\033[?1007l\033[?1000l\033[?1002l\033[?1006l\033[H\033[2J")
-		isAltScreenOn = true
-	}
-}
-
-// restoreTerminal switches back to the primary screen buffer, restores cooked termios mode,
-// re-enables alternate scroll mode, and unhides the cursor (identical to btop Term::restore()).
-func restoreTerminal() {
-	termInitMu.Lock()
-	defer termInitMu.Unlock()
-	if isTerminalRaw && origTermios != nil {
-		_ = unix.IoctlSetTermios(int(os.Stdin.Fd()), unix.TCSETS, origTermios)
-		isTerminalRaw = false
-	}
-	if isAltScreenOn {
-		os.Stdout.WriteString(seqSyncEnd + "\033[0m" + seqWrapOn + "\033[?25h\033[?1007h\033[?1049l")
-		isAltScreenOn = false
-	}
-}
-
-// setTerminalRaw puts stdin into non-canonical mode without echo (btop: echo(false), linebuffered(false)),
-// or restores cooked mode for interactive submenus with normal line-editing and backspace.
-func setTerminalRaw(enable bool) error {
-	termInitMu.Lock()
-	defer termInitMu.Unlock()
-
-	fd := int(os.Stdin.Fd())
-	if enable {
-		if isTerminalRaw {
-			return nil
-		}
-		t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-		if err != nil {
-			return err
-		}
-		if origTermios == nil {
-			saved := *t
-			origTermios = &saved
-		}
-		raw := *t
-		raw.Lflag &^= (unix.ECHO | unix.ICANON | unix.IEXTEN)
-		raw.Iflag &^= unix.IXON // Ctrl+Q / Ctrl+S reach the app, not flow control
-		raw.Cc[unix.VMIN] = 0
-		raw.Cc[unix.VTIME] = 0
-		if err := unix.IoctlSetTermios(fd, unix.TCSETS, &raw); err != nil {
-			return err
-		}
-		isTerminalRaw = true
-		return nil
-	} else {
-		if !isTerminalRaw || origTermios == nil {
-			return nil
-		}
-		_ = unix.IoctlSetTermios(fd, unix.TCSETS, origTermios)
-		isTerminalRaw = false
-		return nil
-	}
-}
 
 // StorageStats holds filesystem disk usage.
 type StorageStats struct {
@@ -277,26 +179,6 @@ func checkCloudVaultStatus(addr string) (bool, string) {
 	_ = resp.Body.Close()
 
 	return true, targetURL
-}
-
-// checkTailscaleStatus returns the live status of CloudVault's Tailscale node.
-func checkTailscaleStatus() (bool, string, string) {
-	tsInfo := getTailscaleLiveInfo()
-	if tsInfo.Connected {
-		urlStr := tsInfo.ServeURL
-		if urlStr == "" && tsInfo.MagicDNS != "" {
-			urlStr = "https://" + tsInfo.MagicDNS
-		}
-		return true, "Tailscale is connected (embedded)", urlStr
-	}
-	cfg := loadConfig()
-	if cfg.TailscaleEnabled {
-		if tsInfo.AuthURL != "" {
-			return false, "Tailscale pending login", ""
-		}
-		return false, "Tailscale connecting", ""
-	}
-	return false, "Tailscale disabled", ""
 }
 
 // TailscaleLiveInfo represents the live state of Tailscale.
@@ -507,83 +389,6 @@ func invalidateTailscaleCache() {
 func isTailscaledEnabled() bool {
 	cfg := loadConfig()
 	return cfg.TailscaleEnabled
-}
-
-// btopBrailleUp table from btop-1.4.7/src/btop_draw.cpp:63-69
-var btopBrailleUp = [25]string{
-	" ", "⢀", "⢠", "⢰", "⢸",
-	"⡀", "⣀", "⣠", "⣰", "⣸",
-	"⡄", "⣄", "⣤", "⣴", "⣼",
-	"⡆", "⣆", "⣦", "⣶", "⣾",
-	"⡇", "⣇", "⣧", "⣷", "⣿",
-}
-
-// gradientRGB calculates linear TrueColor RGB stops: Sky Cyan -> Emerald Green -> Amber Yellow -> Neon Crimson
-func gradientRGB(val float64) (int, int, int) {
-	if val < 0 {
-		val = 0
-	}
-	if val > 1 {
-		val = 1
-	}
-
-	if val <= 0.5 {
-		t := val / 0.5
-		r := int(math.Round(56.0 + t*(34.0-56.0)))
-		g := int(math.Round(189.0 + t*(197.0-189.0)))
-		b := int(math.Round(248.0 + t*(94.0-248.0)))
-		return r, g, b
-	} else if val <= 0.8 {
-		t := (val - 0.5) / 0.3
-		r := int(math.Round(34.0 + t*(245.0-34.0)))
-		g := int(math.Round(197.0 + t*(158.0-197.0)))
-		b := int(math.Round(94.0 + t*(11.0-94.0)))
-		return r, g, b
-	} else {
-		t := (val - 0.8) / 0.2
-		r := int(math.Round(245.0 + t*(239.0-245.0)))
-		g := int(math.Round(158.0 + t*(68.0-158.0)))
-		b := int(math.Round(11.0 + t*(68.0-11.0)))
-		return r, g, b
-	}
-}
-
-// gradientColor returns an ANSI 24-bit TrueColor escape code for a value in range 0.0 .. 1.0
-func gradientColor(val float64) string {
-	r, g, b := gradientRGB(val)
-	return fmt.Sprintf("\033[38;2;%d;%d;%dm", r, g, b)
-}
-
-// renderGradientMeter renders a btop-grade TrueColor gradient meter bar using '■' blocks
-func renderGradientMeter(pct float64, width int) string {
-	if width < 1 {
-		width = 1
-	}
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	filledLen := int(math.Round(pct / 100.0 * float64(width)))
-	if filledLen > width {
-		filledLen = width
-	}
-
-	var sb strings.Builder
-	sb.WriteString("[")
-	for i := 1; i <= filledLen; i++ {
-		pos := float64(i) / float64(width)
-		sb.WriteString(gradientColor(pos))
-		sb.WriteString("■")
-	}
-	if filledLen < width {
-		sb.WriteString("\033[38;2;51;65;85m") // Dark slate background track (#334155)
-		sb.WriteString(strings.Repeat("■", width-filledLen))
-	}
-	sb.WriteString(ansiReset)
-	sb.WriteString("]")
-	return sb.String()
 }
 
 // SystemMetrics holds Linux system-wide resource metrics for btop headers.

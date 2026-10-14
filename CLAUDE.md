@@ -53,11 +53,11 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 - Test packages use `TestMain` pointing HOME, XDG_* and TMPDIR at a temp dir, clearing DISPLAY/WAYLAND_DISPLAY/SUDO_USER, and stubbing privileged commands. `checkIsolated()` aborts the run if a config path is outside the temp home.
 - Any new code that runs sudo, systemctl, ufw or writes system paths must go through such a package-level variable, and that variable must be stubbed in `TestMain`.
 - In tests use `ListenAddr: "127.0.0.1:1"`, never the default `0.0.0.0:8080`.
-- Both dashboards are tested with a fake backend behind the `dashBackend` interface: `bt_fake_test.go` for the current one (drive the model directly with `btPress`/`btType`, read frames with `btFrameOf`), `tui_fake_test.go` for the legacy one.
+- The dashboard is tested with a fake backend behind the `dashBackend` interface (`bt_fake_test.go`: drive the model directly with `btPress`/`btType`, read frames with `btFrameOf`).
 
 ## Architecture
 
-**Single binary, several modes** (`cmd/cloudvault/main.go`): `--tray` runs the tray icon, `--install` runs the installer, `--server` (or passing `--password`) runs the HTTP server headless (that is how the systemd unit runs it), and with no flags it opens the Bubble Tea terminal dashboard (`--legacy-tui` opens the previous one) after the self-install prompt and first-time master-password setup (`setup.go`; there is no built-in password). CLI flags override values from the JSON config (`internal/config`, file `~/.config/couldvault-config.json`; the "could" spelling is the real filename).
+**Single binary, several modes** (`cmd/cloudvault/main.go`): `--tray` runs the tray icon, `--install` runs the installer, `--server` (or passing `--password`) runs the HTTP server headless (that is how the systemd unit runs it), and with no flags it opens the Bubble Tea terminal dashboard after the self-install prompt and first-time master-password setup (`setup.go`; there is no built-in password). CLI flags override values from the JSON config (`internal/config`, file `~/.config/couldvault-config.json`; the "could" spelling is the real filename).
 
 **HTTP server & API** (`internal/api`):
 - `/api/login`, `/api/logout`, `/api/ping` (public identity check), `/api/session`.
@@ -69,7 +69,6 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 - Storage & Trash (`internal/storage`): items are moved to `.trash/` with an `<id>.meta.json` manifest, and an hourly worker purges them after 30 days.
 
 **Terminal dashboard** (`internal/tui/bt_*.go`, Bubble Tea v2 + lipgloss v2 + bubbles v2) is what runs with no flags.
-**Legacy terminal dashboard** (`internal/tui/tui_*.go`, `internal/tui/dashboard.go`) is kept behind `--legacy-tui` (or `legacy_tui` in the config).
 
 **Install and self-repair** (`cmd/cloudvault/install.go`, `internal/tui/selfheal.go`, `internal/tui/uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
 

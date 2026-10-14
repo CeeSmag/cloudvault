@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Removed
+- Legacy terminal dashboard completely removed in favor of the Bubble Tea dashboard:
+  - Removed the legacy ANSI/Canvas engine, views, modals, and test files (`tui_app.go`, `tui_canvas.go`, `tui_dashview.go`, `tui_debugview.go`, `tui_graph.go`, `tui_modals.go`, `tui_panel.go`, `tui_term.go`, `tui_text.go`, `tui_views.go`, and legacy tests).
+  - Removed the `--legacy-tui` CLI flag and `legacy_tui` configuration field.
+  - Cleaned up direct external dependencies `github.com/clipperhouse/uax29/v2` and `github.com/mattn/go-runewidth`.
+  - Reorganized active dashboard backend files to idiomatic names (`backend.go`, `data.go`, `series.go`, `tailscale.go`, `system_metrics.go`).
+
 ### Added
 - Reorganized codebase into idiomatic Go standard project layout:
   - Application entrypoint in `cmd/cloudvault/main.go` embedding UI bundle in `cmd/cloudvault/ui/dist`.

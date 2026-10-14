@@ -7,26 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-func TestUseLegacyDashboard(t *testing.T) {
-	cases := []struct {
-		name   string
-		flag   bool
-		cfg    *Config
-		legacy bool
-	}{
-		{name: "the Bubble Tea dashboard is the default", cfg: &Config{}},
-		{name: "--legacy-tui asks for the old one", flag: true, cfg: &Config{}, legacy: true},
-		{name: "legacy_tui in the config sticks", cfg: &Config{LegacyTUI: true}, legacy: true},
-		{name: "both agree", flag: true, cfg: &Config{LegacyTUI: true}, legacy: true},
-		{name: "no config at all still opens the new one"},
-	}
-	for _, c := range cases {
-		if got := useLegacyDashboard(c.flag, c.cfg); got != c.legacy {
-			t.Errorf("%s: got legacy=%v, want %v", c.name, got, c.legacy)
-		}
-	}
-}
-
 // TestBTModelSurvivesTheRealConstructor checks the model the runner builds is
 // usable before any message arrives: a zero size must render nothing rather
 // than panic, because the first frame can be asked for before the terminal

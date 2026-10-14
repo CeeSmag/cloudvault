@@ -147,8 +147,8 @@ lives in both repos; when it changes, update both. The Windows client repo is
   window no longer covers the selection bar. Tests: `cd frontend && npm test`
   and `npm run test:e2e` (Playwright at PC, Android and iPhone viewports
   against the built binary).
-- 2026-10-11: The server's terminal dashboard was rewritten on Bubble Tea v2 (cursor
-  navigation, same look; `--legacy-tui` keeps the old one). Nothing in the
+- 2026-10-11: The server's terminal dashboard runs on Bubble Tea v2 (cursor
+  navigation, same look). Nothing in the
   server <-> client contract changed: same routes, same auth, same `/api/system/*`
   local-only rule. No VaultDrive change needed.
 

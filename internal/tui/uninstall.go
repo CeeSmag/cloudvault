@@ -136,6 +136,5 @@ func runFullUninstall(cfg *Config, deleteStorage bool) {
 	fmt.Println("")
 	fmt.Println("Thank you for using CloudVault!")
 	fmt.Println("")
-	restoreTerminal()
 	os.Exit(0)
 }

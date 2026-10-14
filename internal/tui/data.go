@@ -142,6 +142,12 @@ func (d *dashData) Start(ctx context.Context) {
 // their context was cancelled).
 func (d *dashData) Wait() { d.running.Wait() }
 
+func tuiPanicGuard() {
+	if r := recover(); r != nil {
+		panic(r)
+	}
+}
+
 // fastLoop samples cheap /proc counters exactly once per second, so the
 // graphs have a uniform time axis no matter how often the UI redraws.
 func (d *dashData) fastLoop(ctx context.Context) {

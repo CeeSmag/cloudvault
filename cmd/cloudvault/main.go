@@ -42,7 +42,6 @@ var (
 	maxUploadMB      int64
 	diskReserveMB    int64
 	forceDashboard   bool
-	legacyTUI        bool
 	forceServer      bool
 	forceDebug       bool
 	forceTray        bool
@@ -59,7 +58,6 @@ func main() {
 	flag.Int64Var(&maxUploadMB, "max-upload", -1, "Maximum upload size in megabytes (0 = unlimited, bounded by free space)")
 	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
-	flag.BoolVar(&legacyTUI, "legacy-tui", false, "Open the previous terminal dashboard instead of the current one")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
@@ -124,18 +122,14 @@ func main() {
 	junk.SetIgnoreOSJunk(cfg.IgnoreOSJunk)
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
-	if forceDashboard || legacyTUI || (!forceServer && !flagPasswordProvided) {
+	if forceDashboard || (!forceServer && !flagPasswordProvided) {
 		checkAndPromptSelfInstall()
 		if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
 			os.Exit(1)
 		}
 		tui.LaunchChecks(cfg, os.Stdout)
-		if tui.UseLegacyDashboard(legacyTUI, cfg) {
-			tui.RunInteractiveDashboard(cfg)
-		} else {
-			tui.RunBubbleDashboard(cfg)
-		}
+		tui.RunBubbleDashboard(cfg)
 		return
 	}
 

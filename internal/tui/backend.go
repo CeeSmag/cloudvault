@@ -1,9 +1,8 @@
 package tui
 
-// The dashboard's view of the system. The UI (tui_app.go and the views) only
-// talks to a dashBackend; the real implementation below does what the old
-// line-mode actions did (the local HTTP API, loadConfig/saveConfig,
-// systemctl, ufw), silently, and returns messages instead of printing.
+// The dashboard's view of the system. The Bubble Tea UI talks to a dashBackend;
+// the real implementation below handles local HTTP API, loadConfig/saveConfig,
+// systemctl, and ufw silently and returns messages instead of printing.
 // Tests use a fake backend.
 
 import (
@@ -50,6 +49,30 @@ type dashBackend interface {
 	CanOpenBrowser() bool
 	OpenURL(url string) error
 	ExportReport() exportResult
+}
+
+type exportResult struct {
+	done bool
+	path string
+	size int
+	err  error
+}
+
+// exportDiagnosticReport writes the full diagnostic report to the home dir.
+func exportDiagnosticReport(cfg *Config) exportResult {
+	reportText := GenerateDiagnosticReport(cfg)
+	filename := fmt.Sprintf("cloudvault-diagnostics-%s.txt", time.Now().Format("20060102-150405"))
+	outPath := filepath.Join(getUserHome(), filename)
+	err := os.WriteFile(outPath, []byte(reportText), 0644)
+	return exportResult{done: true, path: outPath, size: len(reportText), err: err}
+}
+
+func actionFollowJournal() {
+	cmd := exec.Command("journalctl", "-u", "cloudvault", "-f")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	_ = cmd.Run()
 }
 
 // Actions understood by Do.

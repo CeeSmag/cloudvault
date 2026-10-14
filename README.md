@@ -106,7 +106,7 @@ The layout adapts to the window: side-by-side panels on wide terminals, stacked 
 
 **Live Logs.** The page opens on the newest line and keeps following it, like `journalctl -f`: scroll up for older entries, `End` to come back to live, `Home` for the oldest line in the window. While you are scrolled up the lines you are reading stay put, however much arrives meanwhile, and the panel's bottom bar says `live` or `scrolled −12`. A line too long for the window wraps onto as many rows as it needs, set in by two spaces, so a long path or error is never cut off.
 
-The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). The previous one is still in the binary: `cloudvault --legacy-tui` opens it once, and `"legacy_tui": true` in the config file opens it every time.
+The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubbletea).
 
 ### Dashboard Menu Options
 
@@ -295,7 +295,6 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | Flag | Default | Description |
 |---|---|---|
 | `--dashboard` | `false` | Force open the interactive terminal dashboard. |
-| `--legacy-tui` | `false` | Open the previous terminal dashboard instead of the current one (also `"legacy_tui": true` in the config file). |
 | `--server` | `false` | Run directly in headless web server mode (bypasses dashboard). |
 | `--tray` | `false` | Show the server status icon in the desktop system tray. |
 | `--install` | `false` | Force execute the PATH self-installation wizard. |

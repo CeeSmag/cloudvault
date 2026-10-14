@@ -74,18 +74,8 @@ var (
 	Commit               = config.Commit
 )
 
-func UseLegacyDashboard(flagSet bool, cfg *Config) bool {
-	return flagSet || (cfg != nil && cfg.LegacyTUI)
-}
-
-var useLegacyDashboard = UseLegacyDashboard
-
 func RunBubbleDashboard(cfg *Config) {
 	runBubbleDashboard(cfg)
-}
-
-func RunInteractiveDashboard(cfg *Config) {
-	runInteractiveDashboard(cfg)
 }
 
 func LaunchChecks(cfg *Config, out io.Writer) {
@@ -173,13 +163,6 @@ func listTrashItems() ([]TrashItem, error) {
 	return items, nil
 }
 
-func qrFits(lines []string, cols, rows, reserve int) bool {
-	if len(lines) == 0 {
-		return false
-	}
-	return TextWidth(lines[0])+2 <= cols && len(lines)+reserve <= rows
-}
-
 func describeMB(mb int64) string {
 	if mb%1024 == 0 {
 		return fmt.Sprintf("%d GB", mb/1024)
@@ -195,36 +178,6 @@ func describeConfiguredUpload(cfg *Config) string {
 		return "Unlimited (free space)"
 	}
 	return fmt.Sprintf("Unlimited (free − %s)", describeMB(cfg.DiskReserveMB))
-}
-
-func firewallSummary(st fwState, port string) string {
-	switch {
-	case !st.Installed:
-		return fmt.Sprintf("%sno ufw firewall on this PC: port %s is not blocked%s", colMuted, port, ansiReset)
-	case !st.Enabled:
-		return fmt.Sprintf("%sufw is installed but turned off: port %s is not blocked%s", colYellow, port, ansiReset)
-	case len(st.Allowed) == 0:
-		return fmt.Sprintf("%sport %s BLOCKED: other devices cannot connect%s", colRed, port, ansiReset)
-	}
-	var from []string
-	anywhere := false
-	for _, r := range st.Allowed {
-		if r.Anywhere() {
-			anywhere = true
-		}
-		src := r.Source
-		if r.Anywhere() {
-			src = "anywhere"
-		}
-		if !contains(from, src) {
-			from = append(from, src)
-		}
-	}
-	s := fmt.Sprintf("%sport %s ALLOWED from %s%s", colNeonGreen, port, strings.Join(from, ", "), ansiReset)
-	if anywhere {
-		s += fmt.Sprintf("\n                   %s⚠ \"anywhere\" includes any network this PC joins (e.g. public Wi-Fi)%s", colYellow, ansiReset)
-	}
-	return s
 }
 
 func contains(list []string, s string) bool {
