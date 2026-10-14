@@ -1,0 +1,844 @@
+package storage
+
+import (
+	"archive/zip"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"cloudvault/internal/storage/junk"
+)
+
+type Storage struct {
+	rootDir       string
+	trashDir      string
+	maxUploadMB   int64
+	diskReserveMB int64
+	trashTTLDays  int
+	trashMu       sync.Mutex
+}
+
+type Options struct {
+	RootDir       string
+	TrashDir      string
+	MaxUploadMB   int64
+	DiskReserveMB int64
+	TrashTTLDays  int
+	IgnoreOSJunk  bool
+}
+
+// New creates and initializes a Storage instance.
+func New(opts Options) (*Storage, error) {
+	if opts.RootDir == "" {
+		return nil, errors.New("storage root directory required")
+	}
+	cleanRoot := filepath.Clean(opts.RootDir)
+	trashDir := opts.TrashDir
+	if trashDir == "" {
+		trashDir = filepath.Join(cleanRoot, ".trash")
+	}
+	ttl := opts.TrashTTLDays
+	if ttl <= 0 {
+		ttl = 30
+	}
+	if err := os.MkdirAll(cleanRoot, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create storage root: %w", err)
+	}
+	if err := os.MkdirAll(trashDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create trash dir: %w", err)
+	}
+	junk.SetIgnoreOSJunk(opts.IgnoreOSJunk)
+
+	return &Storage{
+		rootDir:       cleanRoot,
+		trashDir:      filepath.Clean(trashDir),
+		maxUploadMB:   opts.MaxUploadMB,
+		diskReserveMB: opts.DiskReserveMB,
+		trashTTLDays:  ttl,
+	}, nil
+}
+
+func (s *Storage) RootDir() string {
+	return s.rootDir
+}
+
+func (s *Storage) TrashDir() string {
+	return s.trashDir
+}
+
+func (s *Storage) SafePath(relPath string) (string, error) {
+	return SafePath(s.rootDir, relPath)
+}
+
+func (s *Storage) ItemExists(relPath string) bool {
+	return ItemExists(s.rootDir, relPath)
+}
+
+func (s *Storage) ToRelPath(fullPath string) string {
+	return ToRelPath(s.rootDir, fullPath)
+}
+
+func (s *Storage) SetIgnoreOSJunk(v bool) {
+	junk.SetIgnoreOSJunk(v)
+}
+
+func (s *Storage) GetIgnoreOSJunk() bool {
+	return junk.GetIgnoreOSJunk()
+}
+
+// ResolveMimeType determines the MIME type from a file name or extension.
+func ResolveMimeType(filename string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".mov":
+		return "video/quicktime"
+	case ".ogv", ".ogg":
+		return "video/ogg"
+	case ".oga":
+		return "audio/ogg"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	case ".m4a":
+		return "audio/mp4"
+	case ".pdf":
+		return "application/pdf"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".svg":
+		return "image/svg+xml"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".md":
+		return "text/markdown; charset=utf-8"
+	case ".json":
+		return "application/json"
+	case ".csv":
+		return "text/csv; charset=utf-8"
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "application/javascript; charset=utf-8"
+	}
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
+// GetFileInfo fetches metadata for an item given its relative path.
+func (s *Storage) GetFileInfo(relPath string, includeItemCount ...bool) (FileInfo, error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	withCount := false
+	if len(includeItemCount) > 0 {
+		withCount = includeItemCount[0]
+	}
+	return s.GetFileInfoFromFull(fullPath, relPath, withCount)
+}
+
+// GetFileInfoFromFull fetches metadata for an item given both its absolute and relative paths.
+func (s *Storage) GetFileInfoFromFull(fullPath, relPath string, includeItemCount bool) (FileInfo, error) {
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return FileInfo{}, ErrNotFound
+		}
+		if os.IsPermission(err) {
+			return FileInfo{}, ErrPermission
+		}
+		return FileInfo{}, err
+	}
+
+	createdAt := GetFileBirthtime(fullPath, info)
+	modifiedAt := info.ModTime().UnixMilli()
+	permStr := fmt.Sprintf("%s (%04o)", info.Mode().String(), info.Mode().Perm())
+
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		modifiedAt = time.Unix(stat.Mtim.Sec, stat.Mtim.Nsec).UnixMilli()
+	}
+
+	var mimeType string
+	if info.IsDir() {
+		mimeType = "inode/directory"
+	} else {
+		mimeType = ResolveMimeType(info.Name())
+	}
+
+	itemCount := 0
+	dirETag := ""
+	if info.IsDir() {
+		dirETag = fmt.Sprintf("\"dir-%x-%d\"", info.ModTime().UnixNano(), info.Size())
+		if includeItemCount {
+			if entries, err := os.ReadDir(fullPath); err == nil {
+				for _, e := range entries {
+					if e.Name() != ".trash" && e.Name() != ".cache" && !junk.IsOSJunk(e.Name()) {
+						itemCount++
+					}
+				}
+			}
+		}
+	}
+
+	etag := ""
+	if !info.IsDir() {
+		etag = FileETag(info)
+	}
+
+	name := info.Name()
+	if relPath == "/" {
+		name = "Home"
+	}
+
+	return FileInfo{
+		Name:        name,
+		Path:        relPath,
+		IsDir:       info.IsDir(),
+		IsDirCamel:  info.IsDir(),
+		SizeBytes:   info.Size(),
+		Size:        info.Size(),
+		MimeType:    mimeType,
+		MimeTypeAlt: mimeType,
+		CreatedAt:   createdAt,
+		CreateTime:  createdAt,
+		ModifiedAt:  modifiedAt,
+		ModTime:     modifiedAt,
+		Permissions: permStr,
+		ItemCount:   itemCount,
+		ETag:        etag,
+		DirETag:     dirETag,
+	}, nil
+}
+
+// ListDir lists items inside relPath, with optional item counts, cursor pagination, and strong ETag calculation.
+func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, limit int) (result []FileInfo, nextCursor string, etag string, err error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	dirInfo, err := os.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, "", "", ErrNotFound
+		}
+		if os.IsPermission(err) {
+			return nil, "", "", ErrPermission
+		}
+		return nil, "", "", err
+	}
+	if !dirInfo.IsDir() {
+		return nil, "", "", fmt.Errorf("%w: path is not a directory", ErrInvalidPath)
+	}
+
+	entries, err := os.ReadDir(fullPath)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	cleanRoot := filepath.Clean(s.rootDir)
+	for _, entry := range entries {
+		if fullPath == cleanRoot && (entry.Name() == ".trash" || entry.Name() == ".cache") {
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), UploadTempPrefix) {
+			continue
+		}
+		if junk.IsOSJunk(entry.Name()) {
+			continue
+		}
+
+		childFullPath := filepath.Join(fullPath, entry.Name())
+		childRelPath := filepath.ToSlash(filepath.Join(relPath, entry.Name()))
+		if !strings.HasPrefix(childRelPath, "/") {
+			childRelPath = "/" + childRelPath
+		}
+
+		fi, err := s.GetFileInfoFromFull(childFullPath, childRelPath, includeItemCount)
+		if err == nil {
+			result = append(result, fi)
+		}
+	}
+
+	if result == nil {
+		result = []FileInfo{}
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Name < result[j].Name
+	})
+
+	if cursor != "" {
+		filtered := make([]FileInfo, 0, len(result))
+		for _, item := range result {
+			if item.Name > cursor {
+				filtered = append(filtered, item)
+			}
+		}
+		result = filtered
+	}
+
+	if limit > 0 && len(result) > limit {
+		nextCursor = result[limit-1].Name
+		result = result[:limit]
+	}
+
+	h := sha256.New()
+	fmt.Fprintf(h, "dir:%d:%d\n", dirInfo.Size(), dirInfo.ModTime().UnixNano())
+	for _, item := range result {
+		fmt.Fprintf(h, "%s:%t:%d:%d\n", item.Name, item.IsDir, item.SizeBytes, item.ModifiedAt)
+	}
+	etag = fmt.Sprintf("\"%x\"", h.Sum(nil)[:16])
+
+	return result, nextCursor, etag, nil
+}
+
+// Mkdir creates a directory at relPath (and any necessary parent directories).
+func (s *Storage) Mkdir(relPath string) error {
+	destPath, err := s.SafePath(relPath)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(destPath); err == nil {
+		return ErrDestinationExists
+	}
+	if err := os.MkdirAll(destPath, 0755); err != nil {
+		return err
+	}
+	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
+	return nil
+}
+
+// CreateFile creates a new file at relPath with the given initial content.
+func (s *Storage) CreateFile(relPath string, content []byte) error {
+	destPath, err := s.SafePath(relPath)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(destPath); err == nil {
+		return ErrDestinationExists
+	}
+	parent := filepath.Dir(destPath)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(destPath, content, 0644); err != nil {
+		return err
+	}
+	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
+	return nil
+}
+
+// Rename renames an item from srcRel to destRel, verifying If-Match if provided.
+func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err error) {
+	srcPath, err := s.SafePath(srcRel)
+	if err != nil {
+		return "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, srcPath); !ok {
+			return "", ErrETagMismatch
+		}
+	}
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(destPath); err == nil {
+		return "", ErrDestinationExists
+	}
+	if err := os.Rename(srcPath, destPath); err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
+		newETag = FileETag(info)
+	}
+	return newETag, nil
+}
+
+// Copy copies a single file or directory from srcRel to destRel.
+func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err error) {
+	srcPath, err := s.SafePath(srcRel)
+	if err != nil {
+		return "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, srcPath); !ok {
+			return "", ErrETagMismatch
+		}
+	}
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return "", err
+	}
+
+	finalDest := destPath
+	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
+		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
+	}
+	if err := s.CopyInternal(srcPath, finalDest); err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
+		newETag = FileETag(info)
+	}
+	return newETag, nil
+}
+
+// CopyMultiple copies multiple relative paths into destRel.
+func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return err
+	}
+	for _, p := range srcPaths {
+		srcPath, err := s.SafePath(p)
+		if err != nil {
+			continue
+		}
+		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
+		_ = s.CopyInternal(srcPath, finalDest)
+	}
+	return nil
+}
+
+// CopyInternal copies a file or directory tree from srcPath to destPath preserving modes and timestamps.
+func (s *Storage) CopyInternal(srcPath, destPath string) error {
+	cleanSrc := filepath.Clean(srcPath)
+	cleanDest := filepath.Clean(destPath)
+
+	if cleanDest == cleanSrc || strings.HasPrefix(cleanDest, cleanSrc+string(filepath.Separator)) {
+		return ErrCopyIntoSelf
+	}
+
+	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time) error {
+		srcF, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer srcF.Close()
+
+		dstF, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+		if err != nil {
+			return err
+		}
+		defer dstF.Close()
+
+		if _, err := io.Copy(dstF, srcF); err != nil {
+			return err
+		}
+		_ = os.Chmod(dst, mode)
+		_ = os.Chtimes(dst, mtime, mtime)
+		SetFileCreatedAttr(dst, time.Now().UnixMilli())
+		return nil
+	}
+
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return err
+	}
+
+	if !srcInfo.IsDir() {
+		targetDst := destPath
+		if dstInfo, err := os.Stat(destPath); err == nil && dstInfo.IsDir() {
+			targetDst = filepath.Join(destPath, filepath.Base(srcPath))
+		}
+		return copySingleFile(srcPath, targetDst, srcInfo.Mode(), srcInfo.ModTime())
+	}
+
+	return filepath.Walk(srcPath, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcPath, path)
+		if err != nil {
+			return err
+		}
+		d := filepath.Join(destPath, rel)
+
+		if info.IsDir() {
+			return os.MkdirAll(d, info.Mode())
+		}
+		return copySingleFile(path, d, info.Mode(), info.ModTime())
+	})
+}
+
+// Cut moves a single item from srcRel to destRel.
+func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (newETag string, err error) {
+	srcPath, err := s.SafePath(srcRel)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(srcPath); err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		if os.IsPermission(err) {
+			return "", ErrPermission
+		}
+		return "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, srcPath); !ok {
+			return "", ErrETagMismatch
+		}
+	}
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return "", err
+	}
+
+	finalDest := destPath
+	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
+		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
+	}
+	if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
+		if _, err := os.Lstat(finalDest); err == nil {
+			if !overwrite {
+				return "", ErrDestinationExists
+			}
+			_ = os.RemoveAll(finalDest)
+		}
+	}
+
+	if err := os.Rename(srcPath, finalDest); err != nil {
+		if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
+			return "", copyErr
+		}
+		_ = os.RemoveAll(srcPath)
+	}
+
+	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
+		newETag = FileETag(info)
+	}
+	return newETag, nil
+}
+
+type FailedCutItem struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+// CutMultiple moves multiple items into destRel.
+func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem) {
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		for _, p := range srcPaths {
+			failed = append(failed, FailedCutItem{Path: p, Error: err.Error(), Code: "invalid_path"})
+		}
+		return nil, failed
+	}
+
+	moved = []string{}
+	failed = []FailedCutItem{}
+
+	for _, p := range srcPaths {
+		srcPath, err := s.SafePath(p)
+		if err != nil {
+			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
+			continue
+		}
+		if _, err := os.Stat(srcPath); err != nil {
+			code := "not_found"
+			if errors.Is(err, os.ErrPermission) {
+				code = "permission_denied"
+			}
+			failed = append(failed, FailedCutItem{Path: p, Error: "Source item not found", Code: code})
+			continue
+		}
+		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
+		if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
+			if _, err := os.Lstat(finalDest); err == nil {
+				if !overwrite {
+					failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
+					continue
+				}
+				_ = os.RemoveAll(finalDest)
+			}
+		}
+		if err := os.Rename(srcPath, finalDest); err != nil {
+			if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
+				failed = append(failed, FailedCutItem{Path: p, Error: copyErr.Error(), Code: "move_failed"})
+				continue
+			}
+			_ = os.RemoveAll(srcPath)
+		}
+		moved = append(moved, p)
+	}
+	return moved, failed
+}
+
+// RemovePermanently deletes an item outright without sending it to .trash.
+func (s *Storage) RemovePermanently(relPath string) error {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(fullPath) == filepath.Clean(s.rootDir) {
+		return ErrDeleteRoot
+	}
+	return os.RemoveAll(fullPath)
+}
+
+// SetTimes sets the access and modification times of an item.
+func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch string) (modTimeMs int64, newETag string, err error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return 0, "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, fullPath); !ok {
+			return 0, "", ErrETagMismatch
+		}
+	}
+	var atime, mtime time.Time
+	if atimeMs > 0 {
+		atime = time.UnixMilli(atimeMs)
+	}
+	if mtimeMs > 0 {
+		mtime = time.UnixMilli(mtimeMs)
+	}
+	if err := os.Chtimes(fullPath, atime, mtime); err != nil {
+		return 0, "", err
+	}
+	if info, err := os.Stat(fullPath); err == nil {
+		modTimeMs = info.ModTime().UnixMilli()
+		if !info.IsDir() {
+			newETag = FileETag(info)
+		}
+	}
+	return modTimeMs, newETag, nil
+}
+
+// ReadFile reads the full content of a file up to maxBytes.
+func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%w: path is a directory", ErrInvalidPath)
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return nil, fmt.Errorf("file size %d exceeds limit %d", info.Size(), maxBytes)
+	}
+	return os.ReadFile(fullPath)
+}
+
+// WriteFile atomically writes content to relPath using a temporary file and rename.
+func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (newETag string, err error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, fullPath); !ok {
+			return "", ErrETagMismatch
+		}
+	}
+	tmpPath := fullPath + ".tmp"
+	if err := os.WriteFile(tmpPath, content, 0644); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, fullPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if info, err := os.Stat(fullPath); err == nil {
+		newETag = FileETag(info)
+	}
+	return newETag, nil
+}
+
+// Search searches for files or directories matching query inside startPath.
+func (s *Storage) Search(startPath, query, mode string) ([]FileInfo, error) {
+	fullStart, err := s.SafePath(startPath)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []FileInfo
+	cleanRoot := filepath.Clean(s.rootDir)
+	query = strings.ToLower(query)
+
+	_ = filepath.Walk(fullStart, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if filepath.Clean(path) == cleanRoot {
+			return nil
+		}
+		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
+			return filepath.SkipDir
+		}
+		if junk.IsOSJunk(info.Name()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := strings.ToLower(info.Name())
+		if query != "" && !strings.Contains(name, query) {
+			return nil
+		}
+		if mode == "file" && info.IsDir() {
+			return nil
+		}
+		if mode == "dir" && !info.IsDir() {
+			return nil
+		}
+
+		relPath := s.ToRelPath(path)
+		fi, err := s.GetFileInfo(relPath)
+		if err == nil {
+			matches = append(matches, fi)
+		}
+		return nil
+	})
+
+	if matches == nil {
+		matches = []FileInfo{}
+	}
+	return matches, nil
+}
+
+// WriteZipArchive creates a zip archive of the requested paths and writes it to w.
+func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
+	zipWriter := zip.NewWriter(w)
+	defer zipWriter.Close()
+
+	for _, relP := range paths {
+		fullP, err := s.SafePath(relP)
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(fullP)
+		if err != nil {
+			continue
+		}
+
+		if !info.IsDir() {
+			header, err := zip.FileInfoHeader(info)
+			if err != nil {
+				continue
+			}
+			header.Name = info.Name()
+			header.Method = zip.Deflate
+			writer, err := zipWriter.CreateHeader(header)
+			if err != nil {
+				continue
+			}
+			file, err := os.Open(fullP)
+			if err == nil {
+				_, _ = io.Copy(writer, file)
+				_ = file.Close()
+			}
+			continue
+		}
+
+		baseDirName := filepath.Base(fullP)
+		_ = filepath.Walk(fullP, func(path string, fi os.FileInfo, err error) error {
+			if err != nil {
+				return nil
+			}
+			rel, err := filepath.Rel(fullP, path)
+			if err != nil || rel == "." {
+				return nil
+			}
+
+			header, err := zip.FileInfoHeader(fi)
+			if err != nil {
+				return nil
+			}
+
+			zipEntryName := filepath.ToSlash(filepath.Join(baseDirName, rel))
+			if fi.IsDir() {
+				zipEntryName += "/"
+			}
+			header.Name = zipEntryName
+			header.Method = zip.Deflate
+
+			writer, err := zipWriter.CreateHeader(header)
+			if err != nil {
+				return nil
+			}
+
+			if !fi.IsDir() {
+				file, err := os.Open(path)
+				if err == nil {
+					_, _ = io.Copy(writer, file)
+					_ = file.Close()
+				}
+			}
+			return nil
+		})
+	}
+	return nil
+}
+
+// ResolveConflictFilename resolves duplicate filename collisions based on mode ("overwrite", "rename", "skip").
+func ResolveConflictFilename(dir, filename, mode string) (string, string, bool) {
+	target := filepath.Join(dir, filename)
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		return target, filename, true
+	}
+
+	switch mode {
+	case "skip":
+		return "", "", false
+	case "rename":
+		ext := filepath.Ext(filename)
+		base := strings.TrimSuffix(filename, ext)
+		for i := 1; i <= 9999; i++ {
+			candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
+			candPath := filepath.Join(dir, candidate)
+			if _, err := os.Stat(candPath); os.IsNotExist(err) {
+				return candPath, candidate, true
+			}
+		}
+		fallback := fmt.Sprintf("%s (%d)%s", base, time.Now().Unix(), ext)
+		return filepath.Join(dir, fallback), fallback, true
+	default: // "overwrite"
+		return target, filename, true
+	}
+}

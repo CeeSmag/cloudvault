@@ -1,7 +1,5 @@
 # Binaries and build artifacts
 /cloudvault
-backend/cloudvault
-backend/ui/dist/
 cmd/cloudvault/ui/dist/
 web/dist/
 coverage/
@@ -14,11 +12,10 @@ cloudvault.exe
 *.dylib
 
 # Storage and runtime uploads
-storage/
-./storage/
-test_storage/
-test_storage*/
-test_thumb/
+/storage/
+/test_storage/
+/test_storage*/
+/test_thumb/
 
 # Trashed items and cached thumbnails
 .trash/

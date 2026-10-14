@@ -1,0 +1,344 @@
+package storage_test
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cloudvault/internal/storage"
+)
+
+func newTestStorage(t *testing.T) (*storage.Storage, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	store, err := storage.New(storage.Options{
+		RootDir:       tmp,
+		TrashDir:      filepath.Join(tmp, ".trash"),
+		MaxUploadMB:   100,
+		DiskReserveMB: 10,
+		TrashTTLDays:  30,
+		IgnoreOSJunk:  true,
+	})
+	if err != nil {
+		t.Fatalf("Failed to create storage: %v", err)
+	}
+	return store, tmp
+}
+
+func TestStorage_BasicCRUD(t *testing.T) {
+	store, tmp := newTestStorage(t)
+	_ = tmp
+
+	// Mkdir
+	err := store.Mkdir("/documents")
+	if err != nil {
+		t.Fatalf("Mkdir failed: %v", err)
+	}
+	if !store.ItemExists("/documents") {
+		t.Fatalf("Expected /documents to exist")
+	}
+
+	// CreateFile
+	content := []byte("hello world")
+	err = store.CreateFile("/documents/test.txt", content)
+	if err != nil {
+		t.Fatalf("CreateFile failed: %v", err)
+	}
+	if !store.ItemExists("/documents/test.txt") {
+		t.Fatalf("Expected /documents/test.txt to exist")
+	}
+
+	// ReadFile
+	readData, err := store.ReadFile("/documents/test.txt", 1024)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if string(readData) != "hello world" {
+		t.Fatalf("Expected content 'hello world', got '%s'", string(readData))
+	}
+
+	// GetFileInfo
+	fi, err := store.GetFileInfo("/documents/test.txt")
+	if err != nil {
+		t.Fatalf("GetFileInfo failed: %v", err)
+	}
+	if fi.Name != "test.txt" || fi.IsDir || fi.SizeBytes != int64(len(content)) {
+		t.Fatalf("Unexpected FileInfo: %+v", fi)
+	}
+
+	// WriteFile (update)
+	newContent := []byte("hello updated")
+	newETag, err := store.WriteFile("/documents/test.txt", newContent, fi.ETag)
+	if err != nil {
+		t.Fatalf("WriteFile with match failed: %v", err)
+	}
+	if newETag == "" || newETag == fi.ETag {
+		t.Fatalf("Expected new ETag, got '%s'", newETag)
+	}
+
+	// WriteFile with outdated ETag should fail
+	_, err = store.WriteFile("/documents/test.txt", []byte("fail"), "outdated-etag")
+	if err != storage.ErrETagMismatch {
+		t.Fatalf("Expected ErrETagMismatch, got: %v", err)
+	}
+}
+
+func TestStorage_SafePathTraversal(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	// Attempts to escape
+	badPaths := []string{
+		"../outside",
+		"/../../etc/passwd",
+		"documents/../../outside",
+		"test\x00file",
+	}
+
+	for _, p := range badPaths {
+		_, err := store.SafePath(p)
+		if err == nil {
+			t.Fatalf("Expected error for unsafe path %q, got nil", p)
+		}
+	}
+}
+
+func TestStorage_ListDirAndPaging(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	_ = store.Mkdir("/dir")
+	_ = store.CreateFile("/dir/a.txt", []byte("a"))
+	_ = store.CreateFile("/dir/b.txt", []byte("b"))
+	_ = store.CreateFile("/dir/c.txt", []byte("c"))
+
+	// List with item count
+	items, nextCursor, etag, err := store.ListDir("/dir", true, "", 2)
+	if err != nil {
+		t.Fatalf("ListDir failed: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("Expected 2 items, got %d", len(items))
+	}
+	if items[0].Name != "a.txt" || items[1].Name != "b.txt" {
+		t.Fatalf("Expected [a.txt, b.txt], got [%s, %s]", items[0].Name, items[1].Name)
+	}
+	if nextCursor != "b.txt" {
+		t.Fatalf("Expected nextCursor 'b.txt', got '%s'", nextCursor)
+	}
+	if etag == "" {
+		t.Fatalf("Expected non-empty ETag")
+	}
+
+	// Next page using cursor
+	items2, nextCursor2, _, err := store.ListDir("/dir", true, nextCursor, 2)
+	if err != nil {
+		t.Fatalf("ListDir page 2 failed: %v", err)
+	}
+	if len(items2) != 1 || items2[0].Name != "c.txt" {
+		t.Fatalf("Expected [c.txt], got %+v", items2)
+	}
+	if nextCursor2 != "" {
+		t.Fatalf("Expected empty nextCursor, got '%s'", nextCursor2)
+	}
+}
+
+func TestStorage_RenameCopyCut(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	_ = store.CreateFile("/original.txt", []byte("data"))
+
+	// Rename
+	_, err := store.Rename("/original.txt", "/renamed.txt", "")
+	if err != nil {
+		t.Fatalf("Rename failed: %v", err)
+	}
+	if store.ItemExists("/original.txt") || !store.ItemExists("/renamed.txt") {
+		t.Fatalf("Rename state inconsistent")
+	}
+
+	// Copy
+	_, err = store.Copy("/renamed.txt", "/copied.txt", "")
+	if err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if !store.ItemExists("/renamed.txt") || !store.ItemExists("/copied.txt") {
+		t.Fatalf("Copy state inconsistent")
+	}
+
+	// Cut
+	_, err = store.Cut("/copied.txt", "/moved.txt", false, "")
+	if err != nil {
+		t.Fatalf("Cut failed: %v", err)
+	}
+	if store.ItemExists("/copied.txt") || !store.ItemExists("/moved.txt") {
+		t.Fatalf("Cut state inconsistent")
+	}
+
+	// Copy into self should fail
+	_ = store.Mkdir("/folder")
+	err = store.CopyInternal(filepath.Join(store.RootDir(), "folder"), filepath.Join(store.RootDir(), "folder", "sub"))
+	if err != storage.ErrCopyIntoSelf {
+		t.Fatalf("Expected ErrCopyIntoSelf, got: %v", err)
+	}
+}
+
+func TestStorage_TrashOperations(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	_ = store.CreateFile("/to_delete.txt", []byte("delete me"))
+
+	// Move to trash
+	item, err := store.MoveToTrash("/to_delete.txt", "")
+	if err != nil {
+		t.Fatalf("MoveToTrash failed: %v", err)
+	}
+	if store.ItemExists("/to_delete.txt") {
+		t.Fatalf("Item still exists in root after MoveToTrash")
+	}
+	if item.Name != "to_delete.txt" {
+		t.Fatalf("Trash item name mismatch: %s", item.Name)
+	}
+
+	// List trash
+	trashList, err := store.ListTrash()
+	if err != nil {
+		t.Fatalf("ListTrash failed: %v", err)
+	}
+	if len(trashList) != 1 || trashList[0].ID != item.ID {
+		t.Fatalf("Expected 1 item in trash, got %+v", trashList)
+	}
+
+	// Restore from trash
+	err = store.RestoreTrash(item.ID)
+	if err != nil {
+		t.Fatalf("RestoreTrash failed: %v", err)
+	}
+	if !store.ItemExists("/to_delete.txt") {
+		t.Fatalf("Expected restored item to exist at /to_delete.txt")
+	}
+
+	// Move to trash again and permanently delete
+	item2, err := store.MoveToTrash("/to_delete.txt", "")
+	if err != nil {
+		t.Fatalf("MoveToTrash 2 failed: %v", err)
+	}
+	err = store.DeletePermanentlyFromTrash(item2.ID)
+	if err != nil {
+		t.Fatalf("DeletePermanentlyFromTrash failed: %v", err)
+	}
+	trashList2, _ := store.ListTrash()
+	if len(trashList2) != 0 {
+		t.Fatalf("Expected 0 items in trash after permanent delete, got %d", len(trashList2))
+	}
+
+	// Empty trash
+	_ = store.CreateFile("/empty1.txt", []byte("1"))
+	_ = store.CreateFile("/empty2.txt", []byte("2"))
+	_, _ = store.MoveToTrash("/empty1.txt", "")
+	_, _ = store.MoveToTrash("/empty2.txt", "")
+	err = store.EmptyTrash()
+	if err != nil {
+		t.Fatalf("EmptyTrash failed: %v", err)
+	}
+	trashList3, _ := store.ListTrash()
+	if len(trashList3) != 0 {
+		t.Fatalf("Expected empty trash, got %d items", len(trashList3))
+	}
+}
+
+func TestStorage_StatsAndTotals(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	_ = store.Mkdir("/sub")
+	_ = store.CreateFile("/sub/f1.txt", []byte("12345"))
+	_ = store.CreateFile("/sub/f2.txt", []byte("1234567890"))
+
+	totalBytes, fileCount, dirCount := store.VaultTotals()
+	if totalBytes != 15 || fileCount != 2 || dirCount != 1 {
+		t.Fatalf("VaultTotals mismatch: bytes=%d, files=%d, dirs=%d", totalBytes, fileCount, dirCount)
+	}
+
+	stats, err := store.Stats()
+	if err != nil {
+		t.Fatalf("Stats failed: %v", err)
+	}
+	if stats.VaultBytes != 15 || stats.FileCount != 2 || stats.DirCount != 1 {
+		t.Fatalf("Stats values mismatch: %+v", stats)
+	}
+}
+
+func TestStorage_ZipArchive(t *testing.T) {
+	store, _ := newTestStorage(t)
+
+	_ = store.CreateFile("/file1.txt", []byte("content 1"))
+	_ = store.CreateFile("/file2.txt", []byte("content 2"))
+
+	var buf bytes.Buffer
+	err := store.WriteZipArchive(&buf, []string{"/file1.txt", "/file2.txt"})
+	if err != nil {
+		t.Fatalf("WriteZipArchive failed: %v", err)
+	}
+	if buf.Len() == 0 {
+		t.Fatalf("Expected non-empty zip buffer")
+	}
+}
+
+func TestStorage_ResizeImage(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	for y := 0; y < 100; y++ {
+		for x := 0; x < 100; x++ {
+			img.Set(x, y, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+		}
+	}
+
+	resized := storage.ResizeImage(img, 50, 50)
+	if resized.Bounds().Dx() != 50 || resized.Bounds().Dy() != 50 {
+		t.Fatalf("Expected resized dimensions 50x50, got %dx%d", resized.Bounds().Dx(), resized.Bounds().Dy())
+	}
+}
+
+func TestStorage_ResolveMimeType(t *testing.T) {
+	tests := map[string]string{
+		"video.mp4":           "video/mp4",
+		"audio.mp3":           "audio/mpeg",
+		"doc.pdf":             "application/pdf",
+		"pic.jpg":             "image/jpeg",
+		"notes.txt":           "text/plain; charset=utf-8",
+		"page.html":           "text/html; charset=utf-8",
+		"data.json":           "application/json",
+		"other.unknownext123": "application/octet-stream",
+	}
+
+	for filename, expected := range tests {
+		actual := storage.ResolveMimeType(filename)
+		if actual != expected {
+			t.Errorf("ResolveMimeType(%q) = %q; expected %q", filename, actual, expected)
+		}
+	}
+}
+
+func TestStorage_ConflictResolution(t *testing.T) {
+	tmp := t.TempDir()
+	_ = os.WriteFile(filepath.Join(tmp, "doc.txt"), []byte("data"), 0644)
+
+	// skip
+	p, name, ok := storage.ResolveConflictFilename(tmp, "doc.txt", "skip")
+	if ok || p != "" || name != "" {
+		t.Fatalf("Expected skip to return false, got ok=%v", ok)
+	}
+
+	// rename
+	p, name, ok = storage.ResolveConflictFilename(tmp, "doc.txt", "rename")
+	if !ok || name != "doc (1).txt" || !strings.HasSuffix(p, "doc (1).txt") {
+		t.Fatalf("Expected rename to produce 'doc (1).txt', got name=%q path=%q", name, p)
+	}
+
+	// overwrite
+	p, name, ok = storage.ResolveConflictFilename(tmp, "doc.txt", "overwrite")
+	if !ok || name != "doc.txt" {
+		t.Fatalf("Expected overwrite to keep 'doc.txt', got name=%q", name)
+	}
+}
