@@ -69,7 +69,6 @@ var (
 	firewallAllowPort    = system.FirewallAllowPort
 	firewallBlockPort    = system.FirewallBlockPort
 	renderQR             = tailscale.RenderQR
-	errHostnameEmpty     = config.ErrHostnameEmpty
 	Version              = config.Version
 	Commit               = config.Commit
 )

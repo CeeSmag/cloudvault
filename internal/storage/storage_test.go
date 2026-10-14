@@ -338,7 +338,7 @@ func TestStorage_ConflictResolution(t *testing.T) {
 
 	// overwrite
 	p, name, ok = storage.ResolveConflictFilename(tmp, "doc.txt", "overwrite")
-	if !ok || name != "doc.txt" {
-		t.Fatalf("Expected overwrite to keep 'doc.txt', got name=%q", name)
+	if !ok || name != "doc.txt" || !strings.HasSuffix(p, "doc.txt") {
+		t.Fatalf("Expected overwrite to keep 'doc.txt', got name=%q path=%q", name, p)
 	}
 }

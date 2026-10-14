@@ -523,16 +523,15 @@ func getSystemMetrics(servicePID int) SystemMetrics {
 }
 
 var (
-	historyMu     sync.Mutex
-	lastRxBytes   uint64
-	lastTxBytes   uint64
-	lastNetCheck  time.Time
-	lastRxRate    float64
-	lastTxRate    float64
-	lastCPUIdle   uint64
-	lastCPUTotal  uint64
-	lastCPUPct    float64
-	spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	historyMu    sync.Mutex
+	lastRxBytes  uint64
+	lastTxBytes  uint64
+	lastNetCheck time.Time
+	lastRxRate   float64
+	lastTxRate   float64
+	lastCPUIdle  uint64
+	lastCPUTotal uint64
+	lastCPUPct   float64
 )
 
 // getCPUUsage calculates true live CPU utilization percentage across ticks from /proc/stat.

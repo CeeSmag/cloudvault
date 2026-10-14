@@ -187,7 +187,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 func (s *Server) rejectOversizeUpload(w http.ResponseWriter, r *http.Request, available int64) {
 	configured := s.opts.Storage.ConfiguredUploadBytes()
 	if configured > 0 && (available < 0 || configured <= available) {
-		writeDAVJSON(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload exceeds configured limit"), "request_too_large")
+		writeDAVJSON(w, http.StatusRequestEntityTooLarge, "Upload exceeds configured limit", "request_too_large")
 		return
 	}
 	writeDAVJSON(w, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")

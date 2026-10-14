@@ -23,7 +23,7 @@ const maxUploadFieldBytes = 1 << 20
 func (s *Server) rejectOversizeUpload(w http.ResponseWriter, r *http.Request, available int64) {
 	configured := s.storage.ConfiguredUploadBytes()
 	if configured > 0 && (available < 0 || configured <= available) {
-		WriteError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload exceeds configured limit"))
+		WriteError(w, r, http.StatusRequestEntityTooLarge, "Upload exceeds configured limit")
 		return
 	}
 	WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")
