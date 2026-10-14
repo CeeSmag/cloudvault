@@ -68,8 +68,9 @@ describe('breadcrumbs and navigation', () => {
     await flushPromises()
     const crumbs = w.get('nav[aria-label="Folder path"]').findAll('button')
     expect(crumbs.map((c) => c.text())).toEqual(['Home', 'Projects', '2026'])
+    const spy = vi.spyOn(store, 'loadPath')
     await crumbs[1].trigger('click')
-    expect(api.listFiles).toHaveBeenCalledWith('/Projects')
+    expect(spy).toHaveBeenCalledWith('/Projects')
   })
 
   it('marks the open folder as the current location', async () => {
@@ -119,6 +120,8 @@ describe('desktop toolbar', () => {
     await flushPromises()
     expect(logout).toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith('/login')
+    push.mockRestore()
+    logout.mockRestore()
   })
 
   it('queues the chosen files for upload', async () => {
@@ -158,8 +161,9 @@ describe('phone toolbar', () => {
     expect(w.find('button[aria-label="Go up one folder"]').exists()).toBe(false)
     store.currentPath = '/a/b'
     await w.vm.$nextTick()
+    const spy = vi.spyOn(store, 'loadPath')
     await w.get('button[aria-label="Go up one folder"]').trigger('click')
-    expect(api.listFiles).toHaveBeenCalledWith('/a')
+    expect(spy).toHaveBeenCalledWith('/a')
   })
 
   it('puts the desktop-only actions in the overflow menu', async () => {
