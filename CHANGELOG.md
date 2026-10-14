@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Removed
+- Removed obsolete historical audit report (`docs/audit-report.md`).
 - Legacy terminal dashboard completely removed in favor of the Bubble Tea dashboard:
   - Removed the legacy ANSI/Canvas engine, views, modals, and test files (`tui_app.go`, `tui_canvas.go`, `tui_dashview.go`, `tui_debugview.go`, `tui_graph.go`, `tui_modals.go`, `tui_panel.go`, `tui_term.go`, `tui_text.go`, `tui_views.go`, and legacy tests).
   - Removed the `--legacy-tui` CLI flag and `legacy_tui` configuration field.
@@ -13,6 +14,7 @@ All notable changes to this project are documented here. The format follows
   - Reorganized active dashboard backend files to idiomatic names (`backend.go`, `data.go`, `series.go`, `tailscale.go`, `system_metrics.go`).
 
 ### Added
+- Client Application Developer Guide (`docs/client-api.md`): comprehensive protocol and REST/WebDAV specification for client application developers (such as VaultDrive, mobile apps, and third-party integrations), covering server discovery, HMAC/Bearer authentication, directory listing pagination and caching, POSIX metadata, atomic file operations, resumable uploads, and error codes.
 - Reorganized codebase into idiomatic Go standard project layout:
   - Application entrypoint in `cmd/cloudvault/main.go` embedding UI bundle in `cmd/cloudvault/ui/dist`.
   - Domain packages extracted into `internal/`: `config`, `auth`, `storage` (with `storage/junk`), `webdav`, `tailscale`, `system`, `tray`, `diag`, `api`, and `tui`.
@@ -330,7 +332,7 @@ All notable changes to this project are documented here. The format follows
 ### Security
 - Fixed CSRF file deletion via GET, stored XSS via uploaded HTML/SVG and via
   Markdown, remote access to diagnostics/Tailscale control, host-path leaks in
-  errors, symlink escape for new files. See `docs/audit-report.md`.
+  errors, symlink escape for new files. See `SECURITY.md`.
 
 ### Removed
 - Personal archives, an AI prompt scratch file and an obsolete git setup script.

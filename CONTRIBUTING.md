@@ -7,7 +7,7 @@
 | `internal/` | Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav |
 | `web/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
 | `scripts/` | `build.sh`, `smoke-test.sh`, `status.sh` |
-| `docs/` | Documentation and the audit report |
+| `docs/` | Architecture and client API documentation (`client-api.md`, `design-tokens.md`) |
 
 ## Setup
 - Go (version in `go.mod`) and Node.js 20+.

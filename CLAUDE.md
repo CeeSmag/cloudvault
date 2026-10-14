@@ -74,7 +74,7 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 
 **Tailscale** (`internal/tailscale`): embedded tsnet with an interactive login flow. The hostname is always `cloudvault[-suffix]`, because VaultDrive clients find servers by that prefix.
 
-**Other backend pieces**: `firewall.go` reads ufw state without sudo and toggles it with sudo. `tray*.go` is the fyne systray with Linux/other build tags. `thumbnail*.go` and `video.go` handle previews. `reset.go` handles Reset All, after which the server locks itself.
+**Other backend pieces**: `internal/system/firewall.go` reads ufw state without sudo and toggles it with sudo. `internal/tray/` is the fyne systray with Linux/other build tags. `internal/storage/media.go` and `internal/api/video.go` handle image thumbnails and video streaming/transcoding. `internal/webdav/` provides RFC 4331 WebDAV at `/dav/`. `internal/api/reset.go` handles Reset All, after which the server locks itself. Complete client API reference is in `docs/client-api.md`.
 
 **Web app tests**: `npm test` runs the Vitest component and store tests (jsdom,
 no browser); `src/test/helpers.ts` drives the same components at a phone and a

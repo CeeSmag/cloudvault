@@ -254,8 +254,8 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 {
   "master_password": "your-secure-password",
   "listen_addr": "0.0.0.0:8080",
-  "storage_dir": "/home/user/cloudvault",
-  "trash_dir": "/home/user/cloudvault/.trash",
+  "storage_dir": "/home/user/VaultStorage",
+  "trash_dir": "/home/user/VaultStorage/.trash",
   "max_upload_mb": 5000,
   "disk_reserve_mb": 10240,
   "trash_ttl_days": 30,
@@ -310,21 +310,24 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 
 ## 8. REST API Specification
 
+> [!NOTE]
+> For the complete API reference, parameter schemas, resumable upload protocols, concurrency rules, and client implementation guides, see the dedicated **[Client Application Developer Guide](docs/client-api.md)**.
+
 ### Authentication Endpoints
-- `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","auth_required":true}`. Lets clients such as VaultDrive confirm that an address is a CloudVault server; it reveals nothing else (no host name, paths, users or Tailscale details).
-- `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie.
+- `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"features":[…]}`. Discovers server identity and negotiated capabilities (`dir-etag`, `list-paging`, `os-junk-filter`, `resume-if-match`, `cut-no-overwrite`, etc.).
+- `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie and returns Bearer `token` with `expires_at`.
 - `POST /api/logout`: Clears session cookie.
-- `GET /api/session`: `200 {"authenticated":true}` with a valid session, `401` otherwise (cheap check used by the web UI).
+- `GET /api/session`: `200 {"authenticated":true,"expires_at":…}` with a valid session or Bearer token, `401` otherwise (lightweight check).
 
 ### File System API (Protected)
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/fs/list?path=<DIR>` | Returns directory entries with metadata (`name`, `path`, `is_dir`, `size_bytes`, `mime_type`, `created_at`, `modified_at`, `permissions`) |
-| `POST` | `/api/fs/upload` | Multipart file upload (file parts must be named `files`) with client `mtimes` preservation; honors `If-Match` for a single file and answers the new `ETag` |
+| `GET` | `/api/fs/list?path=<DIR>` | Returns directory entries with metadata. Supports `?item_count=1` (opt-in child count), `?limit=N&cursor=str` (alphabetical pagination with `X-Next-Cursor`), and `ETag`/`If-None-Match` caching (304 Not Modified). Child directories carry `dir_etag` (`dir-etag`). |
+| `POST` | `/api/fs/upload` | Multipart file upload (file part named `files`) with client `mtimes` preservation and `conflict=overwrite\|rename\|skip`. Also supports chunked resumable uploads via `Upload-ID` and `Upload-Offset` with 24h idle expiry and double `If-Match` validation. |
 | `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`) |
-| `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`) |
-| `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps |
-| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); honors `If-Match` on `src` |
+| `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`); honors `If-Match` |
+| `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps; honors `If-Match` |
+| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); guards against overwrite (409 `destination_exists` unless `"overwrite": true`). Supports batch moves (`paths`) with per-item status; honors `If-Match`. |
 | `POST` | `/api/fs/touch` | Sets an item's modification time on its own (`path`, `mtime_ms`, optional `atime_ms`); honors `If-Match` |
 | `POST` | `/api/fs/trash` | Moves item to `.trash/` with 30-day retention manifest, or deletes it outright with `"permanent": true`; honors `If-Match` |
 | `GET` | `/api/fs/trash` | Lists trashed items with deletion and expiration timestamps |
@@ -411,7 +414,7 @@ internal/        Domain packages: api, auth, config, diag, storage, system, tail
 web/             Vue 3 + Vite + Tailwind single-page app (builds into cmd/cloudvault/ui/dist)
 web/e2e/         Playwright browser tests (PC, Android and iPhone viewports)
 scripts/         build.sh, smoke-test.sh, status.sh
-docs/            Project documentation and audit report
+docs/            Client API reference (client-api.md) and design tokens (design-tokens.md)
 ```
 
 ### Build
