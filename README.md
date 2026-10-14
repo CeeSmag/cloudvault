@@ -304,7 +304,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `--dir` | `~/VaultStorage` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
 | `--max-upload` | `5000` | Largest single upload in megabytes; `0` means unlimited (free disk space minus the 10 GB system reserve). |
-| `--debug` | `false` | Enable verbose diagnostic logging. |
+| `--debug`, `--livedebug` | `false` | Enable verbose diagnostic logging (opens live streaming logs directly in dashboard mode). |
 
 ---
 

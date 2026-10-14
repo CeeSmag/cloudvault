@@ -73,8 +73,26 @@ var (
 	Commit               = config.Commit
 )
 
-func RunBubbleDashboard(cfg *Config) {
-	runBubbleDashboard(cfg)
+// DashboardOption configures how the dashboard starts.
+type DashboardOption func(*dashboardOptions)
+
+type dashboardOptions struct {
+	initialView btView
+}
+
+// WithLiveLogs starts the dashboard directly on the live streaming activity and event log.
+func WithLiveLogs() DashboardOption {
+	return func(o *dashboardOptions) {
+		o.initialView = btViewLogs
+	}
+}
+
+func RunBubbleDashboard(cfg *Config, opts ...DashboardOption) {
+	var opt dashboardOptions
+	for _, fn := range opts {
+		fn(&opt)
+	}
+	runBubbleDashboard(cfg, opt.initialView)
 }
 
 func LaunchChecks(cfg *Config, out io.Writer) {

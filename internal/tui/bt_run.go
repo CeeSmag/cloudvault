@@ -24,7 +24,7 @@ import (
 
 // runBubbleDashboard opens the dashboard and does whatever the user asked for
 // on the way out.
-func runBubbleDashboard(cfg *Config) {
+func runBubbleDashboard(cfg *Config, initialView btView) {
 	restoreSudo := useNonInteractiveSudo()
 	restoreLog := btCaptureLogging()
 
@@ -34,6 +34,10 @@ func runBubbleDashboard(cfg *Config) {
 	b := newRealBackend(cfg)
 	b.Start(ctx)
 
+	if initialView == btViewLogs || cfg.Debug || IsVerboseDebug() {
+		syncDebugWithRunningServer(true)
+	}
+
 	// The mouse is deliberately left to the terminal: capturing it would stop
 	// the terminal from selecting and copying text out of the dashboard.
 	// Alternate scroll keeps the wheel working by sending arrow keys instead
@@ -41,6 +45,9 @@ func runBubbleDashboard(cfg *Config) {
 	restoreScroll := btEnableAltScroll(os.Stdout)
 
 	m := newBTModel(b)
+	if initialView != btViewDash {
+		m.setInitialView(initialView)
+	}
 	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	restoreScroll()
 

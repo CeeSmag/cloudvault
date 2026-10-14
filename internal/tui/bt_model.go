@@ -394,6 +394,23 @@ func (m *btModel) gotoView(v btView) {
 	m.b.WantDiag(v == btViewDiag || v == btViewLogs || v == btViewStreams, v == btViewLogs)
 }
 
+// setInitialView configures the opening page of the dashboard and prepares
+// the navigation stack so exiting/returning behaves naturally.
+func (m *btModel) setInitialView(v btView) {
+	if v == btViewDash {
+		return
+	}
+	if v == btViewLogs {
+		// When starting directly on live logs, set up the back-stack so
+		// going back walks [12] Diagnostics & Logs -> Dashboard.
+		m.stack = []btView{btViewDash, btViewDiag}
+		m.gotoView(btViewLogs)
+		return
+	}
+	m.stack = []btView{btViewDash}
+	m.gotoView(v)
+}
+
 // sections is the current page's menu, panel by panel.
 func (m *btModel) sections() []btSection {
 	switch m.view {

@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   - Reorganized active dashboard backend files to idiomatic names (`backend.go`, `data.go`, `series.go`, `tailscale.go`, `system_metrics.go`).
 
 ### Added
+- Direct live debug logging in dashboard mode: passing `--debug` (or aliases `--livedebug`, `--live-debug`, `--live-logs`, `--logs`) now launches the interactive terminal directly into the live activity and event log stream (`[12] Diagnostics & Logs` → `[2] Live Logs`), automatically synchronizing debug mode with the background service and enabling natural step-back navigation.
+- Established `RULES.md` in repository root defining mandatory Go standard layout, domain-driven package organization prohibiting generic packages like `utils`, `%w` error wrapping, and race detector rules.
 - Client Application Developer Guide (`docs/client-api.md`): comprehensive protocol and REST/WebDAV specification for client application developers (such as VaultDrive, mobile apps, and third-party integrations), covering server discovery, HMAC/Bearer authentication, directory listing pagination and caching, POSIX metadata, atomic file operations, resumable uploads, and error codes.
 - Reorganized codebase into idiomatic Go standard project layout:
   - Application entrypoint in `cmd/cloudvault/main.go` embedding UI bundle in `cmd/cloudvault/ui/dist`.

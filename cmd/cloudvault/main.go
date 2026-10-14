@@ -44,6 +44,7 @@ var (
 	forceDashboard   bool
 	forceServer      bool
 	forceDebug       bool
+	forceLiveLogs    bool
 	forceTray        bool
 	flagIgnoreOSJunk bool
 )
@@ -59,12 +60,20 @@ func main() {
 	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
-	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging")
+	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging (opens live logs directly in dashboard mode)")
+	flag.BoolVar(&forceLiveLogs, "livedebug", false, "Open interactive dashboard directly into live debug logs")
+	flag.BoolVar(&forceLiveLogs, "live-debug", false, "Open interactive dashboard directly into live debug logs")
+	flag.BoolVar(&forceLiveLogs, "live-logs", false, "Open interactive dashboard directly into live debug logs")
+	flag.BoolVar(&forceLiveLogs, "logs", false, "Open interactive dashboard directly into live debug logs")
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
 	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", false, "Filter out OS metadata junk files like Thumbs.db and .DS_Store")
 	flag.Parse()
+
+	if forceLiveLogs {
+		forceDebug = true
+	}
 
 	if forceTray {
 		tray.Run(tray.Callbacks{
@@ -129,7 +138,11 @@ func main() {
 			os.Exit(1)
 		}
 		tui.LaunchChecks(cfg, os.Stdout)
-		tui.RunBubbleDashboard(cfg)
+		if forceDebug || forceLiveLogs {
+			tui.RunBubbleDashboard(cfg, tui.WithLiveLogs())
+		} else {
+			tui.RunBubbleDashboard(cfg)
+		}
 		return
 	}
 

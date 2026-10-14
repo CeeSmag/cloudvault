@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -40,5 +41,49 @@ func TestBTAltScrollIsEnabledAndRestored(t *testing.T) {
 	restore()
 	if got := out.String(); got != "\x1b[?1007r" {
 		t.Errorf("restoring wrote %q", got)
+	}
+}
+
+func TestBTModelInitialViewLiveLogs(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	m.setInitialView(btViewLogs)
+
+	if m.view != btViewLogs {
+		t.Fatalf("expected view to be btViewLogs, got %v", m.view)
+	}
+	if !f.has("wantdiag:true,true") {
+		t.Errorf("expected wantdiag:true,true to be recorded on fake backend, got calls: %v", f.calls)
+	}
+
+	frame := m.render(120, 32)
+	if !strings.Contains(frame, "Live Activity") && !strings.Contains(frame, "STREAMING") {
+		t.Errorf("rendered frame does not show Live Activity header: %q", frame)
+	}
+
+	// Pressing 'q' should go back to Diagnostics
+	btPress(t, m, "q")
+	if m.view != btViewDiag {
+		t.Fatalf("expected view after first 'q' to be btViewDiag, got %v", m.view)
+	}
+
+	// Pressing 'q' again should go back to Dashboard
+	btPress(t, m, "q")
+	if m.view != btViewDash {
+		t.Fatalf("expected view after second 'q' to be btViewDash, got %v", m.view)
+	}
+
+	// Pressing 'q' on Dashboard should quit
+	btPress(t, m, "q")
+	if !m.quitting {
+		t.Fatalf("expected model to be quitting after 'q' on Dashboard")
+	}
+}
+
+func TestWithLiveLogsOption(t *testing.T) {
+	var opt dashboardOptions
+	WithLiveLogs()(&opt)
+	if opt.initialView != btViewLogs {
+		t.Errorf("expected initialView to be btViewLogs, got %v", opt.initialView)
 	}
 }
