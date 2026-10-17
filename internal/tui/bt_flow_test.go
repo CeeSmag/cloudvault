@@ -606,30 +606,42 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 		t.Fatalf("[12] did not open the Video Transcoding pop-up (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 32)
-	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "[✓ Auto - AMD]", "Manual Encoder"} {
+	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "[✓ Auto - AMD iGPU]", "Manual Encoder", "Available on this system: AMD iGPU, CPU"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("step 0 missing %q: %q", want, text)
 		}
 	}
 
-	// Step into Manual Encoder -> back with 'b' -> step into Manual Encoder again -> choose [2] AMD
+	// Step into Manual Encoder -> verify ONLY available devices (AMD iGPU, CPU) are shown, NOT Nvidia or Intel
 	btPress(t, m, "2", "enter")
 	if m.hwAccel == nil || m.hwAccel.step != 1 {
 		t.Fatal("selecting Manual Encoder did not advance to step 1")
 	}
 	step1Text := btModalText(m, 120, 32)
-	for _, want := range []string{"Manual Video Encoder", "Nvidia", "AMD", "Intel", "CPU"} {
+	for _, want := range []string{"Manual Video Encoder", "AMD iGPU", "CPU"} {
 		if !strings.Contains(step1Text, want) {
 			t.Errorf("step 1 missing %q: %q", want, step1Text)
 		}
 	}
+	for _, forbidden := range []string{"Nvidia", "Intel"} {
+		if strings.Contains(step1Text, forbidden) {
+			t.Errorf("step 1 showed unavailable GPU %q: %q", forbidden, step1Text)
+		}
+	}
+
+	// Out-of-range number keys (e.g. "4" when only 2 options exist) must not move cursor out of bounds
+	btPress(t, m, "4")
+	if m.hwAccel.cursor < 0 || m.hwAccel.cursor >= 2 {
+		t.Fatalf("cursor out of bounds: %d", m.hwAccel.cursor)
+	}
+
 	btPress(t, m, "b")
 	if m.hwAccel.step != 0 {
 		t.Fatal("b did not return to step 0")
 	}
-	btPress(t, m, "enter", "2", "enter")
-	if !f.has("set:hardware_accel=amd") {
-		t.Fatalf("did not save amd: %v", f.calls)
+	btPress(t, m, "enter", "1", "enter")
+	if !f.has("set:hardware_accel=amd-igpu") {
+		t.Fatalf("did not save amd-igpu: %v", f.calls)
 	}
 	if !f.has("do:restart") {
 		t.Fatalf("saving hardware_accel while server is online did not restart it: %v", f.calls)
@@ -638,10 +650,40 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 		t.Error("pop-up stayed open after saving")
 	}
 
+	// Dual-GPU scenario: dGPU is prioritized over iGPU in Automatic mode, and Manual shows both
+	prevDetect := detectAvailableDevices
+	defer func() { detectAvailableDevices = prevDetect }()
+	detectAvailableDevices = func() []TranscodeDevice {
+		return []TranscodeDevice{
+			{ID: "nvidia-dgpu", Name: "Nvidia dGPU", Vendor: "Nvidia", Kind: "dGPU", Encoder: "nvenc", Detail: "NVIDIA discrete GPU hardware encoding (NVENC)", IsDiscrete: true},
+			{ID: "amd-igpu", Name: "AMD iGPU", Vendor: "AMD", Kind: "iGPU", Encoder: "vaapi", Detail: "AMD integrated GPU hardware encoding (VAAPI)", IsDiscrete: false},
+			{ID: "cpu", Name: "CPU", Vendor: "CPU", Kind: "CPU", Encoder: "cpu", Detail: "Universal software encoding (libx264)", IsDiscrete: false},
+		}
+	}
+
+	m, f = newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "12")
+	btPress(t, m, "enter")
+	dualStep0 := btModalText(m, 120, 32)
+	if !strings.Contains(dualStep0, "[✓ Auto - Nvidia dGPU]") {
+		t.Errorf("dual-GPU auto mode did not prioritize dGPU: %q", dualStep0)
+	}
+	btPress(t, m, "2", "enter")
+	dualStep1 := btModalText(m, 120, 32)
+	for _, want := range []string{"Nvidia dGPU", "AMD iGPU", "CPU"} {
+		if !strings.Contains(dualStep1, want) {
+			t.Errorf("dual-GPU step 1 missing %q: %q", want, dualStep1)
+		}
+	}
+	if strings.Contains(dualStep1, "Intel") {
+		t.Errorf("dual-GPU step 1 showed unavailable Intel GPU: %q", dualStep1)
+	}
+
 	// When server is stopped, selecting Automatic saves without restarting
 	m, f = newBTTest(t, true)
 	f.snap.CVOnline = false
-	f.cfg.HardwareAccel = "intel"
+	f.cfg.HardwareAccel = "amd-igpu"
 	m.sync()
 	btSize(t, m, 120, 32)
 	btGoto(t, m, "12")

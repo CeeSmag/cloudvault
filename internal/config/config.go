@@ -101,42 +101,48 @@ type Config struct {
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
 	// Hardware acceleration mode for video transcoding: "auto" (default),
-	// "cpu", "nvidia", "amd", "intel", "nvenc", "vaapi", or "qsv".
+	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
+	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
 	HardwareAccel string `json:"hardware_accel,omitempty"`
 }
 
 const (
-	HWAccelAuto   = "auto"
-	HWAccelCPU    = "cpu"
-	HWAccelNvidia = "nvidia"
-	HWAccelAMD    = "amd"
-	HWAccelIntel  = "intel"
-	HWAccelNVENC  = "nvenc"
-	HWAccelVAAPI  = "vaapi"
-	HWAccelQSV    = "qsv"
+	HWAccelAuto       = "auto"
+	HWAccelCPU        = "cpu"
+	HWAccelNvidiaDGPU = "nvidia-dgpu"
+	HWAccelAMDDGPU    = "amd-dgpu"
+	HWAccelAMDIGPU    = "amd-igpu"
+	HWAccelIntelDGPU  = "intel-dgpu"
+	HWAccelIntelIGPU  = "intel-igpu"
+	HWAccelNvidia     = "nvidia"
+	HWAccelAMD        = "amd"
+	HWAccelIntel      = "intel"
+	HWAccelNVENC      = "nvenc"
+	HWAccelVAAPI      = "vaapi"
+	HWAccelQSV        = "qsv"
 )
+
+// IsValidHardwareAccel reports whether mode is a recognized hardware acceleration setting.
+func IsValidHardwareAccel(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case HWAccelAuto, HWAccelCPU,
+		HWAccelNvidiaDGPU, HWAccelAMDDGPU, HWAccelAMDIGPU, HWAccelIntelDGPU, HWAccelIntelIGPU,
+		HWAccelNvidia, HWAccelAMD, HWAccelIntel,
+		HWAccelNVENC, HWAccelVAAPI, HWAccelQSV:
+		return true
+	default:
+		return false
+	}
+}
 
 // NormalizeHardwareAccel returns a canonical hardware acceleration mode,
 // defaulting to "auto" when empty or unrecognized.
 func NormalizeHardwareAccel(mode string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case HWAccelCPU:
-		return HWAccelCPU
-	case HWAccelNvidia:
-		return HWAccelNvidia
-	case HWAccelAMD:
-		return HWAccelAMD
-	case HWAccelIntel:
-		return HWAccelIntel
-	case HWAccelNVENC:
-		return HWAccelNVENC
-	case HWAccelVAAPI:
-		return HWAccelVAAPI
-	case HWAccelQSV:
-		return HWAccelQSV
-	default:
-		return HWAccelAuto
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if IsValidHardwareAccel(m) {
+		return m
 	}
+	return HWAccelAuto
 }
 
 // DefaultDiskReserveMB is the free space CloudVault never fills with

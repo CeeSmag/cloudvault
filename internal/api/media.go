@@ -195,6 +195,7 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 
 	meta, err := storage.GetVideoMetadata(fullPath)
 	if err != nil {
+		diag.LogError("VIDEO", err, "Failed to probe video metadata for %s", relPath)
 		ServerError(w, r, "Could not read this video's details", err)
 		return
 	}
@@ -292,6 +293,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		diag.LogError("VIDEO", err, "Failed to initialize video stream pipe for %s", relPath)
 		WriteError(w, r, http.StatusInternalServerError, "Failed to start streaming pipeline")
 		return
 	}
@@ -302,6 +304,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
+		diag.LogError("VIDEO", err, "Failed to start video stream transcoder for %s", relPath)
 		ServerError(w, r, "Failed to run video transcoder", err)
 		return
 	}
@@ -314,8 +317,11 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.CopyBuffer(w, stdout, buf)
 
 	if waitErr := cmd.Wait(); waitErr != nil && ctx.Err() == nil {
-		if stderrBuf.Len() > 0 && diag.IsVerboseDebug() {
-			diag.LogDebug("VIDEO", "ffmpeg streaming error (%v): %s", waitErr, stderrBuf.String())
+		errText := strings.TrimSpace(stderrBuf.String())
+		if errText != "" {
+			diag.LogWarn("VIDEO", "Video stream transcoder exited early on %s (%v): %s", relPath, waitErr, errText)
+		} else if diag.IsVerboseDebug() {
+			diag.LogDebug("VIDEO", "ffmpeg streaming error (%v)", waitErr)
 		}
 	}
 }

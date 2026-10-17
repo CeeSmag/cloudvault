@@ -433,10 +433,8 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 		}
 		return fmt.Sprintf("Trash retention set to %d days.", days), nil
 	case setHardwareAccel:
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "auto", "cpu", "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv":
-		default:
-			return "", errors.New("choose auto, cpu, nvidia, amd, or intel")
+		if !isValidHardwareAccel(value) {
+			return "", errors.New("choose auto, cpu, or an available GPU encoder")
 		}
 		norm := normalizeHardwareAccel(value)
 		cfg.HardwareAccel = norm

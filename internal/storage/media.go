@@ -416,37 +416,296 @@ func GetVideoMetadata(fullPath string) (VideoMetadata, error) {
 	return meta, nil
 }
 
-var (
-	hwDetectOnce sync.Once
-	hwDetected   string
-)
-
-// DetectBestHardwareEncoder probes available FFmpeg H.264 hardware encoders once
-// and caches the fastest working backend ("nvenc", "vaapi", "qsv", or "cpu").
-func DetectBestHardwareEncoder() string {
-	hwDetectOnce.Do(func() {
-		hwDetected = "cpu"
-		bin, err := exec.LookPath("ffmpeg")
-		if err != nil {
-			return
-		}
-		if probeHWEncoder(bin, "nvenc") {
-			hwDetected = "nvenc"
-			return
-		}
-		if probeHWEncoder(bin, "vaapi") {
-			hwDetected = "vaapi"
-			return
-		}
-		if probeHWEncoder(bin, "qsv") {
-			hwDetected = "qsv"
-			return
-		}
-	})
-	return hwDetected
+// TranscodeDevice describes an available video transcoding device on the host.
+type TranscodeDevice struct {
+	ID         string `json:"id"`                    // canonical config value: "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu", "cpu"
+	Name       string `json:"name"`                  // short badge name: "Nvidia dGPU", "AMD dGPU", "AMD iGPU", "Intel dGPU", "Intel iGPU", "CPU"
+	Vendor     string `json:"vendor"`                // "Nvidia", "AMD", "Intel", "CPU"
+	Kind       string `json:"kind"`                  // "dGPU", "iGPU", "CPU"
+	Encoder    string `json:"encoder"`               // ffmpeg backend: "nvenc", "vaapi", "qsv", "cpu"
+	RenderNode string `json:"render_node,omitempty"` // DRM render node e.g. "/dev/dri/renderD128"
+	Detail     string `json:"detail"`                // human-readable description for the TUI modal
+	IsDiscrete bool   `json:"is_discrete"`           // true for discrete GPUs (dGPU), false for iGPU/CPU
 }
 
-func probeHWEncoder(ffmpegBin, mode string) bool {
+// TranscodeResolution describes the resolved transcoding device and whether a fallback occurred.
+type TranscodeResolution struct {
+	Device         TranscodeDevice
+	Mode           string // "auto" or "manual"
+	Fallback       bool
+	FallbackReason string
+}
+
+func cpuTranscodeDevice() TranscodeDevice {
+	return TranscodeDevice{
+		ID:         "cpu",
+		Name:       "CPU",
+		Vendor:     "CPU",
+		Kind:       "CPU",
+		Encoder:    "cpu",
+		Detail:     "Universal software encoding (libx264)",
+		IsDiscrete: false,
+	}
+}
+
+var (
+	hwDetectOnce sync.Once
+	hwDevices    []TranscodeDevice
+)
+
+// DetectAvailableTranscodeDevices probes available FFmpeg H.264 hardware encoders
+// across all GPUs on the system once and caches the working devices ordered by:
+// 1. Discrete GPUs (dGPU)
+// 2. Integrated GPUs (iGPU)
+// 3. CPU software fallback (always included last)
+func DetectAvailableTranscodeDevices() []TranscodeDevice {
+	hwDetectOnce.Do(func() {
+		bin, _ := exec.LookPath("ffmpeg")
+		hwDevices = detectTranscodeDevices("/sys/class/drm", "/dev/dri", bin, probeHWEncoderOnNode)
+	})
+	out := make([]TranscodeDevice, len(hwDevices))
+	copy(out, hwDevices)
+	return out
+}
+
+func detectTranscodeDevices(
+	drmSysRoot, driDevRoot, ffmpegBin string,
+	probeFn func(ffmpegBin, encoder, renderNode string) bool,
+) []TranscodeDevice {
+	cpuDev := cpuTranscodeDevice()
+	if ffmpegBin == "" {
+		return []TranscodeDevice{cpuDev}
+	}
+
+	var dgpus []TranscodeDevice
+	var igpus []TranscodeDevice
+	seenID := make(map[string]bool)
+
+	addDevice := func(dev TranscodeDevice) {
+		if seenID[dev.ID] {
+			return
+		}
+		seenID[dev.ID] = true
+		if dev.IsDiscrete {
+			dgpus = append(dgpus, dev)
+		} else {
+			igpus = append(igpus, dev)
+		}
+	}
+
+	entries, _ := os.ReadDir(drmSysRoot)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "renderD") {
+			continue
+		}
+		sysDevPath := filepath.Join(drmSysRoot, name, "device")
+		renderNode := filepath.Join(driDevRoot, name)
+		vendor, isDiscrete := classifyDRMDevice(sysDevPath)
+		if vendor == "" {
+			continue
+		}
+
+		kind := "iGPU"
+		kindLong := "integrated GPU"
+		if isDiscrete {
+			kind = "dGPU"
+			kindLong = "discrete GPU"
+		}
+		id := strings.ToLower(vendor) + "-" + strings.ToLower(kind)
+		dispName := vendor + " " + kind
+
+		switch vendor {
+		case "Nvidia":
+			if probeFn(ffmpegBin, "nvenc", renderNode) {
+				addDevice(TranscodeDevice{
+					ID:         id,
+					Name:       dispName,
+					Vendor:     vendor,
+					Kind:       kind,
+					Encoder:    "nvenc",
+					RenderNode: renderNode,
+					Detail:     fmt.Sprintf("NVIDIA %s hardware encoding (NVENC)", kindLong),
+					IsDiscrete: isDiscrete,
+				})
+			} else if probeFn(ffmpegBin, "vaapi", renderNode) {
+				addDevice(TranscodeDevice{
+					ID:         id,
+					Name:       dispName,
+					Vendor:     vendor,
+					Kind:       kind,
+					Encoder:    "vaapi",
+					RenderNode: renderNode,
+					Detail:     fmt.Sprintf("NVIDIA %s hardware encoding (VAAPI)", kindLong),
+					IsDiscrete: isDiscrete,
+				})
+			}
+		case "AMD":
+			if probeFn(ffmpegBin, "vaapi", renderNode) {
+				addDevice(TranscodeDevice{
+					ID:         id,
+					Name:       dispName,
+					Vendor:     vendor,
+					Kind:       kind,
+					Encoder:    "vaapi",
+					RenderNode: renderNode,
+					Detail:     fmt.Sprintf("AMD %s hardware encoding (VAAPI)", kindLong),
+					IsDiscrete: isDiscrete,
+				})
+			}
+		case "Intel":
+			if probeFn(ffmpegBin, "vaapi", renderNode) {
+				addDevice(TranscodeDevice{
+					ID:         id,
+					Name:       dispName,
+					Vendor:     vendor,
+					Kind:       kind,
+					Encoder:    "vaapi",
+					RenderNode: renderNode,
+					Detail:     fmt.Sprintf("Intel %s hardware encoding (VAAPI)", kindLong),
+					IsDiscrete: isDiscrete,
+				})
+			} else if probeFn(ffmpegBin, "qsv", renderNode) {
+				addDevice(TranscodeDevice{
+					ID:         id,
+					Name:       dispName,
+					Vendor:     vendor,
+					Kind:       kind,
+					Encoder:    "qsv",
+					RenderNode: renderNode,
+					Detail:     fmt.Sprintf("Intel %s hardware encoding (QSV)", kindLong),
+					IsDiscrete: isDiscrete,
+				})
+			}
+		}
+	}
+
+	// Also check standalone NVENC if Nvidia proprietary driver did not expose a DRM renderD node.
+	if !seenID["nvidia-dgpu"] && probeFn(ffmpegBin, "nvenc", "") {
+		dgpus = append([]TranscodeDevice{{
+			ID:         "nvidia-dgpu",
+			Name:       "Nvidia dGPU",
+			Vendor:     "Nvidia",
+			Kind:       "dGPU",
+			Encoder:    "nvenc",
+			Detail:     "NVIDIA discrete GPU hardware encoding (NVENC)",
+			IsDiscrete: true,
+		}}, dgpus...)
+		seenID["nvidia-dgpu"] = true
+	}
+
+	result := make([]TranscodeDevice, 0, len(dgpus)+len(igpus)+1)
+	result = append(result, dgpus...)
+	result = append(result, igpus...)
+	result = append(result, cpuDev)
+	return result
+}
+
+// classifyDRMDevice inspects sysfs attributes for a DRM render node's device directory
+// and returns the vendor ("Nvidia", "AMD", "Intel", or "") and whether it is a discrete GPU (dGPU).
+func classifyDRMDevice(sysDevicePath string) (vendor string, isDiscrete bool) {
+	vendorRaw, err := os.ReadFile(filepath.Join(sysDevicePath, "vendor"))
+	if err != nil {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(string(vendorRaw))) {
+	case "0x10de":
+		return "Nvidia", true
+	case "0x1002":
+		vendor = "AMD"
+	case "0x8086":
+		vendor = "Intel"
+	default:
+		return "", false
+	}
+
+	realPath := sysDevicePath
+	if resolved, err := filepath.EvalSymlinks(sysDevicePath); err == nil && resolved != "" {
+		realPath = resolved
+	}
+	pciSlots := extractPCISlots(realPath)
+
+	if vendor == "Intel" {
+		if lmem, ok := readSysfsUint64(filepath.Join(sysDevicePath, "local_mem_size")); ok && lmem > 0 {
+			return "Intel", true
+		}
+		if vram, ok := readSysfsUint64(filepath.Join(sysDevicePath, "mem_info_vram_total")); ok && vram > 0 {
+			return "Intel", true
+		}
+		// Intel integrated GPUs sit directly on root bus 00 (e.g. 0000:00:02.0, 1 PCI hop).
+		// Discrete Intel Arc GPUs sit behind a PCIe root port bridge (>1 PCI hops).
+		if len(pciSlots) > 1 {
+			return "Intel", true
+		}
+		return "Intel", false
+	}
+
+	// AMD GPU classification (dGPU vs APU iGPU):
+	// 1. Hybrid laptop discrete display controllers use PCI class 0x0380xx.
+	if classRaw, err := os.ReadFile(filepath.Join(sysDevicePath, "class")); err == nil {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(classRaw))), "0x0380") {
+			return "AMD", true
+		}
+	}
+	// 2. AMD APUs sit directly on bus 00 or behind the internal SoC NBIO bridge 0000:00:08.1.
+	if len(pciSlots) == 1 {
+		return "AMD", false
+	}
+	if len(pciSlots) >= 2 && strings.HasSuffix(pciSlots[0], ":00:08.1") {
+		return "AMD", false
+	}
+	// 3. Dedicated VRAM size: discrete Radeon GPUs have > 2 GiB VRAM, whereas APU UMA carveouts are small.
+	if vram, ok := readSysfsUint64(filepath.Join(sysDevicePath, "mem_info_vram_total")); ok {
+		const twoGiB = 2 * 1024 * 1024 * 1024
+		return "AMD", vram > twoGiB
+	}
+	if len(pciSlots) >= 2 {
+		return "AMD", true
+	}
+	return "AMD", false
+}
+
+func readSysfsUint64(path string) (uint64, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+func extractPCISlots(path string) []string {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	var slots []string
+	for _, p := range parts {
+		if isPCISlot(p) {
+			slots = append(slots, strings.ToLower(p))
+		}
+	}
+	return slots
+}
+
+// isPCISlot reports whether s matches a Linux PCI address like "0000:00:02.0".
+func isPCISlot(s string) bool {
+	if len(s) != 12 || s[4] != ':' || s[7] != ':' || s[10] != '.' {
+		return false
+	}
+	for i, c := range s {
+		if i == 4 || i == 7 || i == 10 {
+			continue
+		}
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
+func probeHWEncoderOnNode(ffmpegBin, mode, renderNode string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -459,12 +718,15 @@ func probeHWEncoder(ffmpegBin, mode string) bool {
 			"-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", "h264_nvenc", "-f", "null", "-",
 		}
 	case "vaapi":
-		if _, err := os.Stat("/dev/dri/renderD128"); err != nil {
+		if renderNode == "" {
+			renderNode = "/dev/dri/renderD128"
+		}
+		if _, err := os.Stat(renderNode); err != nil {
 			return false
 		}
 		args = []string{
 			"-nostdin", "-hide_banner", "-loglevel", "error",
-			"-vaapi_device", "/dev/dri/renderD128",
+			"-vaapi_device", renderNode,
 			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
 			"-vf", "format=nv12,hwupload",
 			"-frames:v", "1", "-c:v", "h264_vaapi", "-f", "null", "-",
@@ -482,61 +744,90 @@ func probeHWEncoder(ffmpegBin, mode string) bool {
 	return exec.CommandContext(ctx, ffmpegBin, args...).Run() == nil
 }
 
-// DetectDRMDeviceVendor reads the PCI vendor ID of /dev/dri/renderD128 from sysfs
-// and returns "AMD", "Intel", "Nvidia", or "".
-func DetectDRMDeviceVendor() string {
-	data, err := os.ReadFile("/sys/class/drm/renderD128/device/vendor")
-	if err != nil {
-		return ""
+// ResolveTranscodeDevice resolves a configured hardware_accel value against the
+// detected available transcoding devices on the host.
+func ResolveTranscodeDevice(configured string) TranscodeResolution {
+	return ResolveTranscodeDeviceFromList(configured, DetectAvailableTranscodeDevices())
+}
+
+// ResolveTranscodeDeviceFromList resolves a configured hardware_accel value against
+// an explicit list of available devices (ordered dGPU -> iGPU -> CPU).
+func ResolveTranscodeDeviceFromList(configured string, available []TranscodeDevice) TranscodeResolution {
+	if len(available) == 0 {
+		available = []TranscodeDevice{cpuTranscodeDevice()}
 	}
-	switch strings.ToLower(strings.TrimSpace(string(data))) {
-	case "0x1002":
-		return "AMD"
-	case "0x8086":
-		return "Intel"
-	case "0x10de":
-		return "Nvidia"
-	default:
-		return ""
+	norm := strings.ToLower(strings.TrimSpace(configured))
+	if norm == "" || norm == "auto" {
+		return TranscodeResolution{
+			Device: available[0],
+			Mode:   "auto",
+		}
+	}
+	if norm == "cpu" {
+		for _, d := range available {
+			if d.ID == "cpu" {
+				return TranscodeResolution{Device: d, Mode: "manual"}
+			}
+		}
+		return TranscodeResolution{Device: cpuTranscodeDevice(), Mode: "manual"}
+	}
+
+	// 1. Exact ID match ("nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu").
+	for _, d := range available {
+		if strings.EqualFold(d.ID, norm) {
+			return TranscodeResolution{Device: d, Mode: "manual"}
+		}
+	}
+
+	// 2. Legacy vendor/encoder match ("nvidia", "amd", "intel", "nvenc", "vaapi", "qsv").
+	// Because available is ordered dGPU -> iGPU -> CPU, matching by vendor naturally prefers dGPU over iGPU.
+	for _, d := range available {
+		if d.ID == "cpu" {
+			continue
+		}
+		switch norm {
+		case "nvidia", "nvenc":
+			if strings.EqualFold(d.Vendor, "Nvidia") || d.Encoder == "nvenc" {
+				return TranscodeResolution{Device: d, Mode: "manual"}
+			}
+		case "amd":
+			if strings.EqualFold(d.Vendor, "AMD") {
+				return TranscodeResolution{Device: d, Mode: "manual"}
+			}
+		case "intel", "qsv":
+			if strings.EqualFold(d.Vendor, "Intel") || d.Encoder == "qsv" {
+				return TranscodeResolution{Device: d, Mode: "manual"}
+			}
+		case "vaapi":
+			if d.Encoder == "vaapi" {
+				return TranscodeResolution{Device: d, Mode: "manual"}
+			}
+		}
+	}
+
+	// 3. Configured manual device is not available on this host; fall back to best available (dGPU -> iGPU -> CPU).
+	best := available[0]
+	return TranscodeResolution{
+		Device:         best,
+		Mode:           "manual",
+		Fallback:       true,
+		FallbackReason: fmt.Sprintf("configured encoder %q is unavailable on this host; fell back to %s", norm, best.Name),
 	}
 }
 
-// AutoHardwareShortName returns the short display name ("Nvidia", "AMD", "Intel", or "CPU")
-// for the encoder automatically selected by DetectBestHardwareEncoder.
+// DetectBestHardwareEncoder returns the FFmpeg encoder backend ("nvenc", "vaapi", "qsv", or "cpu")
+// for the highest-priority device (dGPU -> iGPU -> CPU).
+func DetectBestHardwareEncoder() string {
+	return ResolveTranscodeDevice("auto").Device.Encoder
+}
+
+// AutoHardwareShortName returns the short display name with dGPU/iGPU indicator
+// (e.g. "Nvidia dGPU", "AMD dGPU", "AMD iGPU", "Intel iGPU", or "CPU") for Automatic mode.
 func AutoHardwareShortName() string {
-	switch DetectBestHardwareEncoder() {
-	case "nvenc":
-		return "Nvidia"
-	case "qsv":
-		return "Intel"
-	case "vaapi":
-		if v := DetectDRMDeviceVendor(); v != "" {
-			return v
-		}
-		return "Intel"
-	default:
-		return "CPU"
-	}
+	return ResolveTranscodeDevice("auto").Device.Name
 }
 
-// ResolveHardwareEncoder resolves a configured hardware acceleration setting
-// ("auto", "cpu", "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv") into a concrete FFmpeg encoder backend.
+// ResolveHardwareEncoder resolves a configured hardware acceleration setting into an FFmpeg encoder name.
 func ResolveHardwareEncoder(configured string) string {
-	switch strings.ToLower(strings.TrimSpace(configured)) {
-	case "cpu":
-		return "cpu"
-	case "nvidia", "nvenc":
-		return "nvenc"
-	case "amd", "vaapi":
-		return "vaapi"
-	case "intel":
-		if DetectBestHardwareEncoder() == "qsv" {
-			return "qsv"
-		}
-		return "vaapi"
-	case "qsv":
-		return "qsv"
-	default:
-		return DetectBestHardwareEncoder()
-	}
+	return ResolveTranscodeDevice(configured).Device.Encoder
 }

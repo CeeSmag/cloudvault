@@ -41,11 +41,19 @@ func GetDiagnosticsReport(cfg *Config) *DoctorReport {
 	if rep, err := FetchDaemonDiagnostics(cfg); err == nil && rep != nil {
 		return rep
 	}
+	hwMode := "auto"
+	if cfg != nil && cfg.HardwareAccel != "" {
+		hwMode = cfg.HardwareAccel
+	}
+	vtCheck := buildVideoTranscodingCheck(hwMode)
 	return &DoctorReport{
 		Timestamp:     time.Now(),
 		OverallStatus: "UNKNOWN",
-		Checks:        []DoctorCheckItem{},
-		Metrics:       map[string]any{},
+		Checks:        []DoctorCheckItem{vtCheck},
+		Metrics: map[string]any{
+			"video_transcoding": vtCheck.Details,
+		},
+		RecentErrors: GlobalLogBuffer.GetErrors(25),
 	}
 }
 
@@ -81,6 +89,11 @@ func GenerateDiagnosticReport(cfg *Config) string {
 	b.WriteString("\n--------------------------------------------------------------------------------\n")
 	b.WriteString("RUNTIME & HARDWARE METRICS:\n")
 	b.WriteString("--------------------------------------------------------------------------------\n")
+	if vt, ok := report.Metrics["video_transcoding"]; ok && vt != "" {
+		b.WriteString(fmt.Sprintf("Video Transcode:  %v\n", vt))
+	} else if cfg != nil {
+		b.WriteString(fmt.Sprintf("Video Transcode:  %s\n", describeHardwareAccelFull(cfg.HardwareAccel)))
+	}
 	b.WriteString(fmt.Sprintf("Goroutines:       %v\n", report.Metrics["goroutines"]))
 	b.WriteString(fmt.Sprintf("Heap Allocated:   %.2f MB\n", report.Metrics["heap_alloc_mb"]))
 	b.WriteString(fmt.Sprintf("System RAM Used:  %.2f MB\n", report.Metrics["sys_ram_mb"]))

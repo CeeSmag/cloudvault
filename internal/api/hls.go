@@ -32,23 +32,24 @@ const (
 )
 
 type hlsSession struct {
-	mu          sync.Mutex
-	key         string
-	relPath     string
-	fullPath    string
-	quality     string
-	cacheDir    string
-	meta        storage.VideoMetadata
-	hwEncoder   string
-	cmd         *exec.Cmd
-	cancel      context.CancelFunc
-	cleanupDiag func()
-	startSeg    int
-	endSeg      int
-	running     bool
-	lastAccess  time.Time
-	doneCh      chan struct{}
-	lastErr     string
+	mu            sync.Mutex
+	key           string
+	relPath       string
+	fullPath      string
+	quality       string
+	cacheDir      string
+	meta          storage.VideoMetadata
+	hwDevice      storage.TranscodeDevice
+	fallbackChain []storage.TranscodeDevice
+	cmd           *exec.Cmd
+	cancel        context.CancelFunc
+	cleanupDiag   func()
+	startSeg      int
+	endSeg        int
+	running       bool
+	lastAccess    time.Time
+	doneCh        chan struct{}
+	lastErr       string
 }
 
 type hlsManager struct {
@@ -94,6 +95,33 @@ func (m *hlsManager) reapIdleSessions() {
 	}
 }
 
+func buildSessionFallbackChain(hwAccelConfig string, available []storage.TranscodeDevice) (storage.TranscodeResolution, []storage.TranscodeDevice) {
+	res := storage.ResolveTranscodeDeviceFromList(hwAccelConfig, available)
+	if res.Mode == "auto" {
+		chain := make([]storage.TranscodeDevice, 0, len(available))
+		for i, d := range available {
+			if i == 0 || d.ID != chain[len(chain)-1].ID {
+				chain = append(chain, d)
+			}
+		}
+		if len(chain) == 0 {
+			chain = []storage.TranscodeDevice{res.Device}
+		}
+		return res, chain
+	}
+
+	chain := []storage.TranscodeDevice{res.Device}
+	if res.Device.ID != "cpu" {
+		for _, d := range available {
+			if d.ID == "cpu" {
+				chain = append(chain, d)
+				break
+			}
+		}
+	}
+	return res, chain
+}
+
 func (m *hlsManager) getOrCreateSession(
 	cacheRoot, relPath, fullPath, quality, hwAccelConfig string,
 	info os.FileInfo,
@@ -118,20 +146,28 @@ func (m *hlsManager) getOrCreateSession(
 
 	sessionDir := filepath.Join(cacheRoot, "hls", key)
 	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+		diag.LogError("VIDEO", err, "Failed to create HLS cache directory for %s", normRel)
 		return nil, fmt.Errorf("failed to create HLS cache directory: %w", err)
 	}
 
+	available := storage.DetectAvailableTranscodeDevices()
+	res, chain := buildSessionFallbackChain(hwAccelConfig, available)
+	if res.Fallback {
+		diag.LogWarn("VIDEO", "Video transcoding fallback for %s: %s", normRel, res.FallbackReason)
+	}
+
 	sess := &hlsSession{
-		key:        key,
-		relPath:    normRel,
-		fullPath:   fullPath,
-		quality:    quality,
-		cacheDir:   sessionDir,
-		meta:       meta,
-		hwEncoder:  storage.ResolveHardwareEncoder(hwAccelConfig),
-		startSeg:   -1,
-		endSeg:     -1,
-		lastAccess: time.Now(),
+		key:           key,
+		relPath:       normRel,
+		fullPath:      fullPath,
+		quality:       quality,
+		cacheDir:      sessionDir,
+		meta:          meta,
+		hwDevice:      res.Device,
+		fallbackChain: chain,
+		startSeg:      -1,
+		endSeg:        -1,
+		lastAccess:    time.Now(),
 	}
 	m.sessions[key] = sess
 	return sess, nil
@@ -195,11 +231,13 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	s.stopLocked()
 
 	if err := os.MkdirAll(s.cacheDir, 0755); err != nil {
+		diag.LogError("VIDEO", err, "Failed to ensure HLS cache directory for %s", s.relPath)
 		return fmt.Errorf("failed to ensure HLS cache dir: %w", err)
 	}
 
 	bin, err := exec.LookPath("ffmpeg")
 	if err != nil {
+		diag.LogError("VIDEO", err, "Video transcoding failed for %s: ffmpeg executable not found in PATH", s.relPath)
 		return fmt.Errorf("ffmpeg executable not found: %w", err)
 	}
 
@@ -208,7 +246,7 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	endSeg := startSeg + hlsBatchSegments - 1
 
 	ctx, cancel := context.WithCancel(context.Background())
-	args := buildHLSFFmpegArgs(s.fullPath, s.cacheDir, s.quality, s.hwEncoder, startSeg, startTime, batchDuration)
+	args := buildHLSFFmpegArgs(s.fullPath, s.cacheDir, s.quality, s.hwDevice, startSeg, startTime, batchDuration)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	var stderrBuf bytes.Buffer
@@ -216,11 +254,13 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 
 	if err := cmd.Start(); err != nil {
 		cancel()
+		diag.LogError("VIDEO", err, "Failed to start ffmpeg HLS process for %s (encoder: %s)", s.relPath, s.hwDevice.Name)
 		return fmt.Errorf("failed to start ffmpeg HLS process: %w", err)
 	}
 
 	streamID := fmt.Sprintf("hls-%s-%d", s.key[:8], startSeg)
-	cleanupDiag := diag.GlobalStreamTracker.RegisterStream(streamID, s.relPath, clientIP, "hls:"+s.quality+":"+s.hwEncoder)
+	qualityLabel := fmt.Sprintf("hls:%s:%s (%s)", s.quality, s.hwDevice.Name, s.hwDevice.Encoder)
+	cleanupDiag := diag.GlobalStreamTracker.RegisterStream(streamID, s.relPath, clientIP, qualityLabel)
 
 	doneCh := make(chan struct{})
 	s.cmd = cmd
@@ -243,7 +283,10 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 			}
 			if waitErr != nil && ctx.Err() == nil {
 				s.lastErr = strings.TrimSpace(stderrBuf.String())
-				if s.lastErr != "" && diag.IsVerboseDebug() {
+				if s.lastErr == "" {
+					s.lastErr = waitErr.Error()
+				}
+				if diag.IsVerboseDebug() {
 					diag.LogDebug("VIDEO", "HLS ffmpeg exited (%v): %s", waitErr, s.lastErr)
 				}
 			}
@@ -257,15 +300,19 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	return nil
 }
 
-func buildHLSFFmpegArgs(fullPath, cacheDir, quality, hwEncoder string, startSeg int, startTime, batchDuration float64) []string {
+func buildHLSFFmpegArgs(fullPath, cacheDir, quality string, dev storage.TranscodeDevice, startSeg int, startTime, batchDuration float64) []string {
 	args := []string{
 		"-nostdin",
 		"-hide_banner",
 		"-loglevel", "warning",
 	}
 
-	if hwEncoder == "vaapi" {
-		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
+	if dev.Encoder == "vaapi" {
+		renderNode := dev.RenderNode
+		if renderNode == "" {
+			renderNode = "/dev/dri/renderD128"
+		}
+		args = append(args, "-vaapi_device", renderNode)
 	}
 
 	if startTime > 0 {
@@ -304,7 +351,7 @@ func buildHLSFFmpegArgs(fullPath, cacheDir, quality, hwEncoder string, startSeg 
 		crf = "21"
 	}
 
-	switch hwEncoder {
+	switch dev.Encoder {
 	case "nvenc":
 		args = append(args,
 			"-vf", scaleExpr+",format=yuv420p",
@@ -362,6 +409,24 @@ func buildHLSFFmpegArgs(fullPath, cacheDir, quality, hwEncoder string, startSeg 
 	return args
 }
 
+// advanceFallbackDeviceLocked moves s.hwDevice to the next device in s.fallbackChain
+// (e.g. dGPU -> iGPU -> CPU) and returns true if a fallback device was available.
+func (s *hlsSession) advanceFallbackDeviceLocked() (storage.TranscodeDevice, bool) {
+	for i, d := range s.fallbackChain {
+		if d.ID == s.hwDevice.ID && i+1 < len(s.fallbackChain) {
+			next := s.fallbackChain[i+1]
+			s.hwDevice = next
+			return next, true
+		}
+	}
+	if s.hwDevice.ID != "cpu" {
+		cpuDev := storage.ResolveTranscodeDeviceFromList("cpu", nil).Device
+		s.hwDevice = cpuDev
+		return cpuDev, true
+	}
+	return s.hwDevice, false
+}
+
 // ensureSegment waits for seg_NNNNN.ts to be generated on disk, starting or
 // restarting the session's FFmpeg process if needed (including on seek or GPU fallback).
 func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string) (string, error) {
@@ -373,7 +438,8 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 		return segFile, nil
 	}
 
-	for attempt := 0; attempt < 2; attempt++ {
+	maxAttempts := 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		s.mu.Lock()
 		s.lastAccess = time.Now()
 
@@ -398,12 +464,10 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 				s.mu.Unlock()
 				return "", err
 			}
-		} else if seg >= s.endSeg-2 && !s.hasSegmentFile(s.endSeg) {
-			// Let the current batch finish seg.
 		}
 
 		doneCh := s.doneCh
-		hwUsed := s.hwEncoder
+		devUsed := s.hwDevice
 		s.mu.Unlock()
 
 		waitCtx, cancel := context.WithTimeout(ctx, hlsSegmentWaitMax)
@@ -416,6 +480,9 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 			case <-waitCtx.Done():
 				ticker.Stop()
 				cancel()
+				if ctx.Err() == nil {
+					diag.LogError("VIDEO", waitCtx.Err(), "Timed out waiting for HLS segment %d on %s (encoder: %s)", seg, s.relPath, devUsed.Name)
+				}
 				return "", waitCtx.Err()
 			case <-doneCh:
 				processExited = true
@@ -435,21 +502,31 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 			return segFile, nil
 		}
 
-		// If a hardware encoder failed to produce the segment, fall back to CPU automatically.
-		if hwUsed != "cpu" {
-			s.mu.Lock()
-			diag.LogWarn("VIDEO", "Hardware encoder %q failed on %s; falling back to CPU libx264", hwUsed, s.relPath)
-			s.hwEncoder = "cpu"
-			s.mu.Unlock()
-			continue
-		}
-
 		// Near the very end of the file, keyframe rounding may have placed the final
 		// frames into the preceding segment.
 		if seg > 0 && s.hasSegmentFile(seg-1) {
 			return s.segmentPath(seg - 1), nil
 		}
 
+		// If a hardware encoder failed to produce the segment, fall back along the chain (dGPU -> iGPU -> CPU).
+		s.mu.Lock()
+		lastErr := s.lastErr
+		if nextDev, ok := s.advanceFallbackDeviceLocked(); ok {
+			if lastErr != "" {
+				diag.LogWarn("VIDEO", "Hardware encoder %s (%s) failed on %s (%s); falling back to %s", devUsed.Name, devUsed.Encoder, s.relPath, lastErr, nextDev.Name)
+			} else {
+				diag.LogWarn("VIDEO", "Hardware encoder %s (%s) failed on %s; falling back to %s", devUsed.Name, devUsed.Encoder, s.relPath, nextDev.Name)
+			}
+			s.mu.Unlock()
+			continue
+		}
+		s.mu.Unlock()
+
+		var cause error
+		if lastErr != "" {
+			cause = fmt.Errorf("%s", lastErr)
+		}
+		diag.LogError("VIDEO", cause, "Video transcoding failed to generate segment %d for %s (encoder: %s)", seg, s.relPath, devUsed.Name)
 		break
 	}
 
@@ -504,6 +581,7 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 	quality := normalizeHLSQuality(r.URL.Query().Get("quality"))
 	meta, err := storage.GetVideoMetadata(fullPath)
 	if err != nil {
+		diag.LogError("VIDEO", err, "Failed to read video metadata for HLS playlist: %s", relPath)
 		ServerError(w, r, "Could not read video details for streaming", err)
 		return
 	}
@@ -647,6 +725,7 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 
 	bin, err := exec.LookPath("ffmpeg")
 	if err != nil {
+		diag.LogWarn("VIDEO", "Subtitle extraction unavailable for %s: ffmpeg not found in PATH", relPath)
 		WriteError(w, r, http.StatusNotFound, "Subtitle extractor unavailable")
 		return
 	}
@@ -666,6 +745,9 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 
 	out, err := cmd.Output()
 	if err != nil {
+		if r.Context().Err() == nil {
+			diag.LogWarn("VIDEO", "Failed to extract subtitle track %d from %s: %v", trackIdx, relPath, err)
+		}
 		WriteError(w, r, http.StatusNotFound, "Subtitle track could not be extracted")
 		return
 	}

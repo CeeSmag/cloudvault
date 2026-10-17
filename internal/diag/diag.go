@@ -365,13 +365,23 @@ func RunCloudVaultDoctor(cfg *config.Config, store *storage.Storage) DoctorRepor
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		addCheck("FFmpeg Transcoder", "WARN", "ffmpeg binary not found in PATH", "Missing ffmpeg")
+	} else if _, probeErr := exec.LookPath("ffprobe"); probeErr != nil {
+		addCheck("FFmpeg Transcoder", "WARN", "ffmpeg installed; ffprobe missing in PATH", "Install ffprobe for video stream and subtitle inspection")
 	} else {
 		addCheck("FFmpeg Transcoder", "PASS", fmt.Sprintf("Installed at %s", ffmpegPath), "")
 	}
 
+	hwMode := config.HWAccelAuto
+	if cfg != nil && cfg.HardwareAccel != "" {
+		hwMode = cfg.HardwareAccel
+	}
+	vtCheck := BuildVideoTranscodingCheck(hwMode)
+	addCheck(vtCheck.Name, vtCheck.Status, vtCheck.Details, vtCheck.Error)
+
 	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
 	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
+	report.Metrics["video_transcoding"] = vtCheck.Details
 
 	if hasFail {
 		report.OverallStatus = "CRITICAL"
@@ -382,4 +392,44 @@ func RunCloudVaultDoctor(cfg *config.Config, store *storage.Storage) DoctorRepor
 	}
 
 	return report
+}
+
+// BuildVideoTranscodingCheck inspects FFmpeg and hardware encoder availability for Video Transcoding.
+func BuildVideoTranscodingCheck(hwAccel string) DoctorCheckItem {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return DoctorCheckItem{
+			Name:    "Video Transcoding",
+			Status:  "WARN",
+			Details: "Unavailable (ffmpeg not found in PATH)",
+			Error:   "Install ffmpeg to enable on-the-fly HLS video transcoding",
+		}
+	}
+
+	available := storage.DetectAvailableTranscodeDevices()
+	res := storage.ResolveTranscodeDeviceFromList(hwAccel, available)
+
+	names := make([]string, 0, len(available))
+	for _, d := range available {
+		names = append(names, d.Name)
+	}
+	modeLabel := "Auto"
+	if res.Mode != "auto" {
+		modeLabel = "Manual"
+	}
+	details := fmt.Sprintf("%s - %s (%s) · Available: %s",
+		modeLabel, res.Device.Name, strings.ToUpper(res.Device.Encoder), strings.Join(names, ", "))
+
+	if res.Fallback {
+		return DoctorCheckItem{
+			Name:    "Video Transcoding",
+			Status:  "WARN",
+			Details: details,
+			Error:   res.FallbackReason,
+		}
+	}
+	return DoctorCheckItem{
+		Name:    "Video Transcoding",
+		Status:  "PASS",
+		Details: details,
+	}
 }

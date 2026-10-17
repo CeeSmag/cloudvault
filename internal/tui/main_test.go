@@ -51,7 +51,29 @@ func TestMain(m *testing.M) {
 	}
 	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
 	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
-	detectAutoHardwareName = func() string { return "AMD" }
+	detectAvailableDevices = func() []TranscodeDevice {
+		return []TranscodeDevice{
+			{
+				ID:         "amd-igpu",
+				Name:       "AMD iGPU",
+				Vendor:     "AMD",
+				Kind:       "iGPU",
+				Encoder:    "vaapi",
+				RenderNode: "/dev/dri/renderD128",
+				Detail:     "AMD integrated GPU hardware encoding (VAAPI)",
+				IsDiscrete: false,
+			},
+			{
+				ID:         "cpu",
+				Name:       "CPU",
+				Vendor:     "CPU",
+				Kind:       "CPU",
+				Encoder:    "cpu",
+				Detail:     "Universal software encoding (libx264)",
+				IsDiscrete: false,
+			},
+		}
+	}
 
 	if err := checkIsolated(); err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: refusing to run tests:", err)

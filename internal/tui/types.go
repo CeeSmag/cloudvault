@@ -197,29 +197,71 @@ func describeConfiguredUpload(cfg *Config) string {
 	return fmt.Sprintf("Unlimited (free − %s)", describeMB(cfg.DiskReserveMB))
 }
 
-var detectAutoHardwareName = storage.AutoHardwareShortName
+type TranscodeDevice = storage.TranscodeDevice
+
+var (
+	detectAvailableDevices     = storage.DetectAvailableTranscodeDevices
+	buildVideoTranscodingCheck = diag.BuildVideoTranscodingCheck
+)
+
+func availableManualDevices() []TranscodeDevice {
+	devs := detectAvailableDevices()
+	hasCPU := false
+	out := make([]TranscodeDevice, 0, len(devs)+1)
+	for _, d := range devs {
+		if d.ID == "cpu" {
+			hasCPU = true
+		}
+		out = append(out, d)
+	}
+	if !hasCPU {
+		out = append(out, TranscodeDevice{
+			ID:         "cpu",
+			Name:       "CPU",
+			Vendor:     "CPU",
+			Kind:       "CPU",
+			Encoder:    "cpu",
+			Detail:     "Universal software encoding (libx264)",
+			IsDiscrete: false,
+		})
+	}
+	return out
+}
+
+func isValidHardwareAccel(mode string) bool {
+	return config.IsValidHardwareAccel(mode)
+}
 
 func normalizeHardwareAccel(mode string) string {
 	return config.NormalizeHardwareAccel(mode)
 }
 
 func hardwareAccelShortName(mode string) string {
-	switch normalizeHardwareAccel(mode) {
-	case "cpu":
+	devs := availableManualDevices()
+	norm := normalizeHardwareAccel(mode)
+	if norm == "auto" {
+		return storage.ResolveTranscodeDeviceFromList("auto", devs).Device.Name
+	}
+	if norm == "cpu" {
 		return "CPU"
-	case "nvidia", "nvenc":
-		return "Nvidia"
-	case "amd":
-		return "AMD"
-	case "intel", "qsv":
-		return "Intel"
-	case "vaapi":
-		if v := storage.DetectDRMDeviceVendor(); v != "" {
-			return v
-		}
-		return "Intel"
+	}
+	res := storage.ResolveTranscodeDeviceFromList(norm, devs)
+	if !res.Fallback {
+		return res.Device.Name
+	}
+	switch norm {
+	case "nvidia-dgpu", "nvidia", "nvenc":
+		return "Nvidia dGPU"
+	case "amd-dgpu":
+		return "AMD dGPU"
+	case "amd-igpu", "amd":
+		return "AMD iGPU"
+	case "intel-dgpu":
+		return "Intel dGPU"
+	case "intel-igpu", "intel", "qsv", "vaapi":
+		return "Intel iGPU"
 	default:
-		return detectAutoHardwareName()
+		return res.Device.Name
 	}
 }
 

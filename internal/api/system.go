@@ -237,7 +237,9 @@ func (s *Server) handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(detail, "btrfs") || strings.Contains(detail, "ext4") || strings.Contains(detail, "xfs") {
 			report.Checks[i].Details = "Storage is writable and healthy"
 		}
-		report.Checks[i].Error = ""
+		if strings.Contains(report.Checks[i].Error, "/home/") || strings.Contains(report.Checks[i].Error, "/usr/") {
+			report.Checks[i].Error = ""
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(report)

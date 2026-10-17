@@ -58,23 +58,10 @@ type btTyped struct {
 }
 
 // btHwAccel is the two-step Video Transcoding (HLS) selector pop-up:
-// step 0 chooses Automatic vs Manual; step 1 chooses the manual encoder.
+// step 0 chooses Automatic vs Manual; step 1 chooses from available manual encoders.
 type btHwAccel struct {
 	step   int // 0 = Automatic vs Manual, 1 = Manual encoder list
 	cursor int // highlighted row in the active step
-}
-
-type btHwEncoderChoice struct {
-	value  string
-	label  string
-	detail string
-}
-
-var btManualEncoders = []btHwEncoderChoice{
-	{value: "nvidia", label: "Nvidia", detail: "NVIDIA GPU hardware encoding (NVENC)"},
-	{value: "amd", label: "AMD", detail: "AMD GPU hardware encoding (VAAPI)"},
-	{value: "intel", label: "Intel", detail: "Intel GPU hardware encoding (VAAPI / QSV)"},
-	{value: "cpu", label: "CPU", detail: "Universal software encoding (libx264)"},
 }
 
 // btModalWidth is how wide a pop-up may be: the asked-for width, or the
@@ -346,13 +333,21 @@ func (m *btModel) hwAccelKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 
-	n := len(btManualEncoders)
+	devs := availableManualDevices()
+	n := len(devs)
+	if n == 0 {
+		m.closeModal()
+		return nil
+	}
+	if hw.cursor < 0 || hw.cursor >= n {
+		hw.cursor = 0
+	}
 	switch key {
 	case "up", "k", "shift+tab":
 		hw.cursor = (hw.cursor - 1 + n) % n
 	case "down", "j", "tab":
 		hw.cursor = (hw.cursor + 1) % n
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		idx := int(key[0] - '1')
 		if idx >= 0 && idx < n {
 			hw.cursor = idx
@@ -364,16 +359,18 @@ func (m *btModel) hwAccelKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeModal()
 	case "enter", "space":
 		if hw.cursor >= 0 && hw.cursor < n {
-			return m.applyHwAccel(btManualEncoders[hw.cursor].value)
+			return m.applyHwAccel(devs[hw.cursor].ID)
 		}
 	}
 	return nil
 }
 
 func (m *btModel) currentManualEncoderIndex() int {
-	name := hardwareAccelShortName(m.cfg.HardwareAccel)
-	for i, enc := range btManualEncoders {
-		if strings.EqualFold(enc.label, name) {
+	devs := availableManualDevices()
+	curMode := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	curName := hardwareAccelShortName(curMode)
+	for i, dev := range devs {
+		if strings.EqualFold(dev.ID, curMode) || strings.EqualFold(dev.Name, curName) {
 			return i
 		}
 	}
@@ -515,6 +512,12 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 		return []string{btTrunc(line, inner), desc}
 	}
 
+	devs := availableManualDevices()
+	availNames := make([]string, 0, len(devs))
+	for _, dev := range devs {
+		availNames = append(availNames, dev.Name)
+	}
+
 	if hw.step == 0 {
 		body := btWrap("Choose how CloudVault transcodes non-native videos (.mkv, .avi, HEVC) for on-the-fly browser playback:", inner)
 		body = append(body, "")
@@ -531,7 +534,7 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 			1,
 			autoLbl,
 			autoBadge,
-			"Automatically uses detected GPU (Nvidia, AMD, Intel) or CPU",
+			"Prioritizes discrete GPU (dGPU) → integrated GPU (iGPU) → CPU",
 			hw.cursor == 0,
 		)...)
 
@@ -548,7 +551,7 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 			2,
 			manLbl,
 			manBadge,
-			"Pick Nvidia, AMD, Intel, or CPU manually",
+			"Available on this system: "+strings.Join(availNames, ", "),
 			hw.cursor == 1,
 		)...)
 
@@ -556,14 +559,15 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 		return btClipHeight(btPopup("Video Transcoding Mode", topBadge, w, body), rows)
 	}
 
-	body := btWrap("Select the GPU or CPU encoder for on-the-fly HLS video streaming. If a GPU encoder is unavailable at runtime, CloudVault automatically falls back to CPU:", inner)
+	cursor := min(max(hw.cursor, 0), max(len(devs)-1, 0))
+	body := btWrap("Select an available encoder for on-the-fly HLS video streaming (only hardware available on this machine is shown):", inner)
 	body = append(body, "")
-	for i, enc := range btManualEncoders {
+	for i, dev := range devs {
 		badge := ""
-		if curMode != "auto" && strings.EqualFold(curName, enc.label) {
+		if curMode != "auto" && (strings.EqualFold(curMode, dev.ID) || strings.EqualFold(curName, dev.Name)) {
 			badge = stGreen.Render("[✓ active]")
 		}
-		body = append(body, renderChoice(i+1, stGreen.Render(enc.label), badge, enc.detail, hw.cursor == i)...)
+		body = append(body, renderChoice(i+1, stGreen.Render(dev.Name), badge, dev.Detail, cursor == i)...)
 	}
 	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Save    "+stMuted.Render("b")+" Back    "+stMuted.Render("Esc")+" Cancel", inner))
 	return btClipHeight(btPopup("Manual Video Encoder", topBadge, w, body), rows)
