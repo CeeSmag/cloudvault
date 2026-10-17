@@ -3,7 +3,6 @@ import { computed, ref } from 'vue'
 import { useFileStore } from '../../stores/files'
 import { useToastStore } from '../../stores/toast'
 import { useUploadStore } from '../../stores/upload'
-import { useOptimizeStore } from '../../stores/optimize'
 import { errorMessage, formatBytes } from '../../utils'
 import ConfirmModal from '../modals/ConfirmModal.vue'
 import {
@@ -18,16 +17,15 @@ import {
 const fileStore = useFileStore()
 const toast = useToastStore()
 const uploadStore = useUploadStore()
-const optimizeStore = useOptimizeStore()
 
 // Only files selected: normal Download or Zip. Any folder selected: Zip only
 // (folders download only as a zip).
 const hasFolder = computed(() => fileStore.selectedItems.some((i) => i.is_dir))
 
-// The upload and conversion windows sit at the bottom of a phone screen and
-// covered this bar. While one of them is up the bar moves under the header
-// instead; on wider screens they do not overlap and it stays at the bottom.
-const hudVisible = computed(() => uploadStore.isVisible || optimizeStore.isHUDVisible)
+// The upload window sits at the bottom of a phone screen and covered this bar.
+// While it is up the bar moves under the header instead; on wider screens they
+// do not overlap and it stays at the bottom.
+const hudVisible = computed(() => uploadStore.isVisible)
 
 const showTrashConfirm = ref(false)
 const isTrashing = ref(false)

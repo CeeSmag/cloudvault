@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import Sidebar from './components/layout/Sidebar.vue'
 import UploadHUD from './components/upload/UploadHUD.vue'
-import OptimizeHUD from './components/video/OptimizeHUD.vue'
 import ConflictModal from './components/upload/ConflictModal.vue'
 import ToastHost from './components/common/ToastHost.vue'
 
@@ -41,9 +40,6 @@ function focusMain() {
 
     <!-- Global Floating Upload HUD -->
     <UploadHUD />
-
-    <!-- Global Floating Video Optimization HUD -->
-    <OptimizeHUD />
 
     <!-- Global Upload Conflict Modal -->
     <ConflictModal />

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Removed
+- Manual background `_web.mp4` video conversion (`/api/fs/video/optimize`, `OptimizeHUD.vue`, `optimize.ts`, and the "Optimize for Web" context menu option) removed in favor of instant on-the-fly HLS streaming that plays any video without duplicating files in user folders.
 - Removed obsolete historical audit report (`docs/audit-report.md`).
 - Legacy terminal dashboard completely removed in favor of the Bubble Tea dashboard:
   - Removed the legacy ANSI/Canvas engine, views, modals, and test files (`tui_app.go`, `tui_canvas.go`, `tui_dashview.go`, `tui_debugview.go`, `tui_graph.go`, `tui_modals.go`, `tui_panel.go`, `tui_term.go`, `tui_text.go`, `tui_views.go`, and legacy tests).
@@ -14,6 +15,10 @@ All notable changes to this project are documented here. The format follows
   - Reorganized active dashboard backend files to idiomatic names (`backend.go`, `data.go`, `series.go`, `tailscale.go`, `system_metrics.go`).
 
 ### Added
+- On-the-fly HLS (`.m3u8` + MPEG-TS `.ts` segments) video streaming for universal mobile and desktop browser playback (`internal/api/hls.go`, `VideoPlayer.vue`):
+  - Generates a full virtual VOD playlist upfront (`/api/fs/video/hls/index.m3u8`) from `ffprobe` duration so mobile browsers (iOS Safari native HLS and Android/desktop via bundled `hls.js`) immediately display the complete video timeline and can seek to any timestamp on the fly (`/api/fs/video/hls/segment`).
+  - Automatic and manual hardware acceleration configuration (`hardware_accel` in `couldvault-config.json`: `"auto"`, `"cpu"`, `"nvenc"`, `"vaapi"`, `"qsv"`) with runtime encoder probing and automatic fallback to CPU `libx264`.
+  - On-the-fly embedded text subtitle extraction to WebVTT (`/api/fs/video/subtitles`) for `.mkv` and other containers.
 - Direct live debug logging in dashboard mode: passing `--debug` (or aliases `--livedebug`, `--live-debug`, `--live-logs`, `--logs`) now launches the interactive terminal directly into the live activity and event log stream (`[12] Diagnostics & Logs` → `[2] Live Logs`), automatically synchronizing debug mode with the background service and enabling natural step-back navigation.
 - Established `RULES.md` in repository root defining mandatory Go standard layout, domain-driven package organization prohibiting generic packages like `utils`, `%w` error wrapping, and race detector rules.
 - Client Application Developer Guide (`docs/client-api.md`): comprehensive protocol and REST/WebDAV specification for client application developers (such as VaultDrive, mobile apps, and third-party integrations), covering server discovery, HMAC/Bearer authentication, directory listing pagination and caching, POSIX metadata, atomic file operations, resumable uploads, and error codes.

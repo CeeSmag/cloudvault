@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import type { FileItem, VideoMetadata } from '../../types'
+import type Hls from 'hls.js'
+import type { FileItem, VideoMetadata, SubtitleTrack } from '../../types'
 import { api } from '../../api/client'
-import { useOptimizeStore } from '../../stores/optimize'
 import { formatBytes } from '../../utils'
 import {
   Download,
@@ -12,8 +12,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  Sparkles,
-  Loader2
+  Captions
 } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -25,13 +24,9 @@ const emit = defineEmits<{
   (e: 'change-item', item: FileItem): void
 }>()
 
-const optimizeStore = useOptimizeStore()
-
 type StreamMode = 'auto' | 'direct' | 'stream_fast' | 'stream_720p' | 'stream_480p'
 
-// Internal reactive item tracking to keep UI and playback state completely in sync
 const activeItem = ref<FileItem>({ ...props.item })
-
 const currentMode = ref<StreamMode>('auto')
 const metadata = ref<VideoMetadata | null>(null)
 const isLoadingMeta = ref(true)
@@ -41,76 +36,58 @@ const errorMessage = ref('')
 const isModeDropdownOpen = ref(false)
 
 const videoRef = ref<HTMLVideoElement | null>(null)
+let hlsInstance: Hls | null = null
+let activeHLSPath: string | null = null
 
-// Check if currently playing file is already web-optimized
-const isCurrentFileWebOptimized = computed(() => {
-  return activeItem.value.name.toLowerCase().endsWith('_web.mp4')
-})
-
-// Background optimization state from store
-const currentJob = computed(() => optimizeStore.getJob(activeItem.value.path))
-const isJobConverting = computed(() => !isCurrentFileWebOptimized.value && currentJob.value?.status === 'converting')
-const isJobReady = computed(() => {
-  if (isCurrentFileWebOptimized.value) return false
-  return (
-    currentJob.value?.status === 'completed' ||
-    currentJob.value?.status === 'exists' ||
-    !!currentJob.value?.already_exists
-  )
-})
-
-// Check if file is non-native format (MKV, AVI, etc.)
+// Check if file is a container that browsers cannot direct-play natively
 const ext = computed(() => {
   const parts = activeItem.value.name.toLowerCase().split('.')
   return parts.length > 1 ? parts.pop() || '' : ''
 })
 
 const isKnownIncompatibleContainer = computed(() => {
-  return ['mkv', 'avi', 'flv', 'wmv', 'ts', 'vob'].includes(ext.value)
+  return ['mkv', 'avi', 'flv', 'wmv', 'ts', 'vob', 'mov'].includes(ext.value)
+})
+
+const subtitleTracks = computed<SubtitleTrack[]>(() => {
+  return metadata.value?.subtitles || []
 })
 
 const effectiveMode = computed<StreamMode>(() => {
   if (currentMode.value !== 'auto') {
     return currentMode.value
   }
-  // In auto mode:
-  // 1. Web-optimized MP4 files ALWAYS direct play with FastStart native decode
-  if (isCurrentFileWebOptimized.value) {
-    return 'direct'
-  }
-  // 2. Incompatible containers default to fast remux stream
+  // 1. Incompatible containers (MKV, AVI, MOV, etc.) always stream via on-the-fly HLS
   if (isKnownIncompatibleContainer.value) {
     return 'stream_fast'
   }
-  if (metadata.value?.needs_stream) {
-    return 'stream_fast'
-  }
-  // 3. Large non-faststart files start faster via fast stream
-  if ((activeItem.value.size || 0) > 80 * 1024 * 1024 && metadata.value && !metadata.value.is_faststart) {
-    return 'stream_fast'
+  // 2. Probed metadata says it needs on-the-fly HLS streaming
+  if (metadata.value) {
+    if (metadata.value.can_direct_play === false || metadata.value.needs_stream) {
+      return 'stream_fast'
+    }
+    if ((activeItem.value.size || 0) > 80 * 1024 * 1024 && !metadata.value.is_faststart) {
+      return 'stream_fast'
+    }
   }
   return 'direct'
 })
 
-const videoSrc = computed(() => {
-  const p = encodeURIComponent(activeItem.value.path)
+const hlsQuality = computed<'original' | '720p' | '480p'>(() => {
   switch (effectiveMode.value) {
-    case 'stream_fast':
-      return `/api/fs/video/stream?path=${p}&quality=original`
     case 'stream_720p':
-      return `/api/fs/video/stream?path=${p}&quality=720p`
+      return '720p'
     case 'stream_480p':
-      return `/api/fs/video/stream?path=${p}&quality=480p`
-    case 'direct':
+      return '480p'
     default:
-      return `/api/fs/raw?path=${p}`
+      return 'original'
   }
 })
 
 const modeLabel = computed(() => {
   switch (effectiveMode.value) {
     case 'stream_fast':
-      return '⚡ Fast Stream (Instant)'
+      return '⚡ Instant Stream (Original)'
     case 'stream_720p':
       return '📱 720p (Mobile/Smooth)'
     case 'stream_480p':
@@ -124,7 +101,7 @@ const modeLabel = computed(() => {
 const shortModeLabel = computed(() => {
   switch (effectiveMode.value) {
     case 'stream_fast':
-      return 'Fast'
+      return 'Auto HLS'
     case 'stream_720p':
       return '720p'
     case 'stream_480p':
@@ -135,26 +112,100 @@ const shortModeLabel = computed(() => {
   }
 })
 
-function formatEta(seconds?: number): string {
-  if (!seconds || seconds <= 0) return 'calculating...'
-  if (seconds < 60) return `~${seconds}s left`
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  return `~${mins}m ${secs}s left`
+function subtitleLabel(sub: SubtitleTrack): string {
+  if (sub.title && sub.language) return `${sub.title} (${sub.language.toUpperCase()})`
+  if (sub.title) return sub.title
+  if (sub.language) return sub.language.toUpperCase()
+  return `Track ${sub.index + 1}`
+}
+
+function destroyHls(stopServerSession = false) {
+  if (hlsInstance) {
+    hlsInstance.destroy()
+    hlsInstance = null
+  }
+  if (stopServerSession && activeHLSPath) {
+    const pathToStop = activeHLSPath
+    activeHLSPath = null
+    api.stopHLSStream(pathToStop)
+  }
+}
+
+async function attachPlaybackSource(resumeTime = 0) {
+  const videoEl = videoRef.value
+  if (!videoEl) return
+
+  destroyHls(false)
+  hasError.value = false
+  isBuffering.value = true
+
+  if (effectiveMode.value === 'direct') {
+    videoEl.src = api.getRawUrl(activeItem.value.path)
+    videoEl.load()
+    if (resumeTime > 0) {
+      videoEl.currentTime = resumeTime
+    }
+    videoEl.play()?.catch(() => {})
+    return
+  }
+
+  // On-the-fly HLS VOD streaming (works for MKV, AVI, HEVC, 10-bit, etc.)
+  const m3u8Url = api.getHLSPlaylistUrl(activeItem.value.path, hlsQuality.value)
+  activeHLSPath = activeItem.value.path
+
+  try {
+    const HlsClass = (await import('hls.js')).default
+    if (HlsClass && HlsClass.isSupported()) {
+      const hls = new HlsClass({
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        startPosition: resumeTime > 0 ? resumeTime : -1
+      })
+      hlsInstance = hls
+
+      hls.on(HlsClass.Events.MANIFEST_PARSED, () => {
+        videoEl.play()?.catch(() => {})
+      })
+
+      hls.on(HlsClass.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return
+        if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError()
+        } else {
+          handleVideoError()
+        }
+      })
+
+      hls.loadSource(m3u8Url)
+      hls.attachMedia(videoEl)
+      return
+    }
+  } catch {
+    // Fall through to native HLS (iOS Safari / WebKit)
+  }
+
+  // Native HLS support (iOS Safari, iPadOS, macOS Safari)
+  videoEl.src = m3u8Url
+  videoEl.load()
+  if (resumeTime > 0) {
+    const onLoadedMeta = () => {
+      videoEl.currentTime = resumeTime
+      videoEl.removeEventListener('loadedmetadata', onLoadedMeta)
+    }
+    videoEl.addEventListener('loadedmetadata', onLoadedMeta)
+  }
+  videoEl.play()?.catch(() => {})
 }
 
 async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
+  destroyHls(true)
   activeItem.value = { ...item }
   hasError.value = false
   errorMessage.value = ''
   isBuffering.value = true
-  currentMode.value = item.name.toLowerCase().endsWith('_web.mp4') ? 'direct' : preferredMode
+  currentMode.value = preferredMode
   metadata.value = null
   isLoadingMeta.value = true
-
-  if (!item.name.toLowerCase().endsWith('_web.mp4')) {
-    optimizeStore.checkStatus(item.path).catch(() => {})
-  }
 
   try {
     const meta = await api.getVideoInfo(item.path)
@@ -166,15 +217,9 @@ async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
   }
 
   await nextTick()
-  if (videoRef.value) {
-    videoRef.value.load()
-    videoRef.value.play()?.catch(() => {
-      // Autoplay blocked: the user starts playback with the controls.
-    })
-  }
+  await attachPlaybackSource(0)
 }
 
-// Watch for external item changes (e.g. user navigation)
 watch(
   () => props.item,
   (newItem) => {
@@ -190,106 +235,38 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  destroyHls(true)
   if (videoRef.value) {
     videoRef.value.pause()
-    videoRef.value.src = ''
+    videoRef.value.removeAttribute('src')
     videoRef.value.load()
   }
 })
 
-function setMode(mode: StreamMode) {
+async function setMode(mode: StreamMode) {
+  const resumeTime = videoRef.value?.currentTime || 0
   currentMode.value = mode
   isModeDropdownOpen.value = false
-  hasError.value = false
-  isBuffering.value = true
-  if (videoRef.value) {
-    videoRef.value.load()
-    videoRef.value.play()?.catch(() => {})
-  }
+  await attachPlaybackSource(resumeTime)
 }
 
 function handleVideoError() {
+  if (isLoadingMeta.value) return
   console.warn('Video error on mode:', effectiveMode.value, 'for file:', activeItem.value.name)
-  // 1. If direct play errored on a non-stream mode:
+
+  // 1. If direct play failed, switch to on-the-fly HLS stream automatically
   if (effectiveMode.value === 'direct') {
-    if (!isCurrentFileWebOptimized.value) {
-      setMode('stream_fast')
-      return
-    } else {
-      setMode('stream_720p')
-      return
-    }
+    setMode('stream_fast')
+    return
   }
-  // 2. If fast stream remux errored:
+  // 2. If original quality HLS stream failed, try 720p HLS stream
   if (effectiveMode.value === 'stream_fast') {
     setMode('stream_720p')
     return
   }
   isBuffering.value = false
   hasError.value = true
-  errorMessage.value = 'Playback failed. Your browser cannot decode this format directly. Try 720p or 480p mobile stream below.'
-}
-
-async function playOptimizedVersion() {
-  const job = currentJob.value
-  const targetPath = job?.dest_path || job?.target_path
-  const targetName = job?.dest_filename || job?.target || `${activeItem.value.name}_web.mp4`
-  if (!targetPath) return
-
-  // 1. Reset error state immediately so error modal vanishes!
-  hasError.value = false
-  errorMessage.value = ''
-  currentMode.value = 'direct'
-  isBuffering.value = true
-
-  // 2. Fetch real file properties (size) in background
-  let realSize = activeItem.value.size || 0
-  try {
-    const prop = await api.getProperties(targetPath)
-    if (prop && prop.size) realSize = prop.size
-  } catch {
-    // keep the size we already have
-  }
-
-  const newItem: FileItem = {
-    name: targetName,
-    path: targetPath,
-    is_dir: false,
-    size: realSize,
-    mime_type: 'video/mp4',
-    created_at: Date.now(),
-    modified_at: Date.now(),
-    permissions: '-rw-r--r--'
-  }
-
-  activeItem.value = newItem
-  emit('change-item', newItem)
-
-  // 3. User gesture synchronous play!
-  if (videoRef.value) {
-    videoRef.value.src = api.getRawUrl(targetPath)
-    videoRef.value.load()
-    videoRef.value.play()?.catch((err) => {
-      console.warn('Direct play catch:', err)
-    })
-  }
-
-  // 4. Update metadata in background
-  api.getVideoInfo(targetPath).then((m) => {
-    metadata.value = m
-  }).catch(() => {})
-}
-
-async function triggerOptimize() {
-  if (isJobConverting.value) return
-  try {
-    const job = await optimizeStore.startOptimization(activeItem.value.path)
-    if (job.status === 'exists' || job.already_exists) {
-      playOptimizedVersion()
-    }
-  } catch (err) {
-    console.warn('Could not start optimization:', err)
-  }
+  errorMessage.value = 'Playback failed. Try switching to 720p or 480p stream below, or download the file directly.'
 }
 </script>
 
@@ -308,6 +285,9 @@ async function triggerOptimize() {
             <span>{{ formatBytes(activeItem.size || 0) }}</span>
             <span v-if="metadata?.duration" class="text-slate-500">• {{ Math.floor(metadata.duration / 60) }}m {{ Math.floor(metadata.duration % 60) }}s</span>
             <span v-if="metadata?.video_codec" class="text-slate-500 hidden sm:inline">• {{ metadata.video_codec.toUpperCase() }}</span>
+            <span v-if="subtitleTracks.length > 0" class="text-purple-400 hidden sm:inline-flex items-center gap-1">
+              • <Captions :size="12" /> {{ subtitleTracks.length }} CC
+            </span>
           </span>
         </div>
       </div>
@@ -353,23 +333,11 @@ async function triggerOptimize() {
                 <div>
                   <div class="flex items-center gap-1.5 font-medium">
                     <Zap :size="13" class="text-amber-400" />
-                    <span>Fast Stream (Remux)</span>
+                    <span>Instant Stream (HLS)</span>
                   </div>
-                  <div class="text-[10px] text-slate-400">Instant startup for large files & MKV</div>
+                  <div class="text-[10px] text-slate-400">Plays MKV & any format on the fly</div>
                 </div>
                 <Check v-if="effectiveMode === 'stream_fast'" :size="15" class="text-amber-400 shrink-0" />
-              </button>
-
-              <button
-                @click="setMode('direct')"
-                class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-vault-800 text-left transition-colors"
-                :class="effectiveMode === 'direct' ? 'bg-vault-800 text-primary-300 font-semibold' : 'text-slate-300'"
-              >
-                <div>
-                  <div class="font-medium">Direct Play (Raw File)</div>
-                  <div class="text-[10px] text-slate-400">Plays original un-transcoded file</div>
-                </div>
-                <Check v-if="effectiveMode === 'direct'" :size="15" class="text-primary-400 shrink-0" />
               </button>
 
               <button
@@ -395,38 +363,21 @@ async function triggerOptimize() {
                 </div>
                 <Check v-if="effectiveMode === 'stream_480p'" :size="15" class="text-sky-400 shrink-0" />
               </button>
+
+              <button
+                @click="setMode('direct')"
+                class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-vault-800 text-left transition-colors"
+                :class="effectiveMode === 'direct' ? 'bg-vault-800 text-primary-300 font-semibold' : 'text-slate-300'"
+              >
+                <div>
+                  <div class="font-medium">Direct Play (Raw File)</div>
+                  <div class="text-[10px] text-slate-400">Plays original un-transcoded file</div>
+                </div>
+                <Check v-if="effectiveMode === 'direct'" :size="15" class="text-primary-400 shrink-0" />
+              </button>
             </div>
           </div>
         </div>
-
-        <!-- Optimize Button / Status (Desktop / Tablet) -->
-        <button
-          v-if="!isCurrentFileWebOptimized && isJobReady"
-          @click="playOptimizedVersion"
-          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700 text-purple-200 rounded-lg text-xs font-medium transition-colors shadow-xs"
-          title="Play web-optimized MP4"
-        >
-          <Sparkles :size="14" class="text-purple-400" />
-          <span>Play Web MP4</span>
-        </button>
-
-        <div
-          v-else-if="!isCurrentFileWebOptimized && isJobConverting"
-          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-950/70 border border-purple-800 text-purple-300 rounded-lg text-xs font-mono"
-        >
-          <Loader2 :size="14" class="animate-spin text-purple-400" />
-          <span>Converting: {{ currentJob?.progress?.toFixed(0) || 0 }}%</span>
-        </div>
-
-        <button
-          v-else-if="!isCurrentFileWebOptimized && (isKnownIncompatibleContainer || (metadata && (!metadata.is_faststart || metadata.needs_stream)))"
-          @click="triggerOptimize"
-          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 text-purple-300 hover:text-purple-200 rounded-lg text-xs font-medium transition-colors"
-          title="Create permanent web-optimized MP4"
-        >
-          <Sparkles :size="14" class="text-purple-400" />
-          <span>Optimize Video</span>
-        </button>
 
         <!-- Download Original -->
         <a
@@ -460,10 +411,10 @@ async function triggerOptimize() {
           <div class="w-8 h-8 rounded-full border-2 border-primary-500/30 border-t-primary-500 animate-spin" />
           <div class="text-center">
             <p class="text-xs font-semibold text-slate-200">
-              {{ effectiveMode.startsWith('stream') ? 'Starting fast stream...' : 'Buffering video...' }}
+              {{ effectiveMode.startsWith('stream') ? 'Starting on-the-fly stream...' : 'Buffering video...' }}
             </p>
             <p class="text-[11px] text-slate-500 mt-0.5">
-              {{ effectiveMode.startsWith('stream') ? 'Transcoding on-the-fly for instant playback' : 'Loading directly from vault' }}
+              {{ effectiveMode.startsWith('stream') ? 'Streaming HLS segments on demand' : 'Loading directly from vault' }}
             </p>
           </div>
         </div>
@@ -485,53 +436,6 @@ async function triggerOptimize() {
             </p>
           </div>
           <div class="flex flex-col gap-2 pt-2">
-            <!-- 1. If Web-Optimized MP4 is already completed or exists -->
-            <button
-              v-if="!isCurrentFileWebOptimized && isJobReady"
-              @click="playOptimizedVersion"
-              class="w-full px-4 py-2.5 bg-linear-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-purple-950/50"
-            >
-              <Sparkles :size="15" />
-              <span>Play Web-Optimized MP4 (Ready)</span>
-            </button>
-
-            <!-- 2. If actively converting: Live In-Modal Progress Bar -->
-            <div
-              v-else-if="!isCurrentFileWebOptimized && isJobConverting"
-              class="w-full bg-vault-950/90 border border-purple-500/50 rounded-xl p-3.5 space-y-2 text-left shadow-inner"
-            >
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-medium text-purple-300 flex items-center gap-1.5">
-                  <Loader2 :size="13" class="animate-spin text-purple-400" />
-                  Converting for Web Playback
-                </span>
-                <span class="font-mono text-purple-200 font-bold">
-                  {{ currentJob?.progress?.toFixed(0) || 0 }}%
-                </span>
-              </div>
-              <div class="w-full bg-vault-800 h-2 rounded-full overflow-hidden">
-                <div
-                  class="bg-linear-to-r from-purple-600 to-indigo-400 h-full rounded-full transition-all duration-300"
-                  :style="{ width: `${currentJob?.progress || 0}%` }"
-                />
-              </div>
-              <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
-                <span>{{ currentJob?.speed || 'encoding' }}</span>
-                <span>{{ formatEta(currentJob?.eta_seconds) }}</span>
-              </div>
-            </div>
-
-            <!-- 3. If idle and not already web-optimized: Convert button -->
-            <button
-              v-else-if="!isCurrentFileWebOptimized"
-              @click="triggerOptimize"
-              class="w-full px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
-            >
-              <Sparkles :size="15" />
-              <span>Convert to Web-Optimized MP4</span>
-            </button>
-
-            <!-- Transcode Stream buttons -->
             <button
               v-if="effectiveMode !== 'stream_720p'"
               @click="setMode('stream_720p')"
@@ -554,7 +458,7 @@ async function triggerOptimize() {
               class="w-full px-4 py-2.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
             >
               <Zap :size="15" />
-              <span>Play with Fast Stream</span>
+              <span>Play with Instant HLS Stream</span>
             </button>
 
             <a
@@ -576,9 +480,9 @@ async function triggerOptimize() {
         autoplay
         playsinline
         preload="auto"
+        crossorigin="use-credentials"
         class="max-h-full max-w-full rounded-xl shadow-2xl border border-vault-800/60 bg-black transition-opacity duration-200"
         :class="{ 'opacity-60': isBuffering && !hasError, 'invisible': hasError }"
-        :src="videoSrc"
         @waiting="isBuffering = true"
         @playing="isBuffering = false; hasError = false"
         @canplay="isBuffering = false"
@@ -586,6 +490,15 @@ async function triggerOptimize() {
         @seeked="isBuffering = false"
         @error="handleVideoError"
       >
+        <track
+          v-for="sub in subtitleTracks"
+          :key="sub.index"
+          kind="subtitles"
+          :label="subtitleLabel(sub)"
+          :srclang="sub.language || 'en'"
+          :src="api.getVideoSubtitleUrl(activeItem.path, sub.index)"
+          :default="sub.index === 0"
+        />
         Your browser does not support HTML5 video playback.
       </video>
     </div>

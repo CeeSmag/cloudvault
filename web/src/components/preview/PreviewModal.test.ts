@@ -43,6 +43,32 @@ describe('PreviewModal picks a viewer per file type', () => {
     expect(video.attributes('playsinline')).toBeDefined()
   })
 
+  it('MKV videos stream on the fly via HLS and attach embedded subtitle tracks', async () => {
+    vi.spyOn(api, 'getVideoInfo').mockResolvedValue({
+      duration: 120,
+      width: 1920,
+      height: 1080,
+      video_codec: 'h264',
+      audio_codec: 'ac3',
+      format_name: 'matroska,webm',
+      bitrate: 5000000,
+      is_faststart: false,
+      can_direct_play: false,
+      can_direct_remux: true,
+      needs_stream: true,
+      recommended: 'stream',
+      subtitles: [{ index: 0, codec: 'subrip', language: 'en', title: 'English' }]
+    })
+    const stopSpy = vi.spyOn(api, 'stopHLSStream').mockResolvedValue()
+    const w = await preview(file('movie.mkv', { mime_type: 'video/x-matroska' }))
+    await flushPromises()
+    const track = w.get('video track')
+    expect(track.attributes('src')).toBe('/api/fs/video/subtitles?path=%2Fmovie.mkv&track=0')
+    expect(track.attributes('label')).toBe('English (EN)')
+    w.unmount()
+    expect(stopSpy).toHaveBeenCalledWith('/movie.mkv')
+  })
+
   it('audio opens in the small player', async () => {
     const w = await preview(file('song.mp3', { mime_type: 'audio/mpeg' }))
     expect(w.get('audio').attributes('src')).toBe('/api/fs/raw?path=%2Fsong.mp3')

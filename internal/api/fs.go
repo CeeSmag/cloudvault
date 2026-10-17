@@ -66,16 +66,14 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleVideoStream(w, r)
 	case (subpath == "/video/info" || subpath == "/video-info") && isGetOrHead:
 		s.handleVideoInfo(w, r)
-	case (subpath == "/video/optimize" || subpath == "/video-optimize"):
-		if isGetOrHead {
-			s.handleVideoOptimizeStatus(w, r)
-		} else if r.Method == http.MethodPost {
-			s.handleVideoOptimize(w, r)
-		} else if r.Method == http.MethodDelete {
-			s.handleVideoOptimizeCancel(w, r)
-		} else {
-			WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
-		}
+	case (subpath == "/video/hls/index.m3u8" || subpath == "/video/hls/master.m3u8") && isGetOrHead:
+		s.handleHLSPlaylist(w, r)
+	case subpath == "/video/hls/segment" && isGetOrHead:
+		s.handleHLSSegment(w, r)
+	case subpath == "/video/hls" && r.Method == http.MethodDelete:
+		s.handleHLSStop(w, r)
+	case subpath == "/video/subtitles" && isGetOrHead:
+		s.handleVideoSubtitles(w, r)
 	case subpath == "/search" && isGetOrHead:
 		s.handleSearch(w, r)
 	case subpath == "/stats" && isGetOrHead:

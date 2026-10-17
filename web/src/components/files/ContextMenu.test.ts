@@ -51,14 +51,6 @@ describe('item actions', () => {
     expect(text).toContain('Download as Zip')
   })
 
-  it('offers "Optimize for Web" only for videos', () => {
-    menu({ item: file('clip.mkv', { mime_type: 'video/x-matroska' }) })
-    expect(document.body.textContent).toContain('Optimize for Web')
-    document.body.innerHTML = ''
-    menu({ item: file('a.txt', { mime_type: 'text/plain' }) })
-    expect(document.body.textContent).not.toContain('Optimize for Web')
-  })
-
   it('hides Preview for a file that cannot be shown in the browser', () => {
     menu({ item: file('setup.bin') })
     expect(document.body.textContent).not.toContain('Preview')

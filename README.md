@@ -239,7 +239,7 @@ To completely remove CloudVault and all associated components, select Option `[9
   - Floating upload drawer displaying real-time transfer speed (`MB/s`), completion percentage, transferred bytes, and an **Abort/Cancel** trigger.
 - **Integrated Viewers & Editors**:
   - **Image Lightbox**: PNG, JPEG, GIF, WebP, SVG with zoom in/out, 90° rotation, keyboard arrow navigation, and sibling cycling.
-  - **Video Player**: Streamable HTML5 player with byte-range HTTP streaming (`206 Partial Content`), timeline scrubber, volume, and playback speed controls (MP4, WebM, MKV).
+  - **Video Player**: Universal HTML5 + HLS (`hls.js` / native iOS Safari `.m3u8`) player with direct byte-range streaming (`206 Partial Content`), on-the-fly VOD HLS segment generation with instant seeking for `.mkv`/`.avi`/`.mov`, embedded MKV WebVTT subtitles, and automatic/manual GPU hardware acceleration (`nvenc`, `vaapi`, `qsv`, `cpu`).
   - **PDF Reader** (PDF.js, works on phones): all pages with continuous scrolling, page number / previous / next, search inside the document with highlighted matches, zoom (buttons, fit width/page, pinch), rotate, selectable text and links, password-protected PDFs, and it reopens at the last page read.
   - **Text & Code Editor**: Monospace editor for `.txt`, `.md`, `.json`, `.log`, `.js`, `.py`, `.sh`, `.yml`, etc., with word-wrap toggle and `Ctrl+S` save support.
   - **Trash Bin Inspector**: Review deleted items, days remaining until auto-purge, restore items to original paths, or empty trash.
@@ -340,11 +340,12 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `POST` | `/api/fs/content` | Saves text content back to file (`path`, `content`) |
 | `GET` | `/api/fs/search` | Queries file or directory names recursively (`query`, `mode`, `path`, `recursive`) |
 | `GET` | `/api/fs/stats` | Returns total bytes used, file count, directory count, trash count and trash bytes |
-| `GET` | `/api/fs/video/info?path=<FILE>` | Probes video stream metadata (duration, codecs, faststart status) |
-| `GET` | `/api/fs/video/stream?path=<FILE>` | High-performance fragmented MP4 stream with hardware copy or transcode |
-| `POST` | `/api/fs/video/optimize` | Asynchronously converts non-streamable video to web FastStart MP4 |
-| `GET` | `/api/fs/video/optimize?path=<FILE>` | Checks background video conversion progress and speed |
-| `DELETE` | `/api/fs/video/optimize?path=<FILE>` | Cancels in-flight video conversion job |
+| `GET` | `/api/fs/video/info?path=<FILE>` | Probes video stream metadata (duration, codecs, pixel format, subtitle tracks, faststart status) |
+| `GET` | `/api/fs/video/hls/index.m3u8?path=<FILE>` | Generates on-the-fly VOD HLS playlist (`.m3u8`) for universal mobile & desktop playback |
+| `GET` | `/api/fs/video/hls/segment?path=<FILE>&seg=<N>` | Generates and serves on-demand MPEG-TS HLS segment `<N>` with instant `-ss` seeking |
+| `DELETE` | `/api/fs/video/hls?path=<FILE>` | Stops an active HLS transcode session and cleans up temporary segment cache |
+| `GET` | `/api/fs/video/subtitles?path=<FILE>&track=<N>` | Extracts embedded text subtitles (`srt`, `ass`, `vtt`) on the fly as WebVTT |
+| `GET` | `/api/fs/video/stream?path=<FILE>` | Fragmented MP4 pipe stream |
 
 ### WebDAV (`/dav/`)
 The storage is also served over WebDAV, so it can be mounted as a drive instead of used through the web app. This is how the Windows VaultDrive app (rclone + WinFsp) reaches your files, and any other WebDAV client works too.

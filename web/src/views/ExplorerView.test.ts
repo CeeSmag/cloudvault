@@ -206,18 +206,6 @@ describe('the context menu drives the file actions', () => {
     await flushPromises()
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('New Folder')
   })
-
-  it('starts a web conversion for a video and says where to watch it', async () => {
-    vi.spyOn(api, 'listFiles').mockResolvedValue([file('movie.mkv', { mime_type: 'video/x-matroska' })])
-    const optimize = vi.spyOn(api, 'optimizeVideo').mockResolvedValue({ status: 'converting' } as never)
-    const w = await explorer()
-    await w.findAll('[data-file-item]')[0].trigger('contextmenu')
-    await flushPromises()
-    menuButton('Optimize for Web').click()
-    await flushPromises()
-    expect(optimize).toHaveBeenCalledWith('/movie.mkv')
-    expect(useToastStore().toasts.at(-1)?.message).toContain('web-friendly MP4')
-  })
 })
 
 describe('uploading', () => {

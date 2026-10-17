@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -396,5 +397,121 @@ func TestRawFileStreaming(t *testing.T) {
 	}
 	if rangeRec.Body.String() != "56789" {
 		t.Fatalf("expected '56789', got %q", rangeRec.Body.String())
+	}
+}
+
+func TestHLSStreamingAndSeekAndSubtitles(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed; skipping HLS integration test")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed; skipping HLS integration test")
+	}
+
+	_, handler, masterPass, storeDir := setupTestServer(t)
+	token := loginAndGetToken(t, handler, masterPass)
+
+	srtPath := filepath.Join(t.TempDir(), "sub.srt")
+	srtContent := "1\n00:00:00,500 --> 00:00:03,000\nHello Mobile Browser\n"
+	if err := os.WriteFile(srtPath, []byte(srtContent), 0644); err != nil {
+		t.Fatalf("failed to write test srt: %v", err)
+	}
+
+	mkvPath := filepath.Join(storeDir, "sample.mkv")
+	genCmd := exec.Command("ffmpeg",
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=9:size=320x180:rate=24",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=9",
+		"-i", srtPath,
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+		"-c:a", "ac3",
+		"-c:s", "srt",
+		mkvPath,
+	)
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to generate test mkv: %v (%s)", err, string(out))
+	}
+
+	// 1. Probe /api/fs/video/info
+	infoReq := httptest.NewRequest(http.MethodGet, "/api/fs/video/info?path=/sample.mkv", nil)
+	infoReq.Header.Set("Authorization", "Bearer "+token)
+	infoRec := httptest.NewRecorder()
+	handler.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/fs/video/info, got %d: %s", infoRec.Code, infoRec.Body.String())
+	}
+	var meta storage.VideoMetadata
+	if err := json.Unmarshal(infoRec.Body.Bytes(), &meta); err != nil {
+		t.Fatalf("failed to decode VideoMetadata: %v", err)
+	}
+	if !meta.NeedsStream || meta.CanDirectPlay {
+		t.Fatalf("expected MKV to require stream, got NeedsStream=%v CanDirectPlay=%v", meta.NeedsStream, meta.CanDirectPlay)
+	}
+	if !meta.CanDirectRemux {
+		t.Fatalf("expected 8-bit H.264 MKV to have CanDirectRemux=true")
+	}
+	if len(meta.Subtitles) != 1 {
+		t.Fatalf("expected 1 subtitle track, got %d", len(meta.Subtitles))
+	}
+
+	// 2. Request VOD HLS Playlist
+	m3u8Req := httptest.NewRequest(http.MethodGet, "/api/fs/video/hls/index.m3u8?path=/sample.mkv&quality=720p", nil)
+	m3u8Req.Header.Set("Authorization", "Bearer "+token)
+	m3u8Rec := httptest.NewRecorder()
+	handler.ServeHTTP(m3u8Rec, m3u8Req)
+	if m3u8Rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/fs/video/hls/index.m3u8, got %d: %s", m3u8Rec.Code, m3u8Rec.Body.String())
+	}
+	playlist := m3u8Rec.Body.String()
+	if !strings.Contains(playlist, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.Contains(playlist, "#EXT-X-ENDLIST") {
+		t.Fatalf("expected complete VOD playlist, got:\n%s", playlist)
+	}
+	if !strings.Contains(playlist, "seg=0") || !strings.Contains(playlist, "seg=2") {
+		t.Fatalf("expected segment entries seg=0 and seg=2 in playlist:\n%s", playlist)
+	}
+
+	// 3. Request initial segment 0
+	seg0Req := httptest.NewRequest(http.MethodGet, "/api/fs/video/hls/segment?path=/sample.mkv&quality=720p&seg=0", nil)
+	seg0Req.Header.Set("Authorization", "Bearer "+token)
+	seg0Rec := httptest.NewRecorder()
+	handler.ServeHTTP(seg0Rec, seg0Req)
+	if seg0Rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for segment 0, got %d: %s", seg0Rec.Code, seg0Rec.Body.String())
+	}
+	if seg0Rec.Body.Len() < 188 || seg0Rec.Body.Bytes()[0] != 0x47 {
+		t.Fatalf("expected valid MPEG-TS packet starting with 0x47 for seg 0, len=%d", seg0Rec.Body.Len())
+	}
+
+	// 4. Seek directly to segment 2
+	seg2Req := httptest.NewRequest(http.MethodGet, "/api/fs/video/hls/segment?path=/sample.mkv&quality=720p&seg=2", nil)
+	seg2Req.Header.Set("Authorization", "Bearer "+token)
+	seg2Rec := httptest.NewRecorder()
+	handler.ServeHTTP(seg2Rec, seg2Req)
+	if seg2Rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for seeked segment 2, got %d: %s", seg2Rec.Code, seg2Rec.Body.String())
+	}
+	if seg2Rec.Body.Len() < 188 || seg2Rec.Body.Bytes()[0] != 0x47 {
+		t.Fatalf("expected valid MPEG-TS packet starting with 0x47 for seg 2, len=%d", seg2Rec.Body.Len())
+	}
+
+	// 5. Extract WebVTT subtitles on the fly
+	subReq := httptest.NewRequest(http.MethodGet, "/api/fs/video/subtitles?path=/sample.mkv&track=0", nil)
+	subReq.Header.Set("Authorization", "Bearer "+token)
+	subRec := httptest.NewRecorder()
+	handler.ServeHTTP(subRec, subReq)
+	if subRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for subtitles, got %d: %s", subRec.Code, subRec.Body.String())
+	}
+	if !strings.Contains(subRec.Body.String(), "WEBVTT") || !strings.Contains(subRec.Body.String(), "Hello Mobile Browser") {
+		t.Fatalf("unexpected WebVTT output:\n%s", subRec.Body.String())
+	}
+
+	// 6. Stop HLS session
+	stopReq := httptest.NewRequest(http.MethodDelete, "/api/fs/video/hls?path=/sample.mkv", nil)
+	stopReq.Header.Set("Authorization", "Bearer "+token)
+	stopRec := httptest.NewRecorder()
+	handler.ServeHTTP(stopRec, stopReq)
+	if stopRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for DELETE /api/fs/video/hls, got %d", stopRec.Code)
 	}
 }

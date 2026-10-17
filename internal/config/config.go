@@ -100,6 +100,34 @@ type Config struct {
 	// (QR code or web link) or "web_link" (link opened from the dashboard).
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
+	// Hardware acceleration mode for video transcoding: "auto" (default),
+	// "cpu", "nvenc", "vaapi", or "qsv".
+	HardwareAccel string `json:"hardware_accel,omitempty"`
+}
+
+const (
+	HWAccelAuto  = "auto"
+	HWAccelCPU   = "cpu"
+	HWAccelNVENC = "nvenc"
+	HWAccelVAAPI = "vaapi"
+	HWAccelQSV   = "qsv"
+)
+
+// NormalizeHardwareAccel returns a canonical hardware acceleration mode,
+// defaulting to "auto" when empty or unrecognized.
+func NormalizeHardwareAccel(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case HWAccelCPU:
+		return HWAccelCPU
+	case HWAccelNVENC:
+		return HWAccelNVENC
+	case HWAccelVAAPI:
+		return HWAccelVAAPI
+	case HWAccelQSV:
+		return HWAccelQSV
+	default:
+		return HWAccelAuto
+	}
 }
 
 // DefaultDiskReserveMB is the free space CloudVault never fills with
@@ -131,6 +159,7 @@ func DefaultConfig() *Config {
 		TailscaleHostname: TailscaleHostnamePrefix,
 		TailscaleHTTPS:    true,
 		IgnoreOSJunk:      false,
+		HardwareAccel:     HWAccelAuto,
 	}
 }
 
@@ -202,6 +231,7 @@ func LoadConfig() *Config {
 			logWarn("Could not create the config file %s: %v", target, err)
 		}
 	}
+	cfg.HardwareAccel = NormalizeHardwareAccel(cfg.HardwareAccel)
 	return cfg
 }
 

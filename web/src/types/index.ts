@@ -91,34 +91,28 @@ export interface ConflictItem {
 
 export type ConflictResolution = 'overwrite' | 'rename' | 'skip'
 
+export interface SubtitleTrack {
+  index: number
+  codec: string
+  language?: string
+  title?: string
+}
+
 export interface VideoMetadata {
   duration: number
   width: number
   height: number
   video_codec: string
+  video_profile?: string
+  pix_fmt?: string
   audio_codec: string
   format_name: string
   bitrate: number
   is_faststart: boolean
+  can_direct_play?: boolean
+  can_direct_remux?: boolean
   needs_stream: boolean
   recommended: 'direct' | 'stream'
-}
-
-export interface OptimizeJob {
-  src_path: string
-  dest_path: string
-  dest_filename: string
-  status: 'idle' | 'converting' | 'completed' | 'failed' | 'exists' | 'cancelled'
-  already_exists?: boolean
-  progress: number
-  speed?: string
-  eta_seconds?: number
-  error?: string
-  start_time?: string
-  duration?: number
-  target?: string
-  target_path?: string
-  message?: string
-  success?: boolean
+  subtitles?: SubtitleTrack[]
 }
 

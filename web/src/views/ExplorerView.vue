@@ -4,10 +4,8 @@ import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } fr
 import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
-import { useOptimizeStore } from '../stores/optimize'
 import { useToastStore } from '../stores/toast'
 import { collectDropped } from '../utils/uploadSources'
-import { api } from '../api/client'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
 import FileListItem from '../components/files/FileListItem.vue'
@@ -36,12 +34,11 @@ const PreviewModal = defineAsyncComponent(() => import('../components/preview/Pr
 const fileStore = useFileStore()
 const route = useRoute()
 const uploadStore = useUploadStore()
-const optimizeStore = useOptimizeStore()
 const toast = useToastStore()
 
-// The upload and conversion windows sit over the bottom of a phone screen,
-// so the list gets enough room below to scroll clear of them.
-const hudVisible = computed(() => uploadStore.isVisible || optimizeStore.isHUDVisible)
+// The upload window sits over the bottom of a phone screen,
+// so the list gets enough room below to scroll clear of it.
+const hudVisible = computed(() => uploadStore.isVisible)
 
 // Modals State
 const showNewModal = ref(false)
@@ -225,16 +222,6 @@ async function handleDrop(e: DragEvent) {
   const { sources, emptyDirs } = await collectDropped(e.dataTransfer)
   if (sources.length || emptyDirs.length) {
     uploadStore.enqueueSources(sources, fileStore.currentPath, emptyDirs)
-  }
-}
-
-async function handleOptimizeVideo(item: FileItem) {
-  try {
-    await api.optimizeVideo(item.path)
-    toast.info(`Converting “${item.name}” to a web-friendly MP4. Progress appears in the corner.`)
-    setTimeout(() => fileStore.refresh(), 4000)
-  } catch (err) {
-    toast.error(errorMessage(err, `Couldn't start converting “${item.name}”.`))
   }
 }
 
@@ -565,7 +552,6 @@ async function handleDeleteConfirm() {
       @new-file="openNewItem('file')"
       @paste="handlePaste"
       @properties-current="handleCurrentFolderProperties"
-      @optimize-video="handleOptimizeVideo"
       @refresh="fileStore.refresh()"
       @select-all="fileStore.selectAll()"
     />

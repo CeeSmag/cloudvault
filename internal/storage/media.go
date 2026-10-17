@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -214,18 +215,41 @@ func ThumbnailCachePaths(cacheDir, fullPath string, info os.FileInfo) (thumbFile
 	return thumbFile, noneFile
 }
 
+// SubtitleTrack describes an embedded text subtitle stream in a video container.
+type SubtitleTrack struct {
+	Index    int    `json:"index"`
+	Codec    string `json:"codec"`
+	Language string `json:"language,omitempty"`
+	Title    string `json:"title,omitempty"`
+}
+
 // VideoMetadata stores probed video metadata and streaming recommendations.
 type VideoMetadata struct {
-	Duration    float64 `json:"duration"`
-	Width       int     `json:"width"`
-	Height      int     `json:"height"`
-	VideoCodec  string  `json:"video_codec"`
-	AudioCodec  string  `json:"audio_codec"`
-	FormatName  string  `json:"format_name"`
-	Bitrate     int64   `json:"bitrate"`
-	IsFastStart bool    `json:"is_faststart"`
-	NeedsStream bool    `json:"needs_stream"`
-	Recommended string  `json:"recommended"` // "direct" or "stream"
+	Duration       float64         `json:"duration"`
+	Width          int             `json:"width"`
+	Height         int             `json:"height"`
+	VideoCodec     string          `json:"video_codec"`
+	VideoProfile   string          `json:"video_profile,omitempty"`
+	PixFmt         string          `json:"pix_fmt,omitempty"`
+	AudioCodec     string          `json:"audio_codec"`
+	FormatName     string          `json:"format_name"`
+	Bitrate        int64           `json:"bitrate"`
+	IsFastStart    bool            `json:"is_faststart"`
+	CanDirectPlay  bool            `json:"can_direct_play"`
+	CanDirectRemux bool            `json:"can_direct_remux"`
+	NeedsStream    bool            `json:"needs_stream"`
+	Recommended    string          `json:"recommended"` // "direct" or "stream"
+	Subtitles      []SubtitleTrack `json:"subtitles,omitempty"`
+}
+
+// IsTextSubtitleCodec reports whether a subtitle codec can be converted to WebVTT on the fly.
+func IsTextSubtitleCodec(codec string) bool {
+	switch strings.ToLower(codec) {
+	case "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text":
+		return true
+	default:
+		return false
+	}
 }
 
 // IsMP4FastStart reads container atoms to check if 'moov' appears before 'mdat'.
@@ -276,7 +300,7 @@ func IsMP4FastStart(filePath string) bool {
 	}
 }
 
-// GetVideoMetadata uses ffprobe to analyze video and audio streams.
+// GetVideoMetadata uses ffprobe to analyze video, audio, and subtitle streams.
 func GetVideoMetadata(fullPath string) (VideoMetadata, error) {
 	meta := VideoMetadata{}
 	ext := strings.ToLower(filepath.Ext(fullPath))
@@ -295,10 +319,11 @@ func GetVideoMetadata(fullPath string) (VideoMetadata, error) {
 
 	out, err := cmd.Output()
 	if err != nil {
-		meta.NeedsStream = ext == ".mkv" || ext == ".avi" || ext == ".wmv" || ext == ".flv"
+		meta.NeedsStream = ext == ".mkv" || ext == ".avi" || ext == ".wmv" || ext == ".flv" || ext == ".ts"
 		if meta.NeedsStream {
 			meta.Recommended = "stream"
 		} else {
+			meta.CanDirectPlay = true
 			meta.Recommended = "direct"
 		}
 		return meta, nil
@@ -311,15 +336,18 @@ func GetVideoMetadata(fullPath string) (VideoMetadata, error) {
 			BitRate    string `json:"bit_rate"`
 		} `json:"format"`
 		Streams []struct {
-			CodecType string `json:"codec_type"`
-			CodecName string `json:"codec_name"`
-			Width     int    `json:"width"`
-			Height    int    `json:"height"`
+			CodecType string            `json:"codec_type"`
+			CodecName string            `json:"codec_name"`
+			Profile   string            `json:"profile"`
+			PixFmt    string            `json:"pix_fmt"`
+			Width     int               `json:"width"`
+			Height    int               `json:"height"`
+			Tags      map[string]string `json:"tags"`
 		} `json:"streams"`
 	}
 
 	if err := json.Unmarshal(out, &probeData); err != nil {
-		return meta, err
+		return meta, fmt.Errorf("failed to parse ffprobe output: %w", err)
 	}
 
 	if d, err := strconv.ParseFloat(probeData.Format.Duration, 64); err == nil {
@@ -330,30 +358,143 @@ func GetVideoMetadata(fullPath string) (VideoMetadata, error) {
 	}
 	meta.FormatName = probeData.Format.FormatName
 
+	subOrdinal := 0
 	for _, s := range probeData.Streams {
-		if s.CodecType == "video" && meta.VideoCodec == "" {
-			meta.VideoCodec = s.CodecName
-			meta.Width = s.Width
-			meta.Height = s.Height
-		} else if s.CodecType == "audio" && meta.AudioCodec == "" {
-			meta.AudioCodec = s.CodecName
+		switch s.CodecType {
+		case "video":
+			if meta.VideoCodec == "" {
+				meta.VideoCodec = s.CodecName
+				meta.VideoProfile = s.Profile
+				meta.PixFmt = s.PixFmt
+				meta.Width = s.Width
+				meta.Height = s.Height
+			}
+		case "audio":
+			if meta.AudioCodec == "" {
+				meta.AudioCodec = s.CodecName
+			}
+		case "subtitle":
+			idx := subOrdinal
+			subOrdinal++
+			if IsTextSubtitleCodec(s.CodecName) {
+				lang := ""
+				title := ""
+				if s.Tags != nil {
+					lang = s.Tags["language"]
+					title = s.Tags["title"]
+				}
+				meta.Subtitles = append(meta.Subtitles, SubtitleTrack{
+					Index:    idx,
+					Codec:    s.CodecName,
+					Language: lang,
+					Title:    title,
+				})
+			}
 		}
 	}
 
-	isWebContainer := ext == ".mp4" || ext == ".m4v" || ext == ".webm"
-	isWebVideoCodec := meta.VideoCodec == "h264" || meta.VideoCodec == "vp8" || meta.VideoCodec == "vp9" || meta.VideoCodec == "av1"
-	isWebAudioCodec := meta.AudioCodec == "aac" || meta.AudioCodec == "mp3" || meta.AudioCodec == "opus" || meta.AudioCodec == "vorbis" || meta.AudioCodec == ""
+	// Standard 8-bit 4:2:0 H.264 is universally decodable by mobile (iOS/Android) and desktop hardware.
+	is8BitH264 := meta.VideoCodec == "h264" &&
+		(meta.PixFmt == "" || meta.PixFmt == "yuv420p" || meta.PixFmt == "yuvj420p") &&
+		!strings.Contains(strings.ToLower(meta.VideoProfile), "10")
 
-	if !isWebContainer || !isWebVideoCodec || !isWebAudioCodec {
-		meta.NeedsStream = true
-		meta.Recommended = "stream"
-	} else if isMP4Like && !meta.IsFastStart {
-		meta.NeedsStream = true
-		meta.Recommended = "stream"
-	} else {
+	meta.CanDirectRemux = is8BitH264
+
+	isUniversalMP4Container := ext == ".mp4" || ext == ".m4v"
+	isUniversalMobileAudio := meta.AudioCodec == "aac" || meta.AudioCodec == "mp3" || meta.AudioCodec == ""
+
+	if isUniversalMP4Container && is8BitH264 && isUniversalMobileAudio && meta.IsFastStart {
+		meta.CanDirectPlay = true
 		meta.NeedsStream = false
 		meta.Recommended = "direct"
+	} else {
+		meta.CanDirectPlay = false
+		meta.NeedsStream = true
+		meta.Recommended = "stream"
 	}
 
 	return meta, nil
+}
+
+var (
+	hwDetectOnce sync.Once
+	hwDetected   string
+)
+
+// DetectBestHardwareEncoder probes available FFmpeg H.264 hardware encoders once
+// and caches the fastest working backend ("nvenc", "vaapi", "qsv", or "cpu").
+func DetectBestHardwareEncoder() string {
+	hwDetectOnce.Do(func() {
+		hwDetected = "cpu"
+		bin, err := exec.LookPath("ffmpeg")
+		if err != nil {
+			return
+		}
+		if probeHWEncoder(bin, "nvenc") {
+			hwDetected = "nvenc"
+			return
+		}
+		if probeHWEncoder(bin, "vaapi") {
+			hwDetected = "vaapi"
+			return
+		}
+		if probeHWEncoder(bin, "qsv") {
+			hwDetected = "qsv"
+			return
+		}
+	})
+	return hwDetected
+}
+
+func probeHWEncoder(ffmpegBin, mode string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var args []string
+	switch mode {
+	case "nvenc":
+		args = []string{
+			"-nostdin", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
+			"-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", "h264_nvenc", "-f", "null", "-",
+		}
+	case "vaapi":
+		if _, err := os.Stat("/dev/dri/renderD128"); err != nil {
+			return false
+		}
+		args = []string{
+			"-nostdin", "-hide_banner", "-loglevel", "error",
+			"-vaapi_device", "/dev/dri/renderD128",
+			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
+			"-vf", "format=nv12,hwupload",
+			"-frames:v", "1", "-c:v", "h264_vaapi", "-f", "null", "-",
+		}
+	case "qsv":
+		args = []string{
+			"-nostdin", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
+			"-frames:v", "1", "-pix_fmt", "nv12", "-c:v", "h264_qsv", "-f", "null", "-",
+		}
+	default:
+		return false
+	}
+
+	return exec.CommandContext(ctx, ffmpegBin, args...).Run() == nil
+}
+
+// ResolveHardwareEncoder resolves a configured hardware acceleration setting
+// ("auto", "cpu", "nvenc", "vaapi", "qsv") into a concrete encoder backend.
+func ResolveHardwareEncoder(configured string) string {
+	switch strings.ToLower(strings.TrimSpace(configured)) {
+	case "cpu":
+		return "cpu"
+	case "nvenc":
+		return "nvenc"
+	case "vaapi":
+		return "vaapi"
+	case "qsv":
+		return "qsv"
+	default:
+		return DetectBestHardwareEncoder()
+	}
 }

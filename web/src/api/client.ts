@@ -4,8 +4,7 @@ import type {
   FileProperties,
   StorageStats,
   ConflictResolution,
-  VideoMetadata,
-  OptimizeJob
+  VideoMetadata
 } from '../types'
 
 export class ApiError extends Error {
@@ -331,21 +330,22 @@ export const api = {
     return request<VideoMetadata>(`/api/fs/video/info?path=${encodeURIComponent(path)}`)
   },
 
-  async getOptimizeStatus(path: string): Promise<OptimizeJob> {
-    return request<OptimizeJob>(`/api/fs/video/optimize?path=${encodeURIComponent(path)}`)
+  getHLSPlaylistUrl(path: string, quality: 'original' | '720p' | '480p' = 'original'): string {
+    return `/api/fs/video/hls/index.m3u8?path=${encodeURIComponent(path)}&quality=${encodeURIComponent(quality)}`
   },
 
-  async optimizeVideo(path: string, force = false): Promise<OptimizeJob> {
-    return request<OptimizeJob>('/api/fs/video/optimize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, force })
-    })
+  getVideoSubtitleUrl(path: string, trackIndex: number): string {
+    return `/api/fs/video/subtitles?path=${encodeURIComponent(path)}&track=${trackIndex}`
   },
 
-  async cancelOptimize(path: string): Promise<{ success: boolean; cancelled: boolean }> {
-    return request<{ success: boolean; cancelled: boolean }>(`/api/fs/video/optimize?path=${encodeURIComponent(path)}`, {
-      method: 'DELETE'
-    })
+  async stopHLSStream(path: string): Promise<void> {
+    try {
+      await request(`/api/fs/video/hls?path=${encodeURIComponent(path)}`, {
+        method: 'DELETE'
+      })
+    } catch {
+      // Best-effort cleanup on unmount
+    }
   }
 }
+

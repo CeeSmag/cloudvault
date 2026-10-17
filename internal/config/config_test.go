@@ -61,3 +61,25 @@ func TestNormalizeHostname(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeHardwareAccel(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"", HWAccelAuto},
+		{"auto", HWAccelAuto},
+		{"AUTO", HWAccelAuto},
+		{"cpu", HWAccelCPU},
+		{"CPU", HWAccelCPU},
+		{"nvenc", HWAccelNVENC},
+		{"vaapi", HWAccelVAAPI},
+		{"qsv", HWAccelQSV},
+		{"invalid", HWAccelAuto},
+	}
+	for _, tc := range cases {
+		if got := NormalizeHardwareAccel(tc.input); got != tc.want {
+			t.Errorf("NormalizeHardwareAccel(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
