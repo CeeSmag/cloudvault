@@ -9,6 +9,7 @@ package tui
 // Ctrl+Q gets through all of them.
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -54,6 +55,26 @@ type btTyped struct {
 	err     string
 	action  func(*btModel) tea.Cmd
 	onEmpty func(*btModel) tea.Cmd
+}
+
+// btHwAccel is the two-step Video Transcoding (HLS) selector pop-up:
+// step 0 chooses Automatic vs Manual; step 1 chooses the manual encoder.
+type btHwAccel struct {
+	step   int // 0 = Automatic vs Manual, 1 = Manual encoder list
+	cursor int // highlighted row in the active step
+}
+
+type btHwEncoderChoice struct {
+	value  string
+	label  string
+	detail string
+}
+
+var btManualEncoders = []btHwEncoderChoice{
+	{value: "cpu", label: "CPU (libx264)", detail: "Universal software encoding (works on every system)"},
+	{value: "nvenc", label: "NVIDIA NVENC", detail: "NVIDIA GPU hardware encoding (h264_nvenc)"},
+	{value: "vaapi", label: "VAAPI (Intel / AMD)", detail: "Linux DRI GPU hardware encoding (h264_vaapi)"},
+	{value: "qsv", label: "Intel QuickSync (QSV)", detail: "Intel MediaSDK / oneVPL GPU encoding (h264_qsv)"},
 }
 
 // btModalWidth is how wide a pop-up may be: the asked-for width, or the
@@ -123,7 +144,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login = nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel = nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -140,6 +161,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.stopKey(msg)
 	case btModalLogin:
 		return m.loginKey(msg)
+	case btModalHwAccel:
+		return m.hwAccelKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -284,6 +307,85 @@ func btStopLines() []string {
 	}
 }
 
+// openHwAccel opens the Video Transcoding mode selector pop-up.
+func (m *btModel) openHwAccel() tea.Cmd {
+	cur := 0
+	if normalizeHardwareAccel(m.cfg.HardwareAccel) != "auto" {
+		cur = 1
+	}
+	m.modal = btModalHwAccel
+	m.hwAccel = &btHwAccel{step: 0, cursor: cur}
+	return nil
+}
+
+// hwAccelKey handles the Video Transcoding selector pop-up.
+func (m *btModel) hwAccelKey(msg tea.KeyPressMsg) tea.Cmd {
+	hw := m.hwAccel
+	if hw == nil {
+		m.closeModal()
+		return nil
+	}
+	key := btKeyName(msg)
+	if hw.step == 0 {
+		switch key {
+		case "up", "k", "down", "j", "tab", "shift+tab":
+			hw.cursor = 1 - hw.cursor
+		case "1":
+			hw.cursor = 0
+		case "2":
+			hw.cursor = 1
+		case "esc", "q":
+			m.closeModal()
+		case "enter", "space":
+			if hw.cursor == 0 {
+				return m.applyHwAccel("auto")
+			}
+			hw.step = 1
+			hw.cursor = m.currentManualEncoderIndex()
+		}
+		return nil
+	}
+
+	n := len(btManualEncoders)
+	switch key {
+	case "up", "k", "shift+tab":
+		hw.cursor = (hw.cursor - 1 + n) % n
+	case "down", "j", "tab":
+		hw.cursor = (hw.cursor + 1) % n
+	case "1", "2", "3", "4":
+		idx := int(key[0] - '1')
+		if idx >= 0 && idx < n {
+			hw.cursor = idx
+		}
+	case "b", "backspace", "left":
+		hw.step = 0
+		hw.cursor = 1
+	case "esc", "q":
+		m.closeModal()
+	case "enter", "space":
+		if hw.cursor >= 0 && hw.cursor < n {
+			return m.applyHwAccel(btManualEncoders[hw.cursor].value)
+		}
+	}
+	return nil
+}
+
+func (m *btModel) currentManualEncoderIndex() int {
+	cur := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	for i, enc := range btManualEncoders {
+		if enc.value == cur {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *btModel) applyHwAccel(value string) tea.Cmd {
+	norm := normalizeHardwareAccel(value)
+	m.closeModal()
+	return m.set(setHardwareAccel, norm)
+}
+
 // modalBox renders the open pop-up.
 func (m *btModel) modalBox(cols, rows int) []string {
 	switch m.modal {
@@ -297,6 +399,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.stopBox(cols, rows)
 	case btModalLogin:
 		return m.loginBox(cols, rows)
+	case btModalHwAccel:
+		return m.hwAccelBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:
@@ -378,4 +482,82 @@ func (m *btModel) stopBox(cols, rows int) []string {
 	}
 	body = append(body, "", stMuted.Render("Enter")+" Stop & exit    "+stMuted.Render("Esc")+" Cancel")
 	return btClipHeight(btPopup("Stop CloudVault and Exit?", stRed.Render("● DANGER"), w, body), rows)
+}
+
+// hwAccelBox draws the Video Transcoding (Automatic vs Manual) pop-up.
+func (m *btModel) hwAccelBox(cols, rows int) []string {
+	hw := m.hwAccel
+	if hw == nil {
+		return nil
+	}
+	w := btModalWidth(cols, 68)
+	inner := max(w-4, 1)
+	curMode := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	topBadge := stGreen.Render("● AUTO")
+	if curMode != "auto" {
+		topBadge = stCyan.Render("● " + strings.ToUpper(describeHardwareAccelBadge(curMode)))
+	}
+
+	renderChoice := func(num int, label, badge, detail string, selected bool) []string {
+		mark := "  "
+		if selected {
+			mark = stKey.Render("❯") + " "
+		}
+		head := mark + stKey.Render(fmt.Sprintf("[%d]", num)) + " "
+		lbl := label
+		if selected {
+			lbl = stWhite.Render(label)
+		}
+		line := head + lbl
+		if badge != "" && btWidth(line)+1+btWidth(badge) <= inner {
+			line += " " + badge
+		}
+		desc := stMuted.Render(btTrunc("      "+detail, inner))
+		return []string{btTrunc(line, inner), desc}
+	}
+
+	if hw.step == 0 {
+		body := btWrap("Choose how CloudVault transcodes non-native videos (.mkv, .avi, HEVC) for on-the-fly browser playback:", inner)
+		body = append(body, "")
+
+		autoBadge := stMuted.Render("[GPU → CPU]")
+		if curMode == "auto" {
+			autoBadge = stGreen.Render("[✓ active]")
+		}
+		body = append(body, renderChoice(
+			1,
+			"Automatic (Recommended)",
+			autoBadge,
+			"Probes GPU encoders (NVENC → VAAPI → QSV) with CPU fallback",
+			hw.cursor == 0,
+		)...)
+
+		body = append(body, "")
+		manBadge := stCyan.Render("[Select…]")
+		if curMode != "auto" {
+			manBadge = stGreen.Render("[✓ " + strings.ToUpper(curMode) + "]")
+		}
+		body = append(body, renderChoice(
+			2,
+			"Manual Encoder",
+			manBadge,
+			"Pick CPU (libx264), NVIDIA NVENC, VAAPI, or Intel QuickSync",
+			hw.cursor == 1,
+		)...)
+
+		body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Select    "+stMuted.Render("Esc")+" Cancel", inner))
+		return btClipHeight(btPopup("Video Transcoding Mode", topBadge, w, body), rows)
+	}
+
+	body := btWrap("Select the encoder for on-the-fly HLS video streaming. If a GPU encoder fails at runtime, CloudVault automatically falls back to CPU:", inner)
+	body = append(body, "")
+	for i, enc := range btManualEncoders {
+		badge := ""
+		if curMode == enc.value {
+			badge = stGreen.Render("[✓ active]")
+		}
+		body = append(body, renderChoice(i+1, enc.label, badge, enc.detail, hw.cursor == i)...)
+	}
+	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Save    "+stMuted.Render("b")+" Back    "+stMuted.Render("Esc")+" Cancel", inner))
+	return btClipHeight(btPopup("Manual Video Encoder", topBadge, w, body), rows)
 }

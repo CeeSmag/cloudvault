@@ -40,6 +40,7 @@ const (
 	btModalErrors
 	btModalExport
 	btModalLogin
+	btModalHwAccel
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -59,7 +60,7 @@ const (
 
 // btItem is one entry in a page's menu.
 type btItem struct {
-	num   int                    // the number that selects it: 1-13, 99
+	num   int                    // the number that selects it: 1-14, 99
 	label string                 // what it is called
 	badge func(*btModel) string  // its current state, already styled
 	run   func(*btModel) tea.Cmd // what pressing Enter does
@@ -111,6 +112,7 @@ type btModel struct {
 	confirm *btConfirm
 	typed   *btTyped
 	login   *btLogin
+	hwAccel *btHwAccel
 	export  exportResult
 
 	token int // request counter; answers carry the token they belong to
@@ -279,6 +281,13 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 	case msg.kind == "set" && msg.tag == setMaxUpload && msg.err == nil:
 		if m.snap.CVOnline {
 			return m.do(actRestart, "", "Limit saved. Restarting the server…")
+		}
+		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
+		return btRefreshCmd(m.b)
+
+	case msg.kind == "set" && msg.tag == setHardwareAccel && msg.err == nil:
+		if m.snap.CVOnline {
+			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
 		}
 		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
 		return btRefreshCmd(m.b)

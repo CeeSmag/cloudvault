@@ -97,14 +97,15 @@ const (
 
 // Settings understood by SetConfig.
 const (
-	setPassword     = "master_password"
-	setStorage      = "storage_dir"
-	setListen       = "listen_addr"
-	setMaxUpload    = "max_upload_mb"
-	setTrashTTL     = "trash_ttl_days"
-	setTSKey        = "ts_auth_key"
-	setTSKeyReplace = "ts_auth_key_replace" // also deletes the current login
-	setTSHostname   = "ts_hostname"
+	setPassword      = "master_password"
+	setStorage       = "storage_dir"
+	setListen        = "listen_addr"
+	setMaxUpload     = "max_upload_mb"
+	setTrashTTL      = "trash_ttl_days"
+	setHardwareAccel = "hardware_accel"
+	setTSKey         = "ts_auth_key"
+	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
+	setTSHostname    = "ts_hostname"
 )
 
 // ---------------------------------------------------------------------------
@@ -431,6 +432,18 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Trash retention set to %d days.", days), nil
+	case setHardwareAccel:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "auto", "cpu", "nvenc", "vaapi", "qsv":
+		default:
+			return "", errors.New("choose auto, cpu, nvenc, vaapi, or qsv")
+		}
+		norm := normalizeHardwareAccel(value)
+		cfg.HardwareAccel = norm
+		if err := save(); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Video transcoding set to %s.", describeHardwareAccelFull(norm)), nil
 	case setTSKey, setTSKeyReplace:
 		if value == "" {
 			return "", errors.New("paste a key, or type clear to remove the saved one")

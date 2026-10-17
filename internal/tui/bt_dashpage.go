@@ -343,7 +343,7 @@ func (m *btModel) dashSections() []btSection {
 
 	actions := btSection{
 		title:    "Quick Actions & Settings",
-		badge:    stMuted.Render("[8 tools]"),
+		badge:    stMuted.Render("[9 tools]"),
 		subtitle: "↵ open • Tab switches panel • [99] uninstall",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
@@ -352,9 +352,10 @@ func (m *btModel) dashSections() []btSection {
 			{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
 			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
-			{num: 12, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
+			{num: 12, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
+			{num: 13, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
-			{num: 13, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
+			{num: 14, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
 				run: (*btModel).openUninstall},
@@ -388,6 +389,11 @@ func (m *btModel) uploadBadge() string {
 // trashBadge is how long deleted files are kept.
 func (m *btModel) trashBadge() string {
 	return stWhite.Render(fmt.Sprintf("[%d days]", m.cfg.TrashTTLDays))
+}
+
+// hwAccelBadge shows the video transcoding mode (Auto or Manual encoder).
+func (m *btModel) hwAccelBadge() string {
+	return stWhite.Render("[" + describeHardwareAccelBadge(m.cfg.HardwareAccel) + "]")
 }
 
 // debugBadge says whether verbose logging is on.

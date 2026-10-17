@@ -197,6 +197,40 @@ func describeConfiguredUpload(cfg *Config) string {
 	return fmt.Sprintf("Unlimited (free − %s)", describeMB(cfg.DiskReserveMB))
 }
 
+func normalizeHardwareAccel(mode string) string {
+	return config.NormalizeHardwareAccel(mode)
+}
+
+func describeHardwareAccelBadge(mode string) string {
+	switch normalizeHardwareAccel(mode) {
+	case "cpu":
+		return "Manual · CPU"
+	case "nvenc":
+		return "Manual · NVENC"
+	case "vaapi":
+		return "Manual · VAAPI"
+	case "qsv":
+		return "Manual · QSV"
+	default:
+		return "Auto"
+	}
+}
+
+func describeHardwareAccelFull(mode string) string {
+	switch normalizeHardwareAccel(mode) {
+	case "cpu":
+		return "Manual: CPU (libx264)"
+	case "nvenc":
+		return "Manual: NVIDIA NVENC (h264_nvenc)"
+	case "vaapi":
+		return "Manual: VAAPI (h264_vaapi)"
+	case "qsv":
+		return "Manual: Intel QuickSync (h264_qsv)"
+	default:
+		return "Automatic (GPU probe with CPU fallback)"
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

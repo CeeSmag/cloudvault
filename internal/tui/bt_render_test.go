@@ -98,7 +98,9 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 		"login-done": func(m *btModel) {
 			m.modal, m.login = btModalLogin, &btLogin{requested: true, sawOut: true, doneAt: btClock, startedAt: btClock}
 		},
-		"overwrite": func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
+		"overwrite":      func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
+		"hwaccel-mode":   func(m *btModel) { m.openHwAccel() },
+		"hwaccel-manual": func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {
@@ -127,8 +129,8 @@ func TestBTDashboardKeepsItsElements(t *testing.T) {
 		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
 		"Quick Actions & Settings",
 		"Open Web App", "Restart Server", "Stop Server", "Max Upload Size",
-		"Keep Deleted Files", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
-		"[1]", "[7]", "[13]", "[99]", "[Caution]", "[Danger]", "[30 days]",
+		"Keep Deleted Files", "Video Transcoding", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
+		"[1]", "[7]", "[12]", "[13]", "[14]", "[99]", "[Auto]", "[Caution]", "[Danger]", "[30 days]",
 		"LIVE 1s", "[q] Quit", "[Ctrl+Q] Stop & Exit", "❯",
 	}
 	for _, w := range want {

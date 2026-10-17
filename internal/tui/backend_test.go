@@ -25,12 +25,13 @@ func realTestBackend(t *testing.T) *realBackend {
 func TestRealBackendSetConfig(t *testing.T) {
 	b := realTestBackend(t)
 	bad := map[string]string{
-		setPassword:   "  ",
-		setListen:     "not-an-address",
-		setMaxUpload:  "lots",
-		setTrashTTL:   "-3",
-		setTSHostname: "!!!",
-		setTSKey:      "",
+		setPassword:      "  ",
+		setListen:        "not-an-address",
+		setMaxUpload:     "lots",
+		setTrashTTL:      "-3",
+		setHardwareAccel: "invalid-gpu",
+		setTSHostname:    "!!!",
+		setTSKey:         "",
 	}
 	for key, value := range bad {
 		if _, err := b.SetConfig(key, value); err == nil {
@@ -54,12 +55,13 @@ func TestRealBackendSetConfig(t *testing.T) {
 	}
 
 	ok := map[string]string{
-		setPassword:   "a", // any length is allowed
-		setMaxUpload:  "750",
-		setTrashTTL:   "14",
-		setTSHostname: "Office PC",
-		setTSKey:      "tskey-auth-example",
-		setListen:     "127.0.0.1:2",
+		setPassword:      "a", // any length is allowed
+		setMaxUpload:     "750",
+		setTrashTTL:      "14",
+		setHardwareAccel: "nvenc",
+		setTSHostname:    "Office PC",
+		setTSKey:         "tskey-auth-example",
+		setListen:        "127.0.0.1:2",
 	}
 	for key, value := range ok {
 		msg, err := b.SetConfig(key, value)
@@ -68,7 +70,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		}
 	}
 	got := loadConfig()
-	if got.MasterPassword != "a" || got.MaxUploadMB != 750 || got.TrashTTLDays != 14 ||
+	if got.MasterPassword != "a" || got.MaxUploadMB != 750 || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
 		got.TailscaleHostname != "cloudvault-office-pc" || got.TailscaleAuthKey != "tskey-auth-example" || !got.TailscaleEnabled ||
 		got.ListenAddr != "127.0.0.1:2" {
 		t.Fatalf("saved: %+v", got)

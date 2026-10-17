@@ -194,8 +194,9 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"9":  {call: "do:stop"},
 		"10": {modal: btModalEdit},
 		"11": {modal: btModalEdit},
-		"12": {view: btViewDiag},
-		"13": {modal: btModalTyped},
+		"12": {modal: btModalHwAccel},
+		"13": {view: btViewDiag},
+		"14": {modal: btModalTyped},
 		"99": {modal: btModalTyped},
 	}
 	for num, exp := range cases {
@@ -569,10 +570,10 @@ func TestBTUninstallNeedsBothWords(t *testing.T) {
 func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter")
 	if m.modal != btModalTyped {
-		t.Fatal("[13] did not ask for the word")
+		t.Fatal("[14] did not ask for the word")
 	}
 	btType(t, m, "reset")
 	btPress(t, m, "enter")
@@ -593,6 +594,66 @@ func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
 	btPress(t, m, "enter")
 	if !f.has("do:restart") {
 		t.Errorf("the restart did not run: %v", f.calls)
+	}
+}
+
+func TestBTHwAccelModalFlow(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "12")
+	btPress(t, m, "enter")
+	if m.modal != btModalHwAccel {
+		t.Fatalf("[12] did not open the Video Transcoding pop-up (modal %d)", m.modal)
+	}
+	text := btModalText(m, 120, 32)
+	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "Manual Encoder"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("step 0 missing %q: %q", want, text)
+		}
+	}
+
+	// Step into Manual Encoder -> back with 'b' -> step into Manual Encoder again -> choose [2] NVIDIA NVENC
+	btPress(t, m, "2", "enter")
+	if m.hwAccel == nil || m.hwAccel.step != 1 {
+		t.Fatal("selecting Manual Encoder did not advance to step 1")
+	}
+	step1Text := btModalText(m, 120, 32)
+	for _, want := range []string{"Manual Video Encoder", "CPU (libx264)", "NVIDIA NVENC", "VAAPI", "Intel QuickSync"} {
+		if !strings.Contains(step1Text, want) {
+			t.Errorf("step 1 missing %q: %q", want, step1Text)
+		}
+	}
+	btPress(t, m, "b")
+	if m.hwAccel.step != 0 {
+		t.Fatal("b did not return to step 0")
+	}
+	btPress(t, m, "enter", "2", "enter")
+	if !f.has("set:hardware_accel=nvenc") {
+		t.Fatalf("did not save nvenc: %v", f.calls)
+	}
+	if !f.has("do:restart") {
+		t.Fatalf("saving hardware_accel while server is online did not restart it: %v", f.calls)
+	}
+	if m.modal != btModalNone {
+		t.Error("pop-up stayed open after saving")
+	}
+
+	// When server is stopped, selecting Automatic saves without restarting
+	m, f = newBTTest(t, true)
+	f.snap.CVOnline = false
+	f.cfg.HardwareAccel = "vaapi"
+	m.sync()
+	btSize(t, m, 120, 32)
+	btGoto(t, m, "12")
+	btPress(t, m, "enter", "1", "enter")
+	if !f.has("set:hardware_accel=auto") {
+		t.Fatalf("did not save auto: %v", f.calls)
+	}
+	if f.has("do:restart") {
+		t.Errorf("restarted a stopped server: %v", f.calls)
+	}
+	if !strings.Contains(m.flash, "when the server starts") {
+		t.Errorf("flash = %q", m.flash)
 	}
 }
 

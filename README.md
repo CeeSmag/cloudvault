@@ -85,14 +85,15 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌───┐ [8 tools] ┌─────────────────────────────────────────────────────────────────────────╮
+╭─┐ Quick Actions & Settings ┌───┐ [9 tools] ┌─────────────────────────────────────────────────────────────────────────╮
 │   [7]  Open Web App                                                                                              [o] │
 │   [8]  Restart Server                                                                                            [r] │
 │   [9]  Stop Server                                                                                               [x] │
 │   [10] Max Upload Size                                                                                     [5000 MB] │
 │   [11] Keep Deleted Files                                                                                  [30 days] │
-│   [12] Diagnostics & Logs                                                                        [d · debug log OFF] │
-│   [13] Reset All Settings                                                                                  [Caution] │
+│   [12] Video Transcoding                                                                                      [Auto] │
+│   [13] Diagnostics & Logs                                                                        [d · debug log OFF] │
+│   [14] Reset All Settings                                                                                  [Caution] │
 │   [99] Uninstall CloudVault                                                                                 [Danger] │
 ╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
@@ -110,7 +111,7 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[13]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[14]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
 
 | Key | Action | Description |
 |---|---|---|
@@ -125,8 +126,9 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order t
 | `[9]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
 | `[10]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. Saving a new value restarts the server (needs sudo), because it reads the limit at startup. |
 | `[11]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
-| `[12]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
-| `[13]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
+| `[12]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding: `[1]` **Automatic (Recommended)** (probes `NVENC → VAAPI → QSV` with CPU fallback) or `[2]` **Manual Encoder** (`CPU libx264`, `NVIDIA NVENC`, `VAAPI`, or `Intel QuickSync QSV`). Saving restarts the running server so the new encoder mode applies immediately. |
+| `[13]` / `[d]` | **Diagnostics & Logs** | Health check, live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
+| `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
