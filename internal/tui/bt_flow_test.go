@@ -606,19 +606,19 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 		t.Fatalf("[12] did not open the Video Transcoding pop-up (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 32)
-	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "Manual Encoder"} {
+	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "[✓ Auto - AMD]", "Manual Encoder"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("step 0 missing %q: %q", want, text)
 		}
 	}
 
-	// Step into Manual Encoder -> back with 'b' -> step into Manual Encoder again -> choose [2] NVIDIA NVENC
+	// Step into Manual Encoder -> back with 'b' -> step into Manual Encoder again -> choose [2] AMD
 	btPress(t, m, "2", "enter")
 	if m.hwAccel == nil || m.hwAccel.step != 1 {
 		t.Fatal("selecting Manual Encoder did not advance to step 1")
 	}
 	step1Text := btModalText(m, 120, 32)
-	for _, want := range []string{"Manual Video Encoder", "CPU (libx264)", "NVIDIA NVENC", "VAAPI", "Intel QuickSync"} {
+	for _, want := range []string{"Manual Video Encoder", "Nvidia", "AMD", "Intel", "CPU"} {
 		if !strings.Contains(step1Text, want) {
 			t.Errorf("step 1 missing %q: %q", want, step1Text)
 		}
@@ -628,8 +628,8 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 		t.Fatal("b did not return to step 0")
 	}
 	btPress(t, m, "enter", "2", "enter")
-	if !f.has("set:hardware_accel=nvenc") {
-		t.Fatalf("did not save nvenc: %v", f.calls)
+	if !f.has("set:hardware_accel=amd") {
+		t.Fatalf("did not save amd: %v", f.calls)
 	}
 	if !f.has("do:restart") {
 		t.Fatalf("saving hardware_accel while server is online did not restart it: %v", f.calls)
@@ -641,7 +641,7 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 	// When server is stopped, selecting Automatic saves without restarting
 	m, f = newBTTest(t, true)
 	f.snap.CVOnline = false
-	f.cfg.HardwareAccel = "vaapi"
+	f.cfg.HardwareAccel = "intel"
 	m.sync()
 	btSize(t, m, 120, 32)
 	btGoto(t, m, "12")

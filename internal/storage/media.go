@@ -482,15 +482,57 @@ func probeHWEncoder(ffmpegBin, mode string) bool {
 	return exec.CommandContext(ctx, ffmpegBin, args...).Run() == nil
 }
 
+// DetectDRMDeviceVendor reads the PCI vendor ID of /dev/dri/renderD128 from sysfs
+// and returns "AMD", "Intel", "Nvidia", or "".
+func DetectDRMDeviceVendor() string {
+	data, err := os.ReadFile("/sys/class/drm/renderD128/device/vendor")
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(string(data))) {
+	case "0x1002":
+		return "AMD"
+	case "0x8086":
+		return "Intel"
+	case "0x10de":
+		return "Nvidia"
+	default:
+		return ""
+	}
+}
+
+// AutoHardwareShortName returns the short display name ("Nvidia", "AMD", "Intel", or "CPU")
+// for the encoder automatically selected by DetectBestHardwareEncoder.
+func AutoHardwareShortName() string {
+	switch DetectBestHardwareEncoder() {
+	case "nvenc":
+		return "Nvidia"
+	case "qsv":
+		return "Intel"
+	case "vaapi":
+		if v := DetectDRMDeviceVendor(); v != "" {
+			return v
+		}
+		return "Intel"
+	default:
+		return "CPU"
+	}
+}
+
 // ResolveHardwareEncoder resolves a configured hardware acceleration setting
-// ("auto", "cpu", "nvenc", "vaapi", "qsv") into a concrete encoder backend.
+// ("auto", "cpu", "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv") into a concrete FFmpeg encoder backend.
 func ResolveHardwareEncoder(configured string) string {
 	switch strings.ToLower(strings.TrimSpace(configured)) {
 	case "cpu":
 		return "cpu"
-	case "nvenc":
+	case "nvidia", "nvenc":
 		return "nvenc"
-	case "vaapi":
+	case "amd", "vaapi":
+		return "vaapi"
+	case "intel":
+		if DetectBestHardwareEncoder() == "qsv" {
+			return "qsv"
+		}
 		return "vaapi"
 	case "qsv":
 		return "qsv"

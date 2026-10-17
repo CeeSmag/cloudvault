@@ -101,16 +101,19 @@ type Config struct {
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
 	// Hardware acceleration mode for video transcoding: "auto" (default),
-	// "cpu", "nvenc", "vaapi", or "qsv".
+	// "cpu", "nvidia", "amd", "intel", "nvenc", "vaapi", or "qsv".
 	HardwareAccel string `json:"hardware_accel,omitempty"`
 }
 
 const (
-	HWAccelAuto  = "auto"
-	HWAccelCPU   = "cpu"
-	HWAccelNVENC = "nvenc"
-	HWAccelVAAPI = "vaapi"
-	HWAccelQSV   = "qsv"
+	HWAccelAuto   = "auto"
+	HWAccelCPU    = "cpu"
+	HWAccelNvidia = "nvidia"
+	HWAccelAMD    = "amd"
+	HWAccelIntel  = "intel"
+	HWAccelNVENC  = "nvenc"
+	HWAccelVAAPI  = "vaapi"
+	HWAccelQSV    = "qsv"
 )
 
 // NormalizeHardwareAccel returns a canonical hardware acceleration mode,
@@ -119,6 +122,12 @@ func NormalizeHardwareAccel(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case HWAccelCPU:
 		return HWAccelCPU
+	case HWAccelNvidia:
+		return HWAccelNvidia
+	case HWAccelAMD:
+		return HWAccelAMD
+	case HWAccelIntel:
+		return HWAccelIntel
 	case HWAccelNVENC:
 		return HWAccelNVENC
 	case HWAccelVAAPI:

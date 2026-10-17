@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 	}
 	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
 	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
+	detectAutoHardwareName = func() string { return "AMD" }
 
 	if err := checkIsolated(); err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: refusing to run tests:", err)

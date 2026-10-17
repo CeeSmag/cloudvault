@@ -197,38 +197,39 @@ func describeConfiguredUpload(cfg *Config) string {
 	return fmt.Sprintf("Unlimited (free − %s)", describeMB(cfg.DiskReserveMB))
 }
 
+var detectAutoHardwareName = storage.AutoHardwareShortName
+
 func normalizeHardwareAccel(mode string) string {
 	return config.NormalizeHardwareAccel(mode)
 }
 
-func describeHardwareAccelBadge(mode string) string {
+func hardwareAccelShortName(mode string) string {
 	switch normalizeHardwareAccel(mode) {
 	case "cpu":
-		return "Manual · CPU"
-	case "nvenc":
-		return "Manual · NVENC"
+		return "CPU"
+	case "nvidia", "nvenc":
+		return "Nvidia"
+	case "amd":
+		return "AMD"
+	case "intel", "qsv":
+		return "Intel"
 	case "vaapi":
-		return "Manual · VAAPI"
-	case "qsv":
-		return "Manual · QSV"
+		if v := storage.DetectDRMDeviceVendor(); v != "" {
+			return v
+		}
+		return "Intel"
 	default:
-		return "Auto"
+		return detectAutoHardwareName()
 	}
 }
 
 func describeHardwareAccelFull(mode string) string {
-	switch normalizeHardwareAccel(mode) {
-	case "cpu":
-		return "Manual: CPU (libx264)"
-	case "nvenc":
-		return "Manual: NVIDIA NVENC (h264_nvenc)"
-	case "vaapi":
-		return "Manual: VAAPI (h264_vaapi)"
-	case "qsv":
-		return "Manual: Intel QuickSync (h264_qsv)"
-	default:
-		return "Automatic (GPU probe with CPU fallback)"
+	norm := normalizeHardwareAccel(mode)
+	name := hardwareAccelShortName(norm)
+	if norm == "auto" {
+		return "Auto - " + name
 	}
+	return "Manual - " + name
 }
 
 func contains(list []string, s string) bool {

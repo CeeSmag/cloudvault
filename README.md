@@ -91,7 +91,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [9]  Stop Server                                                                                               [x] │
 │   [10] Max Upload Size                                                                                     [5000 MB] │
 │   [11] Keep Deleted Files                                                                                  [30 days] │
-│   [12] Video Transcoding                                                                                      [Auto] │
+│   [12] Video Transcoding                                                                                [Auto - AMD] │
 │   [13] Diagnostics & Logs                                                                        [d · debug log OFF] │
 │   [14] Reset All Settings                                                                                  [Caution] │
 │   [99] Uninstall CloudVault                                                                                 [Danger] │

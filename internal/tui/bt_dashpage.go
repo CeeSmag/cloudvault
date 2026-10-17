@@ -391,9 +391,15 @@ func (m *btModel) trashBadge() string {
 	return stWhite.Render(fmt.Sprintf("[%d days]", m.cfg.TrashTTLDays))
 }
 
-// hwAccelBadge shows the video transcoding mode (Auto or Manual encoder).
+// hwAccelBadge shows the video transcoding mode and the short GPU/CPU name in green.
 func (m *btModel) hwAccelBadge() string {
-	return stWhite.Render("[" + describeHardwareAccelBadge(m.cfg.HardwareAccel) + "]")
+	mode := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	name := hardwareAccelShortName(mode)
+	prefix := "Auto"
+	if mode != "auto" {
+		prefix = "Manual"
+	}
+	return stWhite.Render("["+prefix+" - ") + stGreen.Render(name) + stWhite.Render("]")
 }
 
 // debugBadge says whether verbose logging is on.

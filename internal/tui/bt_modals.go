@@ -71,10 +71,10 @@ type btHwEncoderChoice struct {
 }
 
 var btManualEncoders = []btHwEncoderChoice{
-	{value: "cpu", label: "CPU (libx264)", detail: "Universal software encoding (works on every system)"},
-	{value: "nvenc", label: "NVIDIA NVENC", detail: "NVIDIA GPU hardware encoding (h264_nvenc)"},
-	{value: "vaapi", label: "VAAPI (Intel / AMD)", detail: "Linux DRI GPU hardware encoding (h264_vaapi)"},
-	{value: "qsv", label: "Intel QuickSync (QSV)", detail: "Intel MediaSDK / oneVPL GPU encoding (h264_qsv)"},
+	{value: "nvidia", label: "Nvidia", detail: "NVIDIA GPU hardware encoding (NVENC)"},
+	{value: "amd", label: "AMD", detail: "AMD GPU hardware encoding (VAAPI)"},
+	{value: "intel", label: "Intel", detail: "Intel GPU hardware encoding (VAAPI / QSV)"},
+	{value: "cpu", label: "CPU", detail: "Universal software encoding (libx264)"},
 }
 
 // btModalWidth is how wide a pop-up may be: the asked-for width, or the
@@ -371,9 +371,9 @@ func (m *btModel) hwAccelKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *btModel) currentManualEncoderIndex() int {
-	cur := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	name := hardwareAccelShortName(m.cfg.HardwareAccel)
 	for i, enc := range btManualEncoders {
-		if enc.value == cur {
+		if strings.EqualFold(enc.label, name) {
 			return i
 		}
 	}
@@ -493,22 +493,21 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 	w := btModalWidth(cols, 68)
 	inner := max(w-4, 1)
 	curMode := normalizeHardwareAccel(m.cfg.HardwareAccel)
-	topBadge := stGreen.Render("● AUTO")
+	curName := hardwareAccelShortName(curMode)
+	autoName := hardwareAccelShortName("auto")
+
+	topBadge := stWhite.Render("Auto - ") + stGreen.Render(autoName)
 	if curMode != "auto" {
-		topBadge = stCyan.Render("● " + strings.ToUpper(describeHardwareAccelBadge(curMode)))
+		topBadge = stWhite.Render("Manual - ") + stGreen.Render(curName)
 	}
 
-	renderChoice := func(num int, label, badge, detail string, selected bool) []string {
+	renderChoice := func(num int, labelStyled, badge, detail string, selected bool) []string {
 		mark := "  "
 		if selected {
 			mark = stKey.Render("❯") + " "
 		}
 		head := mark + stKey.Render(fmt.Sprintf("[%d]", num)) + " "
-		lbl := label
-		if selected {
-			lbl = stWhite.Render(label)
-		}
-		line := head + lbl
+		line := head + labelStyled
 		if badge != "" && btWidth(line)+1+btWidth(badge) <= inner {
 			line += " " + badge
 		}
@@ -520,28 +519,36 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 		body := btWrap("Choose how CloudVault transcodes non-native videos (.mkv, .avi, HEVC) for on-the-fly browser playback:", inner)
 		body = append(body, "")
 
-		autoBadge := stMuted.Render("[GPU → CPU]")
+		autoBadge := stWhite.Render("[Auto - ") + stGreen.Render(autoName) + stWhite.Render("]")
 		if curMode == "auto" {
-			autoBadge = stGreen.Render("[✓ active]")
+			autoBadge = stWhite.Render("[✓ Auto - ") + stGreen.Render(autoName) + stWhite.Render("]")
+		}
+		autoLbl := "Automatic (Recommended)"
+		if hw.cursor == 0 {
+			autoLbl = stWhite.Render(autoLbl)
 		}
 		body = append(body, renderChoice(
 			1,
-			"Automatic (Recommended)",
+			autoLbl,
 			autoBadge,
-			"Probes GPU encoders (NVENC → VAAPI → QSV) with CPU fallback",
+			"Automatically uses detected GPU (Nvidia, AMD, Intel) or CPU",
 			hw.cursor == 0,
 		)...)
 
 		body = append(body, "")
 		manBadge := stCyan.Render("[Select…]")
 		if curMode != "auto" {
-			manBadge = stGreen.Render("[✓ " + strings.ToUpper(curMode) + "]")
+			manBadge = stWhite.Render("[✓ Manual - ") + stGreen.Render(curName) + stWhite.Render("]")
+		}
+		manLbl := "Manual Encoder"
+		if hw.cursor == 1 {
+			manLbl = stWhite.Render(manLbl)
 		}
 		body = append(body, renderChoice(
 			2,
-			"Manual Encoder",
+			manLbl,
 			manBadge,
-			"Pick CPU (libx264), NVIDIA NVENC, VAAPI, or Intel QuickSync",
+			"Pick Nvidia, AMD, Intel, or CPU manually",
 			hw.cursor == 1,
 		)...)
 
@@ -549,14 +556,14 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 		return btClipHeight(btPopup("Video Transcoding Mode", topBadge, w, body), rows)
 	}
 
-	body := btWrap("Select the encoder for on-the-fly HLS video streaming. If a GPU encoder fails at runtime, CloudVault automatically falls back to CPU:", inner)
+	body := btWrap("Select the GPU or CPU encoder for on-the-fly HLS video streaming. If a GPU encoder is unavailable at runtime, CloudVault automatically falls back to CPU:", inner)
 	body = append(body, "")
 	for i, enc := range btManualEncoders {
 		badge := ""
-		if curMode == enc.value {
+		if curMode != "auto" && strings.EqualFold(curName, enc.label) {
 			badge = stGreen.Render("[✓ active]")
 		}
-		body = append(body, renderChoice(i+1, enc.label, badge, enc.detail, hw.cursor == i)...)
+		body = append(body, renderChoice(i+1, stGreen.Render(enc.label), badge, enc.detail, hw.cursor == i)...)
 	}
 	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Save    "+stMuted.Render("b")+" Back    "+stMuted.Render("Esc")+" Cancel", inner))
 	return btClipHeight(btPopup("Manual Video Encoder", topBadge, w, body), rows)
