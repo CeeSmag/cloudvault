@@ -34,6 +34,7 @@ const isBuffering = ref(true)
 const hasError = ref(false)
 const errorMessage = ref('')
 const isModeDropdownOpen = ref(false)
+const lastPlaybackTime = ref(0)
 
 const videoRef = ref<HTMLVideoElement | null>(null)
 let hlsInstance: Hls | null = null
@@ -47,6 +48,32 @@ const ext = computed(() => {
 
 const isKnownIncompatibleContainer = computed(() => {
   return ['mkv', 'avi', 'flv', 'wmv', 'ts', 'vob', 'mov'].includes(ext.value)
+})
+
+const isDirectPlayUnsupported = computed(() => {
+  if (isKnownIncompatibleContainer.value) {
+    return true
+  }
+  if (metadata.value && metadata.value.can_direct_play === false) {
+    return true
+  }
+  return false
+})
+
+const directPlayUnsupportedReason = computed(() => {
+  const upperExt = ext.value ? `.${ext.value.toUpperCase()}` : 'this'
+  if (isKnownIncompatibleContainer.value) {
+    return `Direct Play (Raw File) is not supported for ${upperExt} files in your browser. Switch to Instant Stream (HLS) to play this video on the fly.`
+  }
+  if (metadata.value && metadata.value.can_direct_play === false) {
+    const codecs = [metadata.value.video_codec, metadata.value.audio_codec]
+      .filter(Boolean)
+      .map((c) => c.toUpperCase())
+      .join(' / ')
+    const codecDetail = codecs ? ` (${codecs})` : ''
+    return `Direct Play (Raw File) is not supported for this video's format${codecDetail} in your browser. Switch to Instant Stream (HLS) to play it on the fly.`
+  }
+  return 'Direct Play (Raw File) is not supported for this video in your browser. Switch to Instant Stream (HLS) to play it on the fly.'
 })
 
 const subtitleTracks = computed<SubtitleTrack[]>(() => {
@@ -140,12 +167,26 @@ async function attachPlaybackSource(resumeTime = 0) {
   isBuffering.value = true
 
   if (effectiveMode.value === 'direct') {
+    if (currentMode.value === 'direct' && isDirectPlayUnsupported.value) {
+      isBuffering.value = false
+      hasError.value = true
+      errorMessage.value = directPlayUnsupportedReason.value
+      videoEl.pause()
+      videoEl.removeAttribute('src')
+      videoEl.load()
+      return
+    }
+
     videoEl.src = api.getRawUrl(activeItem.value.path)
     videoEl.load()
     if (resumeTime > 0) {
       videoEl.currentTime = resumeTime
     }
-    videoEl.play()?.catch(() => {})
+    videoEl.play()?.catch((err: DOMException) => {
+      if (err?.name === 'NotSupportedError') {
+        handleVideoError()
+      }
+    })
     return
   }
 
@@ -206,6 +247,7 @@ async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
   currentMode.value = preferredMode
   metadata.value = null
   isLoadingMeta.value = true
+  lastPlaybackTime.value = 0
 
   try {
     const meta = await api.getVideoInfo(item.path)
@@ -244,22 +286,39 @@ onBeforeUnmount(() => {
 })
 
 async function setMode(mode: StreamMode) {
-  const resumeTime = videoRef.value?.currentTime || 0
+  const currentVideoTime = videoRef.value?.currentTime || 0
+  if (currentVideoTime > 0) {
+    lastPlaybackTime.value = currentVideoTime
+  }
+  const resumeTime = currentVideoTime > 0 ? currentVideoTime : lastPlaybackTime.value
   currentMode.value = mode
   isModeDropdownOpen.value = false
   await attachPlaybackSource(resumeTime)
 }
 
+function handleTimeUpdate() {
+  if (videoRef.value && videoRef.value.currentTime > 0) {
+    lastPlaybackTime.value = videoRef.value.currentTime
+  }
+}
+
 function handleVideoError() {
-  if (isLoadingMeta.value) return
+  if (isLoadingMeta.value || hasError.value) return
   console.warn('Video error on mode:', effectiveMode.value, 'for file:', activeItem.value.name)
 
-  // 1. If direct play failed, switch to on-the-fly HLS stream automatically
-  if (effectiveMode.value === 'direct') {
+  // 1. If initial automatic direct play failed, switch to on-the-fly HLS stream automatically
+  if (effectiveMode.value === 'direct' && currentMode.value === 'auto') {
     setMode('stream_fast')
     return
   }
-  // 2. If original quality HLS stream failed, try 720p HLS stream
+  // 2. If user explicitly selected Direct Play and it failed, show the unsupported error card
+  if (effectiveMode.value === 'direct') {
+    isBuffering.value = false
+    hasError.value = true
+    errorMessage.value = directPlayUnsupportedReason.value
+    return
+  }
+  // 3. If original quality HLS stream failed, try 720p HLS stream
   if (effectiveMode.value === 'stream_fast') {
     setMode('stream_720p')
     return
@@ -370,8 +429,18 @@ function handleVideoError() {
                 :class="effectiveMode === 'direct' ? 'bg-vault-800 text-primary-300 font-semibold' : 'text-slate-300'"
               >
                 <div>
-                  <div class="font-medium">Direct Play (Raw File)</div>
-                  <div class="text-[10px] text-slate-400">Plays original un-transcoded file</div>
+                  <div class="font-medium flex items-center gap-1.5">
+                    <span>Direct Play (Raw File)</span>
+                    <span
+                      v-if="isDirectPlayUnsupported"
+                      class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-950/90 text-amber-400 border border-amber-800/70"
+                    >
+                      Unsupported
+                    </span>
+                  </div>
+                  <div class="text-[10px]" :class="isDirectPlayUnsupported ? 'text-amber-400/90' : 'text-slate-400'">
+                    {{ isDirectPlayUnsupported ? `Not supported for .${ext.toUpperCase() || 'raw'} in browser` : 'Plays original un-transcoded file' }}
+                  </div>
                 </div>
                 <Check v-if="effectiveMode === 'direct'" :size="15" class="text-primary-400 shrink-0" />
               </button>
@@ -430,12 +499,22 @@ function handleVideoError() {
             <AlertCircle :size="24" />
           </div>
           <div>
-            <h4 class="text-sm font-semibold text-white">Browser Playback Issue</h4>
+            <h4 class="text-sm font-semibold text-white">
+              {{ effectiveMode === 'direct' ? 'Direct Play Not Supported' : 'Browser Playback Issue' }}
+            </h4>
             <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
               {{ errorMessage }}
             </p>
           </div>
           <div class="flex flex-col gap-2 pt-2">
+            <button
+              v-if="effectiveMode === 'direct'"
+              @click="setMode('stream_fast')"
+              class="w-full px-4 py-2.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
+            >
+              <Zap :size="15" />
+              <span>Switch to Instant Stream (HLS)</span>
+            </button>
             <button
               v-if="effectiveMode !== 'stream_720p'"
               @click="setMode('stream_720p')"
@@ -451,14 +530,6 @@ function handleVideoError() {
             >
               <Zap :size="15" />
               <span>Play with 480p Stream</span>
-            </button>
-            <button
-              v-if="effectiveMode === 'direct'"
-              @click="setMode('stream_fast')"
-              class="w-full px-4 py-2.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md"
-            >
-              <Zap :size="15" />
-              <span>Play with Instant HLS Stream</span>
             </button>
 
             <a
@@ -488,6 +559,7 @@ function handleVideoError() {
         @canplay="isBuffering = false"
         @seeking="isBuffering = true"
         @seeked="isBuffering = false"
+        @timeupdate="handleTimeUpdate"
         @error="handleVideoError"
       >
         <track

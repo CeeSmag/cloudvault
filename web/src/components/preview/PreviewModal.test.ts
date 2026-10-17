@@ -65,6 +65,24 @@ describe('PreviewModal picks a viewer per file type', () => {
     const track = w.get('video track')
     expect(track.attributes('src')).toBe('/api/fs/video/subtitles?path=%2Fmovie.mkv&track=0')
     expect(track.attributes('label')).toBe('English (EN)')
+
+    // Open stream mode dropdown and switch to Direct Play (Raw File)
+    await w.get('button[title="Change video stream mode"]').trigger('click')
+    const directBtn = w.findAll('button').find((b) => b.text().includes('Direct Play (Raw File)'))!
+    expect(directBtn.text()).toContain('Unsupported')
+    await directBtn.trigger('click')
+    await flushPromises()
+
+    // Should display the Direct Play Not Supported error card instead of silently reverting or hanging
+    expect(w.text()).toContain('Direct Play Not Supported')
+    expect(w.text()).toContain('Direct Play (Raw File) is not supported for .MKV files in your browser.')
+
+    // Recover by clicking "Switch to Instant Stream (HLS)"
+    const switchHlsBtn = w.findAll('button').find((b) => b.text().includes('Switch to Instant Stream (HLS)'))!
+    await switchHlsBtn.trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('Direct Play Not Supported')
+
     w.unmount()
     expect(stopSpy).toHaveBeenCalledWith('/movie.mkv')
   })
