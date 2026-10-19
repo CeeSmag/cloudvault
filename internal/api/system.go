@@ -578,6 +578,9 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 // paths only).
 func (s *Server) handleSystemIntegrity(w http.ResponseWriter, r *http.Request) {
 	st := s.storage.ScrubStatus()
+	if st.DamagedFiles == nil {
+		st.DamagedFiles = []string{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"enabled":       st.Enabled,

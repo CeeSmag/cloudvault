@@ -176,6 +176,19 @@ func TestStatsAndDashboardEndpointCountDamagedFiles(t *testing.T) {
 		t.Fatalf("stats before any damage: %v", stats)
 	}
 
+	local := func() map[string]any {
+		req := httptest.NewRequest(http.MethodGet, "/api/system/integrity", nil)
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		rec := httptest.NewRecorder()
+		c.handler.ServeHTTP(rec, req)
+		expectCode(t, rec, http.StatusOK, "")
+		return decode(t, rec)
+	}
+	if files, ok := local()["damaged_files"].([]any); !ok || len(files) != 0 {
+		t.Fatalf("with nothing damaged damaged_files must be an empty list, got %v", local()["damaged_files"])
+	}
+
 	info, _ := os.Stat(stored)
 	_ = os.WriteFile(stored, append([]byte{data[0] ^ 0xff}, data[1:]...), 0o644)
 	_ = os.Chtimes(stored, info.ModTime(), info.ModTime())
@@ -196,13 +209,7 @@ func TestStatsAndDashboardEndpointCountDamagedFiles(t *testing.T) {
 	if remote.Code != http.StatusNotFound {
 		t.Fatalf("a remote request reached /api/system/integrity: HTTP %d", remote.Code)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/system/integrity", nil)
-	req.RemoteAddr = "127.0.0.1:50000"
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	rec := httptest.NewRecorder()
-	c.handler.ServeHTTP(rec, req)
-	expectCode(t, rec, http.StatusOK, "")
-	res := decode(t, rec)
+	res := local()
 	files, _ := res["damaged_files"].([]any)
 	if res["damaged"] != float64(1) || len(files) != 1 || files[0] != "/n.txt" {
 		t.Fatalf("integrity status: %v", res)
