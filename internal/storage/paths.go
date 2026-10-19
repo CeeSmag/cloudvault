@@ -12,9 +12,21 @@ func IsWithin(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }
 
+// hasDotDotSegment reports whether any slash- or backslash-separated part of p is "..".
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // SafePath resolves relPath against rootDir, guarding against directory traversal and symlink escapes.
 func SafePath(rootDir, relPath string) (string, error) {
-	if strings.Contains(relPath, "..") || strings.Contains(relPath, "\x00") {
+	// Only a whole ".." segment climbs out of a folder. Two dots inside a name
+	// ("Wait... what.mkv", "a..b") are ordinary file names.
+	if hasDotDotSegment(relPath) || strings.Contains(relPath, "\x00") {
 		return "", ErrInvalidPath
 	}
 	clean := filepath.Clean("/" + relPath)

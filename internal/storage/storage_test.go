@@ -106,6 +106,26 @@ func TestStorage_SafePathTraversal(t *testing.T) {
 	}
 }
 
+func TestStorage_SafePathDotsInsideNames(t *testing.T) {
+	store, root := newTestStorage(t)
+
+	for _, p := range []string{"a..b", "Wait... what.mkv", "..x", "x..", "x....y.txt", "dir/..leading.txt", "dir../f"} {
+		got, err := store.SafePath(p)
+		if err != nil {
+			t.Fatalf("name %q should be accepted, got %v", p, err)
+		}
+		if !storage.IsWithin(got, filepath.Clean(root)) {
+			t.Fatalf("name %q resolved outside the root: %q", p, got)
+		}
+	}
+
+	for _, p := range []string{"..", "../x", "a/../b", "a/..", "..\\x", "a\\..\\b", "x\x00y"} {
+		if _, err := store.SafePath(p); err == nil {
+			t.Fatalf("path %q should be refused", p)
+		}
+	}
+}
+
 func TestStorage_ListDirAndPaging(t *testing.T) {
 	store, _ := newTestStorage(t)
 

@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
 - Dashboard `[12] Trash` under **Quick Actions & Settings**, tagged with the trash size (`[1.2 GB]`, `[empty]`). It opens a pop-up that explains the trash and offers `[1] Delete Trash` (asks for the word `delete`, then removes everything in the trash for good; a running server does it through `DELETE /api/fs/trash?all=true`, otherwise the files are removed directly) and `[2] Restore Trash`, which is listed but does nothing yet.
 - Dashboard `[14] Junk File Filter` under **Quick Actions & Settings**: a pop-up with ON and OFF that explains in a few lines what the filter does (hide desktop junk such as `Thumbs.db` and `.DS_Store` from lists, search and WebDAV and drop it on upload, or store and show it like any other file) and saves `ignore_os_junk`. Choosing a different value restarts a running server; choosing the current one changes nothing.
 
+### Fixed
+- File names with two dots inside them (`Wait... what.mkv`, `a..b.txt`, `..leading.txt`) can be read, renamed, moved, copied and deleted again. `SafePath` refused any path containing `..` anywhere, so such a file could be uploaded but never touched afterwards. Only a whole `..` path segment (split on `/` and `\`) is refused now; the root and symlink containment checks are unchanged.
+
 ### Removed
 - **WebDAV (`/dav/`)**, on request of the owner and the VaultDrive client, which only uses the JSON API: the `internal/webdav` package, the `/dav/` mounts, the `webdav_quota` feature flag in `/api/ping`, the RFC 4331 quota code, `X-OC-Mtime` handling and its documentation. It was the one write path without length or checksum checks (an interrupted `PUT` could leave a truncated file) and had a login throttle of its own. Every method on `/dav` and `/dav/...` now answers `404` with `{"code":"not_found"}`. The shared login code still accepts HTTP Basic; removing that is a separate decision.
 
