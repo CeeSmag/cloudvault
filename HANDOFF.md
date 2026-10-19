@@ -6,14 +6,14 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 
 ## Contract (server <-> client)
 
-- **Discovery & Ping**: The server's Tailscale hostname is always `cloudvault` or `cloudvault-<suffix>`. LAN default port is `8080`. `GET /api/ping` (unauthenticated) announces server metadata and active features: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`, `dir-etag`, `list-paging`, `upload-length`, `upload-checksum`, `download-digest`, `checksum-endpoint`, `durable-writes`, `resume-multipart`, `damage-detection`, `os-junk-filter` (when enabled).
+- **Discovery & Ping**: The server's Tailscale hostname is always `cloudvault` or `cloudvault-<suffix>`. LAN default port is `8080`. `GET /api/ping` (unauthenticated) announces server metadata and active features: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`, `dir-etag`, `list-paging`, `upload-length`, `upload-checksum`, `download-digest`, `checksum-endpoint`, `durable-writes`, `resume-multipart`, `damage-detection`, `upload-takeover`, `os-junk-filter` (when enabled).
 - **Authentication**: `POST /api/login` with master password returns a session token, sent as `Authorization: Bearer <token>` (or `X-CloudVault-Token`/`X-API-Key`). `GET /api/session` verifies it. Expired tokens return 401 with `{"code":"token_expired"}` and do not burn rate-limit attempts.
 - **Directory Listings**: `GET /api/fs/list` supports opt-in child counts (`?item_count=1`), alphabetical cursor pagination (`?limit=N&cursor=name` returning `X-Next-Cursor`), and strong ETag caching (`If-None-Match` -> 304 Not Modified). Directory entries carry `dir_etag` (`"dir-%x-%d"`) to detect subtree modifications without recursive scanning.
 - **OS Metadata Junk**: Enabled by default (`ignore_os_junk: true`; the dashboard's `[14] Junk File Filter` switches it, and the server restarts), desktop junk (`Thumbs.db`, `.DS_Store`, `._*`, etc.) is hidden from listings and searches, and discarded during upload (`"skipped": [...]`).
 - **Capacity & Free Space**: Clients read `/api/fs/stats` and report free space using `upload_available_bytes` (`disk_free_bytes` minus the 10 GB system reserve) and limit single uploads using `max_upload_bytes`. Over-quota uploads return 413 (`max_upload_mb` policy) or 507 `insufficient_storage` (space exhausted).
 - **Write Semantics & Concurrency**:
   - `POST /api/fs/upload` supports `conflict=overwrite|rename|skip` and repeated `mtimes` (Unix ms).
-  - Resumable chunked uploads (`Upload-ID`, `Upload-Offset`) persist across server restarts via sidecars, expire after 24h idle time, and enforce atomic single-writer locks (409 `upload_in_progress`). Resumes enforce double `If-Match` validation.
+  - Resumable chunked uploads (`Upload-ID`, `Upload-Offset`) persist across server restarts via sidecars, expire after 24h idle time, and have a single writer: a newer request for the same `Upload-ID` cancels a stalled one (`upload-takeover`, below), and only a holder that does not stop within 5 s gives 409 `upload_in_progress`. Resumes enforce double `If-Match` validation.
   - `POST /api/fs/cut` defaults to overwrite protection (409 `destination_exists` unless `"overwrite": true`).
   - `If-Match` concurrency validation is supported across `upload`, `cut`, `rename`, `copy`, `touch`, `trash`, and `content`.
   - Missing items return 404 `not_found`; permission errors return 403 `permission_denied`.
@@ -27,6 +27,11 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 - Q2: `DELETE /api/fs/upload?upload_id=` and `POST /api/fs/upload/abort` are both supported; the status carries `offset` **and** `received_bytes` (and `expected_size`), `HEAD /api/fs/upload` the `Upload-Offset` header. Both stay.
 - Q3: yes. Repeating the same `Upload-Length`/checksum on later requests is accepted (`409 declared_mismatch` only when the value differs). The checksum may also first arrive on the final request.
 - `upload-session-idle-expiry` and `resume-if-match` are real: idle sessions are dropped after 24 h, and a resume checks `If-Match` before taking data and again before publishing.
+
+## Answers to the client's stress-test message (2026-10-20)
+
+- **Fixed, on `main` (`8d99c02`)**: `SafePath` refused any path containing `..` anywhere, so `Wait... what.mkv`, `a..b.txt`, `..leading.txt` could be uploaded but never read, renamed, moved, copied or deleted. Only a whole `..` segment (split on `/` and `\`) is refused now; root and symlink containment are unchanged. Your patch was used as written, with a unit test (`TestStorage_SafePathDotsInsideNames`). The only other `..` check, `internal/api/upload.go` (whole cleaned name), was already correct. **Drop `internal/testserver/dotdot-names.patch`.** No ping flag: a server that has the fix is any build from `8d99c02` on.
+- **Done, on `main` (`dda82b3`)**: `upload-takeover`. A new request for an `Upload-ID` that an older request still holds (a stalled first request or continuation chunk) cancels the older one by ending its body read, waits up to 5 s for it to save what it received and let go, then takes the session. No more waiting 16 s to 3 min for `409 upload_in_progress`. After a takeover the server's offset is what the older request stored, so a stale `Upload-Offset` answers `409 offset_mismatch`: ask `GET /api/fs/upload/status` and continue from `offset`. Your 3-second retry can stay as the fallback for servers without the flag.
 
 ## Damage detection, accept and WebDAV (2026-10-19, answers to the client's second message)
 
