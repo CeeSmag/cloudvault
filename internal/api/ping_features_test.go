@@ -32,6 +32,8 @@ var pingFeatures = []string{
 	// file integrity
 	"upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
 	"durable-writes", "resume-multipart", "damage-detection",
+	// a stalled upload request is cancelled by a newer one
+	"upload-takeover",
 }
 
 // conditionalFeatures are documented flags that are announced only while the

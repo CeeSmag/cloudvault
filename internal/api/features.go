@@ -38,4 +38,5 @@ var advertisedFeatures = []string{
 	"durable-writes",
 	"resume-multipart",
 	"damage-detection",
+	"upload-takeover",
 }

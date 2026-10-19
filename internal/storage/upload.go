@@ -45,6 +45,63 @@ type ActiveUpload struct {
 	ExpectedSize   int64  `json:"expected_size,omitempty"`
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
 	InProgress     int32  `json:"-"`
+
+	// cancel stops the request that holds the session (see SetCancel).
+	cancelMu sync.Mutex
+	cancel   func()
+}
+
+// uploadHandoverWait is how long a new request for a busy session waits for
+// the request it cancelled to let go of it.
+var uploadHandoverWait = 5 * time.Second
+
+// SetCancel registers what stops the request that is writing the session, for
+// instance by ending its read of the request body. A new request for the same
+// upload ID calls it, so a handler whose client has already given up does not
+// keep the session busy until the dead connection times out.
+func (u *ActiveUpload) SetCancel(fn func()) {
+	u.cancelMu.Lock()
+	u.cancel = fn
+	u.cancelMu.Unlock()
+}
+
+// ClearCancel forgets the function set by SetCancel.
+func (u *ActiveUpload) ClearCancel() { u.SetCancel(nil) }
+
+// TakeOver cancels the request that holds the session and waits until it has
+// let go. It reports false when the holder cannot be cancelled or does not
+// stop within uploadHandoverWait.
+func (u *ActiveUpload) TakeOver() bool {
+	u.cancelMu.Lock()
+	fn := u.cancel
+	u.cancelMu.Unlock()
+	if fn == nil {
+		return false
+	}
+	fn()
+	deadline := time.Now().Add(uploadHandoverWait)
+	for atomic.LoadInt32(&u.InProgress) != 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
+}
+
+// Acquire marks the session as being written. A session another request is
+// still writing is taken from it: that request is cancelled and, once it has
+// stopped, the caller gets the session. It reports false when that fails.
+func (u *ActiveUpload) Acquire() bool {
+	for range 2 {
+		if atomic.CompareAndSwapInt32(&u.InProgress, 0, 1) {
+			return true
+		}
+		if !u.TakeOver() {
+			return false
+		}
+	}
+	return false
 }
 
 func IsValidUploadID(id string) bool {
@@ -172,7 +229,8 @@ func (s *Storage) reconcileSpool(u *ActiveUpload) bool {
 
 // StartUpload registers u as the session for its upload ID and takes it for
 // the caller (InProgress is set). A session left idle by an interrupted attempt
-// is replaced and its spool file deleted; one that is still being written
+// is replaced and its spool file deleted. One that is still being written is
+// taken over when its request can be cancelled (SetCancel); otherwise this
 // fails with ErrUploadInProgress.
 func (s *Storage) StartUpload(u *ActiveUpload) error {
 	if u == nil || !IsValidUploadID(u.UploadID) {
@@ -181,19 +239,27 @@ func (s *Storage) StartUpload(u *ActiveUpload) error {
 	// Loads a session that only exists as a sidecar into memory first.
 	_ = s.GetActiveUpload(u.UploadID)
 
-	activeUploadsMu.Lock()
-	defer activeUploadsMu.Unlock()
-	if old, ok := activeUploads[u.UploadID]; ok {
-		if atomic.LoadInt32(&old.InProgress) != 0 {
-			return ErrUploadInProgress
+	for {
+		activeUploadsMu.Lock()
+		old, ok := activeUploads[u.UploadID]
+		if ok && old != u && atomic.LoadInt32(&old.InProgress) != 0 {
+			// The lock is released first: the request being cancelled
+			// checkpoints the session on its way out.
+			activeUploadsMu.Unlock()
+			if !old.TakeOver() {
+				return ErrUploadInProgress
+			}
+			continue
 		}
-		if old.TmpPath != u.TmpPath {
+		if ok && old.TmpPath != u.TmpPath {
 			_ = os.Remove(old.TmpPath)
 		}
+		atomic.StoreInt32(&u.InProgress, 1)
+		activeUploads[u.UploadID] = u
+		err := s.SaveUploadMeta(u)
+		activeUploadsMu.Unlock()
+		return err
 	}
-	atomic.StoreInt32(&u.InProgress, 1)
-	activeUploads[u.UploadID] = u
-	return s.SaveUploadMeta(u)
 }
 
 // CheckpointUpload records that size bytes of the session's spool file have

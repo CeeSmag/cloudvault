@@ -295,6 +295,26 @@ func isNetworkError(err error) bool {
 	return errors.As(err, &netErr)
 }
 
+// holdUpload lets a newer request for the same upload ID cancel this one: its
+// read of the request body ends at once, so the session is not busy until the
+// dead connection of a client that gave up times out. The returned function
+// releases the session and must be called when the request is done.
+func holdUpload(w http.ResponseWriter, u *storage.ActiveUpload) func() {
+	rc := http.NewResponseController(w)
+	var cancelled atomic.Bool
+	u.SetCancel(func() {
+		cancelled.Store(true)
+		_ = rc.SetReadDeadline(time.Now())
+	})
+	return func() {
+		u.ClearCancel()
+		if cancelled.Load() {
+			_ = rc.SetReadDeadline(time.Time{})
+		}
+		atomic.StoreInt32(&u.InProgress, 0)
+	}
+}
+
 // adoptDeclared records the length and checksum a resume request declares on
 // the session, or refuses a declaration that contradicts the one made earlier.
 func adoptDeclared(w http.ResponseWriter, r *http.Request, u *storage.ActiveUpload, size int64, sha string) bool {
@@ -396,11 +416,11 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	if !atomic.CompareAndSwapInt32(&active.InProgress, 0, 1) {
+	if !active.Acquire() {
 		WriteErrorCode(w, r, http.StatusConflict, "Upload session is currently in progress", "upload_in_progress")
 		return
 	}
-	defer atomic.StoreInt32(&active.InProgress, 0)
+	defer holdUpload(w, active)()
 
 	fi, err := os.Stat(active.TmpPath)
 	if err != nil {
@@ -649,9 +669,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// sess is the resumable session this request writes, when it has an
 	// Upload-ID. Its spool file survives a dropped connection.
 	var sess *storage.ActiveUpload
+	releaseSess := func() {}
 	defer func() {
 		if sess != nil {
-			atomic.StoreInt32(&sess.InProgress, 0)
+			releaseSess()
 		}
 	}()
 
@@ -753,6 +774,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			sess = started
+			releaseSess = holdUpload(w, sess)
 		}
 
 		sw := newSpoolWriter(tmpFile, guard, s.storage, sess)

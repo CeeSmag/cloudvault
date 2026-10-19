@@ -73,6 +73,7 @@ Host: 192.0.2.10:8080
 | `checksum-endpoint` | `GET /api/fs/checksum` returns (and records) a file's SHA-256; `GET /api/fs/properties` includes `sha256` when it is cheap. |
 | `durable-writes` | Uploads and saves are flushed to disk before they are acknowledged. |
 | `damage-detection` | A refresh that finds bytes different from the recorded checksum (same size and time) keeps the record and marks the file damaged. `GET /api/fs/checksum` answers `changed`, `damaged`, `previous_sha256`; `GET /api/fs/properties` has `damaged`; `/api/fs/raw` and `/files/*` send `X-CloudVault-Damaged: 1`; `POST /api/fs/checksum?refresh=1&accept=1` adopts the bytes on disk. See 4.9. |
+| `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
 
 ---
 
@@ -365,7 +366,7 @@ The offset is always the position the server can continue from.
 > **Resilience Guarantees**:
 > - **Durable progress**: The offset the server reports has been flushed to disk. While a long request is still streaming, progress is checkpointed every 64 MiB.
 > - **Server Persistence**: Incomplete sessions survive server restarts and crashes via sidecars in `<storage>/.cache/uploads/<id>.meta.json`. After a crash the server cuts the spool back to its last checkpoint, so the reported offset may be lower than before the crash. A session whose data was lost is dropped (`404 upload_not_found`): start over.
-> - **Concurrency Guard**: Simultaneous concurrent upload streams to the same `Upload-ID` return HTTP `409 upload_in_progress`.
+> - **Concurrency Guard**: A new request for an `Upload-ID` that another request is still writing cancels that older request (`upload-takeover`), waits up to 5 seconds for it to stop and then takes the session. The offset then comes from the bytes the older request had stored, so a continuation with a stale `Upload-Offset` answers `409 offset_mismatch` and the client asks for the offset again. Only when the older request does not stop in time is the answer HTTP `409 upload_in_progress`.
 > - **Idle Expiration**: Inactive upload sessions are automatically reaped after 24 hours of inactivity.
 > - **Double ETag Validation**: If `If-Match` is specified, the target file is validated before accepting a chunk, and re-validated before committing the final file.
 
@@ -649,7 +650,7 @@ All error responses return a standardized JSON structure:
 | `409` | `declared_mismatch` | `Upload-Length` or the checksum contradicts the one declared when the session started. |
 | `409` | `accept_mismatch` | `POST /api/fs/checksum?accept=1&sha256=…`: the file no longer hashes to the value to keep. Nothing was changed. |
 | `409` | `file_changed` | The file changed while it was being hashed. Try again. |
-| `409` | `upload_in_progress`| Another client/thread is actively streaming to this `Upload-ID`. |
+| `409` | `upload_in_progress`| Another request is writing this `Upload-ID` and did not stop within 5 seconds of being cancelled (see `upload-takeover`). |
 | `412` | `etag_mismatch` | Target file has changed since the client's `If-Match` tag was acquired. Refresh file metadata. |
 | `413` | `request_too_large` | File size exceeds server's `max_upload_mb` policy limit. |
 | `422` | `size_mismatch` | The uploaded size differs from the declared `Upload-Length`. The session was deleted; upload again from the start. |

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -172,5 +173,44 @@ func TestIdleSessionsExpire(t *testing.T) {
 	s.ReapStaleUploadSpools()
 	if _, err := os.Stat(u3.TmpPath); !os.IsNotExist(err) {
 		t.Fatalf("reaper kept an idle session's spool (%v)", err)
+	}
+}
+
+// A busy session whose request can be cancelled is handed to the new request
+// once the old one has let go; the old session's spool file is deleted.
+func TestStartUploadTakesOverCancellableSession(t *testing.T) {
+	s := newRecoveryStorage(t)
+	t.Cleanup(forgetSessions)
+	first := startSpool(t, s, "dup-2", []byte("old"))
+	first.SetCancel(func() {
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			atomic.StoreInt32(&first.InProgress, 0)
+		}()
+	})
+
+	spool, _ := s.UploadSpoolDir()
+	second := &ActiveUpload{UploadID: "dup-2", TmpPath: filepath.Join(spool, UploadTempPrefix+"dup-2-new"), DestDir: s.rootDir, Filename: "x", LastActivity: time.Now()}
+	if err := os.WriteFile(second.TmpPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StartUpload(second); err != nil {
+		t.Fatalf("taking over a cancellable session: %v", err)
+	}
+	if got := s.GetActiveUpload("dup-2"); got != second {
+		t.Fatal("the new request does not own the session")
+	}
+	if _, err := os.Stat(first.TmpPath); !os.IsNotExist(err) {
+		t.Fatalf("spool of the replaced session was kept (stat err: %v)", err)
+	}
+
+	// A holder that does not stop within the wait keeps the session.
+	old := uploadHandoverWait
+	uploadHandoverWait = 50 * time.Millisecond
+	t.Cleanup(func() { uploadHandoverWait = old })
+	second.SetCancel(func() {})
+	third := &ActiveUpload{UploadID: "dup-2", TmpPath: second.TmpPath + "3", DestDir: s.rootDir, Filename: "x", LastActivity: time.Now()}
+	if err := s.StartUpload(third); !errors.Is(err, ErrUploadInProgress) {
+		t.Fatalf("a holder that never stops: %v, want ErrUploadInProgress", err)
 	}
 }

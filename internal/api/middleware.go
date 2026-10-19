@@ -181,6 +181,9 @@ type responseRecorder struct {
 	statusCode int
 }
 
+// Unwrap lets http.ResponseController reach the real writer.
+func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 func (r *responseRecorder) WriteHeader(code int) {
 	r.statusCode = code
 	r.ResponseWriter.WriteHeader(code)
