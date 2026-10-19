@@ -574,7 +574,7 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
@@ -648,7 +648,7 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
@@ -719,7 +719,7 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 

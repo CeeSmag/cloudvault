@@ -39,7 +39,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
@@ -189,7 +189,7 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		WriteError(w, r, http.StatusNotFound, "File not found")
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
@@ -219,7 +219,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 
 	fileInfo, err := os.Stat(fullPath)
 	if err != nil || fileInfo.IsDir() {
-		http.NotFound(w, r)
+		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 

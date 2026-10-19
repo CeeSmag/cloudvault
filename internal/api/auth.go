@@ -90,27 +90,13 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	features := []string{
-		"resumable_uploads",
-		"video_streaming",
-		"trash_management",
-		"extended_thumbnails",
-		"webdav_quota",
-		"directory_etags",
-		"sha256_checksums",
-		"upload-length",
-		"upload-checksum",
-		"download-digest",
-		"checksum-endpoint",
-		"durable-writes",
-		"resume-multipart",
-	}
 
 	resp := map[string]any{
-		"app":      "cloudvault",
-		"status":   "ok",
-		"version":  config.Version,
-		"features": features,
+		"app":           "cloudvault",
+		"status":        "ok",
+		"version":       config.Version,
+		"auth_required": true,
+		"features":      append([]string(nil), advertisedFeatures...),
 	}
 	if config.Commit != "" {
 		resp["commit"] = config.Commit

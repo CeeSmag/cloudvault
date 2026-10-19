@@ -85,7 +85,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			http.NotFound(w, r)
+			WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 			return
 		}
 		WriteError(w, r, http.StatusInternalServerError, "Failed to read file")

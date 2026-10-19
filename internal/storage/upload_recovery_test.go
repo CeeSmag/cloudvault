@@ -132,3 +132,45 @@ func TestStartUploadRefusesBusySessionAndReplacesIdleOne(t *testing.T) {
 		t.Fatalf("spool of the replaced session was kept (stat err: %v)", err)
 	}
 }
+
+// A session that sat idle for longer than the limit is gone, with its data,
+// whether it is held in memory or only exists as a sidecar.
+func TestIdleSessionsExpire(t *testing.T) {
+	s := newRecoveryStorage(t)
+	t.Cleanup(forgetSessions)
+	old := activeUploadIdleTTL
+	activeUploadIdleTTL = time.Hour
+	t.Cleanup(func() { activeUploadIdleTTL = old })
+
+	// in memory
+	u := startSpool(t, s, "idle-1", []byte("abc"))
+	u.LastActivity = time.Now().Add(-2 * time.Hour)
+	if got := s.GetActiveUpload("idle-1"); got != nil {
+		t.Fatalf("idle session still served: %+v", got)
+	}
+	if _, err := os.Stat(u.TmpPath); !os.IsNotExist(err) {
+		t.Fatalf("idle session's spool was kept (%v)", err)
+	}
+
+	// only a sidecar, as after a restart
+	u2 := startSpool(t, s, "idle-2", []byte("abc"))
+	u2.LastActivity = time.Now().Add(-2 * time.Hour)
+	if err := s.SaveUploadMeta(u2); err != nil {
+		t.Fatal(err)
+	}
+	forgetSessions()
+	if got := s.GetActiveUpload("idle-2"); got != nil {
+		t.Fatalf("idle sidecar session still served: %+v", got)
+	}
+	if _, err := os.Stat(u2.TmpPath); !os.IsNotExist(err) {
+		t.Fatalf("idle sidecar session's spool was kept (%v)", err)
+	}
+
+	// the periodic reaper clears them too
+	u3 := startSpool(t, s, "idle-3", []byte("abc"))
+	u3.LastActivity = time.Now().Add(-2 * time.Hour)
+	s.ReapStaleUploadSpools()
+	if _, err := os.Stat(u3.TmpPath); !os.IsNotExist(err) {
+		t.Fatalf("reaper kept an idle session's spool (%v)", err)
+	}
+}

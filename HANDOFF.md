@@ -20,6 +20,14 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 - **WebDAV (`/dav/`)**: Mountable storage endpoint authenticated via master password (HTTP Basic with any username, or JSON API `Bearer` headers). Answers RFC 4331 quota properties (`quota-used-bytes`, `quota-available-bytes`), honors `X-OC-Mtime`, and routes `DELETE` into the 30-day trash.
 - **Default Storage Path**: Server storage defaults to `~/VaultStorage`.
 
+## Answers to the VaultDrive session (2026-10-19)
+
+- `/api/ping` now announces every documented flag the server implements (dashed names as in `docs/client-api.md`), keeps the old underscored ones, and adds `auth_required`. A test pins the list and the docs table. **`os-junk-filter` is deliberately not announced**: listings/search/WebDAV hide junk, but upload-time discard was lost in the layout refactor. Missing-file `404`s on raw/thumbnail/video are JSON `not_found` now.
+- Q1: with `Upload-ID` + `Upload-Length` (+ checksum), a start request (multipart) that delivers fewer bytes than declared answers `202 {"success":true,"complete":false,"upload_id","offset":N,"expected_size":M}` plus header `Upload-Offset: N`. If the connection drops instead, there is no answer; ask the status.
+- Q2: `DELETE /api/fs/upload?upload_id=` and `POST /api/fs/upload/abort` are both supported; the status carries `offset` **and** `received_bytes` (and `expected_size`), `HEAD /api/fs/upload` the `Upload-Offset` header. Both stay.
+- Q3: yes. Repeating the same `Upload-Length`/checksum on later requests is accepted (`409 declared_mismatch` only when the value differs). The checksum may also first arrive on the final request.
+- `upload-session-idle-expiry` and `resume-if-match` are real: idle sessions are dropped after 24 h, and a resume checks `If-Match` before taking data and again before publishing.
+
 ## Recent Updates
 
 - **Versioning**: the server version is `YYYY.M.D.N` (UTC date + the commit's number that day), derived from git and reported as `version` (plus `commit`) by `/api/ping`. It never signals compatibility: use the `features` list. Work happens only on `main` (no branches or merges).

@@ -26,6 +26,8 @@ CloudVault is a single-binary, self-hosted personal cloud storage and web file m
 - **Default Port**: Local network and LAN access default to TCP port `8080`. Tailscale HTTPS uses standard port `443`.
 
 ### Capability Negotiation (`GET /api/ping`)
+The underscored names (`resumable_uploads` … `sha256_checksums`) are older flags that stay for existing clients; the dashed ones are documented below. Match flags by exact string and never compare `version` to decide what the server can do.
+
 Before authenticating, clients should probe `/api/ping` to verify that the host is a CloudVault instance, identify the server version, and discover active feature flags.
 
 ```http
@@ -41,16 +43,13 @@ Host: 192.0.2.10:8080
   "commit": "8468f2d",
   "auth_required": true,
   "features": [
-    "token-expired-code",
-    "token-expiry",
-    "not-found-codes",
-    "resume-if-match",
-    "upload-session-idle-expiry",
-    "upload-session-persistent",
-    "cut-no-overwrite",
-    "dir-etag",
-    "list-paging",
-    "os-junk-filter"
+    "resumable_uploads", "video_streaming", "trash_management", "extended_thumbnails",
+    "webdav_quota", "directory_etags", "sha256_checksums",
+    "token-expired-code", "token-expiry", "not-found-codes", "resume-if-match",
+    "upload-session-idle-expiry", "upload-session-persistent", "cut-no-overwrite",
+    "dir-etag", "list-paging",
+    "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
+    "durable-writes", "resume-multipart"
   ]
 }
 ```
@@ -67,7 +66,7 @@ Host: 192.0.2.10:8080
 | `cut-no-overwrite` | `POST /api/fs/cut` protects against overwriting destinations unless `"overwrite": true` is set. |
 | `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
-| `os-junk-filter` | Server automatically filters desktop junk (`Thumbs.db`, `.DS_Store`, etc.) from listings and discards them on upload. |
+| `os-junk-filter` | Server automatically filters desktop junk (`Thumbs.db`, `.DS_Store`, etc.) from listings and discards them on upload. **Not announced by the current server**: listings, search and WebDAV hide junk when `ignore_os_junk` is on, but uploads do not discard it yet, so the flag stays out of `/api/ping` until they do. |
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
 | `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
 | `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |

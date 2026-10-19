@@ -1,0 +1,39 @@
+package api
+
+// advertisedFeatures is the feature list /api/ping announces. Clients gate
+// behaviour on these exact strings, so an entry means the behaviour works and a
+// test pins it (ping_features_test.go); a behaviour that was lost is not listed.
+//
+// The dashed names are the ones docs/client-api.md documents. The underscored
+// names are older and stay so that existing clients keep working.
+//
+// "os-junk-filter" is documented but deliberately missing: listings, search and
+// WebDAV hide desktop junk when ignore_os_junk is on, but uploads no longer
+// discard it (the layout refactor lost that), so advertising it would make
+// clients send junk expecting it to be dropped.
+var advertisedFeatures = []string{
+	"resumable_uploads",
+	"video_streaming",
+	"trash_management",
+	"extended_thumbnails",
+	"webdav_quota",
+	"directory_etags",
+	"sha256_checksums",
+
+	"token-expired-code",
+	"token-expiry",
+	"not-found-codes",
+	"resume-if-match",
+	"upload-session-idle-expiry",
+	"upload-session-persistent",
+	"cut-no-overwrite",
+	"dir-etag",
+	"list-paging",
+
+	"upload-length",
+	"upload-checksum",
+	"download-digest",
+	"checksum-endpoint",
+	"durable-writes",
+	"resume-multipart",
+}

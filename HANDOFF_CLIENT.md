@@ -43,7 +43,7 @@ A file can be damaged on its way to or from the server, while it is stored, or w
 
 If a flag is missing (older server), fall back to the previous behaviour and show the user nothing alarming; do not fail uploads. Cache the feature set per server and refresh it when you reconnect.
 
-> Caveat: the current server writes the flag names above with dashes, but its older flags are underscored (`resumable_uploads`, `sha256_checksums` …), and `/api/ping` still lacks `auth_required` although `docs/client-api.md` shows it. That mismatch is a separate server issue that this work did not touch; match flags by exact string. `/api/ping` does report `version` and `commit` now. The version is a calendar version, `YYYY.M.D.N` (e.g. `2026.10.19.3`): show it to the user and put it in logs, but **never compare it to decide what the server supports** (use the flags).
+> Update (server answer to your probe): `/api/ping` announces every documented flag the server implements again, with the dashed names exactly as `docs/client-api.md` spells them, keeps the old underscored flags, and reports `auth_required`, `version` and `commit`. That includes `upload-session-idle-expiry` and `resume-if-match`, so your existing resume gate works against this server; gating on `upload-length` (+ `upload-checksum`) as you plan is still the right check for *safe* resume. **`os-junk-filter` is not announced** (upload-time discard of desktop junk is missing on the server), so keep filtering junk on the client. Match flags by exact string. The version is a calendar version, `YYYY.M.D.N` (e.g. `2026.10.19.3`): show it and log it, but **never compare it to decide what the server supports**. The answers to your three questions are in the server's `HANDOFF.md`.
 
 ## 2. Uploads
 
