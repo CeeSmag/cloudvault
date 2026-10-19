@@ -28,7 +28,7 @@ A file can be damaged on its way to or from the server, while it is stored, or w
 
 If a flag is missing (older server), fall back to the previous behaviour and show the user nothing alarming; do not fail uploads. Cache the feature set per server and refresh it when you reconnect.
 
-> Caveat: the current server writes the flag names above with dashes, but its older flags are underscored (`resumable_uploads`, `sha256_checksums` …) and `/api/ping` currently answers only `app`, `status`, `features` although `docs/client-api.md` shows `version`, `commit`, `auth_required`. That mismatch is a separate server issue that this work did not touch. Do not rely on those extra fields yet, and match flags by exact string.
+> Caveat: the current server writes the flag names above with dashes, but its older flags are underscored (`resumable_uploads`, `sha256_checksums` …), and `/api/ping` still lacks `auth_required` although `docs/client-api.md` shows it. That mismatch is a separate server issue that this work did not touch; match flags by exact string. `/api/ping` does report `version` and `commit` now. The version is a calendar version, `YYYY.M.D.N` (e.g. `2026.10.19.3`): show it to the user and put it in logs, but **never compare it to decide what the server supports** (use the flags).
 
 ## 2. Uploads
 

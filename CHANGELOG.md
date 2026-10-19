@@ -5,7 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Application versions are now calendar versions, `YYYY.M.D.N` (UTC date of the commit, then the commit's 1-based number among that day's commits on `main`; e.g. `2026.10.19.3`). The number is derived from git by `scripts/version.sh` and stamped into the binary by `scripts/build.sh`, so it is never edited by hand; a plain `go build` reports `0.0.0-dev` and a build with uncommitted changes ends in `-dirty`. The hard-coded `1.2.1` is gone.
+- Workflow rules (`RULES.md` sections 7 and 8): `main` is the only branch, nothing is merged into it, history is never rewritten after a push, and a version never signals compatibility (clients use the `/api/ping` feature flags).
+
 ### Fixed
+- `GET /api/ping` reports `version` and `commit` again (they had been lost in the layout refactor), taken from the build instead of a constant.
 - Resumable uploads could not be continued: the code that created a session was lost in the layout refactor, so a multipart upload with an `Upload-ID` was treated as a plain upload and any request continuing it (`Upload-ID` + `Upload-Offset`) answered `404 upload_not_found`. A multipart request carrying an `Upload-ID` now creates the session again, keeps its spool when the connection drops, and can be continued with `Upload-Offset`.
 - Resuming trusted the spool file's size alone. After a crash that size can include data that never reached the disk, so a resumed upload could be published with a damaged middle. The server now flushes the spool before it reports an offset, and after a crash cuts the spool back to its last checkpoint (or drops the session if data was lost).
 - Uploads, saves and WebDAV `PUT` were acknowledged before the data was on disk, so a power cut could leave a "successful" upload empty or truncated. Data is now flushed before the file is renamed into place and the directory is flushed after it (`storage.WriteFileAtomic`, `MoveUploadIntoPlace`, WebDAV `Close`, `Copy`).

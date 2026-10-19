@@ -64,7 +64,7 @@ CloudVault has no built-in password. On the first run (and after **Reset All Set
 Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired terminal user interface (TUI) featuring live telemetry, colored status boxes, and one-key system management:
 
 ```text
-╭─┐ CloudVault v1.2.0 │ cloudvault-host │ Linux (8 Cores) │ Load: 0.27 │ 15:04:05 ┌────────────────────────────────────╮
+╭─┐ CloudVault v2026.10.19.3 │ cloudvault-host │ Linux (8 Cores) │ Load: 0.27 │ 15:04:05 ┌────────────────────────────────────╮
 ╭─┐ CloudVault System ┌───┐ ● ONLINE ┌────────────────────╮  ╭─┐ Tailscale Mesh & Proxy ┌───┐ ● CONNECTED ┌────────────╮
 │ CPU      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   12.5%          │  │ IP Addr  192.0.2.10 (WireGuard)                         │
 │ RAM      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   39.7% (12.4G)  │  │ Endpoint https://cloudvault.example.ts.net              │

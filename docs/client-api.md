@@ -37,7 +37,7 @@ Host: 192.0.2.10:8080
 ```json
 {
   "app": "cloudvault",
-  "version": "1.2.1",
+  "version": "2026.10.19.3",
   "commit": "8468f2d",
   "auth_required": true,
   "features": [

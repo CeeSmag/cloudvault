@@ -105,6 +105,36 @@ func TestPingEndpoint(t *testing.T) {
 	}
 }
 
+// The version comes from the build (scripts/build.sh stamps it), never from a
+// constant someone edits.
+func TestPingReportsBuildVersionAndCommit(t *testing.T) {
+	oldVersion, oldCommit := config.Version, config.Commit
+	t.Cleanup(func() { config.Version, config.Commit = oldVersion, oldCommit })
+	config.Version, config.Commit = "2026.10.19.3", "abc1234"
+
+	_, handler, _, _ := setupTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if res["version"] != "2026.10.19.3" || res["commit"] != "abc1234" {
+		t.Fatalf("ping version/commit = %v / %v, want the stamped build values", res["version"], res["commit"])
+	}
+
+	config.Commit = ""
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/ping", nil))
+	res = map[string]any{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if _, has := res["commit"]; has {
+		t.Fatalf("ping reports a commit when the build has none: %v", res["commit"])
+	}
+}
+
 func TestAuthFlow(t *testing.T) {
 	_, handler, masterPass, _ := setupTestServer(t)
 

@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Read `HANDOFF.md` first: it holds the server/client contract shared with the VaultDrive repo and short cross-repo notes.
 Always follow [RULES.md](RULES.md) for mandatory Go project layout (`cmd/` and `internal/`), domain-driven packages (no generic `utils`), `%w` error wrapping, and `go test -race` concurrency standards.
 
-CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), a system-tray icon and a self-installer. The default branch is `main` (renamed from `master` on 2026-10-12; there is no `master` any more).
+CloudVault is a self-hosted web file manager that ships as one Go binary. The binary contains the Vue web UI (embedded with `go:embed`), a btop-style terminal dashboard, an embedded Tailscale node (tsnet), a system-tray icon and a self-installer. The default branch is `main` (renamed from `master` on 2026-10-12; there is no `master` any more) and it is the only branch.
 
 ## Commands
 
@@ -94,7 +94,9 @@ real Safari engine as well.
 ## Conventions
 
 - On every implementation, you need to commit, build, and update bin (`scripts/build.sh` to update `./cloudvault`).
+- **Version numbers are automatic** (`YYYY.M.D.N`, UTC date + the commit's number among that day's commits, see RULES.md section 7). Never type or edit a version. Verify, **commit, then build**: the build is stamped with the version of the commit it is built from, and a build before the commit is `-dirty`. `/api/ping` reports `version` and `commit`.
+- **Work only on `main`. No branches, no worktrees, no merges, no pull-request merges, no rewriting pushed history** (RULES.md section 8). If a branch turns up, do not merge it.
 - Never commit real hostnames, IPs, emails or personal paths. Use placeholders such as `192.0.2.x`, `example.ts.net`, `user@example.com` and `test-password`.
-- Before committing, run gofmt, go vet, `go test -race ./...`, the web checks and `scripts/build.sh`.
+- Before committing, run gofmt, go vet, `go test -race ./...`, the web checks and `scripts/build.sh` (as a check); after committing, run `scripts/build.sh` again for the build you deploy.
 - After building, the running service still uses the old installed copy until the new build is copied to `~/.local/lib/cloudvault/cloudvault` and `sudo systemctl restart cloudvault` runs. Check the result with `/api/ping`, which reports the version.
 - Update `CHANGELOG.md` and the README sections when user-visible behaviour changes.

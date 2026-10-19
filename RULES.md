@@ -165,7 +165,34 @@ On **every** modification or implementation pass, you must:
    ```
 3. **Rebuild Binary**:
    ```bash
-   scripts/build.sh         # updates ./cloudvault with current commit SHA
+   scripts/build.sh         # updates ./cloudvault; stamped with the version (YYYY.M.D.N) and SHA of the commit, so run it again after committing (section 7)
    ```
 4. **Focused Git Commits**:
    - Keep commits small, atomic, and descriptive following Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
+
+---
+
+## 7. Version Numbering
+
+The application version is a calendar version: **`YYYY.M.D.N`**, with no zero padding. Example: `2026.10.19.3`.
+
+- `YYYY.M.D` is the committer date of the commit, in **UTC**.
+- `N` is the 1-based position of the commit among the commits made on that UTC day on `main` (first-parent history). The first commit of a day is `.1`, the next `.2`, and so on.
+- **Every commit has exactly one version, and nobody types it.** `scripts/version.sh` derives it from git; `scripts/build.sh` passes it to the binary with `-ldflags` (`main.Version` and `config.Version`) together with the commit hash. Never hard-code a version number in Go, scripts, config or docs (examples in docs are illustrative only; tests must not assert a specific real version).
+- A plain `go build`, `go run` or `go test` reports `0.0.0-dev`. A build from a working tree with uncommitted changes gets a `-dirty` suffix.
+- **Build after you commit.** The version belongs to the commit being built, so the deployed build is made from a clean tree right after the commit (`commit` -> `scripts/build.sh` -> update the installed copy). A build made before the commit is `-dirty`.
+- `/api/ping` reports `version` and `commit` from the build. They are the only places the number is shown (also the dashboard header); there is no manual change when committing.
+- **The version never signals compatibility.** Clients (VaultDrive) must not compare versions to decide what the server can do; they use the `features` list in `/api/ping`. A breaking change to the client contract is announced through a feature flag, `CHANGELOG.md` and `HANDOFF.md`.
+- `web/package.json` keeps its own npm-style version. It is not the application version; do not touch it when committing.
+- The count needs the full history: CI jobs that run `scripts/build.sh` must check out with `fetch-depth: 0` (`scripts/version.sh` refuses a shallow clone). Do not rewrite commits that were already pushed (see section 8): it renumbers them.
+
+---
+
+## 8. Branching & History
+
+- **`main` is the only branch.** All work happens directly on `main`.
+- **No branching of any kind:** no feature, topic, release, hotfix or experiment branches, and no `git worktree` / isolated worktrees (they need a branch of their own). This applies to humans and to AI agents (do not spawn agents with worktree isolation).
+- **Nothing is merged into `main`.** There are no merge commits and no pull-request merges; history stays a straight line. If `git pull` would create a merge commit, stop: use `git pull --ff-only`.
+- **Never rewrite pushed history:** no force-push, no amend or rebase of a commit that was pushed. The version number of every commit depends on the history staying as it is.
+- If a branch is found (local or on the remote), do not merge it; delete it only when the owner says so.
+- Tags are not used for versions. The version is derived from the commit history, so nothing needs tagging.

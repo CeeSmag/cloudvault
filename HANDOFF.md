@@ -22,6 +22,7 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 
 ## Recent Updates
 
+- **Versioning**: the server version is `YYYY.M.D.N` (UTC date + the commit's number that day), derived from git and reported as `version` (plus `commit`) by `/api/ping`. It never signals compatibility: use the `features` list. Work happens only on `main` (no branches or merges).
 - **File Integrity**: uploads can declare `Upload-Length` + `X-Checksum-Sha256` and are verified before they are published; downloads carry `X-Checksum-Sha256`/`Repr-Digest`; `GET /api/fs/checksum` hashes a stored file; all writes are fsynced. Resumable uploads work again (session creation had been lost). The client side of this is in [`HANDOFF_CLIENT.md`](HANDOFF_CLIENT.md).
 - **Project Layout**: Backend refactored to standard Go layout (`cmd/cloudvault/` and `internal/api`, `auth`, `config`, `diag`, `storage`, `system`, `tailscale`, `tray`, `tui`, `webdav`); web frontend in `web/`.
 - **Terminal Dashboard**: Rebuilt exclusively on Bubble Tea v2 TUI; legacy ANSI engine removed.

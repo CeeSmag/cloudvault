@@ -15,6 +15,8 @@ See [RULES.md](RULES.md) for complete specifications, and [CLAUDE.md](CLAUDE.md)
 ## Mandatory Implementation Workflow
 
 - **On every implementation, you need to commit, build, and update bin** (`scripts/build.sh` to update `./cloudvault`).
+- **Versions are automatic** (`YYYY.M.D.N`: UTC date + the commit's number that day). Never type or edit a version. Commit first, then run `scripts/build.sh`, so the build carries that commit's version (RULES.md section 7).
+- **Work only on `main`**: no branches, no worktrees, no merges, no rewriting pushed history. Never spawn agents with worktree isolation. If a branch exists, do not merge it (RULES.md section 8).
 - Keep commits focused and provide descriptive commit messages.
 - Always verify changes before committing:
   - Backend: `gofmt -l .`, `go vet ./...`, `go test -race ./...`

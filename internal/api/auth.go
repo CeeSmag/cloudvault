@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cloudvault/internal/auth"
+	"cloudvault/internal/config"
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -104,9 +105,14 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		"durable-writes",
 	}
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"app":      "cloudvault",
 		"status":   "ok",
+		"version":  config.Version,
 		"features": features,
-	})
+	}
+	if config.Commit != "" {
+		resp["commit"] = config.Commit
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }

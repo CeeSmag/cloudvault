@@ -97,6 +97,9 @@ jobs:
     needs: [web, backend]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # scripts/version.sh counts the day's commits, so it needs the full history.
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

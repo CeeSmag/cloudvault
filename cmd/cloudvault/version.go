@@ -3,9 +3,12 @@ package main
 import "cloudvault/internal/config"
 
 // Version is CloudVault's version, shown in the dashboard and by /api/ping.
-// Release builds can set it: go build -ldflags "-X main.Version=1.2.1 -X main.Commit=abc".
+// It is never edited by hand: scripts/build.sh derives YYYY.M.D.N from the git
+// history and passes it with
+// go build -ldflags "-X main.Version=2026.10.19.3 -X main.Commit=abc1234".
+// A plain go build, go run or go test reports 0.0.0-dev.
 var (
-	Version = "1.2.1"
+	Version = "0.0.0-dev"
 	Commit  = ""
 )
 
