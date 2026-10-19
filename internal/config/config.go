@@ -173,7 +173,7 @@ func DefaultConfig() *Config {
 		TailscaleAuthKey:  "",
 		TailscaleHostname: TailscaleHostnamePrefix,
 		TailscaleHTTPS:    true,
-		IgnoreOSJunk:      false,
+		IgnoreOSJunk:      true, // hide desktop junk (Thumbs.db, .DS_Store, ...) and drop it on upload
 		HardwareAccel:     HWAccelAuto,
 	}
 }

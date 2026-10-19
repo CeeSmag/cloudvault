@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -81,5 +82,45 @@ func TestNormalizeHardwareAccel(t *testing.T) {
 		if got := NormalizeHardwareAccel(tc.input); got != tc.want {
 			t.Errorf("NormalizeHardwareAccel(%q) = %q, want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestIgnoreOSJunkDefaultsToOn(t *testing.T) {
+	if !DefaultConfig().IgnoreOSJunk {
+		t.Fatal("the junk file filter must be ON in a new configuration")
+	}
+}
+
+// A configuration saved without the key (older versions) gets the default; one
+// that says false keeps it.
+func TestIgnoreOSJunkInSavedConfigurations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Never read or write the real configuration.
+	if got := ConfigFilePath(); !strings.HasPrefix(got, home) {
+		t.Fatalf("the configuration path %q is outside the temporary home %q", got, home)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadConfig().IgnoreOSJunk {
+		t.Error("a configuration without the key must get the default (ON)")
+	}
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","ignore_os_junk":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if LoadConfig().IgnoreOSJunk {
+		t.Error("an explicit false must stay false")
+	}
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","ignore_os_junk":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadConfig().IgnoreOSJunk {
+		t.Error("an explicit true must stay true")
 	}
 }

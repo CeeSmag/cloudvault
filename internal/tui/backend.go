@@ -103,6 +103,7 @@ const (
 	setMaxUpload     = "max_upload_mb"
 	setTrashTTL      = "trash_ttl_days"
 	setHardwareAccel = "hardware_accel"
+	setIgnoreJunk    = "ignore_os_junk"
 	setTSKey         = "ts_auth_key"
 	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname    = "ts_hostname"
@@ -442,6 +443,24 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Video transcoding set to %s.", describeHardwareAccelFull(norm)), nil
+	case setIgnoreJunk:
+		var on bool
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "on", "true", "1", "yes":
+			on = true
+		case "off", "false", "0", "no":
+			on = false
+		default:
+			return "", errors.New("choose on or off")
+		}
+		cfg.IgnoreOSJunk = on
+		if err := save(); err != nil {
+			return "", err
+		}
+		if on {
+			return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
+		}
+		return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
 	case setTSKey, setTSKeyReplace:
 		if value == "" {
 			return "", errors.New("paste a key, or type clear to remove the saved one")

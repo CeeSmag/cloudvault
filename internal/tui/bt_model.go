@@ -41,6 +41,7 @@ const (
 	btModalExport
 	btModalLogin
 	btModalHwAccel
+	btModalJunk
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -113,6 +114,7 @@ type btModel struct {
 	typed   *btTyped
 	login   *btLogin
 	hwAccel *btHwAccel
+	junk    *btJunkFilter
 	export  exportResult
 
 	token int // request counter; answers carry the token they belong to
@@ -285,6 +287,13 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
 		return btRefreshCmd(m.b)
 
+	case msg.kind == "set" && msg.tag == setIgnoreJunk && msg.err == nil:
+		if m.snap.CVOnline {
+			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
+		}
+		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
+		return btRefreshCmd(m.b)
+
 	case msg.kind == "set" && msg.tag == setHardwareAccel && msg.err == nil:
 		if m.snap.CVOnline {
 			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
@@ -411,7 +420,7 @@ func (m *btModel) setInitialView(v btView) {
 	}
 	if v == btViewLogs {
 		// When starting directly on live logs, set up the back-stack so
-		// going back walks [12] Diagnostics & Logs -> Dashboard.
+		// going back walks [14] Diagnostics & Logs -> Dashboard.
 		m.stack = []btView{btViewDash, btViewDiag}
 		m.gotoView(btViewLogs)
 		return

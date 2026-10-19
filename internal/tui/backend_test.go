@@ -140,3 +140,24 @@ func TestSudoErrorIsOneLine(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func TestRealBackendSavesTheJunkFileFilter(t *testing.T) {
+	b := realTestBackend(t)
+	if !loadConfig().IgnoreOSJunk {
+		t.Fatal("the junk file filter must be ON by default")
+	}
+	msg, err := b.SetConfig(setIgnoreJunk, "off")
+	if err != nil || !strings.Contains(msg, "OFF") || loadConfig().IgnoreOSJunk {
+		t.Fatalf("off: %q %v (saved %v)", msg, err, loadConfig().IgnoreOSJunk)
+	}
+	msg, err = b.SetConfig(setIgnoreJunk, "on")
+	if err != nil || !strings.Contains(msg, "ON") || !loadConfig().IgnoreOSJunk {
+		t.Fatalf("on: %q %v (saved %v)", msg, err, loadConfig().IgnoreOSJunk)
+	}
+	if _, err := b.SetConfig(setIgnoreJunk, "maybe"); err == nil {
+		t.Error("a value that is neither on nor off must be refused")
+	}
+	if !loadConfig().IgnoreOSJunk {
+		t.Error("a refused value must not change the setting")
+	}
+}

@@ -343,7 +343,7 @@ func (m *btModel) dashSections() []btSection {
 
 	actions := btSection{
 		title:    "Quick Actions & Settings",
-		badge:    stMuted.Render("[9 tools]"),
+		badge:    stMuted.Render("[10 tools]"),
 		subtitle: "↵ open • Tab switches panel • [99] uninstall",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
@@ -353,9 +353,10 @@ func (m *btModel) dashSections() []btSection {
 			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
 			{num: 12, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
-			{num: 13, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
+			{num: 13, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
+			{num: 14, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
-			{num: 14, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
+			{num: 15, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
 				run: (*btModel).openUninstall},
@@ -400,6 +401,14 @@ func (m *btModel) hwAccelBadge() string {
 		prefix = "Manual"
 	}
 	return stWhite.Render("["+prefix+" - ") + stGreen.Render(name) + stWhite.Render("]")
+}
+
+// junkBadge says whether desktop junk files are filtered.
+func (m *btModel) junkBadge() string {
+	if m.cfg.IgnoreOSJunk {
+		return stGreen.Render("[ON]")
+	}
+	return stMuted.Render("[OFF]")
 }
 
 // debugBadge says whether verbose logging is on.

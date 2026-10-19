@@ -64,6 +64,11 @@ type btHwAccel struct {
 	cursor int // highlighted row in the active step
 }
 
+// btJunkFilter is the Junk File Filter pop-up: ON or OFF.
+type btJunkFilter struct {
+	cursor int // 0 = ON, 1 = OFF
+}
+
 // btModalWidth is how wide a pop-up may be: the asked-for width, or the
 // terminal minus a margin, and on a very narrow terminal the whole width.
 func btModalWidth(cols, want int) int {
@@ -131,7 +136,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login, m.hwAccel = nil, nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk = nil, nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -150,6 +155,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.loginKey(msg)
 	case btModalHwAccel:
 		return m.hwAccelKey(msg)
+	case btModalJunk:
+		return m.junkKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -398,6 +405,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.loginBox(cols, rows)
 	case btModalHwAccel:
 		return m.hwAccelBox(cols, rows)
+	case btModalJunk:
+		return m.junkBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:
@@ -571,4 +580,105 @@ func (m *btModel) hwAccelBox(cols, rows int) []string {
 	}
 	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Save    "+stMuted.Render("b")+" Back    "+stMuted.Render("Esc")+" Cancel", inner))
 	return btClipHeight(btPopup("Manual Video Encoder", topBadge, w, body), rows)
+}
+
+// openJunkFilter opens the Junk File Filter pop-up with the current setting
+// highlighted.
+func (m *btModel) openJunkFilter() tea.Cmd {
+	cur := 0
+	if !m.cfg.IgnoreOSJunk {
+		cur = 1
+	}
+	m.modal = btModalJunk
+	m.junk = &btJunkFilter{cursor: cur}
+	return nil
+}
+
+// junkKey handles the Junk File Filter pop-up.
+func (m *btModel) junkKey(msg tea.KeyPressMsg) tea.Cmd {
+	jf := m.junk
+	if jf == nil {
+		m.closeModal()
+		return nil
+	}
+	switch btKeyName(msg) {
+	case "up", "k", "down", "j", "tab", "shift+tab":
+		jf.cursor = 1 - jf.cursor
+	case "1":
+		jf.cursor = 0
+	case "2":
+		jf.cursor = 1
+	case "esc", "q":
+		m.closeModal()
+	case "enter", "space":
+		return m.applyJunkFilter(jf.cursor == 0)
+	}
+	return nil
+}
+
+// applyJunkFilter saves the choice; choosing what is already set changes
+// nothing and does not restart the server.
+func (m *btModel) applyJunkFilter(on bool) tea.Cmd {
+	m.closeModal()
+	if on == m.cfg.IgnoreOSJunk {
+		word := "OFF"
+		if on {
+			word = "ON"
+		}
+		m.setFlash("The junk file filter is already "+word+".", false, btFlashHint)
+		return nil
+	}
+	value := "off"
+	if on {
+		value = "on"
+	}
+	return m.set(setIgnoreJunk, value)
+}
+
+// junkBox draws the Junk File Filter pop-up.
+func (m *btModel) junkBox(cols, rows int) []string {
+	jf := m.junk
+	if jf == nil {
+		return nil
+	}
+	w := btModalWidth(cols, 68)
+	inner := max(w-4, 1)
+	on := m.cfg.IgnoreOSJunk
+
+	topBadge := stMuted.Render("OFF")
+	if on {
+		topBadge = stGreen.Render("ON")
+	}
+
+	choice := func(num int, label, badge, detail string, selected bool) []string {
+		mark := "  "
+		if selected {
+			mark = stKey.Render("❯") + " "
+			label = stWhite.Render(label)
+		}
+		line := mark + stKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
+		if badge != "" && btWidth(line)+1+btWidth(badge) <= inner {
+			line += " " + badge
+		}
+		return []string{btTrunc(line, inner), stMuted.Render(btTrunc("      "+detail, inner))}
+	}
+
+	body := btWrap("Windows and macOS drop hidden helper files into folders by themselves: Thumbs.db, .DS_Store, files starting with ._ and a few more.", inner)
+	body = append(body, "")
+	body = append(body, btWrap(stGreen.Render("ON")+"  hides them from lists and search, and throws them away when they are uploaded.", inner)...)
+	body = append(body, btWrap(stWhite.Render("OFF")+" stores and shows them like any other file.", inner)...)
+	body = append(body, btWrap(stMuted.Render("Files that are already stored are never deleted. Saving restarts the server."), inner)...)
+	body = append(body, "")
+
+	onBadge, offBadge := "", ""
+	if on {
+		onBadge = stGreen.Render("[✓ current]")
+	} else {
+		offBadge = stWhite.Render("[✓ current]")
+	}
+	body = append(body, choice(1, "ON (Recommended)", onBadge, "Hide junk files and discard them on upload", jf.cursor == 0)...)
+	body = append(body, "")
+	body = append(body, choice(2, "OFF", offBadge, "Keep every file exactly as it is uploaded", jf.cursor == 1)...)
+	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Select    "+stMuted.Render("Esc")+" Cancel", inner))
+	return btClipHeight(btPopup("Junk File Filter", topBadge, w, body), rows)
 }

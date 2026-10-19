@@ -85,19 +85,22 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌───┐ [9 tools] ┌─────────────────────────────────────────────────────────────────────────╮
+╭─┐ Quick Actions & Settings ┌───┐ [10 tools] ┌─────────────────────────────────────────────────────────────────────────╮
 │   [7]  Open Web App                                                                                              [o] │
 │   [8]  Restart Server                                                                                            [r] │
 │   [9]  Stop Server                                                                                               [x] │
 │   [10] Max Upload Size                                                                                     [5000 MB] │
 │   [11] Keep Deleted Files                                                                                  [30 days] │
 │   [12] Video Transcoding                                                                           [Auto - AMD iGPU] │
-│   [13] Diagnostics & Logs                                                                        [d · debug log OFF] │
-│   [14] Reset All Settings                                                                                  [Caution] │
+│   [13] Junk File Filter                                                                                       [ON] │
+│   [14] Diagnostics & Logs                                                                        [d · debug log OFF] │
+│   [15] Reset All Settings                                                                                  [Caution] │
 │   [99] Uninstall CloudVault                                                                                 [Danger] │
 ╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
+
+**Junk File Filter.** `[13]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists, search and WebDAV and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
 
 The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
 

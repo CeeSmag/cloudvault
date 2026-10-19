@@ -66,7 +66,7 @@ Host: 192.0.2.10:8080
 | `cut-no-overwrite` | `POST /api/fs/cut` protects against overwriting destinations unless `"overwrite": true` is set. |
 | `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
-| `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on. Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings, search and WebDAV, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
+| `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on (it is on by default; the owner can switch it in the dashboard). Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings, search and WebDAV, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
 | `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
 | `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |

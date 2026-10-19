@@ -195,8 +195,9 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"10": {modal: btModalEdit},
 		"11": {modal: btModalEdit},
 		"12": {modal: btModalHwAccel},
-		"13": {view: btViewDiag},
-		"14": {modal: btModalTyped},
+		"13": {modal: btModalJunk},
+		"14": {view: btViewDiag},
+		"15": {modal: btModalTyped},
 		"99": {modal: btModalTyped},
 	}
 	for num, exp := range cases {
@@ -570,10 +571,10 @@ func TestBTUninstallNeedsBothWords(t *testing.T) {
 func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "14")
+	btGoto(t, m, "15")
 	btPress(t, m, "enter")
 	if m.modal != btModalTyped {
-		t.Fatal("[14] did not ask for the word")
+		t.Fatal("[15] did not ask for the word")
 	}
 	btType(t, m, "reset")
 	btPress(t, m, "enter")

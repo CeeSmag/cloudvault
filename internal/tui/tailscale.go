@@ -192,5 +192,5 @@ func openURLInBrowser(url string) error {
 }
 
 // ---------------------------------------------------------------------------
-// [3] Auth key, [4] device name, [6] forget this device, dashboard [13] reset all
+// [3] Auth key, [4] device name, [6] forget this device, dashboard [15] reset all
 // ---------------------------------------------------------------------------

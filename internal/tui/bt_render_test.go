@@ -129,8 +129,8 @@ func TestBTDashboardKeepsItsElements(t *testing.T) {
 		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
 		"Quick Actions & Settings",
 		"Open Web App", "Restart Server", "Stop Server", "Max Upload Size",
-		"Keep Deleted Files", "Video Transcoding", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
-		"[1]", "[7]", "[12]", "[13]", "[14]", "[99]", "[Auto - AMD iGPU]", "[Caution]", "[Danger]", "[30 days]",
+		"Keep Deleted Files", "Video Transcoding", "Junk File Filter", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
+		"[1]", "[7]", "[12]", "[13]", "[14]", "[15]", "[99]", "[Auto - AMD iGPU]", "[ON]", "[Caution]", "[Danger]", "[30 days]",
 		"LIVE 1s", "[q] Quit", "[Ctrl+Q] Stop & Exit", "❯",
 	}
 	for _, w := range want {

@@ -5,7 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Dashboard `[13] Junk File Filter` under **Quick Actions & Settings**: a pop-up with ON and OFF that explains in a few lines what the filter does (hide desktop junk such as `Thumbs.db` and `.DS_Store` from lists, search and WebDAV and drop it on upload, or store and show it like any other file) and saves `ignore_os_junk`. Choosing a different value restarts a running server; choosing the current one changes nothing.
+
 ### Changed
+- `ignore_os_junk` is ON by default (a configuration without the key gets ON; one that says `false`, as written by earlier versions, stays OFF until it is switched in the dashboard). `--ignore-os-junk` and `--ignore-os-junk=false` now override the saved setting for one run in both directions; before, the flag could only turn it on.
+- Dashboard Quick Actions: Diagnostics & Logs moved from `[13]` to `[14]` and Reset All Settings from `[14]` to `[15]` to make room for `[13] Junk File Filter`.
 - Application versions are now calendar versions, `YYYY.M.D.N` (UTC date of the commit, then the commit's 1-based number among that day's commits on `main`; e.g. `2026.10.19.3`). The number is derived from git by `scripts/version.sh` and stamped into the binary by `scripts/build.sh`, so it is never edited by hand; a plain `go build` reports `0.0.0-dev` and a build with uncommitted changes ends in `-dirty`. The hard-coded `1.2.1` is gone.
 - Workflow rules (`RULES.md` sections 7 and 8): `main` is the only branch, nothing is merged into it, history is never rewritten after a push, and a version never signals compatibility (clients use the `/api/ping` feature flags).
 
