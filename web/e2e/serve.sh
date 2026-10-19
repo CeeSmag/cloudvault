@@ -23,6 +23,18 @@ TEST_HOME="$(mktemp -d -t cloudvault-e2e-XXXXXX)"
 STORAGE="$TEST_HOME/VaultStorage"
 mkdir -p "$STORAGE"
 
+# The server must see ONLY the temporary home. Without this it reads the real
+# configuration (Tailscale on) and joins the real tailnet with the real node
+# identity, next to the live service. A fresh home has the defaults, where
+# Tailscale is off, and no sudo, display or tray to find.
+export HOME="$TEST_HOME"
+export XDG_CONFIG_HOME="$TEST_HOME/.config"
+export XDG_DATA_HOME="$TEST_HOME/.local/share"
+export XDG_CACHE_HOME="$TEST_HOME/.cache"
+export TMPDIR="$TEST_HOME/tmp"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+unset DISPLAY WAYLAND_DISPLAY SUDO_USER
+
 cleanup() {
   rm -rf "$TEST_HOME"
 }
@@ -44,11 +56,17 @@ printf 'inside the trip folder\n' > "$STORAGE/Photos/Trip/day1.txt"
 echo "e2e: serving $STORAGE on 127.0.0.1:$PORT (HOME=$TEST_HOME)" >&2
 
 # --disk-reserve 0 because the temp dir is often a small tmpfs.
-exec "$BIN" \
+# Not exec: the shell has to outlive the server so the exit trap can remove the
+# temporary home. A stop signal is passed on to the server.
+"$BIN" \
   --no-install \
   --password "$PASSWORD" \
   --addr "127.0.0.1:$PORT" \
   --dir "$STORAGE" \
   --trash-dir "$STORAGE/.trash" \
   --max-upload 5000 \
-  --disk-reserve 0
+  --disk-reserve 0 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' TERM INT
+wait "$server" || true
+wait "$server" 2>/dev/null || true

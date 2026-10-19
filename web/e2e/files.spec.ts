@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   test, expect, signIn, item, open, openItemMenu, openFolderMenu, menuItem,
   dialog, createFile, workFolder, isPhone, pathUrl
@@ -73,8 +74,13 @@ test.describe('creating, renaming and trashing', () => {
     await expect(props).toContainText('/Documents/hello.txt')
     await expect(props).toContainText('text/plain')
     await expect(props).toContainText('Permissions')
-    // The server does not send a checksum, so that row is simply left out.
-    await expect(props).not.toContainText('SHA-256')
+    // The server sends the checksum of a small file with its properties. It
+    // must be the real one: hash the stored bytes here, independently.
+    await expect(props).toContainText('SHA-256 Checksum')
+    const stored = await page.request.get('/files/Documents/hello.txt')
+    expect(stored.ok()).toBeTruthy()
+    const expected = createHash('sha256').update(await stored.body()).digest('hex')
+    await expect(props).toContainText(expected)
     await props.getByRole('button', { name: 'Close' }).first().click()
     await expect(props).toBeHidden()
   })

@@ -56,6 +56,8 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/api/ping`,
     reuseExistingServer: false,
     timeout: 30_000,
+    // Stop the server with SIGTERM so e2e/serve.sh can remove its temporary home.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
     stdout: 'pipe',
     stderr: 'pipe'
   }

@@ -662,7 +662,7 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 		}
 	}
 
-	m, f = newBTTest(t, true)
+	m, _ = newBTTest(t, true)
 	btSize(t, m, 120, 32)
 	btGoto(t, m, "12")
 	btPress(t, m, "enter")
