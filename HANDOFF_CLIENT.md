@@ -2,6 +2,20 @@
 
 For the AI session working on **VaultDrive** (the client, <https://github.com/CeeSmag/vaultdrive-w11>). The CloudVault server (this repo) now supports end-to-end file integrity. **The server does nothing for a client that does not use it**: a client that sends no length and no checksum gets the old behaviour (whatever arrives and ends cleanly is published). This file says exactly what to change on the client. The full wire reference is [`docs/client-api.md`](docs/client-api.md) (sections 4.2, 4.3, 4.4, 4.9 and 6); this file is the plan.
 
+## UPDATE 2026-10-19 — answers to the VaultDrive analysis ("SERVER FILE INTEGRITY: ANALYSIS AND PLAN")
+
+Read this first; it changes the plan below in two places.
+
+1. **Risk 1 (multipart resume corrupts files) was real. It is verified and fixed on the server.** Reproduced against the server: a continuation chunk sent as a multipart body to `/api/fs/upload/resume` was copied into the spool as it was, the server answered `200`, and the published file held the multipart framing (4358 bytes for a 4000-byte original). Cause: the server's layout refactor dropped the multipart handling the old resume code had. It stayed hidden because no resumable session could exist until session creation was restored, which is when the bug became reachable. **A server that advertises `resume-multipart` accepts both a raw body and a multipart body with one `files` part as a continuation chunk.** VaultDrive's current resume therefore works again against such a server (a multipart chunk with no or several file parts answers `400 invalid_multipart` and the session is deleted).
+   - A server that advertises `upload-length` but **not** `resume-multipart` has the bug. So: **send raw `application/octet-stream` continuation chunks always** (they work on every server where resume works at all, and are what this file describes); send a multipart continuation only when `resume-multipart` is present. Raw is also less work for both sides.
+   - Older servers (neither flag) cannot resume at all: the continuation answers `404 upload_not_found`; start the upload over.
+2. **The test double hid it.** Your fake server parsed multipart on resume while the real one did not. **A test against the real server binary is now required, not optional** (section 7): build `cloudvault` from the server repo and run it on a throwaway HOME. Tests 4 and 10 would have caught this.
+3. **Risk 2 (a `202` counted as success): confirmed.** With `Upload-Length` declared, a request that ends short answers `202 {"complete":false,"offset":N}`. Success is `200` with `"complete":true` (the one-shot answer has no `complete` field; use the `200` and the `sha256`). Never treat another `2xx` as done.
+4. **Risk 3 (long wait after the last byte): mild.** The server only hashes when a checksum was declared, and it reads the spool it just wrote (page cache), so expect seconds, up to a minute or two for tens of GB. The server sets no write timeout. Do not put a short response timeout on the final request of a big upload.
+5. **Your decisions:** hash-before-send is the right default; make sure the staged file cannot change between hashing and sending, or you will loop on `422`. Defer the scrub. WebDAV: nothing to change.
+6. **422 is never retried in place.** The session is deleted by the server; retry from scratch with a new `Upload-ID` after re-hashing, at most 3 times, outside the generic 8-attempt back-off loop (as you planned).
+7. **Order:** the server side is done. Start with your Phase 0 and 1 plus the real-server test, then Phase 2.
+
 ## Why
 
 A file can be damaged on its way to or from the server, while it is stored, or when the connection drops halfway and something treats "the data stopped" as "the data is complete". TCP/TLS/WireGuard already cover random bit flips on the wire (Tailscale is authenticated end to end; plain LAN HTTP on port 8080 has only the weak TCP checksum). What nothing covered until now is **truncation, client/server bugs, crashes, and disk damage**. Only a hash computed from the original bytes and checked on the other side covers those. That is the client's job to start.
@@ -25,6 +39,7 @@ A file can be damaged on its way to or from the server, while it is stored, or w
 | `download-digest` | downloads carry `X-Checksum-Sha256` and `Repr-Digest` when the checksum is recorded |
 | `checksum-endpoint` | `GET /api/fs/checksum` exists |
 | `durable-writes` | the server flushes writes to disk before it answers |
+| `resume-multipart` | a continuation chunk may be a multipart body with one `files` part (otherwise send raw only) |
 
 If a flag is missing (older server), fall back to the previous behaviour and show the user nothing alarming; do not fail uploads. Cache the feature set per server and refresh it when you reconnect.
 
@@ -56,7 +71,7 @@ State per upload (persist it, so a client restart can continue): `upload_id`, lo
 
 1. **Choose the `Upload-ID`**: random, unique per file attempt, `^[A-Za-z0-9_-]{1,64}$` (e.g. 32 hex chars). One session = one file. Do **not** put several files under one ID (`400 single_file_session`).
 2. **Start**: multipart `POST /api/fs/upload` with headers `Upload-ID`, `Upload-Length`, `X-Checksum-Sha256` (or late, §2 rules), the destination `path` (**required**, `400 destination_required` otherwise), and the file part containing the whole file or only its first chunk.
-3. **Continue**: raw body (`Content-Type: application/octet-stream`), headers `Upload-ID` and `Upload-Offset: <n>` where **n > 0** and equals exactly the bytes the server holds. Always send a real `Content-Length` or a properly terminated chunked body; an aborted request is detected by the server and its bytes are kept.
+3. **Continue**: raw body (`Content-Type: application/octet-stream`; multipart only if the server advertises `resume-multipart`, see the update at the top), headers `Upload-ID` and `Upload-Offset: <n>` where **n > 0** and equals exactly the bytes the server holds. `POST /api/fs/upload/resume` is an alias of `POST /api/fs/upload`. Always send a real `Content-Length` or a properly terminated chunked body; an aborted request is detected by the server and its bytes are kept.
 4. **Read the answer**:
    - `202` + `{"complete":false,"offset":N}` → store `N`, send the next chunk from `N`.
    - `200` + `{"complete":true,"sha256":…}` → done.
@@ -125,6 +140,8 @@ Against a throwaway CloudVault (`HOME=$(mktemp -d) ./cloudvault --no-install --p
 7. Declare `Upload-Length` larger than what you send and stop → no file is published.
 8. Corrupt a download in a test proxy (flip one byte) → your verification fails and re-downloads.
 9. Server without the flags (stub `/api/ping`) → client still uploads the old way.
+10. Continuation chunk sent as the client sends it in production (multipart if you still do, raw otherwise) → `200`, and the stored file is **byte-identical** to the local one (compare hashes of the download). Run this one against the real server binary.
+11. Declare `Upload-Length`, send a first chunk that is shorter → `202` is not reported as success and the file is not marked clean.
 
 ## 8. Definition of done
 
@@ -133,7 +150,7 @@ Against a throwaway CloudVault (`HOME=$(mktemp -d) ./cloudvault --no-install --p
 - [ ] Resumable uploads persist their state, ask the status offset after every failure, and handle `202`, `409`, `422`, `404`.
 - [ ] Downloads verify against `X-Checksum-Sha256` / `Repr-Digest` and re-download once on mismatch.
 - [ ] Sync state stores `sha256` and the optional scrub uses `checksum?refresh=1`.
-- [ ] Tests 1–9 above pass.
+- [ ] Tests 1–11 above pass, and at least tests 3, 4, 5 and 10 run against a real server binary (not only a fake).
 - [ ] `HANDOFF.md` in the VaultDrive repo (or its equivalent) notes which server version/flags it needs.
 
 Questions about the server side go into this repo's `HANDOFF.md`.

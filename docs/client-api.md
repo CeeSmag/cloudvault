@@ -71,6 +71,7 @@ Host: 192.0.2.10:8080
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
 | `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
 | `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |
+| `resume-multipart` | A continuation chunk may be a multipart body with one `files` part instead of a raw body. Before this flag a multipart continuation was copied as it was, writing the multipart framing into the file. |
 | `checksum-endpoint` | `GET /api/fs/checksum` returns (and records) a file's SHA-256; `GET /api/fs/properties` includes `sha256` when it is cheap. |
 | `durable-writes` | Uploads, saves and WebDAV `PUT` are flushed to disk before they are acknowledged. |
 
@@ -313,7 +314,7 @@ For large files or unstable network connections, CloudVault provides a resumable
 
 #### Resumable Upload Lifecycle
 1. **Start**: `POST /api/fs/upload` as a normal multipart upload (see 4.3) plus the header `Upload-ID` (matching `^[A-Za-z0-9_-]{1,64}$`). The destination `path` is required. Declare the finished file with `Upload-Length` and `X-Checksum-Sha256` (strongly recommended, see below). The file part may contain the whole file or just its first chunk.
-2. **Continue**: `POST /api/fs/upload` with `Upload-ID`, `Upload-Offset` (must equal the number of bytes the server holds) and the next bytes as the raw body (`Content-Type: application/octet-stream`).
+2. **Continue**: `POST /api/fs/upload` (or its alias `POST /api/fs/upload/resume`) with `Upload-ID`, `Upload-Offset` (must equal the number of bytes the server holds, and be above 0) and the next bytes as the raw body (`Content-Type: application/octet-stream`). A `multipart/form-data` body with one `files` part (and optionally the `upload_length` / `sha256` form fields) is accepted too, for clients that send every chunk that way (`resume-multipart`); a multipart body with no or several file parts answers `400 invalid_multipart`. Raw is preferred: it is simpler and cheaper.
 3. **Commit**: When the declared number of bytes has arrived, the server verifies length and SHA-256, then atomically moves the file into place.
 4. **Abort**: `DELETE /api/fs/upload?upload_id=<id>` cancels the session and deletes its data.
 
@@ -631,6 +632,7 @@ All error responses return a standardized JSON structure:
 | `400` | `invalid_checksum` | A SHA-256 is not 64 hexadecimal characters. |
 | `400` | `invalid_upload_length` | `Upload-Length` is not a non-negative integer. |
 | `400` | `destination_required` | A resumable upload must name its destination `path`. |
+| `400` | `invalid_multipart` | A multipart continuation chunk had no file part, more than one, or could not be parsed. The session was deleted: start over. |
 | `400` | `single_file_session` | A resumable `Upload-ID` carries one file; send several files without an ID or use one ID per file. |
 | `401` | `no_password` | Request lacks credentials. Prompt user to sign in. |
 | `401` | `bad_password` | Master password or token signature is invalid. |

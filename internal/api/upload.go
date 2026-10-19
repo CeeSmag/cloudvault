@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -305,6 +306,58 @@ func adoptDeclared(w http.ResponseWriter, r *http.Request, u *storage.ActiveUplo
 	return true
 }
 
+// errBadResumeBody marks a continuation request whose multipart body cannot be
+// used (as opposed to a connection that dropped).
+var errBadResumeBody = errors.New("invalid multipart resume body")
+
+// isMultipartBody reports whether the request body is multipart/form-data.
+func isMultipartBody(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "multipart/form-data"
+}
+
+// copyMultipartChunk appends the single "files" part of a multipart
+// continuation request to dst and collects its form fields. Clients written
+// before raw continuation chunks existed send their chunk this way; copying the
+// body as it is would write the multipart framing into the file.
+func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string) error {
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return fmt.Errorf("%w: %v", errBadResumeBody, err)
+	}
+	files := 0
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if part.FileName() == "" {
+			buf, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+			if err != nil {
+				return err
+			}
+			form[part.FormName()] = append(form[part.FormName()], string(buf))
+			continue
+		}
+		if part.FormName() != "files" {
+			continue
+		}
+		if files++; files > 1 {
+			return fmt.Errorf("%w: more than one file part", errBadResumeBody)
+		}
+		if _, err := io.Copy(dst, part); err != nil {
+			return err
+		}
+	}
+	if files == 0 {
+		return fmt.Errorf("%w: no file part", errBadResumeBody)
+	}
+	return nil
+}
+
 func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string, uploadOffset int64) {
 	if !storage.IsValidUploadID(uploadID) {
 		WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
@@ -375,7 +428,15 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	guard := s.storage.NewReserveGuard()
 	sw := newSpoolWriter(f, guard, s.storage, active)
 
-	_, copyErr := io.Copy(sw, r.Body)
+	// The chunk is the raw body, or the single file part of a multipart body.
+	var form map[string][]string
+	var copyErr error
+	if isMultipartBody(r) {
+		form = map[string][]string{}
+		copyErr = copyMultipartChunk(sw, r, form)
+	} else {
+		_, copyErr = io.Copy(sw, r.Body)
+	}
 	size, flushErr := sw.flush()
 	closeErr := f.Close()
 
@@ -385,6 +446,10 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 			return
 		}
 		s.dropUpload(active)
+		if errors.Is(copyErr, errBadResumeBody) {
+			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid multipart request", "invalid_multipart")
+			return
+		}
 		s.failUpload(w, r, available, copyErr)
 		return
 	}
@@ -392,6 +457,24 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		s.dropUpload(active)
 		s.failUpload(w, r, available, errors.Join(flushErr, closeErr))
 		return
+	}
+
+	// Declarations sent as form fields, possibly after the file part.
+	if form != nil {
+		fsize, fsha, err := formDeclared(form, 0)
+		if err != nil {
+			s.dropUpload(active)
+			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_length or sha256 field", "invalid_checksum")
+			return
+		}
+		if !adoptDeclared(w, r, active, fsize, fsha) {
+			return
+		}
+		if err := s.storage.CheckpointUpload(active, size); err != nil {
+			s.dropUpload(active)
+			WriteError(w, r, http.StatusInternalServerError, "Failed to record upload progress")
+			return
+		}
 	}
 
 	// An upload with a declared length is only complete when that many bytes

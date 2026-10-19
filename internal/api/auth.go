@@ -103,6 +103,7 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		"download-digest",
 		"checksum-endpoint",
 		"durable-writes",
+		"resume-multipart",
 	}
 
 	resp := map[string]any{

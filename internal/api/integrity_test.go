@@ -128,7 +128,8 @@ func (c *integrityClient) mustContain(rel string, want []byte) {
 		c.t.Fatalf("read %s: %v", rel, err)
 	}
 	if !bytes.Equal(got, want) {
-		c.t.Fatalf("%s holds %q, want %q", rel, got, want)
+		c.t.Fatalf("%s holds %d bytes (sha256 %s), want %d bytes (sha256 %s); contains multipart framing: %v",
+			rel, len(got), sha(got), len(want), sha(want), bytes.Contains(got, []byte("Content-Disposition")))
 	}
 }
 
@@ -481,4 +482,147 @@ func TestChecksumMayArriveWithFinalChunk(t *testing.T) {
 		t.Fatalf("final answer: %s", rec.Body.String())
 	}
 	c.mustContain("late/x.bin", full)
+}
+
+// multipartBody builds a multipart body with whatever build writes.
+func multipartBody(t *testing.T, build func(mw *multipart.Writer)) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	build(mw)
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf, mw.FormDataContentType()
+}
+
+// multipartChunk is a continuation chunk the way VaultDrive sends it: a
+// multipart body with one files part, posted to /api/fs/upload/resume.
+func (c *integrityClient) multipartChunk(id string, offset int, data []byte, trailing [][2]string) *httptest.ResponseRecorder {
+	c.t.Helper()
+	body, ctype := multipartBody(c.t, func(mw *multipart.Writer) {
+		_ = mw.WriteField("path", "/big")
+		part, _ := mw.CreateFormFile("files", "blob.bin")
+		_, _ = part.Write(data)
+		for _, f := range trailing {
+			_ = mw.WriteField(f[0], f[1])
+		}
+	})
+	return c.do(http.MethodPost, "/api/fs/upload/resume", body, map[string]string{
+		"Content-Type": ctype, "Upload-ID": id, "Upload-Offset": strconv.Itoa(offset),
+	})
+}
+
+// Regression: the resume handler used to copy the request body as it was, so a
+// multipart continuation published a file with the multipart framing inside it
+// and answered 200.
+func TestResumeAcceptsMultipartChunkLikeVaultDrive(t *testing.T) {
+	c := newIntegrityClient(t)
+	full := bytes.Repeat([]byte("0123456789"), 400)
+	id := "vd-1"
+
+	body, ctype := multipartUpload(t, [][2]string{{"path", "/big"}}, "blob.bin", full)
+	raw := body.Bytes()
+	c.do(http.MethodPost, "/api/fs/upload/resume", &brokenBody{data: raw, n: len(raw) / 2},
+		map[string]string{"Content-Type": ctype, "Upload-ID": id})
+
+	offset := int(decode(t, c.do(http.MethodGet, "/api/fs/upload/status?upload_id="+id, nil, nil))["offset"].(float64))
+	if offset <= 0 || offset >= len(full) {
+		t.Fatalf("server kept %d of %d bytes, want a partial upload", offset, len(full))
+	}
+
+	expectCode(t, c.multipartChunk(id, offset, full[offset:], nil), http.StatusOK, "")
+	c.mustContain("big/blob.bin", full)
+	c.spoolEmpty()
+}
+
+func TestMultipartChunkWithDeclaredLengthAndLateChecksum(t *testing.T) {
+	c := newIntegrityClient(t)
+	full := []byte("0123456789abcdef")
+	id := "mp-late-1"
+
+	rec := c.upload([][2]string{{"path", "/big"}}, "blob.bin", full[:6], map[string]string{"Upload-ID": id, "Upload-Length": "16"})
+	expectCode(t, rec, http.StatusAccepted, "")
+
+	// A multipart chunk that stops short is just another chunk.
+	rec = c.multipartChunk(id, 6, full[6:10], nil)
+	expectCode(t, rec, http.StatusAccepted, "")
+	if decode(t, rec)["offset"] != float64(10) {
+		t.Fatalf("unexpected partial answer: %s", rec.Body.String())
+	}
+
+	// The last chunk carries the checksum after its file part.
+	expectCode(t, c.multipartChunk(id, 10, full[10:], [][2]string{{"sha256", sha([]byte("wrong"))}}), http.StatusUnprocessableEntity, "checksum_mismatch")
+	c.mustNotExist("big/blob.bin")
+
+	rec = c.upload([][2]string{{"path", "/big"}}, "blob.bin", full[:6], map[string]string{"Upload-ID": id, "Upload-Length": "16"})
+	expectCode(t, rec, http.StatusAccepted, "")
+	rec = c.multipartChunk(id, 6, full[6:], [][2]string{{"sha256", sha(full)}})
+	expectCode(t, rec, http.StatusOK, "")
+	if decode(t, rec)["sha256"] != sha(full) {
+		t.Fatalf("final answer: %s", rec.Body.String())
+	}
+	c.mustContain("big/blob.bin", full)
+}
+
+// A multipart continuation that dies mid-body keeps what arrived, like a raw one.
+func TestInterruptedMultipartChunkKeepsSession(t *testing.T) {
+	c := newIntegrityClient(t)
+	full := bytes.Repeat([]byte("0123456789"), 400)
+	id := "mp-cut-1"
+
+	rec := c.upload([][2]string{{"path", "/big"}}, "blob.bin", full[:500], map[string]string{"Upload-ID": id, "Upload-Length": strconv.Itoa(len(full))})
+	expectCode(t, rec, http.StatusAccepted, "")
+
+	body, ctype := multipartBody(t, func(mw *multipart.Writer) {
+		part, _ := mw.CreateFormFile("files", "blob.bin")
+		_, _ = part.Write(full[500:])
+	})
+	raw := body.Bytes()
+	c.do(http.MethodPost, "/api/fs/upload/resume", &brokenBody{data: raw, n: len(raw) / 2}, map[string]string{
+		"Content-Type": ctype, "Upload-ID": id, "Upload-Offset": "500",
+	})
+
+	offset := int(decode(t, c.do(http.MethodGet, "/api/fs/upload/status?upload_id="+id, nil, nil))["offset"].(float64))
+	if offset <= 500 || offset >= len(full) {
+		t.Fatalf("offset after the cut = %d, want between 500 and %d", offset, len(full))
+	}
+	expectCode(t, c.chunk(id, offset, full[offset:], nil), http.StatusOK, "")
+	c.mustContain("big/blob.bin", full)
+}
+
+func TestMultipartChunkWithoutUsableFileIsRefused(t *testing.T) {
+	c := newIntegrityClient(t)
+	for name, build := range map[string]func(mw *multipart.Writer){
+		"no file part": func(mw *multipart.Writer) { _ = mw.WriteField("path", "/big") },
+		"two file parts": func(mw *multipart.Writer) {
+			for _, n := range []string{"a", "b"} {
+				part, _ := mw.CreateFormFile("files", n)
+				_, _ = part.Write([]byte("data"))
+			}
+		},
+	} {
+		id := "mp-bad-" + strings.ReplaceAll(name, " ", "-")
+		expectCode(t, c.upload([][2]string{{"path", "/big"}}, "blob.bin", []byte("0123"), map[string]string{"Upload-ID": id, "Upload-Length": "10"}), http.StatusAccepted, "")
+		body, ctype := multipartBody(t, build)
+		rec := c.do(http.MethodPost, "/api/fs/upload/resume", body, map[string]string{
+			"Content-Type": ctype, "Upload-ID": id, "Upload-Offset": "4",
+		})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: want 400, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+		c.mustNotExist("big/blob.bin")
+	}
+	c.spoolEmpty()
+}
+
+func TestPingAdvertisesMultipartResume(t *testing.T) {
+	c := newIntegrityClient(t)
+	res := decode(t, c.do(http.MethodGet, "/api/ping", nil, nil))
+	for _, f := range res["features"].([]any) {
+		if f == "resume-multipart" {
+			return
+		}
+	}
+	t.Fatalf("ping does not advertise resume-multipart: %v", res["features"])
 }
