@@ -60,7 +60,7 @@ func (m *btModel) moveCursor(delta int) {
 }
 
 // movePanel moves the cursor to the next menu panel, keeping each panel's own
-// row, so Tab between Setup and Quick Actions returns where it was.
+// row, so Tab between the panels returns where it was.
 func (m *btModel) movePanel(delta int) {
 	secs := m.sections()
 	if len(secs) < 2 {

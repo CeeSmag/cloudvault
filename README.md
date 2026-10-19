@@ -85,28 +85,22 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌───┐ [12 tools] ┌─────────────────────────────────────────────────────────────────────────╮
-│   [7]  Open Web App                                                                                              [o] │
-│   [8]  Restart Server                                                                                            [r] │
-│   [9]  Stop Server                                                                                               [x] │
-│   [10] Max Upload Size                                                                                     [5000 MB] │
-│   [11] Keep Deleted Files                                                                                  [30 days] │
-│   [12] Trash                                                                                                [1.2 GB] │
-│   [13] Video Transcoding                                                                           [Auto - AMD iGPU] │
-│   [14] Junk File Filter                                                                                       [ON] │
-│   [15] Integrity Check                                                                                        [ON] │
-│   [16] Diagnostics & Logs                                                                        [d · debug log OFF] │
-│   [17] Reset All Settings                                                                                  [Caution] │
-│   [99] Uninstall CloudVault                                                                                 [Danger] │
-╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
+╭─┐ Quick Actions ┌───┐ [6 tools] ┌───────────────────────╮  ╭─┐ Settings ┌───┐ [6 options] ┌──────────────────────────╮
+│   [7]  Open Web App       [o]                           │  │   [10] Max Upload Size      [5000 MB]                   │
+│   [8]  Restart Server     [r]                           │  │   [11] Keep Deleted Files   [30 days]                   │
+│   [9]  Stop Server        [x]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
+│   [12] Trash              [1.2 GB]                      │  │   [14] Junk File Filter     [ON]                        │
+│   [15] Integrity Check    [ON]                          │  │   [17] Reset All Settings   [Caution]                   │
+│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [99] Uninstall CloudVault [Danger]                    │
+╰─┘ ↵ open • Tab next panel └─────────────────────────────╯  ╰─┘ ↵ open • [99] uninstall └─────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
 
 **Junk File Filter.** `[14]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists and search and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
 
-The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
+The layout adapts to the window: side-by-side panels on wide terminals (the two action lists too), stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
 
-**Moving around.** One row is highlighted with `❯`. `↑`/`↓` (or `j`/`k`) move it, `Enter` opens it, `Tab`/`Shift+Tab` switch between the two lists, and `Home`/`End` jump to the ends. Typing a number moves the highlight straight to that entry — `1` then `0` lands on `[10]`, `9` twice on `[99]` — and `Enter` opens it, so nothing happens by accident and nothing waits on a timer. The letter shortcuts in the table below still work from anywhere on the dashboard.
+**Moving around.** One row is highlighted with `❯`. `↑`/`↓` (or `j`/`k`) move it, `Enter` opens it, `Tab`/`Shift+Tab` switch between the three lists, and `Home`/`End` jump to the ends. Typing a number moves the highlight straight to that entry — `1` then `0` lands on `[10]`, `9` twice on `[99]` — and `Enter` opens it, so nothing happens by accident and nothing waits on a timer. The letter shortcuts in the table below still work from anywhere on the dashboard.
 
 **Mouse and selection.** The dashboard never captures the mouse, so it stays the terminal's: dragging selects text on every page and copying it out works exactly as it does anywhere else. Nothing needs a click, since every entry has a number. The wheel and a two-finger gesture still scroll everything long — the live logs, the active streams and the report viewers — because the dashboard asks the terminal to turn wheel notches into arrow keys while it is open (DEC private mode 1007, restored on exit), which also means the scroll direction and speed are your terminal's, one line a notch. A terminal that does not do this leaves the keyboard: `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the same views.
 
@@ -116,7 +110,7 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[17]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) runs and checks the server, and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[17]`, `[99]`) changes how it behaves and holds the dangerous options. The two sit side by side on wide terminals and stack on narrower ones. No option appears in two lists or in a sub-menu as well.
 
 **Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the 10 GB reserve that uploads keep, the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
 

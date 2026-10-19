@@ -127,7 +127,7 @@ func TestBTDashboardKeepsItsElements(t *testing.T) {
 		"First-Time Setup", "6/6 ready",
 		"Set Master Password", "Choose Storage Folder", "Start the Server",
 		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
-		"Quick Actions & Settings",
+		"Quick Actions", "Settings",
 		"Open Web App", "Restart Server", "Stop Server", "Max Upload Size",
 		"Keep Deleted Files", "Trash", "Video Transcoding", "Junk File Filter", "Integrity Check", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
 		"[1]", "[7]", "[12]", "[13]", "[14]", "[15]", "[16]", "[17]", "[99]", "[Auto - AMD iGPU]", "[ON]", "[Caution]", "[Danger]", "[30 days]",

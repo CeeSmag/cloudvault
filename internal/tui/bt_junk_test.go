@@ -12,7 +12,7 @@ func TestBTJunkFilterIsOnByDefaultAndShownInTheMenu(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	btSize(t, m, 120, 32)
 	plain := strings.Join(btFrameOf(t, m, 120, 32), "\n")
-	for _, want := range []string{"Junk File Filter", "[14]", "[ON]", "[12 tools]"} {
+	for _, want := range []string{"Junk File Filter", "[14]", "[ON]", "[6 tools]"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the dashboard does not show %q", want)
 		}

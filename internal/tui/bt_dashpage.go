@@ -3,8 +3,8 @@ package tui
 // The main dashboard page: what the server is doing, how far setup has got,
 // and the things you can do about it.
 //
-// Two status panels (the service and the Tailscale mesh) sit above two menu
-// panels (First-Time Setup and Quick Actions). How they are arranged depends
+// Two status panels (the service and the Tailscale mesh) sit above three menu
+// panels (First-Time Setup, Quick Actions and Settings). How they are arranged depends
 // on the terminal: side by side when there is room, stacked when it is tall
 // but narrow, and merged into one summary when it is short.
 
@@ -274,11 +274,13 @@ func (m *btModel) summaryLines(inner int) []string {
 func (m *btModel) dashScreen(cols, rows int) []string {
 	body := rows - 2
 	secs := m.dashSections()
-	menuH := btMenuRows(secs[0], cols) + btMenuRows(secs[1], cols)
+	menuH := btMenuHeight(secs, cols, false)
 	// One item per row reads better and never truncates a state badge, so
 	// take it whenever the status panels can still be shown in full.
-	if oneCol := len(secs[0].items) + len(secs[1].items) + 4; body-oneCol >= btStatusPanelH {
-		secs[0].oneCol, secs[1].oneCol = true, true
+	if oneCol := btMenuHeight(secs, cols, true); body-oneCol >= btStatusPanelH {
+		for i := range secs {
+			secs[i].oneCol = true
+		}
 		menuH = oneCol
 	}
 	var lines []string
@@ -312,7 +314,57 @@ func (m *btModel) dashScreen(cols, rows int) []string {
 	return append(out, m.dashFooter(cols))
 }
 
-// menuBlock draws the two menu panels, sharing whatever height is left. When
+// btMenuSplit reports whether the two action panels sit side by side under
+// First-Time Setup. Narrower terminals stack all three panels instead.
+func btMenuSplit(cols int) bool { return cols >= btWideCols }
+
+// btMenuHeight is how many rows the menu panels need to show every item, with
+// one item per row when oneCol is set.
+func btMenuHeight(secs []btSection, cols int, oneCol bool) int {
+	rows := func(sec btSection, w int) int {
+		if oneCol {
+			return len(sec.items) + 2
+		}
+		return btMenuRows(sec, w)
+	}
+	if !btMenuSplit(cols) {
+		h := 0
+		for _, sec := range secs {
+			h += rows(sec, cols)
+		}
+		return h
+	}
+	lw := (cols - 2) / 2
+	return rows(secs[0], cols) + max(rows(secs[1], lw), rows(secs[2], cols-2-lw))
+}
+
+// btShareRows divides h rows between menu blocks. The block the cursor is in
+// keeps its rows; the others scroll, so moving the cursor never pushes it out
+// of sight. No block gets fewer than three rows (two borders and one item).
+func btShareRows(want []int, focus, h int) []int {
+	total := 0
+	for _, w := range want {
+		total += w
+	}
+	if total <= h {
+		return want
+	}
+	out := append([]int(nil), want...)
+	others := len(want) - 1
+	out[focus] = min(want[focus], h-3*others)
+	left := h - out[focus]
+	for i := range want {
+		if i == focus {
+			continue
+		}
+		others--
+		out[i] = min(want[i], left-3*others)
+		left -= out[i]
+	}
+	return out
+}
+
+// menuBlock draws the menu panels, sharing whatever height is left. When
 // there is only room for one, it shows the one the cursor is in, so every
 // item is still reachable by moving or by typing its number.
 func (m *btModel) menuBlock(cols, h int, secs []btSection) []string {
@@ -323,22 +375,26 @@ func (m *btModel) menuBlock(cols, h int, secs []btSection) []string {
 		idx := min(max(m.sect, 0), len(secs)-1)
 		return m.btMenuPanel(secs[idx], idx, cols, h)
 	}
-	setupH := btMenuRows(secs[0], cols)
-	actionsH := btMenuRows(secs[1], cols)
-	if setupH+actionsH > h {
-		// The panel the cursor is in keeps its rows; the other one scrolls,
-		// so moving the cursor never pushes it out of sight.
-		if m.sect == 0 {
-			setupH = min(setupH, h-3)
-			actionsH = h - setupH
-		} else {
-			actionsH = min(actionsH, h-3)
-			setupH = h - actionsH
+	if !btMenuSplit(cols) {
+		want := make([]int, len(secs))
+		for i, sec := range secs {
+			want[i] = btMenuRows(sec, cols)
 		}
+		heights := btShareRows(want, min(max(m.sect, 0), len(secs)-1), h)
+		blocks := make([][]string, len(secs))
+		for i, sec := range secs {
+			blocks[i] = m.btMenuPanel(sec, i, cols, heights[i])
+		}
+		return btVStack(blocks...)
 	}
-	setup := m.btMenuPanel(secs[0], 0, cols, setupH)
-	actions := m.btMenuPanel(secs[1], 1, cols, actionsH)
-	return btVStack(setup, actions)
+	lw := (cols - 2) / 2
+	rw := cols - 2 - lw
+	pairH := max(btMenuRows(secs[1], lw), btMenuRows(secs[2], rw))
+	heights := btShareRows([]int{btMenuRows(secs[0], cols), pairH}, min(m.sect, 1), h)
+	setup := m.btMenuPanel(secs[0], 0, cols, heights[0])
+	actions := m.btMenuPanel(secs[1], 1, lw, heights[1])
+	settings := m.btMenuPanel(secs[2], 2, rw, heights[1])
+	return btVStack(setup, btHJoin(2, actions, settings))
 }
 
 // shortMenuNote replaces the menus when there is no room for them at all.
@@ -349,7 +405,8 @@ func (m *btModel) shortMenuNote(cols, h int) []string {
 	return btFrame([]string{stAmber.Render(btCenter("enlarge the window to see the menu", cols))}, cols, h)
 }
 
-// dashSections is the dashboard's menu: the setup steps, then the actions.
+// dashSections is the dashboard's menu: the setup steps, then the quick
+// actions and the settings.
 func (m *btModel) dashSections() []btSection {
 	steps := m.btSetupSteps()
 	setup := btSection{
@@ -376,29 +433,36 @@ func (m *btModel) dashSections() []btSection {
 	}
 
 	actions := btSection{
-		title:    "Quick Actions & Settings",
-		badge:    stMuted.Render("[12 tools]"),
-		subtitle: "↵ open • Tab switches panel • [99] uninstall",
+		title:    "Quick Actions",
+		badge:    stMuted.Render("[6 tools]"),
+		subtitle: "↵ open • Tab next panel",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
 			{num: 8, label: "Restart Server", badge: func(*btModel) string { return stOrange.Render("[r]") },
 				run: (*btModel).restartServer},
 			{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
-			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
-			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
 			{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
-			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
-			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
 			{num: 15, label: "Integrity Check", badge: (*btModel).scrubBadge, run: (*btModel).openScrub},
 			{num: 16, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
+		},
+	}
+	settings := btSection{
+		title:    "Settings",
+		badge:    stMuted.Render("[6 options]"),
+		subtitle: "↵ open • [99] uninstall",
+		items: []btItem{
+			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
+			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
+			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
+			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
 			{num: 17, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
 				run: (*btModel).openUninstall},
 		},
 	}
-	return []btSection{setup, actions}
+	return []btSection{setup, actions, settings}
 }
 
 // webBadge shows the shortcut, or why the web app cannot be opened.
