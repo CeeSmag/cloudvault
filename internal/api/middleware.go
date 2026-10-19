@@ -20,7 +20,6 @@ import (
 	"cloudvault/internal/auth"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
-	"cloudvault/internal/webdav"
 )
 
 type ctxKey int
@@ -142,7 +141,7 @@ func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 		if r.TLS != nil {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/files/") || webdav.IsDAVPath(r.URL.Path) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/files/") || r.URL.Path == "/dav" || strings.HasPrefix(r.URL.Path, "/dav/") {
 			h.Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)

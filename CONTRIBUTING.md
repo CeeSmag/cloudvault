@@ -4,7 +4,7 @@
 | Path | What lives there |
 |---|---|
 | `cmd/cloudvault/` | Main application entrypoint and embedded UI distribution assets |
-| `internal/` | Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui, webdav |
+| `internal/` | Domain packages: api, auth, config, diag, storage, system, tailscale, tray, tui |
 | `web/` | Vue 3 + TypeScript + Vite + Tailwind single-page app |
 | `scripts/` | `build.sh`, `version.sh`, `smoke-test.sh`, `status.sh` |
 | `docs/` | Architecture and client API documentation (`client-api.md`, `design-tokens.md`) |

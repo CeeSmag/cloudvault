@@ -6,9 +6,8 @@ This document is the authoritative API and protocol specification for developers
 
 ## 1. Overview & Core Principles
 
-CloudVault is a single-binary, self-hosted personal cloud storage and web file manager. Client applications can interact with CloudVault through two protocols:
-1. **RESTful JSON API**: High-performance HTTP API with granular POSIX metadata, streaming, resumable uploads, ETags, and atomic collision controls.
-2. **WebDAV (`/dav/`)**: Standard WebDAV interface with RFC 4331 quota extensions, compatible with OS network drives and tools like `rclone`.
+CloudVault is a single-binary, self-hosted personal cloud storage and web file manager. Client applications talk to it through one protocol:
+**the RESTful JSON API**, a high-performance HTTP API with granular POSIX metadata, streaming, resumable uploads, ETags, and atomic collision controls. (WebDAV at `/dav/` was removed on 2026-10-19; see section 5.)
 
 ### Fundamental Guarantees
 - **Path Sandboxing**: All filesystem paths are rooted at `/` representing the server's storage folder (`~/VaultStorage`). Any attempt to traverse above root (`..`), inject NUL bytes, or resolve symlinks escaping the storage directory is rejected with HTTP `400` or `403`.
@@ -44,7 +43,7 @@ Host: 192.0.2.10:8080
   "auth_required": true,
   "features": [
     "resumable_uploads", "video_streaming", "trash_management", "extended_thumbnails",
-    "webdav_quota", "directory_etags", "sha256_checksums",
+    "directory_etags", "sha256_checksums",
     "token-expired-code", "token-expiry", "not-found-codes", "resume-if-match",
     "upload-session-idle-expiry", "upload-session-persistent", "cut-no-overwrite",
     "dir-etag", "list-paging",
@@ -66,13 +65,13 @@ Host: 192.0.2.10:8080
 | `cut-no-overwrite` | `POST /api/fs/cut` protects against overwriting destinations unless `"overwrite": true` is set. |
 | `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
-| `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on (it is on by default; the owner can switch it in the dashboard). Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings, search and WebDAV, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
+| `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on (it is on by default; the owner can switch it in the dashboard). Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings and search, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
 | `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
 | `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |
 | `resume-multipart` | A continuation chunk may be a multipart body with one `files` part instead of a raw body. Before this flag a multipart continuation was copied as it was, writing the multipart framing into the file. |
 | `checksum-endpoint` | `GET /api/fs/checksum` returns (and records) a file's SHA-256; `GET /api/fs/properties` includes `sha256` when it is cheap. |
-| `durable-writes` | Uploads, saves and WebDAV `PUT` are flushed to disk before they are acknowledged. |
+| `durable-writes` | Uploads and saves are flushed to disk before they are acknowledged. |
 
 ---
 
@@ -561,7 +560,7 @@ GET /api/fs/stats HTTP/1.1
 #### Space Calculation Guidelines for Clients
 1. **Available Space**: Use `upload_available_bytes` (`disk_free_bytes` minus the 10 GB system reserve). Do not use `disk_free_bytes` directly, as uploads will be rejected before the disk is 100% full to protect system stability.
 2. **Single Upload Limit**: Use `max_upload_bytes`. This reflects `max_upload_mb` capped by `upload_available_bytes`.
-3. **Capacity Display**: Display total capacity as `vault_bytes + upload_available_bytes` and used space as `vault_bytes`.
+3. **Capacity Display**: Display total capacity as used + free, with free = `upload_available_bytes`. Used space is `vault_bytes`, and clients may add `trash_bytes` to it: the trash still takes disk space until it is emptied or expires. `vault_bytes` never includes `.trash` or `.cache`, so the two figures do not overlap. Do not use `disk_total_bytes` or `disk_used_bytes` for a drive's size; they describe the whole server disk, not the vault.
 
 ### 4.9. File Integrity & Checksums
 
@@ -592,25 +591,12 @@ GET /api/fs/checksum?path=/Documents/report.pdf HTTP/1.1
 - **Upload**: hash the local file, send `Upload-Length` and `X-Checksum-Sha256` with the first request. On `422` re-read the local file and upload again; do not retry the same bytes blindly if the local file changed.
 - **Download**: if the response has `X-Checksum-Sha256` (or `Repr-Digest`), hash the received bytes and compare. For a ranged or resumed download, hash the assembled file, not the range. When the header is absent, call `GET /api/fs/checksum`.
 - **Sync clients**: keep the server's `sha256` next to your local copy; a later `checksum?refresh=1` that differs while `etag` is unchanged means the stored file was damaged.
-- **WebDAV** has no checksum support. `PUT` writes in place and is flushed to disk, but an interrupted `PUT` can leave a truncated file. Use the JSON API when integrity matters.
 
 ---
 
-## 5. WebDAV Interface (`/dav/`)
+## 5. WebDAV (removed)
 
-CloudVault exposes the entire storage folder over standard WebDAV at `/dav/`.
-
-### Client Configuration
-- **URL**: `https://<tailscale-hostname>.ts.net/dav/` (or `http://<ip>:8080/dav/`)
-- **Username**: Any string (ignored).
-- **Password**: Master password.
-- **Header Auth**: Alternatively, clients can supply `Authorization: Bearer <master_password_or_token>`.
-
-### WebDAV Capabilities & Behavior
-- **RFC 4331 Quota**: Supports `PROPFIND` requesting `quota-available-bytes` and `quota-used-bytes`, allowing mounted drives (`rclone`, Windows Map Network Drive) to show actual used and free space.
-- **Timestamp Preservation**: Supports the `X-OC-Mtime` header on `PUT` requests to set modification time on upload.
-- **Trash on Delete**: `DELETE` requests move files into CloudVault's 30-day trash rather than deleting permanently.
-- **Hidden Internal Directories**: `.trash`, `.cache`, and upload spool files are hidden from WebDAV directory listings.
+WebDAV (`/dav/`) was removed on 2026-10-19, together with the `webdav_quota` feature flag. It was the one write path without integrity checks. Every method on `/dav` and `/dav/...` answers `404` with `{"code":"not_found"}`. Use the JSON API under `/api/fs`; its space figures are in section 4.8.
 
 ---
 

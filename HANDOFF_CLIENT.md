@@ -12,7 +12,7 @@ Read this first; it changes the plan below in two places.
 2. **The test double hid it.** Your fake server parsed multipart on resume while the real one did not. **A test against the real server binary is now required, not optional** (section 7): build `cloudvault` from the server repo and run it on a throwaway HOME. Tests 4 and 10 would have caught this.
 3. **Risk 2 (a `202` counted as success): confirmed.** With `Upload-Length` declared, a request that ends short answers `202 {"complete":false,"offset":N}`. Success is `200` with `"complete":true` (the one-shot answer has no `complete` field; use the `200` and the `sha256`). Never treat another `2xx` as done.
 4. **Risk 3 (long wait after the last byte): mild.** The server only hashes when a checksum was declared, and it reads the spool it just wrote (page cache), so expect seconds, up to a minute or two for tens of GB. The server sets no write timeout. Do not put a short response timeout on the final request of a big upload.
-5. **Your decisions:** hash-before-send is the right default; make sure the staged file cannot change between hashing and sending, or you will loop on `422`. Defer the scrub. WebDAV: nothing to change.
+5. **Your decisions:** hash-before-send is the right default; make sure the staged file cannot change between hashing and sending, or you will loop on `422`. Defer the scrub. WebDAV: removed on 2026-10-19 (see HANDOFF.md).
 6. **422 is never retried in place.** The session is deleted by the server; retry from scratch with a new `Upload-ID` after re-hashing, at most 3 times, outside the generic 8-attempt back-off loop (as you planned).
 7. **Order:** the server side is done. Start with your Phase 0 and 1 plus the real-server test, then Phase 2.
 
@@ -122,7 +122,7 @@ loop:
 
 ## 6. Server limits to know
 
-- **WebDAV (`/dav/`) has no checksums and its `PUT` writes in place**: an interrupted `PUT` can leave a truncated file where the old one was. If VaultDrive mounts via WebDAV for writes, prefer the JSON API (this file) for anything that must not be damaged.
+- **WebDAV (`/dav/`) was removed on 2026-10-19.** It had no checksums and its `PUT` wrote in place. Use the JSON API (this file) for every write.
 - A session expires after 24 h without activity.
 - The server flushes before it answers, so uploads of many tiny files are somewhat slower than before; batch small files into one multipart request (with per-file `sha256` fields).
 - Free-space rules are unchanged: `413`/`507` from `/api/fs/stats` (`upload_available_bytes`, `max_upload_bytes`).

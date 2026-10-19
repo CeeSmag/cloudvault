@@ -9,7 +9,7 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 - **Discovery & Ping**: The server's Tailscale hostname is always `cloudvault` or `cloudvault-<suffix>`. LAN default port is `8080`. `GET /api/ping` (unauthenticated) announces server metadata and active features: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`, `dir-etag`, `list-paging`, `os-junk-filter` (when enabled).
 - **Authentication**: `POST /api/login` with master password returns a session token, sent as `Authorization: Bearer <token>` (or `X-CloudVault-Token`/`X-API-Key`). `GET /api/session` verifies it. Expired tokens return 401 with `{"code":"token_expired"}` and do not burn rate-limit attempts.
 - **Directory Listings**: `GET /api/fs/list` supports opt-in child counts (`?item_count=1`), alphabetical cursor pagination (`?limit=N&cursor=name` returning `X-Next-Cursor`), and strong ETag caching (`If-None-Match` -> 304 Not Modified). Directory entries carry `dir_etag` (`"dir-%x-%d"`) to detect subtree modifications without recursive scanning.
-- **OS Metadata Junk**: Enabled by default (`ignore_os_junk: true`; the dashboard's `[14] Junk File Filter` switches it, and the server restarts), desktop junk (`Thumbs.db`, `.DS_Store`, `._*`, etc.) is hidden from listings, searches, and WebDAV, and discarded during upload (`"skipped": [...]`).
+- **OS Metadata Junk**: Enabled by default (`ignore_os_junk: true`; the dashboard's `[14] Junk File Filter` switches it, and the server restarts), desktop junk (`Thumbs.db`, `.DS_Store`, `._*`, etc.) is hidden from listings and searches, and discarded during upload (`"skipped": [...]`).
 - **Capacity & Free Space**: Clients read `/api/fs/stats` and report free space using `upload_available_bytes` (`disk_free_bytes` minus the 10 GB system reserve) and limit single uploads using `max_upload_bytes`. Over-quota uploads return 413 (`max_upload_mb` policy) or 507 `insufficient_storage` (space exhausted).
 - **Write Semantics & Concurrency**:
   - `POST /api/fs/upload` supports `conflict=overwrite|rename|skip` and repeated `mtimes` (Unix ms).
@@ -17,7 +17,7 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
   - `POST /api/fs/cut` defaults to overwrite protection (409 `destination_exists` unless `"overwrite": true`).
   - `If-Match` concurrency validation is supported across `upload`, `cut`, `rename`, `copy`, `touch`, `trash`, and `content`.
   - Missing items return 404 `not_found`; permission errors return 403 `permission_denied`.
-- **WebDAV (`/dav/`)**: Mountable storage endpoint authenticated via master password (HTTP Basic with any username, or JSON API `Bearer` headers). Answers RFC 4331 quota properties (`quota-used-bytes`, `quota-available-bytes`), honors `X-OC-Mtime`, and routes `DELETE` into the 30-day trash.
+- **WebDAV removed (2026-10-19)**: `/dav/` answers `404` JSON `not_found` for every method and `webdav_quota` is no longer announced. Use `/api/fs/*` only. Space for a drive: used = `vault_bytes` (+ `trash_bytes`), free = `upload_available_bytes`; `vault_bytes` never includes `.trash` or `.cache`.
 - **Default Storage Path**: Server storage defaults to `~/VaultStorage`.
 
 ## Answers to the VaultDrive session (2026-10-19)
@@ -32,6 +32,6 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 
 - **Versioning**: the server version is `YYYY.M.D.N` (UTC date + the commit's number that day), derived from git and reported as `version` (plus `commit`) by `/api/ping`. It never signals compatibility: use the `features` list. Work happens only on `main` (no branches or merges).
 - **File Integrity**: uploads can declare `Upload-Length` + `X-Checksum-Sha256` and are verified before they are published; downloads carry `X-Checksum-Sha256`/`Repr-Digest`; `GET /api/fs/checksum` hashes a stored file; all writes are fsynced. Resumable uploads work again (session creation had been lost). Resume accepts a raw or a multipart (`resume-multipart`) continuation chunk. The client side of this is in [`HANDOFF_CLIENT.md`](HANDOFF_CLIENT.md).
-- **Project Layout**: Backend refactored to standard Go layout (`cmd/cloudvault/` and `internal/api`, `auth`, `config`, `diag`, `storage`, `system`, `tailscale`, `tray`, `tui`, `webdav`); web frontend in `web/`.
+- **Project Layout**: Backend refactored to standard Go layout (`cmd/cloudvault/` and `internal/api`, `auth`, `config`, `diag`, `storage`, `system`, `tailscale`, `tray`, `tui`); web frontend in `web/`.
 - **Terminal Dashboard**: Rebuilt exclusively on Bubble Tea v2 TUI; legacy ANSI engine removed.
 - **Phase 3 Enhancements**: Directory listing caching (`dir-etag`), cursor pagination (`list-paging`), and server-side OS junk filtering (`os-junk-filter`) active.

@@ -9,7 +9,7 @@ package api
 //
 // "os-junk-filter" is not in this list: it is announced only while the
 // ignore_os_junk setting is on (see handlePing), because only then do listings,
-// search, WebDAV and uploads treat desktop junk differently.
+// search and uploads treat desktop junk differently.
 // featureOSJunkFilter is announced only while ignore_os_junk is enabled.
 const featureOSJunkFilter = "os-junk-filter"
 
@@ -18,7 +18,6 @@ var advertisedFeatures = []string{
 	"video_streaming",
 	"trash_management",
 	"extended_thumbnails",
-	"webdav_quota",
 	"directory_etags",
 	"sha256_checksums",
 

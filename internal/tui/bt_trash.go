@@ -117,7 +117,7 @@ func (m *btModel) trashBox(cols, rows int) []string {
 		return []string{btTrunc(line, inner), stMuted.Render(btTrunc("      "+detail, inner))}
 	}
 
-	body := btWrap("When a file or folder is deleted in the web app, in VaultDrive or over WebDAV it is not erased at once: it moves to the trash and waits there.", inner)
+	body := btWrap("When a file or folder is deleted in the web app or in VaultDrive it is not erased at once: it moves to the trash and waits there.", inner)
 	body = append(body, "")
 	body = append(body, btWrap(fmt.Sprintf("After %d days the server removes it for good. Until then it still takes up disk space.", m.cfg.TrashTTLDays), inner)...)
 	body = append(body, "")

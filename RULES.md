@@ -28,8 +28,7 @@ cloudvault/
 │   ├── system/              # Firewall (ufw) inspection/toggling, service unit helpers
 │   ├── tailscale/           # Embedded tsnet node, QR login flow, TLS certificate listener
 │   ├── tray/                # Desktop system tray integration (Fyne systray & stubs)
-│   ├── tui/                 # Bubble Tea interactive terminal dashboard (btop-style)
-│   └── webdav/              # WebDAV RFC 4331 server engine and quota calculation
+│   └── tui/                 # Bubble Tea interactive terminal dashboard (btop-style)
 ├── web/                     # Vue 3 + TypeScript + Vite + Tailwind Single Page Application
 ├── scripts/                 # Operational scripts (build.sh, smoke-test.sh, status.sh)
 └── docs/                    # Architectural guides, tokens, and client API specification

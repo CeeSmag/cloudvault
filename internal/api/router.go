@@ -13,7 +13,6 @@ import (
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/tailscale"
-	"cloudvault/internal/webdav"
 )
 
 type ServerOptions struct {
@@ -30,7 +29,6 @@ type Server struct {
 	storage       *storage.Storage
 	authMgr       *auth.Manager
 	tailscale     *tailscale.Manager
-	webdavHandler http.Handler
 	cfgMu         sync.RWMutex
 	cfg           *config.Config
 	locked        atomic.Bool
@@ -66,18 +64,6 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		onSaveConfig: opts.OnSaveConfig,
 	}
 
-	dav := webdav.NewHandler(webdav.Options{
-		Prefix:            webdav.DefaultPrefix,
-		Storage:           s.storage,
-		AuthManager:       s.authMgr,
-		GetMasterPassword: s.masterPassword,
-		IsLocked:          s.isLocked,
-		LogWarn: func(subsystem, format string, args ...any) {
-			diag.LogWarn(subsystem, format, args...)
-		},
-	})
-	s.webdavHandler = dav
-
 	return s, nil
 }
 
@@ -105,9 +91,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))
 	mux.Handle("/api/system/reset", system(AllowMethods(s.handleSystemReset, http.MethodPost)))
 
-	// WebDAV
-	mux.Handle(webdav.DefaultPrefix, s.webdavHandler)
-	mux.Handle(webdav.DefaultPrefix+"/", s.webdavHandler)
+	// /dav/ was the WebDAV mount (removed 2026-10-19); old clients get a clear answer.
+	mux.HandleFunc("/dav/", goneDAV)
+	mux.HandleFunc("/dav", goneDAV)
 
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", s.AuthMiddleware(AllowMethods(s.handleRawFile, http.MethodGet, http.MethodHead)))
@@ -174,4 +160,9 @@ func (s *Server) isLocked() bool {
 
 func (s *Server) SetLocked(locked bool) {
 	s.locked.Store(locked)
+}
+
+// goneDAV answers the removed WebDAV mount with a JSON 404, not the web app.
+func goneDAV(w http.ResponseWriter, r *http.Request) {
+	WriteErrorCode(w, r, http.StatusNotFound, "WebDAV was removed from CloudVault; use the JSON API under /api/fs", "not_found")
 }

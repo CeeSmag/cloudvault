@@ -24,7 +24,7 @@ import (
 var pingFeatures = []string{
 	// older underscored names, kept for existing clients
 	"resumable_uploads", "video_streaming", "trash_management", "extended_thumbnails",
-	"webdav_quota", "directory_etags", "sha256_checksums",
+	"directory_etags", "sha256_checksums",
 	// documented dashed names
 	"token-expired-code", "token-expiry", "not-found-codes", "resume-if-match",
 	"upload-session-idle-expiry", "upload-session-persistent", "cut-no-overwrite",
