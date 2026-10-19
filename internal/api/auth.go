@@ -91,12 +91,17 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 
+	features := append([]string(nil), advertisedFeatures...)
+	if s.storage.GetIgnoreOSJunk() {
+		features = append(features, featureOSJunkFilter)
+	}
+
 	resp := map[string]any{
 		"app":           "cloudvault",
 		"status":        "ok",
 		"version":       config.Version,
 		"auth_required": true,
-		"features":      append([]string(nil), advertisedFeatures...),
+		"features":      features,
 	}
 	if config.Commit != "" {
 		resp["commit"] = config.Commit

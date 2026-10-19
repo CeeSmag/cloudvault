@@ -34,13 +34,9 @@ var pingFeatures = []string{
 	"durable-writes", "resume-multipart",
 }
 
-// documentedButNotAdvertised are flags docs/client-api.md lists that the server
-// does not announce because the behaviour is not there.
-var documentedButNotAdvertised = []string{
-	// Listings, search and WebDAV hide desktop junk, but uploads no longer
-	// discard it (lost in the layout refactor).
-	"os-junk-filter",
-}
+// conditionalFeatures are documented flags that are announced only while the
+// setting behind them is on, so they are not in the default list.
+var conditionalFeatures = []string{"os-junk-filter"}
 
 func pingResponse(t *testing.T, c *integrityClient) map[string]any {
 	t.Helper()
@@ -94,11 +90,11 @@ func TestPingFeaturesMatchTheDocs(t *testing.T) {
 		announced[f] = true
 	}
 	for _, f := range documented {
-		if !announced[f] && !slices.Contains(documentedButNotAdvertised, f) {
+		if !announced[f] && !slices.Contains(conditionalFeatures, f) {
 			t.Errorf("docs list flag %q but /api/ping does not announce it", f)
 		}
 	}
-	for _, f := range pingFeatures {
+	for _, f := range append(slices.Clone(pingFeatures), conditionalFeatures...) {
 		// the underscored names are older and not in the table
 		if strings.Contains(f, "_") {
 			continue

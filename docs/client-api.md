@@ -66,7 +66,7 @@ Host: 192.0.2.10:8080
 | `cut-no-overwrite` | `POST /api/fs/cut` protects against overwriting destinations unless `"overwrite": true` is set. |
 | `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
-| `os-junk-filter` | Server automatically filters desktop junk (`Thumbs.db`, `.DS_Store`, etc.) from listings and discards them on upload. **Not announced by the current server**: listings, search and WebDAV hide junk when `ignore_os_junk` is on, but uploads do not discard it yet, so the flag stays out of `/api/ping` until they do. |
+| `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on. Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings, search and WebDAV, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
 | `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
 | `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |
@@ -288,6 +288,8 @@ Content-Type: application/pdf
 - `If-Match`: (Optional, single file only) Verifies existing file ETag before overwriting.
 - `sha256`: (Optional) Hex SHA-256 of the corresponding file in `files`; repeat once per file, in the same order, like `mtimes`. A single-file upload may send `X-Checksum-Sha256` as a header instead.
 - `upload_length`: (Optional, single file) The file's size in bytes; a single-file upload may send `Upload-Length` as a header instead.
+
+`skipped` is always present (an empty list when nothing was skipped). It names the files that were accepted but not stored: files hit by `conflict=skip`, and desktop junk while `os-junk-filter` is announced. A request whose files were all skipped still answers `200 {"success":true,"uploaded":[],"skipped":[...]}`; for a resumable upload it also carries `"complete":true` and no session is kept.
 
 Every file is checked against what was declared **before** any file of the request is published. A mismatch answers `422 size_mismatch` or `422 checksum_mismatch`, publishes nothing and leaves no spool file behind.
 

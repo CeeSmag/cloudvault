@@ -18,6 +18,7 @@ import (
 
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
+	"cloudvault/internal/storage/junk"
 )
 
 const (
@@ -172,6 +173,18 @@ func (w *spoolWriter) flush() (int64, error) {
 func (s *Server) dropUpload(u *storage.ActiveUpload) {
 	s.storage.RemoveActiveUpload(u.UploadID)
 	_ = os.Remove(u.TmpPath)
+}
+
+// respondSkippedOnly answers an upload whose files were all dropped (desktop
+// junk, or a conflict=skip collision): a success with nothing stored.
+func respondSkippedOnly(w http.ResponseWriter, uploadID string, skipped []string) {
+	resp := map[string]any{"success": true, "uploaded": []string{}, "skipped": skipped}
+	if uploadID != "" {
+		resp["upload_id"] = uploadID
+		resp["complete"] = true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func respondPartialUpload(w http.ResponseWriter, u *storage.ActiveUpload, size int64) {
@@ -393,6 +406,13 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	if err != nil {
 		s.storage.RemoveActiveUpload(uploadID)
 		WriteErrorCode(w, r, http.StatusNotFound, "Upload spool file missing", "spool_missing")
+		return
+	}
+
+	// The filter may have been switched on after the session started.
+	if junk.IsOSJunk(active.Filename) {
+		s.dropUpload(active)
+		respondSkippedOnly(w, uploadID, []string{active.Filename})
 		return
 	}
 
@@ -619,6 +639,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		bytes    int64
 	}
 	var spooled []*spooledUpload
+	// skipped names the files that were accepted but not stored.
+	skipped := []string{}
 	var targetDir string
 	var conflictMode string = "overwrite"
 	var ifMatch string
@@ -687,6 +709,18 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Desktop junk (Thumbs.db, .DS_Store, ...) is read and dropped when the
+		// filter is on; the client is told it was skipped.
+		if junk.IsOSJunk(cleanFilename) {
+			if _, err := io.Copy(io.Discard, part); err != nil {
+				cleanup()
+				s.failUpload(w, r, available, err)
+				return
+			}
+			skipped = append(skipped, cleanFilename)
+			continue
+		}
+
 		if uploadID != "" && len(spooled) > 0 {
 			cleanup()
 			WriteErrorCode(w, r, http.StatusBadRequest, "A resumable upload session carries a single file", "single_file_session")
@@ -747,6 +781,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(spooled) == 0 {
+		if len(skipped) > 0 {
+			respondSkippedOnly(w, uploadID, skipped)
+			return
+		}
 		WriteError(w, r, http.StatusBadRequest, "No file uploaded")
 		return
 	}
@@ -859,6 +897,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		destFile, destFilename, ok := storage.ResolveConflictFilename(destDirFullPath, sp.filename, conflictMode)
 		if !ok {
 			_ = os.Remove(sp.tmpPath)
+			skipped = append(skipped, sp.filename) // conflict=skip
 			continue
 		}
 
@@ -891,6 +930,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"success":   true,
 		"uploaded":  uploaded,
+		"skipped":   skipped,
 		"bytes":     lastWritten,
 		"filename":  lastDestFilename,
 		"directory": targetDir,

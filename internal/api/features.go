@@ -7,10 +7,12 @@ package api
 // The dashed names are the ones docs/client-api.md documents. The underscored
 // names are older and stay so that existing clients keep working.
 //
-// "os-junk-filter" is documented but deliberately missing: listings, search and
-// WebDAV hide desktop junk when ignore_os_junk is on, but uploads no longer
-// discard it (the layout refactor lost that), so advertising it would make
-// clients send junk expecting it to be dropped.
+// "os-junk-filter" is not in this list: it is announced only while the
+// ignore_os_junk setting is on (see handlePing), because only then do listings,
+// search, WebDAV and uploads treat desktop junk differently.
+// featureOSJunkFilter is announced only while ignore_os_junk is enabled.
+const featureOSJunkFilter = "os-junk-filter"
+
 var advertisedFeatures = []string{
 	"resumable_uploads",
 	"video_streaming",
