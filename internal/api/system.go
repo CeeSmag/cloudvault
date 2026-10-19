@@ -572,3 +572,21 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	diag.LogWarn("SYSTEM", "All settings were reset from the dashboard; access is locked until CloudVault is set up again and restarted")
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 }
+
+// handleSystemIntegrity reports the integrity scrub to the dashboard: whether
+// it runs, how far it got and which files carry a damage mark (vault-relative
+// paths only).
+func (s *Server) handleSystemIntegrity(w http.ResponseWriter, r *http.Request) {
+	st := s.storage.ScrubStatus()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"enabled":       st.Enabled,
+		"running":       st.Running,
+		"last_pass":     st.LastPass,
+		"recorded":      st.Recorded,
+		"due":           st.Due,
+		"checked":       st.Checked,
+		"damaged":       st.Damaged,
+		"damaged_files": st.DamagedFiles,
+	})
+}

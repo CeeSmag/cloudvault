@@ -377,7 +377,7 @@ func (m *btModel) dashSections() []btSection {
 
 	actions := btSection{
 		title:    "Quick Actions & Settings",
-		badge:    stMuted.Render("[11 tools]"),
+		badge:    stMuted.Render("[12 tools]"),
 		subtitle: "↵ open • Tab switches panel • [99] uninstall",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
@@ -389,9 +389,10 @@ func (m *btModel) dashSections() []btSection {
 			{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
 			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
 			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
-			{num: 15, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
+			{num: 15, label: "Integrity Check", badge: (*btModel).scrubBadge, run: (*btModel).openScrub},
+			{num: 16, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
-			{num: 16, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
+			{num: 17, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
 				run: (*btModel).openUninstall},

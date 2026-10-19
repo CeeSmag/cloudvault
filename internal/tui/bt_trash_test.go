@@ -50,7 +50,7 @@ func TestBTTrashIsInTheMenuWithItsSize(t *testing.T) {
 	m.sync()
 	btSize(t, m, 120, 44)
 	plain := btPlain(t, m, 120, 44)
-	for _, want := range []string{"[12] Trash", "[1.2 GB]", "[11 tools]"} {
+	for _, want := range []string{"[12] Trash", "[1.2 GB]", "[12 tools]"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the dashboard does not show %q", want)
 		}

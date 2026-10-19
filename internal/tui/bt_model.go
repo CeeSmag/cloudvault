@@ -43,6 +43,7 @@ const (
 	btModalHwAccel
 	btModalJunk
 	btModalTrash
+	btModalScrub
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -117,6 +118,7 @@ type btModel struct {
 	hwAccel *btHwAccel
 	junk    *btJunkFilter
 	trash   *btTrash
+	scrub   *btScrub
 	export  exportResult
 
 	token int // request counter; answers carry the token they belong to
@@ -290,6 +292,13 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 		return btRefreshCmd(m.b)
 
 	case msg.kind == "set" && msg.tag == setIgnoreJunk && msg.err == nil:
+		if m.snap.CVOnline {
+			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
+		}
+		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
+		return btRefreshCmd(m.b)
+
+	case msg.kind == "set" && msg.tag == setIntegrity && msg.err == nil:
 		if m.snap.CVOnline {
 			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
 		}

@@ -85,7 +85,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌───┐ [11 tools] ┌─────────────────────────────────────────────────────────────────────────╮
+╭─┐ Quick Actions & Settings ┌───┐ [12 tools] ┌─────────────────────────────────────────────────────────────────────────╮
 │   [7]  Open Web App                                                                                              [o] │
 │   [8]  Restart Server                                                                                            [r] │
 │   [9]  Stop Server                                                                                               [x] │
@@ -94,8 +94,9 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [12] Trash                                                                                                [1.2 GB] │
 │   [13] Video Transcoding                                                                           [Auto - AMD iGPU] │
 │   [14] Junk File Filter                                                                                       [ON] │
-│   [15] Diagnostics & Logs                                                                        [d · debug log OFF] │
-│   [16] Reset All Settings                                                                                  [Caution] │
+│   [15] Integrity Check                                                                                        [ON] │
+│   [16] Diagnostics & Logs                                                                        [d · debug log OFF] │
+│   [17] Reset All Settings                                                                                  [Caution] │
 │   [99] Uninstall CloudVault                                                                                 [Danger] │
 ╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
@@ -115,7 +116,7 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[16]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[17]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
 
 **Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the 10 GB reserve that uploads keep, the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
 
@@ -135,8 +136,9 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order t
 | `[12]` | **Trash** | Shows how much the trash holds and opens a pop-up that explains what the trash is, with two choices: `[1]` **Delete Trash** removes everything in it for good after you type `delete` (a running server does it itself; files that are not in the trash are never touched), and `[2]` **Restore Trash**, which is listed but does nothing yet. |
 | `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
 | `[14]` | **Junk File Filter** | Pop-up with ON (default) and OFF: hide desktop junk such as `Thumbs.db` and `.DS_Store` and drop it on upload, or store and show it like any other file. Saving a changed value restarts the server. |
-| `[15]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
-| `[16]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
+| `[15]` | **Integrity Check** | Pop-up with ON (default) and OFF for the background check that slowly re-reads stored files and compares them with their recorded SHA-256 to find silent disk damage (bit rot). Damaged files are marked, logged and listed here; the menu row shows `[N DAMAGED]` in red. Saving a changed value restarts the server. |
+| `[16]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
+| `[17]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |
@@ -269,6 +271,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "max_upload_mb": 5000,
   "disk_reserve_mb": 10240,
   "trash_ttl_days": 30,
+  "integrity_scrub": true,
   "tailscale_enabled": true,
   "tailscale_auth_key": "",
   "tailscale_hostname": "cloudvault",
@@ -286,6 +289,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `max_upload_mb` | Integer | Largest single upload, in megabytes. `0` means unlimited: uploads are then bounded only by the free disk space, minus `disk_reserve_mb`. |
 | `disk_reserve_mb` | Integer | Free space never used by uploads, in megabytes (default `10240`, i.e. 10 GB), so a full storage disk cannot take the system down. `0` switches the reserve off (not recommended). |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
+| `integrity_scrub` | Boolean | Slowly re-read stored files and compare them with their recorded SHA-256 to find silent disk damage (default `true`; the dashboard's `[15] Integrity Check` switches it and restarts the server). |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
 | `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
 | `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |

@@ -183,6 +183,7 @@ func newBTTest(t *testing.T, populated bool) (*btModel, *btFake) {
 		TailscaleHostname: "cloudvault",
 		TailscaleHTTPS:    true,
 		IgnoreOSJunk:      true, // the default
+		IntegrityScrub:    true, // the default
 	}
 	f := newBTFake(cfg)
 	if populated {

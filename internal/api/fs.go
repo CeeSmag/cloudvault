@@ -497,6 +497,12 @@ func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case res.Damaged:
+		s.storage.NoteDamaged(storage.ToRelPath(s.storage.RootDir(), fullPath))
+	default:
+		s.storage.ClearDamaged(storage.ToRelPath(s.storage.RootDir(), fullPath))
+	}
+	switch {
 	case res.NewlyDamaged:
 		diag.LogError("INTEGRITY", nil, "%s is damaged: it hashes to %s but %s was recorded and its size and time are unchanged", relPath, res.DamagedSum, res.Previous)
 	case res.Accepted:
@@ -599,6 +605,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tsStatus := s.tailscale.Status()
+	scrub := s.storage.ScrubStatus()
 
 	resp := map[string]any{
 		"total_bytes":            stats.TotalBytes,
@@ -613,6 +620,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"dir_count":              stats.DirCount,
 		"trash_count":            stats.TrashCount,
 		"trash_bytes":            stats.TrashBytes,
+		"damaged_count":          scrub.Damaged,
+		"integrity_scrub":        scrub.Enabled,
+		"integrity_last_pass":    scrub.LastPass,
 		"max_upload_mb":          stats.MaxUploadMB,
 		"tailscale": map[string]any{
 			"online":      tsStatus.Connected,

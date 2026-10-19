@@ -86,6 +86,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/system/health", system(AllowMethods(s.handleSystemHealth, http.MethodGet, http.MethodHead)))
 	mux.Handle("/api/system/debug", system(AllowMethods(s.handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
 	mux.Handle("/api/system/logs", system(AllowMethods(s.handleSystemLogs, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/integrity", system(AllowMethods(s.handleSystemIntegrity, http.MethodGet, http.MethodHead)))
 	mux.Handle("/api/system/logs/clear", system(AllowMethods(s.handleSystemLogsClear, http.MethodPost)))
 	mux.Handle("/api/system/tailscale", system(AllowMethods(s.handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
 	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))

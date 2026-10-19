@@ -105,6 +105,7 @@ const (
 	setTrashTTL      = "trash_ttl_days"
 	setHardwareAccel = "hardware_accel"
 	setIgnoreJunk    = "ignore_os_junk"
+	setIntegrity     = "integrity_scrub"
 	setTSKey         = "ts_auth_key"
 	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname    = "ts_hostname"
@@ -464,6 +465,24 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 			return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
 		}
 		return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
+	case setIntegrity:
+		var on bool
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "on", "true", "1", "yes":
+			on = true
+		case "off", "false", "0", "no":
+			on = false
+		default:
+			return "", errors.New("choose on or off")
+		}
+		cfg.IntegrityScrub = on
+		if err := save(); err != nil {
+			return "", err
+		}
+		if on {
+			return "Integrity check is ON: stored files are re-read slowly in the background and compared with their checksums.", nil
+		}
+		return "Integrity check is OFF: stored files are only checked when a client asks.", nil
 	case setTSKey, setTSKeyReplace:
 		if value == "" {
 			return "", errors.New("paste a key, or type clear to remove the saved one")

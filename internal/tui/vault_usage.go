@@ -6,7 +6,10 @@ package tui
 // trash is emptied.
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"time"
 
 	"cloudvault/internal/storage"
 )
@@ -81,4 +84,37 @@ func btBytes(n int64) string {
 		return fmt.Sprintf("%d B", n)
 	}
 	return fmt.Sprintf("%.1f %s", v, units[i])
+}
+
+// integrityStatus is the running server's answer about the integrity check.
+type integrityStatus struct {
+	Known    bool // the server answered
+	Enabled  bool
+	Running  bool
+	LastPass int64 // Unix seconds; 0 until the first look
+	Recorded int
+	Damaged  int
+	Files    []string // vault paths that carry a damage mark
+}
+
+// fetchIntegrity asks the running server (a local-only endpoint). A server
+// that is down or too old to know the endpoint leaves Known false.
+func fetchIntegrity(cfg *Config) integrityStatus {
+	data, _, err := callService(cfg, http.MethodGet, "/api/system/integrity", nil, 5*time.Second)
+	if err != nil {
+		return integrityStatus{}
+	}
+	var out struct {
+		Enabled  bool     `json:"enabled"`
+		Running  bool     `json:"running"`
+		LastPass int64    `json:"last_pass"`
+		Recorded int      `json:"recorded"`
+		Damaged  int      `json:"damaged"`
+		Files    []string `json:"damaged_files"`
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return integrityStatus{}
+	}
+	return integrityStatus{Known: true, Enabled: out.Enabled, Running: out.Running, LastPass: out.LastPass,
+		Recorded: out.Recorded, Damaged: out.Damaged, Files: out.Files}
 }
