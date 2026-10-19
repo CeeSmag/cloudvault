@@ -72,6 +72,7 @@ Host: 192.0.2.10:8080
 | `resume-multipart` | A continuation chunk may be a multipart body with one `files` part instead of a raw body. Before this flag a multipart continuation was copied as it was, writing the multipart framing into the file. |
 | `checksum-endpoint` | `GET /api/fs/checksum` returns (and records) a file's SHA-256; `GET /api/fs/properties` includes `sha256` when it is cheap. |
 | `durable-writes` | Uploads and saves are flushed to disk before they are acknowledged. |
+| `damage-detection` | A refresh that finds bytes different from the recorded checksum (same size and time) keeps the record and marks the file damaged. `GET /api/fs/checksum` answers `changed`, `damaged`, `previous_sha256`; `GET /api/fs/properties` has `damaged`; `/api/fs/raw` and `/files/*` send `X-CloudVault-Damaged: 1`; `POST /api/fs/checksum?refresh=1&accept=1` adopts the bytes on disk. See 4.9. |
 
 ---
 
@@ -577,20 +578,37 @@ GET /api/fs/checksum?path=/Documents/report.pdf HTTP/1.1
   "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
   "size_bytes": 1048576,
   "etag": "\"1048576-1700000000000000000\"",
-  "cached": true
+  "cached": true,
+  "changed": false,
+  "damaged": false
 }
 ```
 - `cached: true` means the value was recorded earlier (at upload, or by a previous call) and the file's size and modification time still match; the file was not read.
-- `refresh=1` forces the server to read the file again and record the result. Use it to detect silent damage to a stored file (disk bit rot): compare the fresh value with the one you stored when you uploaded.
+- `refresh=1` forces the server to read the file again. Use it to detect silent damage to a stored file (disk bit rot). `sha256` is always the hash of the bytes the server read just now.
 - Hashing reads the whole file, so a large file takes a while. The call is cancelled when the client disconnects, and the server hashes at most two files at a time.
 - Directories answer `400`, missing paths `404 not_found`.
 
 `GET /api/fs/properties` also carries `sha256` when it is free to give: already recorded, or the file is at most 32 MiB.
 
+#### Damage detection (`damage-detection`)
+The server records a file's SHA-256 together with its size and modification time. A refresh that reads **different bytes under the same size and time** is silent damage (bit rot), and since 2026-10-19 it is no longer hidden:
+- The recorded (good) checksum is **kept**; it is not overwritten with the damaged one. The file is marked damaged. The mark belongs to the stored file: replacing the file by an upload removes it, and a changed size or time makes it expire. Setting the time through `/api/fs/touch` keeps record and mark.
+- The `refresh=1` answer has `changed: true`, `damaged: true`, `previous_sha256` (the recorded good hash), `damaged_sha256` (what the bytes hash to now, also `sha256`) and `damaged_at` (Unix seconds). The same call without `refresh` answers from the record (`cached: true`, the good hash) and still has `damaged: true` with `damaged_sha256` and `damaged_at`.
+- Downloads keep carrying the **good** `X-Checksum-Sha256` and `Repr-Digest`, so a whole-file download of a damaged file fails the client's digest check. Ranged reads cannot be checked that way, so a damaged file also sends `X-CloudVault-Damaged: 1` on `/api/fs/raw` and `/files/*` (the bytes are still served), and `GET /api/fs/properties` has `"damaged": true`.
+- A refresh that reads the good bytes again (for example after a restore from backup) clears the mark.
+
+**Keeping the damaged copy on purpose.** Send
+```http
+POST /api/fs/checksum?path=/Documents/report.pdf&refresh=1&accept=1&sha256=<hash you saw> HTTP/1.1
+```
+The server reads the file, and if it hashes to `sha256` (the parameter is optional) it records that hash and clears the mark; the answer has `accepted: true` and `previous_sha256`. If the file hashes to something else the answer is `409 accept_mismatch` and nothing changes; if it changed while being read, `409 file_changed`. `accept=1` needs `refresh=1` (`400 accept_requires_refresh`) and must be a `POST` (`400 accept_requires_post`), because it changes what the server vouches for.
+
+Limits: records live in extended attributes, so a filesystem without `user.*` attributes records nothing and cannot detect damage; a file whose modification time is changed outside CloudVault loses its record; a copy of a damaged file starts without a record.
+
 #### Recommended client behaviour
 - **Upload**: hash the local file, send `Upload-Length` and `X-Checksum-Sha256` with the first request. On `422` re-read the local file and upload again; do not retry the same bytes blindly if the local file changed.
 - **Download**: if the response has `X-Checksum-Sha256` (or `Repr-Digest`), hash the received bytes and compare. For a ranged or resumed download, hash the assembled file, not the range. When the header is absent, call `GET /api/fs/checksum`.
-- **Sync clients**: keep the server's `sha256` next to your local copy; a later `checksum?refresh=1` that differs while `etag` is unchanged means the stored file was damaged.
+- **Sync clients**: keep the server's `sha256` next to your local copy; a later `checksum?refresh=1` that differs while `etag` is unchanged means the stored file was damaged. The server says so itself too (`damaged`, `previous_sha256`).
 
 ---
 
@@ -629,6 +647,8 @@ All error responses return a standardized JSON structure:
 | `409` | `destination_exists`| Move or rename target already exists. Prompt user to overwrite or rename. |
 | `409` | `offset_mismatch` | `Upload-Offset` is not the number of bytes the server holds. Query the status and continue from its offset. |
 | `409` | `declared_mismatch` | `Upload-Length` or the checksum contradicts the one declared when the session started. |
+| `409` | `accept_mismatch` | `POST /api/fs/checksum?accept=1&sha256=…`: the file no longer hashes to the value to keep. Nothing was changed. |
+| `409` | `file_changed` | The file changed while it was being hashed. Try again. |
 | `409` | `upload_in_progress`| Another client/thread is actively streaming to this `Upload-ID`. |
 | `412` | `etag_mismatch` | Target file has changed since the client's `If-Match` tag was acquired. Refresh file metadata. |
 | `413` | `request_too_large` | File size exceeds server's `max_upload_mb` policy limit. |

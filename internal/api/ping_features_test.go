@@ -31,7 +31,7 @@ var pingFeatures = []string{
 	"dir-etag", "list-paging",
 	// file integrity
 	"upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
-	"durable-writes", "resume-multipart",
+	"durable-writes", "resume-multipart", "damage-detection",
 }
 
 // conditionalFeatures are documented flags that are announced only while the

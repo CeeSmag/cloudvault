@@ -634,6 +634,7 @@ func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch strin
 	if mtimeMs > 0 {
 		mtime = time.UnixMilli(mtimeMs)
 	}
+	before, beforeErr := os.Stat(fullPath)
 	if err := os.Chtimes(fullPath, atime, mtime); err != nil {
 		return 0, "", err
 	}
@@ -641,6 +642,10 @@ func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch strin
 		modTimeMs = info.ModTime().UnixMilli()
 		if !info.IsDir() {
 			newETag = FileETag(info)
+			// The content is the same, so what is recorded about it still holds.
+			if beforeErr == nil {
+				CarryChecksum(fullPath, before, info)
+			}
 		}
 	}
 	return modTimeMs, newETag, nil

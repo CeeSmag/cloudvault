@@ -37,4 +37,5 @@ var advertisedFeatures = []string{
 	"checksum-endpoint",
 	"durable-writes",
 	"resume-multipart",
+	"damage-detection",
 }

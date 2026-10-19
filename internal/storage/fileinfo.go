@@ -32,6 +32,9 @@ type FileInfo struct {
 	// SHA256 is the file's checksum when the server could give it without a
 	// long read; see GET /api/fs/checksum for the rest.
 	SHA256 string `json:"sha256,omitempty"`
+	// Damaged is set (properties only) when the file's bytes were found not to
+	// match the checksum recorded for them; see GET /api/fs/checksum.
+	Damaged bool `json:"damaged,omitempty"`
 }
 
 // FileETag produces a strong version tag for a file based on size and modtime.

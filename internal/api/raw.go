@@ -125,9 +125,14 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	// The recorded SHA-256 of the whole file lets a client check what it got,
 	// also from a ranged or resumed download. It is only sent when it is already
 	// known: a download never waits for a hash.
-	if sum, ok := storage.CachedSHA256(fullPath, info); ok {
-		w.Header().Set("X-Checksum-Sha256", sum)
-		w.Header().Set("Repr-Digest", storage.ReprDigest(sum))
+	if rec := storage.RecordedChecksum(fullPath, info); rec.SHA256 != "" {
+		w.Header().Set("X-Checksum-Sha256", rec.SHA256)
+		w.Header().Set("Repr-Digest", storage.ReprDigest(rec.SHA256))
+		// The bytes were found not to match that checksum. They are still
+		// served, so a client can warn about or refuse even a ranged read.
+		if rec.Damaged {
+			w.Header().Set("X-CloudVault-Damaged", "1")
+		}
 	}
 
 	http.ServeContent(w, r.WithContext(ctx), info.Name(), info.ModTime(), file)

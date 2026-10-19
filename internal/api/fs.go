@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 )
 
@@ -62,8 +63,8 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleSetTimes(w, r)
 	case subpath == "/properties" && isGetOrHead:
 		s.handleProperties(w, r)
-	case subpath == "/checksum" && isGetOrHead:
-		s.handleChecksum(w, r)
+	case subpath == "/checksum":
+		AllowMethods(s.handleChecksum, http.MethodGet, http.MethodHead, http.MethodPost)(w, r)
 	case subpath == "/content":
 		AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)(w, r)
 	case (subpath == "/video/stream" || subpath == "/stream") && isGetOrHead:
@@ -398,7 +399,7 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 	// or small enough to read right now. Bigger files use /api/fs/checksum.
 	if !fi.IsDir {
 		if fullPath, pathErr := s.storage.SafePath(relPath); pathErr == nil {
-			fi.SHA256 = s.cheapSHA256(r.Context(), fullPath, fi.SizeBytes)
+			fi.SHA256, fi.Damaged = s.cheapSHA256(r.Context(), fullPath, fi.SizeBytes)
 		}
 	}
 
@@ -411,26 +412,36 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 const inlineChecksumMaxBytes = 32 << 20
 
 // cheapSHA256 returns the file's SHA-256 if it is recorded or the file is small
-// enough to hash inline, and an empty string otherwise.
-func (s *Server) cheapSHA256(ctx context.Context, fullPath string, size int64) string {
+// enough to hash inline (an empty string otherwise), and whether the file is
+// marked damaged.
+func (s *Server) cheapSHA256(ctx context.Context, fullPath string, size int64) (sum string, damaged bool) {
 	if info, err := os.Stat(fullPath); err == nil {
-		if sum, ok := storage.CachedSHA256(fullPath, info); ok {
-			return sum
+		if rec := storage.RecordedChecksum(fullPath, info); rec.SHA256 != "" {
+			return rec.SHA256, rec.Damaged
 		}
 	}
 	if size > inlineChecksumMaxBytes {
-		return ""
+		return "", false
 	}
-	sum, _, err := storage.FileSHA256(ctx, fullPath, false)
+	res, err := storage.CheckFile(ctx, fullPath, storage.CheckOptions{})
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return sum
+	return res.SHA256, res.Damaged
+}
+
+// queryFlag reads a boolean query parameter written as 1 or true.
+func queryFlag(r *http.Request, name string) bool {
+	v := r.URL.Query().Get(name)
+	return v == "1" || v == "true"
 }
 
 // handleChecksum returns the SHA-256 of a file, hashing it if no valid one is
 // recorded. refresh=1 hashes it again, which is how silent damage to a stored
-// file is found.
+// file is found: if the bytes no longer match the record the record is kept,
+// the file is marked damaged and the answer says so (changed, damaged,
+// previous_sha256). POST with refresh=1&accept=1 [&sha256=<hash to keep>] makes
+// the server adopt what is on disk now and clear the mark.
 func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
 	if relPath == "" {
@@ -442,12 +453,38 @@ func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
-	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
-	sum, cached, err := storage.FileSHA256(r.Context(), fullPath, refresh)
+	opts := storage.CheckOptions{Refresh: queryFlag(r, "refresh"), Accept: queryFlag(r, "accept")}
+	switch {
+	case opts.Accept && r.Method != http.MethodPost:
+		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 changes what the server vouches for, so it needs POST", "accept_requires_post")
+		return
+	case r.Method == http.MethodPost && !opts.Accept:
+		WriteErrorCode(w, r, http.StatusBadRequest, "POST is only for accept=1", "invalid_request")
+		return
+	case opts.Accept && !opts.Refresh:
+		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 needs refresh=1", "accept_requires_refresh")
+		return
+	}
+	if v := r.URL.Query().Get("sha256"); v != "" {
+		if !opts.Accept {
+			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 is only used with accept=1", "invalid_request")
+			return
+		}
+		if opts.Expect, err = storage.NormalizeSHA256(v); err != nil {
+			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 must be 64 hexadecimal characters", "invalid_checksum")
+			return
+		}
+	}
+
+	res, err := storage.CheckFile(r.Context(), fullPath, opts)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotAFile):
 			WriteError(w, r, http.StatusBadRequest, "Checksums are only available for files")
+		case errors.Is(err, storage.ErrAcceptMismatch):
+			WriteErrorCode(w, r, http.StatusConflict, "The file no longer hashes to the checksum you asked to keep", "accept_mismatch")
+		case errors.Is(err, storage.ErrFileChanged):
+			WriteErrorCode(w, r, http.StatusConflict, "The file changed while it was being read; try again", "file_changed")
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		default:
 			WriteFSError(w, r, err, "Failed to checksum file")
@@ -459,16 +496,35 @@ func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 		WriteFSError(w, r, err, "Failed to checksum file")
 		return
 	}
+	switch {
+	case res.NewlyDamaged:
+		diag.LogError("INTEGRITY", nil, "%s is damaged: it hashes to %s but %s was recorded and its size and time are unchanged", relPath, res.DamagedSum, res.Previous)
+	case res.Accepted:
+		diag.LogInfo("INTEGRITY", "%s: the checksum of the bytes on disk (%s) was accepted", relPath, res.SHA256)
+	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"path":       relPath,
 		"algorithm":  "sha256",
-		"sha256":     sum,
+		"sha256":     res.SHA256,
 		"size_bytes": info.Size(),
 		"etag":       storage.FileETag(info),
-		"cached":     cached,
-	})
+		"cached":     res.Cached,
+		"changed":    res.Changed,
+		"damaged":    res.Damaged,
+	}
+	if res.Previous != "" {
+		resp["previous_sha256"] = res.Previous
+	}
+	if res.Damaged {
+		resp["damaged_sha256"] = res.DamagedSum
+		resp["damaged_at"] = res.DamagedAt
+	}
+	if res.Accepted {
+		resp["accepted"] = true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
