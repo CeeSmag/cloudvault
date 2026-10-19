@@ -13,6 +13,7 @@ CloudVault is a single-binary, self-hosted personal cloud storage and web file m
 ### Fundamental Guarantees
 - **Path Sandboxing**: All filesystem paths are rooted at `/` representing the server's storage folder (`~/VaultStorage`). Any attempt to traverse above root (`..`), inject NUL bytes, or resolve symlinks escaping the storage directory is rejected with HTTP `400` or `403`.
 - **Atomic Operations & Integrity**: State-changing endpoints support `If-Match` headers for concurrency control.
+- **End-to-End Integrity**: Uploads can declare their length and SHA-256 and are verified before they become visible; downloads carry the file's SHA-256 when it is known; every write is flushed to disk before it is acknowledged. See [4.9](#49-file-integrity--checksums).
 - **POSIX Metadata**: File uploads, copies, and touches support client-specified timestamps (`mtime`) with millisecond precision.
 - **Safe Error Handling**: Error payloads are JSON with consistent machine-readable codes and opaque request IDs (`X-Request-ID`). Host operating system paths are never leaked.
 
@@ -67,6 +68,11 @@ Host: 192.0.2.10:8080
 | `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
 | `os-junk-filter` | Server automatically filters desktop junk (`Thumbs.db`, `.DS_Store`, etc.) from listings and discards them on upload. |
+| `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
+| `upload-checksum` | Uploads accept a SHA-256 (`X-Checksum-Sha256` header or `sha256` form field) and are rejected with `422 checksum_mismatch` when the stored bytes differ. |
+| `download-digest` | Downloads (`/files/*`, `/api/fs/raw`) carry `X-Checksum-Sha256` and `Repr-Digest` whenever the file's checksum is recorded. |
+| `checksum-endpoint` | `GET /api/fs/checksum` returns (and records) a file's SHA-256; `GET /api/fs/properties` includes `sha256` when it is cheap. |
+| `durable-writes` | Uploads, saves and WebDAV `PUT` are flushed to disk before they are acknowledged. |
 
 ---
 
@@ -220,6 +226,13 @@ Content-Type: video/mp4
 ETag: "52428800-1700000000000000000"
 ```
 
+**Integrity headers.** When the server knows the file's SHA-256 (it was verified at upload, or computed earlier by `GET /api/fs/checksum`) every response for that file carries it, including `206` ranged ones, where it always describes the **whole** file:
+```http
+X-Checksum-Sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+Repr-Digest: sha-256=:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=:
+```
+A download never waits for a hash to be computed, so the headers are simply absent for a file whose checksum is not recorded yet. Ask `GET /api/fs/checksum` first when the client wants to verify such a file. See [4.9](#49-file-integrity--checksums).
+
 #### Text Content (`GET /api/fs/content`)
 Retrieves the raw UTF-8 text content of a file (used for text and code editing):
 ```http
@@ -273,6 +286,10 @@ Content-Type: application/pdf
   - `skip`: Do not write if file already exists; returns file in `"skipped": [...]`.
 - `mtimes`: (Optional) Unix millisecond modification timestamp corresponding to each file in `files`.
 - `If-Match`: (Optional, single file only) Verifies existing file ETag before overwriting.
+- `sha256`: (Optional) Hex SHA-256 of the corresponding file in `files`; repeat once per file, in the same order, like `mtimes`. A single-file upload may send `X-Checksum-Sha256` as a header instead.
+- `upload_length`: (Optional, single file) The file's size in bytes; a single-file upload may send `Upload-Length` as a header instead.
+
+Every file is checked against what was declared **before** any file of the request is published. A mismatch answers `422 size_mismatch` or `422 checksum_mismatch`, publishes nothing and leaves no spool file behind.
 
 **Response (HTTP 200 OK)**:
 ```json
@@ -282,21 +299,25 @@ Content-Type: application/pdf
   "uploaded": ["report.pdf"],
   "skipped": [],
   "etag": "\"1048576-1700000000000000000\"",
-  "bytes": 1048576
+  "bytes": 1048576,
+  "sha256": "9f86d0…"
 }
 ```
+`sha256` (and `checksums`, a name → digest map for multi-file requests) is present when the server verified a declared checksum.
 
 ---
 
 ### 4.4. Resumable & Chunked Uploads
 
-For large files or unstable network connections, CloudVault provides an atomic chunked upload protocol.
+For large files or unstable network connections, CloudVault provides a resumable upload protocol. A session is identified by an `Upload-ID` chosen by the client and holds exactly one file.
 
 #### Resumable Upload Lifecycle
-1. **Initiate Session**: Send `Upload-ID` (matching `^[A-Za-z0-9_-]{1,64}$`), destination `path`, file `name`, and optional `If-Match`.
-2. **Transmit Chunks**: Stream chunks to `POST /api/fs/upload` with `Upload-ID` and byte offset `Upload-Offset`.
-3. **Commit**: When the final chunk completes, the file is atomically moved to the destination.
-4. **Abort**: Send `DELETE /api/fs/upload?upload_id=<id>` to cancel and purge cached spool files.
+1. **Start**: `POST /api/fs/upload` as a normal multipart upload (see 4.3) plus the header `Upload-ID` (matching `^[A-Za-z0-9_-]{1,64}$`). The destination `path` is required. Declare the finished file with `Upload-Length` and `X-Checksum-Sha256` (strongly recommended, see below). The file part may contain the whole file or just its first chunk.
+2. **Continue**: `POST /api/fs/upload` with `Upload-ID`, `Upload-Offset` (must equal the number of bytes the server holds) and the next bytes as the raw body (`Content-Type: application/octet-stream`).
+3. **Commit**: When the declared number of bytes has arrived, the server verifies length and SHA-256, then atomically moves the file into place.
+4. **Abort**: `DELETE /api/fs/upload?upload_id=<id>` cancels the session and deletes its data.
+
+If the connection drops, the server keeps what it received. Ask for the offset with the status request below and continue from there.
 
 #### Upload Chunk Request
 ```http
@@ -305,10 +326,22 @@ Authorization: Bearer <token>
 Upload-ID: session-abc-123
 Upload-Offset: 5242880
 Content-Type: application/octet-stream
-X-File-Path: /Documents/large-video.mp4
 
 <binary chunk bytes>
 ```
+
+#### Responses
+| Situation | Answer |
+|---|---|
+| Chunk accepted, file not complete (fewer than `Upload-Length` bytes held) | `202 Accepted` `{"success":true,"complete":false,"upload_id":"…","offset":N,"expected_size":M}` and header `Upload-Offset: N` |
+| Last bytes arrived, length and checksum verified, file published | `200 OK` `{"success":true,"complete":true,"filename":"…","bytes":M,"sha256":"…","etag":"…"}` |
+| More bytes than declared, or the wrong length at the end | `422 size_mismatch`. The session and its data are deleted: start over. |
+| SHA-256 of the finished file differs from the declared one | `422 checksum_mismatch`. The session and its data are deleted: start over. |
+| `Upload-Offset` is not what the server holds | `409 offset_mismatch`. Ask for the status and continue from its offset. |
+| `Upload-Length` or checksum differs from the one declared earlier | `409 declared_mismatch` |
+
+> [!IMPORTANT]
+> **Declare the length.** A request that ends cleanly is treated as the end of the file *unless* the session declared an `Upload-Length`. Without it the server cannot tell a client that stopped early from one that finished, and it will publish whatever it received. Send `Upload-Length` (and the checksum) on the first request; they may be repeated on later requests but must not change.
 
 #### Check Upload Status (`GET /api/fs/upload/status` or `HEAD /api/fs/upload`)
 Query the current offset received by the server:
@@ -320,16 +353,19 @@ GET /api/fs/upload/status?upload_id=session-abc-123 HTTP/1.1
 {
   "upload_id": "session-abc-123",
   "offset": 5242880,
-  "idle_seconds": 12
+  "received_bytes": 5242880,
+  "expected_size": 10485760
 }
 ```
+The offset is always the position the server can continue from.
 
 > [!IMPORTANT]
 > **Resilience Guarantees**:
-> - **Server Persistence**: Incomplete sessions survive server restarts via sidecars in `<storage>/.cache/uploads/<id>.meta.json`.
+> - **Durable progress**: The offset the server reports has been flushed to disk. While a long request is still streaming, progress is checkpointed every 64 MiB.
+> - **Server Persistence**: Incomplete sessions survive server restarts and crashes via sidecars in `<storage>/.cache/uploads/<id>.meta.json`. After a crash the server cuts the spool back to its last checkpoint, so the reported offset may be lower than before the crash. A session whose data was lost is dropped (`404 upload_not_found`): start over.
 > - **Concurrency Guard**: Simultaneous concurrent upload streams to the same `Upload-ID` return HTTP `409 upload_in_progress`.
 > - **Idle Expiration**: Inactive upload sessions are automatically reaped after 24 hours of inactivity.
-> - **Double ETag Validation**: If `If-Match` is specified, the target file is validated before accepting chunk 0, and re-validated before committing the final file.
+> - **Double ETag Validation**: If `If-Match` is specified, the target file is validated before accepting a chunk, and re-validated before committing the final file.
 
 ---
 
@@ -525,6 +561,37 @@ GET /api/fs/stats HTTP/1.1
 2. **Single Upload Limit**: Use `max_upload_bytes`. This reflects `max_upload_mb` capped by `upload_available_bytes`.
 3. **Capacity Display**: Display total capacity as `vault_bytes + upload_available_bytes` and used space as `vault_bytes`.
 
+### 4.9. File Integrity & Checksums
+
+CloudVault checks a file's SHA-256 so a client can prove that what is stored is what it sent, and that what it downloaded is what is stored.
+
+#### Checksum of a stored file (`GET /api/fs/checksum`)
+```http
+GET /api/fs/checksum?path=/Documents/report.pdf HTTP/1.1
+```
+```json
+{
+  "path": "/Documents/report.pdf",
+  "algorithm": "sha256",
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "size_bytes": 1048576,
+  "etag": "\"1048576-1700000000000000000\"",
+  "cached": true
+}
+```
+- `cached: true` means the value was recorded earlier (at upload, or by a previous call) and the file's size and modification time still match; the file was not read.
+- `refresh=1` forces the server to read the file again and record the result. Use it to detect silent damage to a stored file (disk bit rot): compare the fresh value with the one you stored when you uploaded.
+- Hashing reads the whole file, so a large file takes a while. The call is cancelled when the client disconnects, and the server hashes at most two files at a time.
+- Directories answer `400`, missing paths `404 not_found`.
+
+`GET /api/fs/properties` also carries `sha256` when it is free to give: already recorded, or the file is at most 32 MiB.
+
+#### Recommended client behaviour
+- **Upload**: hash the local file, send `Upload-Length` and `X-Checksum-Sha256` with the first request. On `422` re-read the local file and upload again; do not retry the same bytes blindly if the local file changed.
+- **Download**: if the response has `X-Checksum-Sha256` (or `Repr-Digest`), hash the received bytes and compare. For a ranged or resumed download, hash the assembled file, not the range. When the header is absent, call `GET /api/fs/checksum`.
+- **Sync clients**: keep the server's `sha256` next to your local copy; a later `checksum?refresh=1` that differs while `etag` is unchanged means the stored file was damaged.
+- **WebDAV** has no checksum support. `PUT` writes in place and is flushed to disk, but an interrupted `PUT` can leave a truncated file. Use the JSON API when integrity matters.
+
 ---
 
 ## 5. WebDAV Interface (`/dav/`)
@@ -561,14 +628,22 @@ All error responses return a standardized JSON structure:
 |---|---|---|
 | `400` | `invalid_path` | Path is empty, invalid, contains NUL, or escapes root. Validate local path before retrying. |
 | `400` | `invalid_upload_id` | `Upload-ID` does not match `^[A-Za-z0-9_-]{1,64}$`. |
+| `400` | `invalid_checksum` | A SHA-256 is not 64 hexadecimal characters. |
+| `400` | `invalid_upload_length` | `Upload-Length` is not a non-negative integer. |
+| `400` | `destination_required` | A resumable upload must name its destination `path`. |
+| `400` | `single_file_session` | A resumable `Upload-ID` carries one file; send several files without an ID or use one ID per file. |
 | `401` | `no_password` | Request lacks credentials. Prompt user to sign in. |
 | `401` | `bad_password` | Master password or token signature is invalid. |
 | `401` | `token_expired` | Session token has expired. Renew session via `POST /api/login`. |
 | `403` | `permission_denied`| Server filesystem permissions prevented reading or writing. |
 | `404` | `not_found` | File or folder does not exist at the specified path. |
 | `409` | `destination_exists`| Move or rename target already exists. Prompt user to overwrite or rename. |
+| `409` | `offset_mismatch` | `Upload-Offset` is not the number of bytes the server holds. Query the status and continue from its offset. |
+| `409` | `declared_mismatch` | `Upload-Length` or the checksum contradicts the one declared when the session started. |
 | `409` | `upload_in_progress`| Another client/thread is actively streaming to this `Upload-ID`. |
 | `412` | `etag_mismatch` | Target file has changed since the client's `If-Match` tag was acquired. Refresh file metadata. |
 | `413` | `request_too_large` | File size exceeds server's `max_upload_mb` policy limit. |
+| `422` | `size_mismatch` | The uploaded size differs from the declared `Upload-Length`. The session was deleted; upload again from the start. |
+| `422` | `checksum_mismatch` | The uploaded data does not match the declared SHA-256. The session was deleted; upload again from the start. |
 | `429` | `rate_limited` | Too many failed sign-in attempts. Back off for `Retry-After` seconds. |
 | `507` | `insufficient_storage`| Server storage disk is full or reserve is exhausted. Alert user to free disk space. |

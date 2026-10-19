@@ -97,6 +97,11 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		"webdav_quota",
 		"directory_etags",
 		"sha256_checksums",
+		"upload-length",
+		"upload-checksum",
+		"download-digest",
+		"checksum-endpoint",
+		"durable-writes",
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{

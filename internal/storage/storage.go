@@ -273,7 +273,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		if fullPath == cleanRoot && (entry.Name() == ".trash" || entry.Name() == ".cache") {
 			continue
 		}
-		if strings.HasPrefix(entry.Name(), UploadTempPrefix) {
+		if isTempName(entry.Name()) {
 			continue
 		}
 		if junk.IsOSJunk(entry.Name()) {
@@ -458,6 +458,9 @@ func (s *Storage) CopyInternal(srcPath, destPath string) error {
 
 		if _, err := io.Copy(dstF, srcF); err != nil {
 			return err
+		}
+		if err := dstF.Sync(); err != nil {
+			return fmt.Errorf("failed to sync copied file: %w", err)
 		}
 		_ = os.Chmod(dst, mode)
 		_ = os.Chtimes(dst, mtime, mtime)
@@ -676,12 +679,7 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 			return "", ErrETagMismatch
 		}
 	}
-	tmpPath := fullPath + ".tmp"
-	if err := os.WriteFile(tmpPath, content, 0644); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpPath, fullPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := WriteFileAtomic(fullPath, content, 0644); err != nil {
 		return "", err
 	}
 	if info, err := os.Stat(fullPath); err == nil {

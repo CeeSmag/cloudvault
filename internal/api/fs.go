@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -60,6 +62,8 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleSetTimes(w, r)
 	case subpath == "/properties" && isGetOrHead:
 		s.handleProperties(w, r)
+	case subpath == "/checksum" && isGetOrHead:
+		s.handleChecksum(w, r)
 	case subpath == "/content":
 		AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)(w, r)
 	case (subpath == "/video/stream" || subpath == "/stream") && isGetOrHead:
@@ -390,8 +394,81 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A file's SHA-256 is included when it is free to give: already recorded,
+	// or small enough to read right now. Bigger files use /api/fs/checksum.
+	if !fi.IsDir {
+		if fullPath, pathErr := s.storage.SafePath(relPath); pathErr == nil {
+			fi.SHA256 = s.cheapSHA256(r.Context(), fullPath, fi.SizeBytes)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(fi)
+}
+
+// inlineChecksumMaxBytes is the largest file whose SHA-256 /api/fs/properties
+// will compute while the request waits.
+const inlineChecksumMaxBytes = 32 << 20
+
+// cheapSHA256 returns the file's SHA-256 if it is recorded or the file is small
+// enough to hash inline, and an empty string otherwise.
+func (s *Server) cheapSHA256(ctx context.Context, fullPath string, size int64) string {
+	if info, err := os.Stat(fullPath); err == nil {
+		if sum, ok := storage.CachedSHA256(fullPath, info); ok {
+			return sum
+		}
+	}
+	if size > inlineChecksumMaxBytes {
+		return ""
+	}
+	sum, _, err := storage.FileSHA256(ctx, fullPath, false)
+	if err != nil {
+		return ""
+	}
+	return sum
+}
+
+// handleChecksum returns the SHA-256 of a file, hashing it if no valid one is
+// recorded. refresh=1 hashes it again, which is how silent damage to a stored
+// file is found.
+func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
+	relPath := r.URL.Query().Get("path")
+	if relPath == "" {
+		WriteError(w, r, http.StatusBadRequest, "path required")
+		return
+	}
+	fullPath, err := s.storage.SafePath(relPath)
+	if err != nil {
+		WriteError(w, r, http.StatusBadRequest, "Invalid path")
+		return
+	}
+	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
+	sum, cached, err := storage.FileSHA256(r.Context(), fullPath, refresh)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotAFile):
+			WriteError(w, r, http.StatusBadRequest, "Checksums are only available for files")
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		default:
+			WriteFSError(w, r, err, "Failed to checksum file")
+		}
+		return
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		WriteFSError(w, r, err, "Failed to checksum file")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"path":       relPath,
+		"algorithm":  "sha256",
+		"sha256":     sum,
+		"size_bytes": info.Size(),
+		"etag":       storage.FileETag(info),
+		"cached":     cached,
+	})
 }
 
 func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -39,7 +40,11 @@ type ActiveUpload struct {
 	IfMatch      string    `json:"if_match,omitempty"`
 	Mtimes       []string  `json:"mtimes,omitempty"`
 	Conflict     string    `json:"conflict,omitempty"`
-	InProgress   int32     `json:"-"`
+	// ExpectedSize and ExpectedSHA256 are what the client declared for the
+	// finished file. Zero and empty mean it declared nothing.
+	ExpectedSize   int64  `json:"expected_size,omitempty"`
+	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
+	InProgress     int32  `json:"-"`
 }
 
 func IsValidUploadID(id string) bool {
@@ -70,12 +75,7 @@ func (s *Storage) SaveUploadMeta(u *ActiveUpload) error {
 	if err != nil {
 		return err
 	}
-	metaPath := uploadMetaPath(spoolDir, u.UploadID)
-	tmpFile := metaPath + ".tmp"
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
-		return err
-	}
-	return os.Rename(tmpFile, metaPath)
+	return WriteFileAtomic(uploadMetaPath(spoolDir, u.UploadID), data, 0644)
 }
 
 func (s *Storage) LoadUploadMeta(uploadID string) (*ActiveUpload, error) {
@@ -131,13 +131,80 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 			_ = os.Remove(recovered.TmpPath)
 			return nil
 		}
-		if _, statErr := os.Stat(recovered.TmpPath); statErr == nil {
+		if s.reconcileSpool(recovered) {
 			s.RegisterActiveUpload(recovered)
 			return recovered
 		}
 		s.DeleteUploadMeta(uploadID)
 	}
 	return nil
+}
+
+// reconcileSpool makes the spool file of a session recovered from its sidecar
+// agree with the sidecar. The sidecar is only written after the spool data it
+// counts was flushed, so a longer spool holds a tail that may not have reached
+// the disk before the crash: that tail is cut off and the client resends it.
+// A spool shorter than the sidecar says has lost data, so the session is dropped
+// and the client starts over. It reports whether the session is usable.
+func (s *Storage) reconcileSpool(u *ActiveUpload) bool {
+	fi, err := os.Stat(u.TmpPath)
+	if err != nil {
+		return false
+	}
+	switch {
+	case fi.Size() == u.BytesRcvd:
+		return true
+	case fi.Size() > u.BytesRcvd:
+		if err := os.Truncate(u.TmpPath, u.BytesRcvd); err != nil {
+			_ = os.Remove(u.TmpPath)
+			return false
+		}
+		if err := SyncFile(u.TmpPath); err != nil {
+			_ = os.Remove(u.TmpPath)
+			return false
+		}
+		return true
+	default:
+		_ = os.Remove(u.TmpPath)
+		return false
+	}
+}
+
+// StartUpload registers u as the session for its upload ID and takes it for
+// the caller (InProgress is set). A session left idle by an interrupted attempt
+// is replaced and its spool file deleted; one that is still being written
+// fails with ErrUploadInProgress.
+func (s *Storage) StartUpload(u *ActiveUpload) error {
+	if u == nil || !IsValidUploadID(u.UploadID) {
+		return ErrInvalidUploadID
+	}
+	// Loads a session that only exists as a sidecar into memory first.
+	_ = s.GetActiveUpload(u.UploadID)
+
+	activeUploadsMu.Lock()
+	defer activeUploadsMu.Unlock()
+	if old, ok := activeUploads[u.UploadID]; ok {
+		if atomic.LoadInt32(&old.InProgress) != 0 {
+			return ErrUploadInProgress
+		}
+		if old.TmpPath != u.TmpPath {
+			_ = os.Remove(old.TmpPath)
+		}
+	}
+	atomic.StoreInt32(&u.InProgress, 1)
+	activeUploads[u.UploadID] = u
+	return s.SaveUploadMeta(u)
+}
+
+// CheckpointUpload records that size bytes of the session's spool file have
+// been flushed to disk. Callers sync the spool file first: the sidecar must
+// never claim more than the disk holds.
+func (s *Storage) CheckpointUpload(u *ActiveUpload, size int64) error {
+	activeUploadsMu.Lock()
+	defer activeUploadsMu.Unlock()
+	u.BytesRcvd = size
+	u.LastActivity = time.Now()
+	return s.SaveUploadMeta(u)
 }
 
 func (s *Storage) RegisterActiveUpload(u *ActiveUpload) {
@@ -351,9 +418,21 @@ func (gw GuardedWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// MoveUploadIntoPlace publishes a finished spool file as destFile. The data is
+// flushed before the rename and the directory after it, so a crash leaves the
+// upload either fully in place or not there at all, never empty or truncated.
 func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGuard) error {
+	if err := SyncFile(tmpPath); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return fmt.Errorf("failed to set upload mode: %w", err)
+	}
 	err := os.Rename(tmpPath, destFile)
-	if err == nil || !errors.Is(err, syscall.EXDEV) {
+	if err == nil {
+		return syncRenameDirs(tmpPath, destFile)
+	}
+	if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
 
@@ -369,6 +448,9 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGu
 	}
 	tmpCopy := out.Name()
 	_, copyErr := io.Copy(GuardedWriter{W: out, G: guard}, src)
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
 	closeErr := out.Close()
 	if copyErr == nil {
 		copyErr = closeErr
@@ -384,5 +466,16 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGu
 		return copyErr
 	}
 	_ = os.Remove(tmpPath)
+	return SyncDir(filepath.Dir(destFile))
+}
+
+// syncRenameDirs flushes the directories a rename touched.
+func syncRenameDirs(from, to string) error {
+	if err := SyncDir(filepath.Dir(to)); err != nil {
+		return err
+	}
+	if filepath.Dir(from) != filepath.Dir(to) {
+		return SyncDir(filepath.Dir(from))
+	}
 	return nil
 }

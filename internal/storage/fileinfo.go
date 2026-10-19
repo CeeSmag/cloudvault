@@ -29,6 +29,9 @@ type FileInfo struct {
 	ItemCount   int    `json:"item_count,omitempty"`
 	ETag        string `json:"etag,omitempty"`
 	DirETag     string `json:"dir_etag,omitempty"`
+	// SHA256 is the file's checksum when the server could give it without a
+	// long read; see GET /api/fs/checksum for the rest.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // FileETag produces a strong version tag for a file based on size and modtime.

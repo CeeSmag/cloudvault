@@ -122,6 +122,13 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("ETag", storage.FileETag(info))
+	// The recorded SHA-256 of the whole file lets a client check what it got,
+	// also from a ranged or resumed download. It is only sent when it is already
+	// known: a download never waits for a hash.
+	if sum, ok := storage.CachedSHA256(fullPath, info); ok {
+		w.Header().Set("X-Checksum-Sha256", sum)
+		w.Header().Set("Repr-Digest", storage.ReprDigest(sum))
+	}
 
 	http.ServeContent(w, r.WithContext(ctx), info.Name(), info.ModTime(), file)
 }

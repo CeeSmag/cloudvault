@@ -325,7 +325,8 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/fs/list?path=<DIR>` | Returns directory entries with metadata. Supports `?item_count=1` (opt-in child count), `?limit=N&cursor=str` (alphabetical pagination with `X-Next-Cursor`), and `ETag`/`If-None-Match` caching (304 Not Modified). Child directories carry `dir_etag` (`dir-etag`). |
-| `POST` | `/api/fs/upload` | Multipart file upload (file part named `files`) with client `mtimes` preservation and `conflict=overwrite\|rename\|skip`. Also supports chunked resumable uploads via `Upload-ID` and `Upload-Offset` with 24h idle expiry and double `If-Match` validation. |
+| `POST` | `/api/fs/upload` | Multipart file upload (file part named `files`) with client `mtimes` preservation and `conflict=overwrite\|rename\|skip`. Also supports chunked resumable uploads via `Upload-ID` and `Upload-Offset` with 24h idle expiry and double `If-Match` validation. Declare `Upload-Length` and `X-Checksum-Sha256` and the server refuses a short or damaged file (`422 size_mismatch` / `checksum_mismatch`) instead of publishing it. |
+| `GET` | `/api/fs/checksum?path=<FILE>` | SHA-256 of a stored file (`?refresh=1` re-reads it to detect silent damage). Downloads carry `X-Checksum-Sha256` / `Repr-Digest` when it is recorded. |
 | `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`) |
 | `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`); honors `If-Match` |
 | `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps; honors `If-Match` |

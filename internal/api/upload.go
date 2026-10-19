@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +19,14 @@ import (
 	"cloudvault/internal/storage"
 )
 
-const maxUploadFieldBytes = 1 << 20
+const (
+	maxUploadFieldBytes = 1 << 20
+
+	// spoolCheckpointInterval is how much of a resumable upload may arrive
+	// before the spool file is flushed and its position recorded in the sidecar.
+	// A crash loses at most this much progress, never the data before it.
+	spoolCheckpointInterval = 64 << 20
+)
 
 func (s *Server) rejectOversizeUpload(w http.ResponseWriter, r *http.Request, available int64) {
 	configured := s.storage.ConfiguredUploadBytes()
@@ -39,6 +47,143 @@ func (s *Server) failUpload(w http.ResponseWriter, r *http.Request, available in
 	default:
 		WriteError(w, r, http.StatusInternalServerError, "Failed to upload file")
 	}
+}
+
+// failVerify answers a finished upload that did not match what the client
+// declared. A cancelled request has no one to answer.
+func (s *Server) failVerify(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, storage.ErrSizeMismatch):
+		WriteErrorCode(w, r, http.StatusUnprocessableEntity, "Uploaded size does not match the declared Upload-Length", "size_mismatch")
+	case errors.Is(err, storage.ErrChecksumMismatch):
+		WriteErrorCode(w, r, http.StatusUnprocessableEntity, "Uploaded data does not match the declared SHA-256", "checksum_mismatch")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	default:
+		WriteError(w, r, http.StatusInternalServerError, "Failed to verify the upload")
+	}
+}
+
+// headerOrQuery reads a value a client may send either as a header or as a
+// query parameter.
+func headerOrQuery(r *http.Request, header, query string) string {
+	if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.URL.Query().Get(query))
+}
+
+func parseDeclaredSize(v string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n < 0 {
+		return 0, errors.New("invalid upload length")
+	}
+	return n, nil
+}
+
+// declaredUpload reads what the request says about the finished file: its
+// length (Upload-Length) and its SHA-256 (X-Checksum-Sha256). Zero and empty
+// mean nothing was declared. A malformed value is answered with 400.
+func declaredUpload(w http.ResponseWriter, r *http.Request) (size int64, sha string, ok bool) {
+	if v := headerOrQuery(r, "Upload-Length", "upload_length"); v != "" {
+		n, err := parseDeclaredSize(v)
+		if err != nil {
+			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid Upload-Length", "invalid_upload_length")
+			return 0, "", false
+		}
+		size = n
+	}
+	if v := headerOrQuery(r, "X-Checksum-Sha256", "sha256"); v != "" {
+		norm, err := storage.NormalizeSHA256(v)
+		if err != nil {
+			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid X-Checksum-Sha256: expected 64 hexadecimal characters", "invalid_checksum")
+			return 0, "", false
+		}
+		sha = norm
+	}
+	return size, sha, true
+}
+
+// formDeclared reads the declaration of the i-th uploaded file from the
+// multipart form fields upload_length and sha256 (one value per file, in the
+// order of the files, like mtimes).
+func formDeclared(form map[string][]string, i int) (size int64, sha string, err error) {
+	if vals := form["upload_length"]; i < len(vals) && strings.TrimSpace(vals[i]) != "" {
+		if size, err = parseDeclaredSize(vals[i]); err != nil {
+			return 0, "", err
+		}
+	}
+	if vals := form["sha256"]; i < len(vals) && strings.TrimSpace(vals[i]) != "" {
+		if sha, err = storage.NormalizeSHA256(vals[i]); err != nil {
+			return 0, "", err
+		}
+	}
+	return size, sha, nil
+}
+
+// spoolWriter appends an upload to its spool file. For a resumable upload it
+// also flushes the file and records the position in the session sidecar every
+// spoolCheckpointInterval bytes.
+type spoolWriter struct {
+	f       *os.File
+	dst     storage.GuardedWriter
+	store   *storage.Storage
+	sess    *storage.ActiveUpload
+	pending int64
+}
+
+func newSpoolWriter(f *os.File, guard *storage.ReserveGuard, store *storage.Storage, sess *storage.ActiveUpload) *spoolWriter {
+	return &spoolWriter{f: f, dst: storage.GuardedWriter{W: f, G: guard}, store: store, sess: sess}
+}
+
+func (w *spoolWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	w.pending += int64(n)
+	if err != nil || w.sess == nil || w.pending < spoolCheckpointInterval {
+		return n, err
+	}
+	if _, err := w.flush(); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+// flush makes everything written so far durable and, for a resumable upload,
+// records it in the sidecar. The data is synced first so the sidecar never
+// claims more than the disk holds. It returns the spool size.
+func (w *spoolWriter) flush() (int64, error) {
+	if err := w.f.Sync(); err != nil {
+		return 0, fmt.Errorf("failed to sync upload spool: %w", err)
+	}
+	fi, err := w.f.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("failed to stat upload spool: %w", err)
+	}
+	w.pending = 0
+	if w.sess != nil {
+		if err := w.store.CheckpointUpload(w.sess, fi.Size()); err != nil {
+			return 0, fmt.Errorf("failed to record upload progress: %w", err)
+		}
+	}
+	return fi.Size(), nil
+}
+
+// dropUpload ends a session and deletes what it received.
+func (s *Server) dropUpload(u *storage.ActiveUpload) {
+	s.storage.RemoveActiveUpload(u.UploadID)
+	_ = os.Remove(u.TmpPath)
+}
+
+func respondPartialUpload(w http.ResponseWriter, u *storage.ActiveUpload, size int64) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Upload-Offset", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success":       true,
+		"complete":      false,
+		"upload_id":     u.UploadID,
+		"offset":        size,
+		"expected_size": u.ExpectedSize,
+	})
 }
 
 func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
@@ -64,9 +209,12 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 	var receivedBytes int64 = active.BytesRcvd
 	if fi, err := os.Stat(active.TmpPath); err == nil {
 		receivedBytes = fi.Size()
-		active.BytesRcvd = receivedBytes
-		active.LastActivity = time.Now()
-		_ = s.storage.SaveUploadMeta(active)
+		// A poll keeps an idle session alive, but must not touch one that a
+		// request is writing right now.
+		if atomic.CompareAndSwapInt32(&active.InProgress, 0, 1) {
+			_ = s.storage.CheckpointUpload(active, receivedBytes)
+			atomic.StoreInt32(&active.InProgress, 0)
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -80,6 +228,8 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"upload_id":      uploadID,
 		"received_bytes": receivedBytes,
+		"offset":         receivedBytes,
+		"expected_size":  active.ExpectedSize,
 	})
 }
 
@@ -131,9 +281,37 @@ func isNetworkError(err error) bool {
 	return errors.As(err, &netErr)
 }
 
+// adoptDeclared records the length and checksum a resume request declares on
+// the session, or refuses a declaration that contradicts the one made earlier.
+func adoptDeclared(w http.ResponseWriter, r *http.Request, u *storage.ActiveUpload, size int64, sha string) bool {
+	if size > 0 {
+		switch {
+		case u.ExpectedSize == 0:
+			u.ExpectedSize = size
+		case u.ExpectedSize != size:
+			WriteErrorCode(w, r, http.StatusConflict, "Upload-Length differs from the one declared when the upload started", "declared_mismatch")
+			return false
+		}
+	}
+	if sha != "" {
+		switch {
+		case u.ExpectedSHA256 == "":
+			u.ExpectedSHA256 = sha
+		case u.ExpectedSHA256 != sha:
+			WriteErrorCode(w, r, http.StatusConflict, "X-Checksum-Sha256 differs from the one declared when the upload started", "declared_mismatch")
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uploadID string, uploadOffset int64) {
 	if !storage.IsValidUploadID(uploadID) {
 		WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
+	declSize, declSHA, ok := declaredUpload(w, r)
+	if !ok {
 		return
 	}
 
@@ -158,8 +336,6 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	}
 	defer atomic.StoreInt32(&active.InProgress, 0)
 
-	active.LastActivity = time.Now()
-
 	fi, err := os.Stat(active.TmpPath)
 	if err != nil {
 		s.storage.RemoveActiveUpload(uploadID)
@@ -174,54 +350,111 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
+	if !adoptDeclared(w, r, active, declSize, declSHA) {
+		return
+	}
+
+	// Check 1 of 2: If-Match is validated before any chunk bytes are accepted.
+	if reqMatch := strings.TrimSpace(r.Header.Get("If-Match")); reqMatch != "" {
+		active.IfMatch = reqMatch
+	}
+	if active.IfMatch != "" && active.DestDir != "" && active.Filename != "" {
+		if _, ok := storage.MatchETag(active.IfMatch, filepath.Join(active.DestDir, active.Filename)); !ok {
+			s.dropUpload(active)
+			WriteETagMismatch(w, r)
+			return
+		}
+	}
+
 	f, err := os.OpenFile(active.TmpPath, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to open upload spool file")
 		return
 	}
-	defer f.Close()
 
 	guard := s.storage.NewReserveGuard()
-	guardedDst := storage.GuardedWriter{W: f, G: guard}
+	sw := newSpoolWriter(f, guard, s.storage, active)
 
-	written, copyErr := io.Copy(guardedDst, r.Body)
-	active.BytesRcvd += written
-	active.LastActivity = time.Now()
-	_ = s.storage.SaveUploadMeta(active)
+	_, copyErr := io.Copy(sw, r.Body)
+	size, flushErr := sw.flush()
+	closeErr := f.Close()
 
 	if copyErr != nil {
 		if isNetworkError(copyErr) {
-			diag.LogWarn("UPLOAD", "Network interrupted for resumable upload %s (saved %d bytes)", uploadID, active.BytesRcvd)
+			diag.LogWarn("UPLOAD", "Network interrupted for resumable upload %s (saved %d bytes)", uploadID, size)
 			return
 		}
+		s.dropUpload(active)
 		s.failUpload(w, r, available, copyErr)
 		return
+	}
+	if flushErr != nil || closeErr != nil {
+		s.dropUpload(active)
+		s.failUpload(w, r, available, errors.Join(flushErr, closeErr))
+		return
+	}
+
+	// An upload with a declared length is only complete when that many bytes
+	// have arrived; a shorter request that ended cleanly is just one more chunk.
+	if active.ExpectedSize > 0 && size < active.ExpectedSize {
+		respondPartialUpload(w, active, size)
+		return
+	}
+
+	sum, err := storage.VerifySpool(r.Context(), active.TmpPath, active.ExpectedSize, active.ExpectedSHA256)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.dropUpload(active)
+		}
+		s.failVerify(w, r, err)
+		return
+	}
+
+	if err := os.MkdirAll(active.DestDir, 0755); err != nil {
+		s.dropUpload(active)
+		WriteError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
+		return
+	}
+
+	// Check 2 of 2: If-Match again, right before the file becomes visible.
+	if active.IfMatch != "" {
+		if _, ok := storage.MatchETag(active.IfMatch, filepath.Join(active.DestDir, active.Filename)); !ok {
+			s.dropUpload(active)
+			WriteETagMismatch(w, r)
+			return
+		}
 	}
 
 	destFile, destFilename, ok := storage.ResolveConflictFilename(active.DestDir, active.Filename, active.Conflict)
 	if !ok {
-		s.storage.RemoveActiveUpload(uploadID)
-		_ = os.Remove(active.TmpPath)
+		s.dropUpload(active)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "skipped": true})
 		return
 	}
 
-	_ = f.Close()
 	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile, guard); err != nil {
-		s.storage.RemoveActiveUpload(uploadID)
-		_ = os.Remove(active.TmpPath)
+		s.dropUpload(active)
 		s.failUpload(w, r, available, err)
 		return
 	}
 
 	s.storage.RemoveActiveUpload(uploadID)
 	storage.SetFileCreatedAttr(destFile, time.Now().UnixMilli())
+	applyClientMtime(destFile, active.Mtimes, 0)
+	if sum != "" {
+		storage.RecordSHA256(destFile, sum)
+	}
 
 	resp := map[string]any{
 		"success":   true,
+		"complete":  true,
 		"upload_id": uploadID,
 		"filename":  destFilename,
+		"bytes":     size,
+	}
+	if sum != "" {
+		resp["sha256"] = sum
 	}
 	if info, err := os.Stat(destFile); err == nil {
 		tag := storage.FileETag(info)
@@ -233,7 +466,47 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+// applyClientMtime sets the modification time the client sent for the i-th file.
+func applyClientMtime(destFile string, mtimes []string, i int) {
+	if i >= len(mtimes) || mtimes[i] == "" {
+		return
+	}
+	var ts int64
+	if _, err := fmt.Sscanf(mtimes[i], "%d", &ts); err == nil && ts > 0 {
+		mtime := time.UnixMilli(ts)
+		_ = os.Chtimes(destFile, mtime, mtime)
+	}
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	uploadID := strings.TrimSpace(r.Header.Get("Upload-ID"))
+	if uploadID == "" {
+		uploadID = strings.TrimSpace(r.URL.Query().Get("upload_id"))
+	}
+	if uploadID != "" && !storage.IsValidUploadID(uploadID) {
+		WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_id format", "invalid_upload_id")
+		return
+	}
+
+	var uploadOffset int64
+	if v := headerOrQuery(r, "Upload-Offset", "upload_offset"); v != "" {
+		off, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || off < 0 {
+			WriteError(w, r, http.StatusBadRequest, "Invalid Upload-Offset header")
+			return
+		}
+		uploadOffset = off
+	}
+	if uploadID != "" && uploadOffset > 0 {
+		s.handleResumeUpload(w, r, uploadID, uploadOffset)
+		return
+	}
+
+	declSize, declSHA, ok := declaredUpload(w, r)
+	if !ok {
+		return
+	}
+
 	effective, available := s.storage.UploadLimit()
 	if effective >= 0 {
 		if r.ContentLength > effective {
@@ -243,25 +516,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, effective)
 	}
 
-	uploadID := r.Header.Get("Upload-ID")
-	if uploadID == "" {
-		uploadID = r.URL.Query().Get("upload_id")
-	}
-	uploadOffsetStr := r.Header.Get("Upload-Offset")
-	if uploadOffsetStr == "" {
-		uploadOffsetStr = r.URL.Query().Get("upload_offset")
-	}
-
-	if uploadID != "" && uploadOffsetStr != "" {
-		if offset, err := strconv.ParseInt(uploadOffsetStr, 10, 64); err == nil && offset >= 0 {
-			s.handleResumeUpload(w, r, uploadID, offset)
-			return
-		}
-	}
-
 	reader, err := r.MultipartReader()
 	if err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid multipart request")
+		return
+	}
+
+	spoolDir, err := s.storage.UploadSpoolDir()
+	if err != nil {
+		WriteError(w, r, http.StatusInternalServerError, "Failed to create upload spool directory")
 		return
 	}
 
@@ -272,22 +535,27 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		filename string
 		bytes    int64
 	}
-	var spooled []spooledUpload
+	var spooled []*spooledUpload
 	var targetDir string
 	var conflictMode string = "overwrite"
 	var ifMatch string
-	var uploadIDParam string
 	formValues := make(map[string][]string)
 
-	spoolDir, err := s.storage.UploadSpoolDir()
-	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to create upload spool directory")
-		return
-	}
+	// sess is the resumable session this request writes, when it has an
+	// Upload-ID. Its spool file survives a dropped connection.
+	var sess *storage.ActiveUpload
+	defer func() {
+		if sess != nil {
+			atomic.StoreInt32(&sess.InProgress, 0)
+		}
+	}()
 
 	cleanup := func() {
 		for _, sp := range spooled {
 			_ = os.Remove(sp.tmpPath)
+		}
+		if sess != nil {
+			s.storage.RemoveActiveUpload(uploadID)
 		}
 	}
 
@@ -297,6 +565,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
+			if sess != nil && isNetworkError(err) && len(spooled) > 0 {
+				s.keepInterruptedUpload(sess, spooled[0].tmpPath)
+				return
+			}
 			cleanup()
 			s.failUpload(w, r, available, err)
 			return
@@ -321,8 +593,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				conflictMode = val
 			case "if_match", "If-Match":
 				ifMatch = val
-			case "upload_id":
-				uploadIDParam = val
 			}
 			continue
 		}
@@ -334,37 +604,132 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if uploadID != "" && len(spooled) > 0 {
+			cleanup()
+			WriteErrorCode(w, r, http.StatusBadRequest, "A resumable upload session carries a single file", "single_file_session")
+			return
+		}
+
 		tmpFile, err := os.CreateTemp(spoolDir, storage.UploadTempPrefix+"*")
 		if err != nil {
 			cleanup()
 			WriteError(w, r, http.StatusInternalServerError, "Failed to allocate temporary upload spool")
 			return
 		}
-		tmpPath := tmpFile.Name()
+		sp := &spooledUpload{tmpPath: tmpFile.Name(), filename: cleanFilename}
+		// Recorded before it is written to, so cleanup also removes a spool
+		// that failed half way.
+		spooled = append(spooled, sp)
 
-		guardedDst := storage.GuardedWriter{W: tmpFile, G: guard}
-		written, copyErr := io.Copy(guardedDst, part)
-		closeErr := tmpFile.Close()
-		if copyErr == nil {
-			copyErr = closeErr
+		if uploadID != "" {
+			started, code, msg := s.startSession(r, uploadID, sp.tmpPath, cleanFilename, targetDir, conflictMode, ifMatch, formValues, declSize, declSHA)
+			if started == nil {
+				_ = tmpFile.Close()
+				cleanup()
+				status := http.StatusBadRequest
+				if code == "upload_in_progress" {
+					status = http.StatusConflict
+				} else if code == "internal_error" {
+					status = http.StatusInternalServerError
+				}
+				WriteErrorCode(w, r, status, msg, code)
+				return
+			}
+			sess = started
 		}
+
+		sw := newSpoolWriter(tmpFile, guard, s.storage, sess)
+		written, copyErr := io.Copy(sw, part)
+		var flushErr error
+		if sess != nil {
+			_, flushErr = sw.flush()
+		}
+		closeErr := tmpFile.Close()
+
 		if copyErr != nil {
-			_ = os.Remove(tmpPath)
+			if sess != nil && isNetworkError(copyErr) {
+				diag.LogWarn("UPLOAD", "Network interrupted for resumable upload %s", uploadID)
+				return
+			}
 			cleanup()
 			s.failUpload(w, r, available, copyErr)
 			return
 		}
-
-		spooled = append(spooled, spooledUpload{
-			tmpPath:  tmpPath,
-			filename: cleanFilename,
-			bytes:    written,
-		})
+		if flushErr != nil || closeErr != nil {
+			cleanup()
+			s.failUpload(w, r, available, errors.Join(flushErr, closeErr))
+			return
+		}
+		sp.bytes = written
 	}
 
 	if len(spooled) == 0 {
 		WriteError(w, r, http.StatusBadRequest, "No file uploaded")
 		return
+	}
+
+	// Declarations that arrived as form fields after the file part.
+	if sess != nil {
+		size, sha, err := formDeclared(formValues, 0)
+		if err != nil {
+			cleanup()
+			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_length or sha256 field", "invalid_checksum")
+			return
+		}
+		if sess.ExpectedSize == 0 {
+			sess.ExpectedSize = size
+		}
+		if sess.ExpectedSHA256 == "" {
+			sess.ExpectedSHA256 = sha
+		}
+		// An upload with a declared length is only complete when that many
+		// bytes have arrived; keep what came and let the client continue.
+		if sess.ExpectedSize > 0 && spooled[0].bytes < sess.ExpectedSize {
+			if err := s.storage.CheckpointUpload(sess, spooled[0].bytes); err != nil {
+				cleanup()
+				WriteError(w, r, http.StatusInternalServerError, "Failed to record upload progress")
+				return
+			}
+			respondPartialUpload(w, sess, spooled[0].bytes)
+			return
+		}
+	}
+
+	// Verify every file against its declaration before any of them is published.
+	sums := make([]string, len(spooled))
+	for i, sp := range spooled {
+		var size int64
+		var sha string
+		switch {
+		case sess != nil:
+			size, sha = sess.ExpectedSize, sess.ExpectedSHA256
+		default:
+			var err error
+			size, sha, err = formDeclared(formValues, i)
+			if err != nil {
+				cleanup()
+				WriteErrorCode(w, r, http.StatusBadRequest, "Invalid upload_length or sha256 field", "invalid_checksum")
+				return
+			}
+			if len(spooled) == 1 {
+				if size == 0 {
+					size = declSize
+				}
+				if sha == "" {
+					sha = declSHA
+				}
+			}
+		}
+		sum, err := storage.VerifySpool(r.Context(), sp.tmpPath, size, sha)
+		if err != nil {
+			if errors.Is(err, context.Canceled) && sess != nil {
+				return
+			}
+			cleanup()
+			s.failVerify(w, r, err)
+			return
+		}
+		sums[i] = sum
 	}
 
 	if targetDir == "" {
@@ -390,13 +755,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "If-Match works on a single-file upload only")
 		return
 	}
-	_ = uploadIDParam
 
 	mtimes := formValues["mtimes"]
 	uploaded := []string{}
+	checksums := map[string]string{}
 	var lastDestFile string
 	var lastDestFilename string
 	var lastWritten int64
+	var lastSum string
 
 	for i, sp := range spooled {
 		if ifMatch != "" {
@@ -422,18 +788,21 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		storage.SetFileCreatedAttr(destFile, time.Now().UnixMilli())
 
 		// Preserve client mtime if provided
-		if i < len(mtimes) && mtimes[i] != "" {
-			var ts int64
-			if _, err := fmt.Sscanf(mtimes[i], "%d", &ts); err == nil && ts > 0 {
-				mtime := time.UnixMilli(ts)
-				_ = os.Chtimes(destFile, mtime, mtime)
-			}
+		applyClientMtime(destFile, mtimes, i)
+		if sums[i] != "" {
+			storage.RecordSHA256(destFile, sums[i])
+			checksums[destFilename] = sums[i]
 		}
 
 		uploaded = append(uploaded, destFilename)
 		lastDestFile = destFile
 		lastDestFilename = destFilename
 		lastWritten = sp.bytes
+		lastSum = sums[i]
+	}
+
+	if sess != nil {
+		s.storage.RemoveActiveUpload(uploadID)
 	}
 
 	resp := map[string]any{
@@ -442,6 +811,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		"bytes":     lastWritten,
 		"filename":  lastDestFilename,
 		"directory": targetDir,
+	}
+	if lastSum != "" {
+		resp["sha256"] = lastSum
+	}
+	if len(checksums) > 0 {
+		resp["checksums"] = checksums
+	}
+	if sess != nil {
+		resp["upload_id"] = uploadID
+		resp["complete"] = true
 	}
 	if lastDestFile != "" {
 		if info, err := os.Stat(lastDestFile); err == nil {
@@ -453,4 +832,76 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// startSession registers the resumable session for the file part that is
+// about to be received. On failure it returns a nil session with the error
+// code and message to answer with.
+func (s *Server) startSession(r *http.Request, uploadID, tmpPath, filename, targetDir, conflictMode, ifMatch string,
+	form map[string][]string, declSize int64, declSHA string) (*storage.ActiveUpload, string, string) {
+	q := r.URL.Query()
+	if targetDir == "" {
+		targetDir = q.Get("path")
+	}
+	if targetDir == "" {
+		return nil, "destination_required", "Destination path required for resumable upload"
+	}
+	destDir, err := s.storage.SafePath(targetDir)
+	if err != nil {
+		return nil, "invalid_path", "Invalid destination path"
+	}
+	if conflictMode == "" {
+		conflictMode = q.Get("conflict")
+	}
+	mtimes := form["mtimes"]
+	if len(mtimes) == 0 && q.Get("mtimes") != "" {
+		mtimes = []string{q.Get("mtimes")}
+	}
+	if ifMatch == "" {
+		ifMatch = strings.TrimSpace(r.Header.Get("If-Match"))
+	}
+	formSize, formSHA, err := formDeclared(form, 0)
+	if err != nil {
+		return nil, "invalid_checksum", "Invalid upload_length or sha256 field"
+	}
+	if declSize == 0 {
+		declSize = formSize
+	}
+	if declSHA == "" {
+		declSHA = formSHA
+	}
+
+	now := time.Now()
+	u := &storage.ActiveUpload{
+		UploadID:       uploadID,
+		TmpPath:        tmpPath,
+		DestDir:        destDir,
+		Filename:       filename,
+		CreatedAt:      now,
+		LastActivity:   now,
+		IfMatch:        ifMatch,
+		Mtimes:         mtimes,
+		Conflict:       conflictMode,
+		ExpectedSize:   declSize,
+		ExpectedSHA256: declSHA,
+	}
+	if err := s.storage.StartUpload(u); err != nil {
+		if errors.Is(err, storage.ErrUploadInProgress) {
+			return nil, "upload_in_progress", "Upload session is currently in progress"
+		}
+		return nil, "internal_error", "Failed to start the upload session"
+	}
+	return u, "", ""
+}
+
+// keepInterruptedUpload records how far an interrupted first request got, so
+// the client can ask for the offset and carry on.
+func (s *Server) keepInterruptedUpload(u *storage.ActiveUpload, tmpPath string) {
+	if err := storage.SyncFile(tmpPath); err != nil {
+		return
+	}
+	if fi, err := os.Stat(tmpPath); err == nil {
+		_ = s.storage.CheckpointUpload(u, fi.Size())
+		diag.LogWarn("UPLOAD", "Network interrupted for resumable upload %s (saved %d bytes)", u.UploadID, fi.Size())
+	}
 }

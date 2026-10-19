@@ -374,9 +374,11 @@ type davFile struct {
 	guard     *storage.ReserveGuard
 	exhausted *bool
 	fs        vaultDAVFS
+	wrote     bool
 }
 
 func (f *davFile) Write(p []byte) (int, error) {
+	f.wrote = true
 	n, err := f.File.Write(p)
 	if err != nil || f.guard == nil {
 		return n, err
@@ -402,7 +404,19 @@ func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
 }
 
 func (f *davFile) Close() error {
+	// A PUT is only acknowledged once its data is on disk, so a crash right
+	// after the 201 cannot leave an empty or truncated file behind.
+	var syncErr error
+	if f.wrote {
+		syncErr = f.File.Sync()
+	}
 	err := f.File.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if err == nil && f.wrote {
+		err = storage.SyncDir(filepath.Dir(f.full))
+	}
 	if err == nil && !f.mtime.IsZero() {
 		_ = os.Chtimes(f.full, f.mtime, f.mtime)
 	}

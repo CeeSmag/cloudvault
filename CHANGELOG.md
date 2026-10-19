@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Resumable uploads could not be continued: the code that created a session was lost in the layout refactor, so a multipart upload with an `Upload-ID` was treated as a plain upload and any request continuing it (`Upload-ID` + `Upload-Offset`) answered `404 upload_not_found`. A multipart request carrying an `Upload-ID` now creates the session again, keeps its spool when the connection drops, and can be continued with `Upload-Offset`.
+- Resuming trusted the spool file's size alone. After a crash that size can include data that never reached the disk, so a resumed upload could be published with a damaged middle. The server now flushes the spool before it reports an offset, and after a crash cuts the spool back to its last checkpoint (or drops the session if data was lost).
+- Uploads, saves and WebDAV `PUT` were acknowledged before the data was on disk, so a power cut could leave a "successful" upload empty or truncated. Data is now flushed before the file is renamed into place and the directory is flushed after it (`storage.WriteFileAtomic`, `MoveUploadIntoPlace`, WebDAV `Close`, `Copy`).
+- Saving a text file through `/api/fs/content` used one fixed `<name>.tmp`, so two saves at once could interleave; it now writes a unique temp file and renames it.
+- Files from the multipart upload were left with mode `0600`; they are published as `0644`.
+
+### Added
+- End-to-end upload integrity: `Upload-Length` and `X-Checksum-Sha256` (or the `upload_length` / `sha256` form fields) are verified before a file becomes visible. A resumable upload with a declared length only completes when that many bytes arrived (shorter requests answer `202` with the new offset); a wrong size or checksum answers `422 size_mismatch` / `checksum_mismatch` and deletes the session.
+- `GET /api/fs/checksum?path=` returns a file's SHA-256 and records it in the `user.cloudvault.sha256` extended attribute together with the size and modification time it belongs to; `refresh=1` re-reads the file. `GET /api/fs/properties` includes `sha256` when it is recorded or the file is at most 32 MiB.
+- Downloads carry `X-Checksum-Sha256` and `Repr-Digest` (RFC 9530) when the checksum is recorded, also for ranged responses.
+- `/api/ping` features `upload-length`, `upload-checksum`, `download-digest`, `checksum-endpoint` and `durable-writes`.
+- Upload status reports `offset` and `expected_size`; the sidecar of a long upload is checkpointed every 64 MiB.
+- `HANDOFF_CLIENT.md`: instructions for the VaultDrive client on using all of the above.
+
 ### Removed
 - Manual background `_web.mp4` video conversion (`/api/fs/video/optimize`, `OptimizeHUD.vue`, `optimize.ts`, and the "Optimize for Web" context menu option) removed in favor of instant on-the-fly HLS streaming that plays any video without duplicating files in user folders.
 - Removed obsolete historical audit report (`docs/audit-report.md`).

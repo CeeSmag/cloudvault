@@ -3,7 +3,6 @@ package storage
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"cloudvault/internal/storage/junk"
 )
@@ -45,7 +44,7 @@ func (s *Storage) VaultTotals() (totalBytes int64, fileCount, dirCount int) {
 			}
 			return nil
 		}
-		if !info.IsDir() && strings.HasPrefix(info.Name(), UploadTempPrefix) {
+		if !info.IsDir() && isTempName(info.Name()) {
 			return nil
 		}
 
