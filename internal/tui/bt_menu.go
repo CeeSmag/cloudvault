@@ -122,7 +122,7 @@ func (m *btModel) findByPrefix(prefix string) (int, int, bool) {
 func (m *btModel) invalidHint(key string) string {
 	switch m.view {
 	case btViewDash:
-		return fmt.Sprintf("Nothing on [%s]. Use [1-6] for setup, [7-14] for actions, [99], or [q].", key)
+		return fmt.Sprintf("Nothing on [%s]. Use [1-6] for setup, [7-16] for actions, [99], or [q].", key)
 	case btViewDiag:
 		return fmt.Sprintf("Nothing on [%s]. Choose [1-6], or Esc to go back.", key)
 	default:

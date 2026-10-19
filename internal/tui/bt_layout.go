@@ -24,9 +24,9 @@ const (
 
 // Body sizes, in rows and columns.
 const (
-	btStatusPanelH = 9   // 7 status rows plus the two borders
-	btMenuH2       = 12  // two-column menus: 4 + 4 rows plus borders
-	btMenuH1       = 19  // one-column menus: 7 + 8 rows plus borders
+	btStatusPanelH = 11  // 9 status rows plus the two borders
+	btMenuH2       = 13  // two-column menus: 3 + 6 rows plus borders
+	btMenuH1       = 21  // one-column menus: 6 + 11 rows plus borders
 	btWideCols     = 100 // side-by-side status panels from here up
 	btTightCols    = 80  // still side by side when stacking does not fit
 	btMenu2Cols    = 76  // a two-column menu needs this much width

@@ -246,11 +246,12 @@ func TestBTChooseLayout(t *testing.T) {
 		{120, 21, btLayoutWide},
 		{120, 20, btLayoutCompact},
 		{90, 25, btLayoutWide},
-		{90, 30, btLayoutStacked},
+		{90, 35, btLayoutStacked},
+		{90, 34, btLayoutWide},
 		{90, 20, btLayoutCompact},
-		{70, 40, btLayoutStacked},
-		{70, 37, btLayoutStacked},
-		{70, 36, btLayoutCompact},
+		{70, 45, btLayoutStacked},
+		{70, 43, btLayoutStacked},
+		{70, 42, btLayoutCompact},
 		{40, 12, btLayoutCompact},
 	}
 	for _, c := range cases {

@@ -42,6 +42,7 @@ const (
 	btModalLogin
 	btModalHwAccel
 	btModalJunk
+	btModalTrash
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -115,6 +116,7 @@ type btModel struct {
 	login   *btLogin
 	hwAccel *btHwAccel
 	junk    *btJunkFilter
+	trash   *btTrash
 	export  exportResult
 
 	token int // request counter; answers carry the token they belong to
@@ -420,7 +422,7 @@ func (m *btModel) setInitialView(v btView) {
 	}
 	if v == btViewLogs {
 		// When starting directly on live logs, set up the back-stack so
-		// going back walks [14] Diagnostics & Logs -> Dashboard.
+		// going back walks [15] Diagnostics & Logs -> Dashboard.
 		m.stack = []btView{btViewDash, btViewDiag}
 		m.gotoView(btViewLogs)
 		return

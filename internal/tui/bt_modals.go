@@ -136,7 +136,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk = nil, nil, nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash = nil, nil, nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -157,6 +157,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.hwAccelKey(msg)
 	case btModalJunk:
 		return m.junkKey(msg)
+	case btModalTrash:
+		return m.trashKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -407,6 +409,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.hwAccelBox(cols, rows)
 	case btModalJunk:
 		return m.junkBox(cols, rows)
+	case btModalTrash:
+		return m.trashBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:

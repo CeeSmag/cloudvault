@@ -194,10 +194,10 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"9":  {call: "do:stop"},
 		"10": {modal: btModalEdit},
 		"11": {modal: btModalEdit},
-		"12": {modal: btModalHwAccel},
-		"13": {modal: btModalJunk},
-		"14": {view: btViewDiag},
-		"15": {modal: btModalTyped},
+		"13": {modal: btModalHwAccel},
+		"14": {modal: btModalJunk},
+		"15": {view: btViewDiag},
+		"16": {modal: btModalTyped},
 		"99": {modal: btModalTyped},
 	}
 	for num, exp := range cases {
@@ -571,10 +571,10 @@ func TestBTUninstallNeedsBothWords(t *testing.T) {
 func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "15")
+	btGoto(t, m, "16")
 	btPress(t, m, "enter")
 	if m.modal != btModalTyped {
-		t.Fatal("[15] did not ask for the word")
+		t.Fatal("[16] did not ask for the word")
 	}
 	btType(t, m, "reset")
 	btPress(t, m, "enter")
@@ -601,10 +601,10 @@ func TestBTResetAllThenAsksForANewPassword(t *testing.T) {
 func TestBTHwAccelModalFlow(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "12")
+	btGoto(t, m, "13")
 	btPress(t, m, "enter")
 	if m.modal != btModalHwAccel {
-		t.Fatalf("[12] did not open the Video Transcoding pop-up (modal %d)", m.modal)
+		t.Fatalf("[13] did not open the Video Transcoding pop-up (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 32)
 	for _, want := range []string{"Video Transcoding Mode", "Automatic (Recommended)", "[✓ Auto - AMD iGPU]", "Manual Encoder", "Available on this system: AMD iGPU, CPU"} {
@@ -664,7 +664,7 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 
 	m, _ = newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "12")
+	btGoto(t, m, "13")
 	btPress(t, m, "enter")
 	dualStep0 := btModalText(m, 120, 32)
 	if !strings.Contains(dualStep0, "[✓ Auto - Nvidia dGPU]") {
@@ -687,7 +687,7 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 	f.cfg.HardwareAccel = "amd-igpu"
 	m.sync()
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "12")
+	btGoto(t, m, "13")
 	btPress(t, m, "enter", "1", "enter")
 	if !f.has("set:hardware_accel=auto") {
 		t.Fatalf("did not save auto: %v", f.calls)

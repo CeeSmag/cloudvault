@@ -105,24 +105,20 @@ func (m *btModel) cvLines(inner, extra int) []string {
 		daemon = fmt.Sprintf("%s %s %s", stWhite.Render("PID "+strconv.Itoa(s.Sys.PID)),
 			stBorder.Render("│"), stMuted.Render("Port ")+stGreen.Render(m.cfg.ListenAddr))
 	}
-	storage := stMuted.Render("not readable")
-	if s.Storage.TotalGB > 0 {
-		storage = fmt.Sprintf("%.1f / %.1f GB %s %s", s.Storage.UsedGB, s.Storage.TotalGB,
-			stBorder.Render("│"), stMuted.Render(fmt.Sprintf("Load %.2f", mem.Load1m)))
-	}
 	rows := []string{
 		btRow("CPU", fmt.Sprintf("%s  %5.1f%%", btMeter(s.CPUPct, mw), s.CPUPct)),
 		btRow("RAM", fmt.Sprintf("%s  %5.1f%% %s", btMeter(mem.MemPct, mw), mem.MemPct,
 			stMuted.Render(fmt.Sprintf("(%.1fG)", mem.MemTotalGB)))),
 		btRow("Disk", fmt.Sprintf("%s  %5.1f%% %s", btMeter(s.Storage.Pct, mw), s.Storage.Pct,
 			stMuted.Render(fmt.Sprintf("(%.1fG)", s.Storage.TotalGB)))),
-		btRow("Storage", storage),
+	}
+	rows = append(rows, m.storageRows()...)
+	rows = append(rows,
 		btRow("Net", fmt.Sprintf("%s %s   %s %s", stGreen.Render("▲"), btRate(s.TxRate),
 			stCyan.Render("▼"), btRate(s.RxRate))),
 		btRow("Daemon", daemon),
 		btRow("Uptime", fmt.Sprintf("%s %s %s", stMuted.Render("System: ")+s.Uptime,
-			stBorder.Render("│"), stMuted.Render("App: ")+s.CVUptime)),
-	}
+			stBorder.Render("│"), stMuted.Render("App: ")+s.CVUptime)))
 	if extra >= 2 {
 		folder := s.Storage.Path
 		if folder == "" {
@@ -136,6 +132,44 @@ func (m *btModel) cvLines(inner, extra int) []string {
 		rows = append(rows, btRow("Engine", engine))
 	}
 	return rows
+}
+
+// btStorageSubW is the width of the second label column in the Storage rows.
+const btStorageSubW = 7
+
+// storageRows are the three Storage rows: what the whole disk holds, what
+// CloudVault holds and may still use, and what is waiting in the trash.
+func (m *btModel) storageRows() []string {
+	s := m.snap
+	sub := func(label string) string { return stMuted.Render(btPad(label, btStorageSubW)) }
+	usedFree := func(used, free int64) string {
+		return stWhite.Render(btBytes(used)) + stMuted.Render(" used") + " " + stBorder.Render("│") + " " +
+			stGreen.Render(btBytes(free)) + stMuted.Render(" free")
+	}
+
+	system := stMuted.Render("not readable")
+	if s.Storage.TotalGB > 0 {
+		system = usedFree(s.Storage.UsedBytes, s.Storage.FreeBytes)
+	}
+	// CloudVault may use the free disk space except the reserve it keeps for
+	// the system, which is what uploads are held to.
+	vault := stMuted.Render("measuring…")
+	if s.Vault.Ready {
+		free := max(s.Storage.FreeBytes-m.cfg.DiskReserveMB*1024*1024, 0)
+		vault = usedFree(s.Vault.VaultBytes, free)
+	}
+	trash := stMuted.Render("measuring…")
+	switch {
+	case s.Vault.Ready && s.Vault.TrashCount == 0:
+		trash = stMuted.Render("empty")
+	case s.Vault.Ready:
+		trash = stWhite.Render(btBytes(s.Vault.TrashBytes)) + stMuted.Render(fmt.Sprintf(" · %d items", s.Vault.TrashCount))
+	}
+	return []string{
+		btRow("Storage", sub("System")+system),
+		btRow("", sub("Vault")+vault),
+		btRow("", sub("Trash")+trash),
+	}
 }
 
 // tsBadge is the mesh's state.
@@ -343,7 +377,7 @@ func (m *btModel) dashSections() []btSection {
 
 	actions := btSection{
 		title:    "Quick Actions & Settings",
-		badge:    stMuted.Render("[10 tools]"),
+		badge:    stMuted.Render("[11 tools]"),
 		subtitle: "↵ open • Tab switches panel • [99] uninstall",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
@@ -352,11 +386,12 @@ func (m *btModel) dashSections() []btSection {
 			{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
 			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
-			{num: 12, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
-			{num: 13, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
-			{num: 14, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
+			{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
+			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
+			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
+			{num: 15, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
-			{num: 15, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
+			{num: 16, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
 				run: (*btModel).openUninstall},

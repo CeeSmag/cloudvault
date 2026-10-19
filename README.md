@@ -69,12 +69,12 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │ CPU      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   12.5%          │  │ IP Addr  192.0.2.10 (WireGuard)                         │
 │ RAM      [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   39.7% (12.4G)  │  │ Endpoint https://cloudvault.example.ts.net              │
 │ Disk     [■■■■■■■■■■■■■■■■■■■■■■■■■■■]   44.3% (931.5G) │  │ Proxy    127.0.0.1:8080 → Port 443 (TLS)                │
-│ Storage  412.3 / 931.5 GB │ Load 0.27                   │  │ Peers    1 online: cloudvault [Embedded]                │
-│ Net      ▲ 340.0 KB/s   ▼ 1.2 MB/s                      │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
-│ Daemon   PID 4242 │ Port 127.0.0.1:8080                 │  │ Traffic  ≤5M/s · 120s (WireGuard Mesh)                  │
-│ Uptime   System: 3d 04h 05m │ App: 01h 02m 03s          │  │                                                         │
-│                                                         │  │                                 ⡇                       │
-│                                                         │  │ ⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⣧⣄⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣠⣤⣤⣤⣤⣤⣤ │
+│ Storage  System 412.3 GB used │ 519.1 GB free          │  │ Peers    1 online: cloudvault [Embedded]                │
+│          Vault  38.2 GB used │ 509.1 GB free           │  │ SSL Cert Active (Let's Encrypt / MagicDNS) ✓            │
+│          Trash  1.2 GB · 14 items                       │  │ Traffic  ≤5M/s · 120s (WireGuard Mesh)                  │
+│ Net      ▲ 340.0 KB/s   ▼ 1.2 MB/s                      │  │                                                         │
+│ Daemon   PID 4242 │ Port 127.0.0.1:8080                 │  │                                 ⡇                       │
+│ Uptime   System: 3d 04h 05m │ App: 01h 02m 03s          │  │ ⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⣧⣄⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣠⣤⣤⣤⣤⣤⣤ │
 │                                                         │  │ Status   Serving Remote HTTPS Mesh                      │
 ╰─┘ cloudvault.service └──────────────────────────────────╯  ╰─┘ wireguard mesh └──────────────────────────────────────╯
 ╭─┐ First-Time Setup ┌───┐ ● 6/6 ready ┌───────────────────────────────────────────────────────────────────────────────╮
@@ -85,22 +85,23 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions & Settings ┌───┐ [10 tools] ┌─────────────────────────────────────────────────────────────────────────╮
+╭─┐ Quick Actions & Settings ┌───┐ [11 tools] ┌─────────────────────────────────────────────────────────────────────────╮
 │   [7]  Open Web App                                                                                              [o] │
 │   [8]  Restart Server                                                                                            [r] │
 │   [9]  Stop Server                                                                                               [x] │
 │   [10] Max Upload Size                                                                                     [5000 MB] │
 │   [11] Keep Deleted Files                                                                                  [30 days] │
-│   [12] Video Transcoding                                                                           [Auto - AMD iGPU] │
-│   [13] Junk File Filter                                                                                       [ON] │
-│   [14] Diagnostics & Logs                                                                        [d · debug log OFF] │
-│   [15] Reset All Settings                                                                                  [Caution] │
+│   [12] Trash                                                                                                [1.2 GB] │
+│   [13] Video Transcoding                                                                           [Auto - AMD iGPU] │
+│   [14] Junk File Filter                                                                                       [ON] │
+│   [15] Diagnostics & Logs                                                                        [d · debug log OFF] │
+│   [16] Reset All Settings                                                                                  [Caution] │
 │   [99] Uninstall CloudVault                                                                                 [Danger] │
 ╰─┘ ↵ open • Tab switches panel • [99] uninstall └─────────────────────────────────────────────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
 
-**Junk File Filter.** `[13]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists, search and WebDAV and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
+**Junk File Filter.** `[14]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists, search and WebDAV and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
 
 The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on medium ones and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
 
@@ -114,7 +115,9 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[14]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions & Settings** (`[7]`–`[16]`, `[99]`) holds everything else. No option appears in both lists or in a sub-menu as well.
+
+**Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the 10 GB reserve that uploads keep, the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
 
 | Key | Action | Description |
 |---|---|---|
@@ -129,9 +132,11 @@ The dashboard has two lists. **First-Time Setup** (`[1]`–`[6]`) is the order t
 | `[9]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
 | `[10]` | **Max Upload Size** | Largest upload, in megabytes. `0` = unlimited: the free disk space minus the 10 GB kept for the system. Saving a new value restarts the server (needs sudo), because it reads the limit at startup. |
 | `[11]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
-| `[12]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
-| `[13]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
-| `[14]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
+| `[12]` | **Trash** | Shows how much the trash holds and opens a pop-up that explains what the trash is, with two choices: `[1]` **Delete Trash** removes everything in it for good after you type `delete` (a running server does it itself; files that are not in the trash are never touched), and `[2]` **Restore Trash**, which is listed but does nothing yet. |
+| `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
+| `[14]` | **Junk File Filter** | Pop-up with ON (default) and OFF: hide desktop junk such as `Thumbs.db` and `.DS_Store` and drop it on upload, or store and show it like any other file. Saving a changed value restarts the server. |
+| `[15]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
+| `[16]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |
 | `[l]` | **Follow the Logs** | Follows `journalctl -u cloudvault` in the terminal; `Ctrl+C` returns. |
 | `[q]` | **Quit Dashboard** | Exits the terminal UI while keeping the web service active in the background. |

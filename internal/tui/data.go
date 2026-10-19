@@ -23,6 +23,7 @@ type dashSnapshot struct {
 	CVOnline  bool
 	Sys       SystemdStatus
 	Storage   StorageStats
+	Vault     vaultUsage
 	StoreErr  string // why the storage folder cannot be used ("" = fine)
 	TS        TailscaleLiveInfo
 	TSEnabled bool // config-on-disk TailscaleEnabled ([9] state)
@@ -63,19 +64,21 @@ type dashData struct {
 	wantDiag atomic.Bool // Diagnostic Center (or a sub-view) is open
 	wantLogs atomic.Bool // Live log view is open
 
-	kickSlow chan struct{}
-	kickDiag chan struct{}
-	updated  chan struct{} // non-blocking "something changed" signal
+	kickSlow  chan struct{}
+	kickDiag  chan struct{}
+	kickVault chan struct{}
+	updated   chan struct{} // non-blocking "something changed" signal
 
 	running sync.WaitGroup // the collector goroutines (see Wait)
 }
 
 func newDashData(cfg *Config) *dashData {
 	d := &dashData{
-		net:      newTimeSeries(10 * time.Minute),
-		kickSlow: make(chan struct{}, 1),
-		kickDiag: make(chan struct{}, 1),
-		updated:  make(chan struct{}, 1),
+		net:       newTimeSeries(10 * time.Minute),
+		kickSlow:  make(chan struct{}, 1),
+		kickDiag:  make(chan struct{}, 1),
+		kickVault: make(chan struct{}, 1),
+		updated:   make(chan struct{}, 1),
 	}
 	d.setConfig(cfg)
 	return d
@@ -106,6 +109,7 @@ func (d *dashData) Refresh() {
 	invalidateTailscaleCache()
 	kick(d.kickSlow)
 	kick(d.kickDiag)
+	kick(d.kickVault)
 }
 
 func (d *dashData) Snapshot() dashSnapshot {
@@ -129,8 +133,8 @@ func (d *dashData) NetSamples() []tsSample {
 
 // Start launches the collector goroutines; they stop when ctx is cancelled.
 func (d *dashData) Start(ctx context.Context) {
-	d.running.Add(3)
-	for _, loop := range []func(context.Context){d.fastLoop, d.slowLoop, d.diagLoop} {
+	d.running.Add(4)
+	for _, loop := range []func(context.Context){d.fastLoop, d.slowLoop, d.diagLoop, d.vaultLoop} {
 		go func() {
 			defer d.running.Done()
 			loop(ctx)
@@ -232,6 +236,27 @@ func (d *dashData) slowLoop(ctx context.Context) {
 			return
 		case <-d.kickSlow:
 		case <-time.After(time.Second):
+		}
+	}
+}
+
+// vaultLoop measures the vault and the trash. A walk of a big storage folder
+// takes a while, so it runs apart from the one-second probe, and until the
+// first walk is done the dashboard shows "measuring…".
+func (d *dashData) vaultLoop(ctx context.Context) {
+	defer tuiPanicGuard()
+	for {
+		if u, err := measureVault(d.cfg.Load()); err == nil {
+			d.mu.Lock()
+			d.snap.Vault = u
+			d.mu.Unlock()
+			d.notify()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.kickVault:
+		case <-time.After(30 * time.Second):
 		}
 	}
 }

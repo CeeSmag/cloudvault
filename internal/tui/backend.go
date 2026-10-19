@@ -93,6 +93,7 @@ const (
 	actFirewallOpen = "firewall_allow"
 	actFirewallShut = "firewall_block"
 	actDebug        = "debug_toggle"
+	actTrashEmpty   = "trash_empty"
 )
 
 // Settings understood by SetConfig.
@@ -288,6 +289,8 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 	case actTSOpenedLink:
 		_, _, err := callService(&cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"opened_link": true}, 5*time.Second)
 		return "", err
+	case actTrashEmpty:
+		return emptyTrash(&cfg)
 	case actResetAll:
 		_, _, err := callService(&cfg, http.MethodPost, "/api/system/reset", map[string]any{}, 30*time.Second)
 		switch {
@@ -530,4 +533,25 @@ func setStartupEnabled(cfg *Config, on bool) (string, error) {
 		return "", fmt.Errorf("could not enable the startup service: %w", err)
 	}
 	return "Startup service ON: CloudVault starts at boot.", nil
+}
+
+// emptyTrash deletes everything in the trash for good. A running server does
+// it itself, so it cannot be moving a file into the trash at the same moment;
+// without one the files are removed directly.
+func emptyTrash(cfg *Config) (string, error) {
+	before, _ := measureVault(cfg)
+	_, _, err := callService(cfg, http.MethodDelete, "/api/fs/trash?all=true", nil, 5*time.Minute)
+	switch {
+	case err == nil:
+	case errors.Is(err, errServiceDown):
+		if ferr := emptyTrashFiles(cfg); ferr != nil {
+			return "", ferr
+		}
+	default:
+		return "", fmt.Errorf("the trash was not emptied: %w", err)
+	}
+	if before.TrashCount == 0 {
+		return "The trash was already empty.", nil
+	}
+	return fmt.Sprintf("Trash emptied: %d items (%s) deleted for good.", before.TrashCount, btBytes(before.TrashBytes)), nil
 }

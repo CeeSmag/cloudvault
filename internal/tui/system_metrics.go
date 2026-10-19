@@ -57,6 +57,9 @@ type StorageStats struct {
 	FreeGB  float64
 	Pct     float64
 	Path    string
+
+	UsedBytes int64 // whole filesystem, not just the vault
+	FreeBytes int64 // what is left for a normal user of that filesystem
 }
 
 func getStorageStats(path string) StorageStats {
@@ -81,11 +84,13 @@ func getStorageStats(path string) StorageStats {
 	}
 
 	return StorageStats{
-		Path:    absPath,
-		TotalGB: totalGB,
-		UsedGB:  usedGB,
-		FreeGB:  freeGB,
-		Pct:     pct,
+		Path:      absPath,
+		TotalGB:   totalGB,
+		UsedGB:    usedGB,
+		FreeGB:    freeGB,
+		Pct:       pct,
+		UsedBytes: int64(usedBytes),
+		FreeBytes: int64(freeBytes),
 	}
 }
 

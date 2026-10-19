@@ -12,7 +12,7 @@ func TestBTJunkFilterIsOnByDefaultAndShownInTheMenu(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	btSize(t, m, 120, 32)
 	plain := strings.Join(btFrameOf(t, m, 120, 32), "\n")
-	for _, want := range []string{"Junk File Filter", "[13]", "[ON]", "[10 tools]"} {
+	for _, want := range []string{"Junk File Filter", "[14]", "[ON]", "[11 tools]"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the dashboard does not show %q", want)
 		}
@@ -22,10 +22,10 @@ func TestBTJunkFilterIsOnByDefaultAndShownInTheMenu(t *testing.T) {
 func TestBTJunkFilterPopupExplainsAndSwitchesOff(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter")
 	if m.modal != btModalJunk || m.junk == nil || m.junk.cursor != 0 {
-		t.Fatalf("[13] did not open the pop-up on ON (modal %d)", m.modal)
+		t.Fatalf("[14] did not open the pop-up on ON (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 32)
 	for _, want := range []string{
@@ -58,7 +58,7 @@ func TestBTJunkFilterSwitchesOnWhenItIsOff(t *testing.T) {
 	if plain := strings.Join(btFrameOf(t, m, 120, 32), "\n"); !strings.Contains(plain, "[OFF]") {
 		t.Fatal("the menu does not show [OFF]")
 	}
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter")
 	if m.junk == nil || m.junk.cursor != 1 {
 		t.Fatalf("the pop-up did not start on the current setting (OFF)")
@@ -72,7 +72,7 @@ func TestBTJunkFilterSwitchesOnWhenItIsOff(t *testing.T) {
 func TestBTJunkFilterChoosingTheCurrentValueChangesNothing(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter", "enter")
 	if f.has("set:ignore_os_junk=on") || f.has("set:ignore_os_junk=off") || f.has("do:restart") {
 		t.Fatalf("an unchanged choice saved or restarted: %v", f.calls)
@@ -85,7 +85,7 @@ func TestBTJunkFilterChoosingTheCurrentValueChangesNothing(t *testing.T) {
 func TestBTJunkFilterEscapeCancels(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter", "2", "esc")
 	if m.modal != btModalNone || m.junk != nil {
 		t.Fatal("Esc did not close the pop-up")
@@ -105,7 +105,7 @@ func TestBTJunkFilterWhileServerStoppedDoesNotRestart(t *testing.T) {
 	f.snap.CVOnline = false
 	m.sync()
 	btSize(t, m, 120, 32)
-	btGoto(t, m, "13")
+	btGoto(t, m, "14")
 	btPress(t, m, "enter", "2", "enter")
 	if !f.has("set:ignore_os_junk=off") {
 		t.Fatalf("did not save OFF: %v", f.calls)
@@ -122,7 +122,7 @@ func TestBTJunkFilterPopupFitsSmallTerminals(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {60, 20}, {40, 16}} {
 		m, _ := newBTTest(t, true)
 		btSize(t, m, size[0], size[1])
-		btGoto(t, m, "13")
+		btGoto(t, m, "14")
 		btPress(t, m, "enter")
 		for _, line := range m.modalBox(size[0], size[1]) {
 			if w := btWidth(line); w > size[0] {
