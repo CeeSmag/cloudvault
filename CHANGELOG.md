@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 - Application versions are now calendar versions, `YYYY.M.D.N` (UTC date of the commit, then the commit's 1-based number among that day's commits on `main`; e.g. `2026.10.19.3`). The number is derived from git by `scripts/version.sh` and stamped into the binary by `scripts/build.sh`, so it is never edited by hand; a plain `go build` reports `0.0.0-dev` and a build with uncommitted changes ends in `-dirty`. The hard-coded `1.2.1` is gone.
 - Workflow rules (`RULES.md` sections 7 and 8): `main` is the only branch, nothing is merged into it, history is never rewritten after a push, and a version never signals compatibility (clients use the `/api/ping` feature flags).
 
+### Documentation
+- `HANDOFF.md` and `HANDOFF_CLIENT.md` tell the VaultDrive session about the changed `refresh=1` behaviour, the POST accept call, the new fields, the scrub and the removal of WebDAV.
+
 ### Tests
 - Pinning tests for what VaultDrive depends on: the eight `/api/ping` flags it reads, the `/api/fs/stats` fields its drive size is built from (`vault_bytes` without `.trash` and `.cache`, `trash_bytes`, `upload_available_bytes`), and the startup flags its integration tests use (`--server --no-install --password --addr --disk-reserve --dir`).
 

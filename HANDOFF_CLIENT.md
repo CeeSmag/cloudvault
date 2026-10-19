@@ -110,7 +110,7 @@ loop:
 ## 4. Remembering checksums and scrubbing (optional, for sync)
 
 - Store `sha256` + `etag` + size per synced file after each verified upload or download. `etag` is size and modification time, so it detects edits but **not** silent damage.
-- Periodic integrity check: `GET /api/fs/checksum?path=…&refresh=1`. It re-reads the stored file. If the result differs from the checksum you stored while the `etag` is unchanged, the file on the server is damaged (disk fault). Do **not** upload the local copy over it blindly; surface it to the user, and if the local copy still hashes to the stored value, offer to re-upload it.
+- Periodic integrity check: `GET /api/fs/checksum?path=…&refresh=1`. It re-reads the stored file. If the result differs from the checksum you stored while the `etag` is unchanged, the file on the server is damaged (disk fault). Do **not** upload the local copy over it blindly; surface it to the user, and if the local copy still hashes to the stored value, offer to re-upload it. Since 2026-10-19 the server also notices this itself (`damage-detection`): the answer has `changed`, `damaged` and `previous_sha256`, the server keeps vouching for the good checksum, and "keep the server copy" is `POST /api/fs/checksum?path=…&refresh=1&accept=1[&sha256=…]`. See HANDOFF.md.
 - `GET /api/fs/properties` includes `sha256` for small or already-recorded files at no cost.
 - Rate: refreshes read whole files and the server hashes two at a time. Spread a scrub out; do not run it on every sync.
 
