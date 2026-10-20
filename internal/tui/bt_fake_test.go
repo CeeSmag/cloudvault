@@ -19,6 +19,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"cloudvault/internal/config"
 )
 
 // btFake is a dashBackend that records what it was asked to do and answers
@@ -32,13 +34,17 @@ type btFake struct {
 	calls   []string
 	updated chan struct{}
 
-	doErr   map[string]error
-	doMsg   map[string]string
-	setErr  map[string]error
-	sudoOK  bool
-	sudoErr error
-	browser bool
-	export  exportResult
+	doErr  map[string]error
+	doMsg  map[string]string
+	setErr map[string]error
+	// space is what SpaceFacts answers: by default 500 GB free on the disk
+	// and 12 GB stored.
+	space    config.SpaceFacts
+	spaceErr error
+	sudoOK   bool
+	sudoErr  error
+	browser  bool
+	export   exportResult
 }
 
 func newBTFake(cfg Config) *btFake {
@@ -48,6 +54,7 @@ func newBTFake(cfg Config) *btFake {
 		doErr:   map[string]error{},
 		doMsg:   map[string]string{},
 		setErr:  map[string]error{},
+		space:   config.SpaceFacts{FreeBytes: 500 << 30, UsedBytes: 12 << 30},
 		sudoOK:  true,
 		browser: true,
 		export:  exportResult{done: true, path: "/home/test/cloudvault-diagnostics.txt", size: 2048},
@@ -126,6 +133,12 @@ func (f *btFake) Config() Config {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cfg
+}
+
+func (f *btFake) SpaceFacts() (config.SpaceFacts, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.space, f.spaceErr
 }
 
 func (f *btFake) SetConfig(key, value string) (string, error) {

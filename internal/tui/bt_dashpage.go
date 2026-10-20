@@ -152,11 +152,10 @@ func (m *btModel) storageRows() []string {
 		system = usedFree(s.Storage.UsedBytes, s.Storage.FreeBytes)
 	}
 	// CloudVault may use the free disk space except the reserve it keeps for
-	// the system, which is what uploads are held to.
+	// the system, and no more than the storage limit: what uploads are held to.
 	vault := stMuted.Render("measuring…")
 	if s.Vault.Ready {
-		free := max(s.Storage.FreeBytes-m.cfg.DiskReserveMB*1024*1024, 0)
-		vault = usedFree(s.Vault.VaultBytes, free)
+		vault = usedFree(s.Vault.VaultBytes, m.storageRoom())
 	}
 	trash := stMuted.Render("measuring…")
 	switch {
@@ -449,9 +448,10 @@ func (m *btModel) dashSections() []btSection {
 	}
 	settings := btSection{
 		title:    "Settings",
-		badge:    stMuted.Render("[5 options]"),
+		badge:    stMuted.Render("[6 options]"),
 		subtitle: "↵ open • [99] uninstall",
 		items: []btItem{
+			{num: 10, label: "Storage Limits", badge: (*btModel).storageBadge, run: (*btModel).openStorageSettings},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
 			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
 			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},

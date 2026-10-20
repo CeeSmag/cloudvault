@@ -85,11 +85,14 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 			m.openResetAll()
 			m.typed.err = "Type the word reset exactly, or press Esc to cancel."
 		},
-		"stop":       func(m *btModel) { m.openStop() },
-		"doctor":     func(m *btModel) { m.openInfo(btModalDoctor) },
-		"errors":     func(m *btModel) { m.openInfo(btModalErrors) },
-		"export":     func(m *btModel) { m.modal = btModalExport },
-		"login-wait": func(m *btModel) { m.modal, m.login = btModalLogin, &btLogin{requested: true, startedAt: btClock} },
+		"storage":      func(m *btModel) { m.openStorageSettings() },
+		"storage-edit": func(m *btModel) { m.openStorageLimitEdit("20GB") },
+		"storage-warn": func(m *btModel) { m.openStorageLimitEdit("2TB"); m.submitStorageLimit("2TB") },
+		"stop":         func(m *btModel) { m.openStop() },
+		"doctor":       func(m *btModel) { m.openInfo(btModalDoctor) },
+		"errors":       func(m *btModel) { m.openInfo(btModalErrors) },
+		"export":       func(m *btModel) { m.modal = btModalExport },
+		"login-wait":   func(m *btModel) { m.modal, m.login = btModalLogin, &btLogin{requested: true, startedAt: btClock} },
 		"login-qr": func(m *btModel) {
 			m.modal, m.login = btModalLogin, &btLogin{requested: true, startedAt: btClock}
 			m.snap.TSS.AuthURL = "https://login.tailscale.com/a/0123456789abcdef"

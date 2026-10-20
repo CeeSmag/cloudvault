@@ -192,7 +192,7 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"7":  {call: "do:open_web"},
 		"8":  {call: "do:restart"},
 		"9":  {call: "do:stop"},
-		"10": {modal: btModalEdit},
+		"10": {modal: btModalStorage},
 		"11": {modal: btModalEdit},
 		"12": {modal: btModalTrash},
 		"13": {modal: btModalHwAccel},

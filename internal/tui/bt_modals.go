@@ -42,6 +42,7 @@ type btConfirm struct {
 	lines  []string
 	accept string
 	action func(*btModel) tea.Cmd
+	cancel func(*btModel) tea.Cmd // Esc: nil just closes
 }
 
 // btTyped asks for a word to be typed out, for the things that cannot be
@@ -136,7 +137,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.scrub = nil, nil, nil, nil, nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.scrub, m.storage = nil, nil, nil, nil, nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -161,6 +162,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.trashKey(msg)
 	case btModalScrub:
 		return m.scrubKey(msg)
+	case btModalStorage:
+		return m.storageKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -250,6 +253,9 @@ func (m *btModel) confirmKey(msg tea.KeyPressMsg) tea.Cmd {
 		return action(m)
 	case "esc", "n", "q":
 		m.closeModal()
+		if c != nil && c.cancel != nil {
+			return c.cancel(m)
+		}
 	}
 	return nil
 }
@@ -415,6 +421,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.trashBox(cols, rows)
 	case btModalScrub:
 		return m.scrubBox(cols, rows)
+	case btModalStorage:
+		return m.storageBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:
@@ -482,7 +490,15 @@ func (m *btModel) confirmBox(cols, rows int) []string {
 	for _, line := range c.lines {
 		body = append(body, btWrap(line, inner)...)
 	}
-	body = append(body, "", stMuted.Render("Enter")+" "+c.accept+"    "+stMuted.Render("Esc")+" Cancel")
+	esc := "Cancel"
+	if c.cancel != nil {
+		esc = "Back"
+	}
+	if c.accept == "Back" {
+		body = append(body, "", stMuted.Render("Enter")+"/"+stMuted.Render("Esc")+" Back")
+	} else {
+		body = append(body, "", stMuted.Render("Enter")+" "+c.accept+"    "+stMuted.Render("Esc")+" "+esc)
+	}
 	return btClipHeight(btPopup(c.title, "", w, body), rows)
 }
 

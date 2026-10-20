@@ -21,15 +21,21 @@ import (
 
 func setupTestServer(t *testing.T) (*api.Server, http.Handler, string, string) {
 	t.Helper()
+	srv, _, handler, pass, root := setupTestServerWith(t, storage.Options{})
+	return srv, handler, pass, root
+}
+
+// setupTestServerWith is setupTestServer with storage options of the test's
+// choosing (the folders are always temporary); it also returns the storage.
+func setupTestServerWith(t *testing.T, opts storage.Options) (*api.Server, *storage.Storage, http.Handler, string, string) {
+	t.Helper()
 	tempDir := t.TempDir()
 	storeDir := filepath.Join(tempDir, "vault")
 	trashDir := filepath.Join(tempDir, "trash")
 	_ = os.MkdirAll(storeDir, 0755)
 
-	store, err := storage.New(storage.Options{
-		RootDir:  storeDir,
-		TrashDir: trashDir,
-	})
+	opts.RootDir, opts.TrashDir = storeDir, trashDir
+	store, err := storage.New(opts)
 	if err != nil {
 		t.Fatalf("failed to init storage: %v", err)
 	}
@@ -57,7 +63,7 @@ func setupTestServer(t *testing.T) (*api.Server, http.Handler, string, string) {
 		t.Fatalf("failed to create server: %v", err)
 	}
 
-	return srv, srv.Routes(), masterPass, storeDir
+	return srv, store, srv.Routes(), masterPass, storeDir
 }
 
 func loginAndGetToken(t *testing.T, handler http.Handler, password string) string {

@@ -34,6 +34,8 @@ var pingFeatures = []string{
 	"durable-writes", "resume-multipart", "damage-detection",
 	// a stalled upload request is cancelled by a newer one
 	"upload-takeover",
+	// writes stop at the owner's storage limit with 507 storage_full
+	"storage-limit",
 }
 
 // conditionalFeatures are documented flags that are announced only while the

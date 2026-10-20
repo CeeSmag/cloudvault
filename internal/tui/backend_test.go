@@ -3,8 +3,11 @@ package tui
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+
+	"cloudvault/internal/config"
 )
 
 // realTestBackend is the real backend on the temp home, with the service
@@ -145,5 +148,56 @@ func TestRealBackendSavesTheJunkFileFilter(t *testing.T) {
 	}
 	if !loadConfig().IgnoreOSJunk {
 		t.Error("a refused value must not change the setting")
+	}
+}
+
+// The storage settings are checked against the real disk of the temporary
+// storage folder before they are saved.
+func TestRealBackendStorageSettings(t *testing.T) {
+	b := realTestBackend(t)
+	facts, err := b.SpaceFacts()
+	if err != nil || facts.FreeBytes <= 0 {
+		t.Fatalf("SpaceFacts: %+v %v", facts, err)
+	}
+	freeMB := facts.FreeBytes >> 20
+	for key, value := range map[string]string{
+		setStorageLimit: "lots",
+		setDiskReserve:  "-1",
+	} {
+		if _, err := b.SetConfig(key, value); err == nil {
+			t.Errorf("%s=%q must be refused", key, value)
+		}
+	}
+	for _, value := range []string{"100MB", strconv.FormatInt(freeMB*4, 10)} {
+		if _, err := b.SetConfig(setStorageLimit, value); err == nil {
+			t.Errorf("storage limit %s must be refused", value)
+		}
+	}
+	for _, value := range []string{"499", strconv.FormatInt(freeMB+1024, 10)} {
+		if _, err := b.SetConfig(setDiskReserve, value); err == nil {
+			t.Errorf("reserve %s must be refused", value)
+		}
+	}
+	if got := loadConfig(); got.StorageLimitMB != 0 || got.DiskReserveMB != config.DefaultDiskReserveMB {
+		t.Fatalf("refused values were saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
+	}
+
+	if freeMB < 2*1024 {
+		t.Skipf("only %d MB free on the test disk", freeMB)
+	}
+	if msg, err := b.SetConfig(setDiskReserve, "500MB"); err != nil || !strings.Contains(msg, "500 MB") {
+		t.Fatalf("reserve 500MB: %q %v", msg, err)
+	}
+	if msg, err := b.SetConfig(setStorageLimit, "1GB"); err != nil || !strings.Contains(msg, "1 GB") {
+		t.Fatalf("limit 1GB: %q %v", msg, err)
+	}
+	if got := loadConfig(); got.StorageLimitMB != 1024 || got.DiskReserveMB != 500 {
+		t.Fatalf("saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
+	}
+	if msg, err := b.SetConfig(setStorageLimit, "0"); err != nil || !strings.Contains(msg, "Max Storage") {
+		t.Fatalf("Max Storage: %q %v", msg, err)
+	}
+	if got := loadConfig(); got.StorageLimitMB != 0 {
+		t.Fatalf("Max Storage was not saved: %d", got.StorageLimitMB)
 	}
 }

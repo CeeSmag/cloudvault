@@ -15,7 +15,10 @@ type StorageStats struct {
 	DiskFreeBytes        uint64 `json:"disk_free_bytes"`
 	DiskUsedBytes        uint64 `json:"disk_used_bytes"`
 	DiskReserveBytes     int64  `json:"disk_reserve_bytes"`
-	UploadAvailableBytes int64  `json:"upload_available_bytes"`
+	UploadAvailableBytes int64  `json:"upload_available_bytes"` // room left: see Room
+	StorageMode          string `json:"storage_mode"`           // "max" or "limit"
+	StorageLimitBytes    int64  `json:"storage_limit_bytes"`    // 0 in "max" mode
+	StorageUsedBytes     int64  `json:"storage_used_bytes"`     // files + trash (+ uploads arriving)
 	FileCount            int    `json:"file_count"`
 	DirCount             int    `json:"dir_count"`
 	TrashCount           int    `json:"trash_count"`
@@ -76,7 +79,20 @@ func (s *Storage) Stats() (StorageStats, error) {
 		}
 	}
 
-	available := max(s.UploadAvailableBytes(), 0)
+	available, _ := s.Room()
+	used, ok := s.UsedBytes()
+	if !ok {
+		// The running total is not ready yet; this walk is the best figure,
+		// and the room shown must not promise more than the limit allows.
+		used = totalBytes + trashBytes
+		if limit := s.limitBytes(); limit > 0 {
+			available = min(available, max(limit-used, 0))
+		}
+	}
+	mode := "max"
+	if s.limitBytes() > 0 {
+		mode = "limit"
+	}
 
 	return StorageStats{
 		TotalBytes:           totalBytes,
@@ -86,6 +102,9 @@ func (s *Storage) Stats() (StorageStats, error) {
 		DiskUsedBytes:        diskUsed,
 		DiskReserveBytes:     s.ReserveBytes(),
 		UploadAvailableBytes: available,
+		StorageMode:          mode,
+		StorageLimitBytes:    s.limitBytes(),
+		StorageUsedBytes:     used,
 		FileCount:            fileCount,
 		DirCount:             dirCount,
 		TrashCount:           len(trashedItems),

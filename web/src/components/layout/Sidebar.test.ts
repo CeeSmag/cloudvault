@@ -15,6 +15,9 @@ const stats = (extra: Partial<StorageStats> = {}): StorageStats => ({
   disk_used_bytes: 20 * 1024 ** 3,
   disk_reserve_bytes: 10 * 1024 ** 3,
   upload_available_bytes: 70 * 1024 ** 3,
+  storage_mode: 'max',
+  storage_limit_bytes: 0,
+  storage_used_bytes: 6 * 1024 ** 3,
   file_count: 42,
   dir_count: 7,
   trash_count: 3,
@@ -50,6 +53,31 @@ describe('Sidebar content', () => {
     expect(w.text()).toContain('100 GB')
     const bar = w.get('[style*="width"]')
     expect(bar.attributes('style')).toContain('20%') // 20 of 100 GB used
+  })
+
+  it('fills the bar up to the storage limit and says when it is full', async () => {
+    vi.spyOn(api, 'getStats').mockResolvedValue(
+      stats({ storage_mode: 'limit', storage_limit_bytes: 20 * 1024 ** 3, storage_used_bytes: 5 * 1024 ** 3 })
+    )
+    let w = sidebar()
+    await flushPromises()
+    expect(w.text()).toContain('20 GB limit')
+    expect(w.get('[style*="width"]').attributes('style')).toContain('25%')
+    expect(w.text()).not.toContain('Storage is full')
+    w.unmount()
+
+    vi.spyOn(api, 'getStats').mockResolvedValue(
+      stats({
+        storage_mode: 'limit',
+        storage_limit_bytes: 20 * 1024 ** 3,
+        storage_used_bytes: 20 * 1024 ** 3,
+        upload_available_bytes: 0
+      })
+    )
+    w = sidebar()
+    await flushPromises()
+    expect(w.text()).toContain('Storage is full')
+    expect(w.get('[style*="width"]').attributes('style')).toContain('100%')
   })
 
   it('shows the Tailscale state and copies the address over plain HTTP', async () => {

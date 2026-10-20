@@ -212,7 +212,7 @@ func TestMoveUploadIntoPlacePublishesWholeFileWithMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(root, "final.bin")
-	if err := store.MoveUploadIntoPlace(tmp, dest, store.NewReserveGuard()); err != nil {
+	if err := store.MoveUploadIntoPlace(tmp, dest); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {

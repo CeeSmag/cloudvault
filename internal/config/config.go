@@ -88,6 +88,7 @@ type Config struct {
 	ListenAddr        string `json:"listen_addr"`
 	StorageDir        string `json:"storage_dir"`
 	TrashDir          string `json:"trash_dir"`
+	StorageLimitMB    int64  `json:"storage_limit_mb"` // 0 = Max Storage (see storage_limits.go)
 	DiskReserveMB     int64  `json:"disk_reserve_mb"`
 	TrashTTLDays      int    `json:"trash_ttl_days"`
 	Debug             bool   `json:"debug"`
@@ -144,12 +145,6 @@ func NormalizeHardwareAccel(mode string) string {
 	}
 	return HWAccelAuto
 }
-
-// DefaultDiskReserveMB is the free space CloudVault never fills with
-// uploads: 10 GB kept for the system, so a full storage disk does not take
-// the machine down with it. Set disk_reserve_mb to 0 to switch it off (not
-// recommended).
-const DefaultDiskReserveMB = 10 * 1024
 
 // DefaultListenAddr listens on every network interface, so other devices on
 // the local network can reach CloudVault (http://<this-pc-ip>:8080). Use
@@ -212,6 +207,9 @@ func LoadConfig() *Config {
 	data, err := os.ReadFile(target)
 	if err == nil {
 		_ = json.Unmarshal(data, cfg)
+		for _, w := range decodeStorageSizes(data, cfg) {
+			logWarn("%s", w)
+		}
 		// An empty or legacy relative storage_dir falls back to the default folder
 		if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
 			home := GetUserHome()
@@ -247,6 +245,9 @@ func LoadConfig() *Config {
 		}
 	}
 	cfg.HardwareAccel = NormalizeHardwareAccel(cfg.HardwareAccel)
+	for _, w := range cfg.NormalizeStorage() {
+		logWarn("%s", w)
+	}
 	return cfg
 }
 
@@ -317,6 +318,8 @@ func SaveConfig(cfg *Config) error {
 }
 
 func saveConfigLocked(cfg *Config) error {
+	// Whatever wrote the values, the file never holds one out of range.
+	cfg.NormalizeStorage()
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

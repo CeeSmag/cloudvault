@@ -16,10 +16,7 @@ import (
 	"time"
 )
 
-const (
-	UploadTempPrefix     = ".cv-upload-"
-	reserveGuardInterval = 64 << 20
-)
+const UploadTempPrefix = ".cv-upload-"
 
 var (
 	ValidUploadIDRegex  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -175,7 +172,7 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 	if ok {
 		if time.Since(u.LastActivity) > activeUploadIdleTTL {
 			s.RemoveActiveUpload(uploadID)
-			_ = os.Remove(u.TmpPath)
+			s.RemoveSpool(u.TmpPath)
 			return nil
 		}
 		return u
@@ -185,7 +182,7 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 	if recovered, err := s.LoadUploadMeta(uploadID); err == nil && recovered != nil {
 		if time.Since(recovered.LastActivity) > activeUploadIdleTTL {
 			s.DeleteUploadMeta(uploadID)
-			_ = os.Remove(recovered.TmpPath)
+			s.RemoveSpool(recovered.TmpPath)
 			return nil
 		}
 		if s.reconcileSpool(recovered) {
@@ -213,16 +210,17 @@ func (s *Storage) reconcileSpool(u *ActiveUpload) bool {
 		return true
 	case fi.Size() > u.BytesRcvd:
 		if err := os.Truncate(u.TmpPath, u.BytesRcvd); err != nil {
-			_ = os.Remove(u.TmpPath)
+			s.RemoveSpool(u.TmpPath)
 			return false
 		}
+		s.usageRemoved(fi.Size() - u.BytesRcvd)
 		if err := SyncFile(u.TmpPath); err != nil {
-			_ = os.Remove(u.TmpPath)
+			s.RemoveSpool(u.TmpPath)
 			return false
 		}
 		return true
 	default:
-		_ = os.Remove(u.TmpPath)
+		s.RemoveSpool(u.TmpPath)
 		return false
 	}
 }
@@ -252,7 +250,7 @@ func (s *Storage) StartUpload(u *ActiveUpload) error {
 			continue
 		}
 		if ok && old.TmpPath != u.TmpPath {
-			_ = os.Remove(old.TmpPath)
+			s.RemoveSpool(old.TmpPath)
 		}
 		atomic.StoreInt32(&u.InProgress, 1)
 		activeUploads[u.UploadID] = u
@@ -301,7 +299,7 @@ func (s *Storage) ReapStaleUploadSpools() {
 	activeUploadsMu.Lock()
 	for id, u := range activeUploads {
 		if now.Sub(u.LastActivity) > activeUploadIdleTTL {
-			_ = os.Remove(u.TmpPath)
+			s.RemoveSpool(u.TmpPath)
 			s.DeleteUploadMeta(id)
 			delete(activeUploads, id)
 		}
@@ -342,7 +340,7 @@ func (s *Storage) ReapStaleUploadSpools() {
 		activeUploadsMu.RUnlock()
 
 		if !claimed {
-			_ = os.Remove(filepath.Join(spoolDir, name))
+			s.RemoveSpool(filepath.Join(spoolDir, name))
 		}
 	}
 }
@@ -363,105 +361,27 @@ func clampUint64(v uint64) int64 {
 	return int64(v)
 }
 
-func (s *Storage) ReserveBytes() int64 {
-	if s.diskReserveMB <= 0 {
-		return 0
-	}
-	return s.diskReserveMB * 1024 * 1024
-}
-
-func (s *Storage) UploadAvailableBytes() int64 {
-	_, avail, err := DiskUsage(s.rootDir)
-	if err != nil {
-		return -1
-	}
-	free := clampUint64(avail)
-	reserve := s.ReserveBytes()
-	if free <= reserve {
-		return 0
-	}
-	return free - reserve
-}
-
-func describeMB(mb int64) string {
-	if mb%1024 == 0 {
-		return fmt.Sprintf("%d GB", mb/1024)
-	}
-	return fmt.Sprintf("%d MB", mb)
-}
-
-func (s *Storage) DescribeReserve() string {
-	if s.diskReserveMB <= 0 {
-		return "none"
-	}
-	return describeMB(s.diskReserveMB)
-}
-
-// ReserveGuard monitors written bytes during upload to prevent reserve exhaustion.
-type ReserveGuard struct {
-	storage    *Storage
-	written    int64
-	nextCheck  int64
-	freeBefore int64
-}
-
-func (s *Storage) NewReserveGuard() *ReserveGuard {
-	free := s.UploadAvailableBytes()
-	return &ReserveGuard{
-		storage:    s,
-		nextCheck:  reserveGuardInterval,
-		freeBefore: free,
-	}
-}
-
-func (g *ReserveGuard) Track(n int) error {
-	if g == nil || g.storage == nil {
-		return nil
-	}
-	g.written += int64(n)
-	if g.freeBefore >= 0 && g.written > g.freeBefore {
-		return ErrReserveExhausted
-	}
-	if g.written < g.nextCheck {
-		return nil
-	}
-	g.nextCheck = g.written + reserveGuardInterval
-	free := g.storage.UploadAvailableBytes()
-	if free == 0 {
-		return ErrReserveExhausted
-	}
-	g.freeBefore = g.written + free
-	return nil
-}
-
-type GuardedWriter struct {
-	W io.Writer
-	G *ReserveGuard
-}
-
-func (gw GuardedWriter) Write(p []byte) (int, error) {
-	n, err := gw.W.Write(p)
-	if err != nil {
-		return n, err
-	}
-	if trackErr := gw.G.Track(n); trackErr != nil {
-		return n, trackErr
-	}
-	return n, nil
-}
-
 // MoveUploadIntoPlace publishes a finished spool file as destFile. The data is
 // flushed before the rename and the directory after it, so a crash leaves the
 // upload either fully in place or not there at all, never empty or truncated.
-func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGuard) error {
+//
+// The spool's bytes were counted while they arrived, so moving them changes
+// nothing in the storage folder's total; a file the upload replaces is taken
+// off it.
+func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) error {
 	if err := SyncFile(tmpPath); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmpPath, 0644); err != nil {
 		return fmt.Errorf("failed to set upload mode: %w", err)
 	}
+	var replaced int64
+	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
+		replaced = old.Size()
+	}
 	err := os.Rename(tmpPath, destFile)
 	if err == nil {
+		s.usageRemoved(replaced)
 		return syncRenameDirs(tmpPath, destFile)
 	}
 	if !errors.Is(err, syscall.EXDEV) {
@@ -473,13 +393,20 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGu
 		return err
 	}
 	defer src.Close()
+	// Across file systems the upload is copied, so for a moment it is on the
+	// disk twice; the copy must fit above the reserve.
+	if fi, err := src.Stat(); err == nil {
+		if left, err := s.diskLeft(); err != nil || fi.Size() > left-s.pendingBytes() {
+			return ErrReserveExhausted
+		}
+	}
 
 	out, err := os.CreateTemp(filepath.Dir(destFile), UploadTempPrefix+"*")
 	if err != nil {
 		return err
 	}
 	tmpCopy := out.Name()
-	_, copyErr := io.Copy(GuardedWriter{W: out, G: guard}, src)
+	_, copyErr := io.Copy(out, src)
 	if copyErr == nil {
 		copyErr = out.Sync()
 	}
@@ -498,6 +425,7 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string, guard *ReserveGu
 		return copyErr
 	}
 	_ = os.Remove(tmpPath)
+	s.usageRemoved(replaced)
 	return SyncDir(filepath.Dir(destFile))
 }
 

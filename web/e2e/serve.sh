@@ -55,7 +55,13 @@ printf 'inside the trip folder\n' > "$STORAGE/Photos/Trip/day1.txt"
 
 echo "e2e: serving $STORAGE on 127.0.0.1:$PORT (HOME=$TEST_HOME)" >&2
 
-# --disk-reserve 0 because the temp dir is often a small tmpfs.
+# The temp dir is often a small tmpfs, so the reserve is the smallest one
+# allowed (500 MB); with less room than that no upload would fit.
+free_kb="$(df -Pk "$STORAGE" | awk 'NR==2 {print $4}')"
+if [ "${free_kb:-0}" -lt $((600 * 1024)) ]; then
+  echo "e2e: the temporary folder has only $((free_kb / 1024)) MB free; at least 600 MB are needed" >&2
+  exit 1
+fi
 # Not exec: the shell has to outlive the server so the exit trap can remove the
 # temporary home. A stop signal is passed on to the server.
 "$BIN" \
@@ -64,7 +70,7 @@ echo "e2e: serving $STORAGE on 127.0.0.1:$PORT (HOME=$TEST_HOME)" >&2
   --addr "127.0.0.1:$PORT" \
   --dir "$STORAGE" \
   --trash-dir "$STORAGE/.trash" \
-  --disk-reserve 0 &
+  --disk-reserve 500MB &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' TERM INT
 wait "$server" || true

@@ -13,10 +13,17 @@ COOKIE_JAR="$(mktemp)"
 # Clean up previous test storage if exists
 rm -rf "$TEST_DIR" "$COOKIE_JAR"
 
+# The server keeps at least 500 MB of the disk free (the smallest reserve),
+# so a temporary folder with less room could not take a single upload.
+free_kb="$(df -Pk "$(dirname "$TEST_DIR")" | awk 'NR==2 {print $4}')"
+if [ "${free_kb:-0}" -lt $((600 * 1024)) ]; then
+    echo "smoke-test: the temporary folder has only $((free_kb / 1024)) MB free; at least 600 MB are needed" >&2
+    exit 1
+fi
+
 # Start CloudVault server in background. The test storage lives under a temp
-# HOME (often a small tmpfs), so the 10 GB free-space reserve is switched off
-# for the run; uploads are then bounded by the free space alone.
-"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 0 &
+# HOME (often a small tmpfs), so the reserve is the smallest one allowed.
+"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB &
 SERVER_PID=$!
 
 cleanup() {

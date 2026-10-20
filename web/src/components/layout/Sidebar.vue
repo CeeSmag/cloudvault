@@ -60,10 +60,22 @@ onUnmounted(() => {
 const isFilesActive = computed(() => route.path === '/')
 const isTrashActive = computed(() => route.path === '/trash')
 
+// With a storage limit the bar fills up to the limit; otherwise it is the
+// whole disk.
+const storageLimit = computed(() =>
+  systemStore.stats?.storage_mode === 'limit' ? systemStore.stats.storage_limit_bytes : 0
+)
+const storageFull = computed(() => !!systemStore.stats && systemStore.stats.upload_available_bytes <= 0)
+
 const diskUsagePercent = computed(() => {
-  if (!systemStore.stats || !systemStore.stats.disk_total_bytes) return 0
-  const used = systemStore.stats.disk_used_bytes || systemStore.stats.vault_bytes
-  return Math.min(100, Math.round((used / systemStore.stats.disk_total_bytes) * 100))
+  const stats = systemStore.stats
+  if (!stats) return 0
+  if (storageLimit.value > 0) {
+    return Math.min(100, Math.round((stats.storage_used_bytes / storageLimit.value) * 100))
+  }
+  if (!stats.disk_total_bytes) return 0
+  const used = stats.disk_used_bytes || stats.vault_bytes
+  return Math.min(100, Math.round((used / stats.disk_total_bytes) * 100))
 })
 
 function navigateTo(path: string) {
@@ -192,16 +204,21 @@ async function copyTailscaleUrl() {
           </div>
           <div class="w-full bg-vault-800 h-1.5 rounded-full overflow-hidden mb-1">
             <div
-              class="bg-linear-to-r from-primary-500 to-indigo-400 h-full rounded-full transition-all duration-500"
+              class="h-full rounded-full transition-all duration-500"
+              :class="storageFull ? 'bg-red-500' : 'bg-linear-to-r from-primary-500 to-indigo-400'"
               :style="{ width: `${diskUsagePercent || 15}%` }"
             ></div>
           </div>
           <div class="flex justify-between text-[10px] text-slate-500">
             <span>{{ systemStore.stats?.file_count || 0 }} files, {{ systemStore.stats?.dir_count || 0 }} folders</span>
-            <span v-if="systemStore.stats?.disk_total_bytes">
+            <span v-if="storageLimit > 0">{{ formatBytes(storageLimit) }} limit</span>
+            <span v-else-if="systemStore.stats?.disk_total_bytes">
               {{ formatBytes(systemStore.stats.disk_total_bytes) }}
             </span>
           </div>
+          <p v-if="storageFull" class="mt-1 text-[10px] text-red-400">
+            Storage is full. Delete files or empty the trash.
+          </p>
         </div>
 
         <!-- Tailscale Mesh Badge -->

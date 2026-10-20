@@ -42,8 +42,17 @@ export interface StorageStats {
   disk_used_bytes: number
   /** Space kept free for the system; uploads never use it. */
   disk_reserve_bytes: number
-  /** disk_free_bytes minus disk_reserve_bytes: what uploads may still use. */
+  /**
+   * What can still be stored: the free disk space minus the reserve, or less
+   * when the storage limit is closer.
+   */
   upload_available_bytes: number
+  /** "limit" when the owner capped the storage folder, "max" otherwise. */
+  storage_mode: 'max' | 'limit'
+  /** The cap on what the storage folder holds (0 in "max" mode). */
+  storage_limit_bytes: number
+  /** What the storage folder holds: files and trash. */
+  storage_used_bytes: number
   file_count: number
   dir_count: number
   trash_count: number

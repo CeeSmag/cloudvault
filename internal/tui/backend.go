@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/storage"
 )
 
 // dashBackend is everything the dashboard needs from the outside world.
@@ -36,6 +40,9 @@ type dashBackend interface {
 	// a message for the footer (or an error to show in the editor).
 	Config() Config
 	SetConfig(key, value string) (string, error)
+	// SpaceFacts measures the disk the storage folder is on, for checking
+	// the storage settings against it.
+	SpaceFacts() (config.SpaceFacts, error)
 
 	// Actions. Those for which NeedsSudo is true run `sudo -n`; the UI makes
 	// sure credentials are cached first (SudoReady / SudoAuth, the only
@@ -101,6 +108,8 @@ const (
 	setPassword      = "master_password"
 	setStorage       = "storage_dir"
 	setListen        = "listen_addr"
+	setStorageLimit  = "storage_limit_mb"
+	setDiskReserve   = "disk_reserve_mb"
 	setTrashTTL      = "trash_ttl_days"
 	setHardwareAccel = "hardware_accel"
 	setIgnoreJunk    = "ignore_os_junk"
@@ -149,6 +158,21 @@ func (b *realBackend) Refresh() {
 // Config returns the current settings (re-read from disk on Refresh and
 // after every change).
 func (b *realBackend) Config() Config { return *b.data.cfg.Load() }
+
+// SpaceFacts reads the free space of the storage disk now; what the folder
+// holds comes from the last walk of the vault collector (-1 until it ran).
+func (b *realBackend) SpaceFacts() (config.SpaceFacts, error) {
+	cfg := b.Config()
+	_, avail, err := storage.DiskUsage(resolveStorageDir(cfg.StorageDir))
+	if err != nil {
+		return config.SpaceFacts{}, fmt.Errorf("reading the free disk space: %w", err)
+	}
+	facts := config.SpaceFacts{FreeBytes: int64(min(avail, math.MaxInt64)), UsedBytes: -1}
+	if v := b.Snapshot().Vault; v.Ready {
+		facts.UsedBytes = v.VaultBytes + v.TrashBytes
+	}
+	return facts, nil
+}
 
 func (b *realBackend) reload() { b.data.setConfig(loadConfig()) }
 
@@ -408,6 +432,47 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 			msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [5] Local Network Access → [2].", op, np)
 		}
 		return msg, nil
+	case setStorageLimit:
+		mb, err := config.ParseSizeMB(value)
+		if err != nil {
+			return "", err
+		}
+		if mb > 0 {
+			facts, err := b.SpaceFacts()
+			if err != nil {
+				return "", err
+			}
+			// Below what is stored is allowed (the dashboard warned); out of
+			// range is not.
+			if err := config.CheckStorageLimit(mb, cfg.DiskReserveMB, facts); err != nil {
+				return "", err
+			}
+		}
+		cfg.StorageLimitMB = mb
+		if err := save(); err != nil {
+			return "", err
+		}
+		if mb == 0 {
+			return fmt.Sprintf("Max Storage: the folder may use the free disk space minus the %s reserve.", config.FormatMB(cfg.DiskReserveMB)), nil
+		}
+		return fmt.Sprintf("Storage limit set to %s.", config.FormatMB(mb)), nil
+	case setDiskReserve:
+		mb, err := config.ParseSizeMB(value)
+		if err != nil {
+			return "", err
+		}
+		facts, err := b.SpaceFacts()
+		if err != nil {
+			return "", err
+		}
+		if err := config.CheckReserve(mb, facts); err != nil {
+			return "", err
+		}
+		cfg.DiskReserveMB = mb
+		if err := save(); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Reserve set to %s of free disk space.", config.FormatMB(mb)), nil
 	case setTrashTTL:
 		days, err := strconv.Atoi(value)
 		if err != nil || days <= 0 {

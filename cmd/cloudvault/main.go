@@ -40,7 +40,8 @@ var (
 	listenAddr       string
 	rootDir          string
 	trashDirPath     string
-	diskReserveMB    int64
+	storageLimitArg  string
+	diskReserveArg   string
 	forceDashboard   bool
 	forceServer      bool
 	forceDebug       bool
@@ -62,7 +63,8 @@ func main() {
 	for _, name := range retiredFlags {
 		flag.String(name, "", "")
 	}
-	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
+	flag.StringVar(&storageLimitArg, "storage-limit", "", "Most the storage folder may hold, e.g. 20GB or 500MB (0 = Max Storage: the free disk space minus the reserve; at least 500MB otherwise)")
+	flag.StringVar(&diskReserveArg, "disk-reserve", "", "Free disk space that is never used, e.g. 1GB (at least 500MB)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging (opens live logs directly in dashboard mode)")
@@ -125,9 +127,26 @@ func main() {
 	if trashDirPath != "" {
 		cfg.TrashDir = trashDirPath
 	}
-	// -1 means the flag was not passed; --disk-reserve 0 asks for no reserve.
-	if diskReserveMB >= 0 {
-		cfg.DiskReserveMB = diskReserveMB
+	// A size flag that cannot be read is an error, not a guess; one out of
+	// range is brought into range with a warning, like the saved setting.
+	if storageLimitArg != "" {
+		mb, err := config.ParseSizeMB(storageLimitArg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "--storage-limit: %v\n", err)
+			os.Exit(2)
+		}
+		cfg.StorageLimitMB = mb
+	}
+	if diskReserveArg != "" {
+		mb, err := config.ParseSizeMB(diskReserveArg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "--disk-reserve: %v\n", err)
+			os.Exit(2)
+		}
+		cfg.DiskReserveMB = mb
+	}
+	for _, w := range cfg.NormalizeStorage() {
+		log.Printf("Warning: %s", w)
 	}
 	if forceDebug {
 		cfg.Debug = true
@@ -161,7 +180,6 @@ func main() {
 	listenAddr = cfg.ListenAddr
 	rootDir = cfg.StorageDir
 	trashDirPath = cfg.TrashDir
-	diskReserveMB = cfg.DiskReserveMB
 
 	if masterPassword == "" {
 		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
@@ -188,11 +206,12 @@ func runServer(cfg *config.Config) {
 	}
 
 	store, err := storage.New(storage.Options{
-		RootDir:       rootDir,
-		TrashDir:      trashDirPath,
-		DiskReserveMB: diskReserveMB,
-		TrashTTLDays:  ttlDays,
-		IgnoreOSJunk:  cfg.IgnoreOSJunk,
+		RootDir:        rootDir,
+		TrashDir:       trashDirPath,
+		StorageLimitMB: cfg.StorageLimitMB,
+		DiskReserveMB:  cfg.DiskReserveMB,
+		TrashTTLDays:   ttlDays,
+		IgnoreOSJunk:   cfg.IgnoreOSJunk,
 	})
 	if err != nil {
 		log.Fatalf("Failed to initialize storage: %v", err)
@@ -200,6 +219,7 @@ func runServer(cfg *config.Config) {
 
 	stopCleaners := make(chan struct{})
 	store.StartTrashCleanerWorker(stopCleaners)
+	store.StartUsageWorker(stopCleaners)
 	if cfg.IntegrityScrub {
 		store.StartScrubWorker(stopCleaners, storage.ScrubOptions{
 			OnDamaged: func(rel string, res storage.ChecksumResult) {
@@ -256,6 +276,7 @@ func runServer(cfg *config.Config) {
 	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
 	log.Printf("  Storage:    %s                                    ", rootDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
+	log.Printf("  Limit:      %s                                    ", store.DescribeLimit())
 	log.Printf("  Reserve:    %s kept free on the disk              ", store.DescribeReserve())
 	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
 	log.Printf("====================================================")

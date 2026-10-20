@@ -208,6 +208,7 @@ func (s *Storage) DeletePermanentlyFromTrash(id string) error {
 
 	_ = os.RemoveAll(srcPath)
 	_ = os.Remove(manifestPath)
+	s.UsageChanged()
 	return nil
 }
 
@@ -228,6 +229,7 @@ func (s *Storage) EmptyTrash() error {
 		p := filepath.Join(s.trashDir, entry.Name())
 		_ = os.RemoveAll(p)
 	}
+	s.UsageChanged()
 	return nil
 }
 
@@ -272,6 +274,7 @@ func (s *Storage) PurgeExpiredTrash() int {
 				_ = os.RemoveAll(itemPath)
 				_ = os.Remove(manifestPath)
 				purgedCount++
+				s.UsageChanged()
 				log.Printf("[Trash Cleaner] Purged expired trash item: %s (original: %s, deleted: %s)", item.Name, item.OriginalPath, time.Unix(item.DeletedAt, 0).Format(time.RFC3339))
 			}
 		}

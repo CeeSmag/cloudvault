@@ -161,7 +161,7 @@ func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		if err := s.storage.CreateFile(targetRel, []byte(req.Content)); err != nil {
-			WriteFSError(w, r, err, "Failed to create file")
+			s.writeFSError(w, r, err, "Failed to create file")
 			return
 		}
 	}
@@ -241,7 +241,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 	if req.Src != "" {
 		newETag, err := s.storage.Copy(req.Src, req.Dest, ifMatch)
 		if err != nil {
-			WriteFSError(w, r, err, "Failed to copy item")
+			s.writeFSError(w, r, err, "Failed to copy item")
 			return
 		}
 		resp := map[string]any{"success": true}
@@ -255,7 +255,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.storage.CopyMultiple(req.Paths, req.Dest); err != nil {
-		WriteFSError(w, r, err, "Failed to copy items")
+		s.writeFSError(w, r, err, "Failed to copy items")
 		return
 	}
 
@@ -563,7 +563,7 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 		ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
 		newETag, err := s.storage.WriteFile(req.Path, []byte(req.Content), ifMatch)
 		if err != nil {
-			WriteFSError(w, r, err, "Failed to save file")
+			s.writeFSError(w, r, err, "Failed to save file")
 			return
 		}
 		resp := map[string]any{"success": true}
@@ -615,6 +615,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"disk_used_bytes":        stats.DiskUsedBytes,
 		"disk_reserve_bytes":     stats.DiskReserveBytes,
 		"upload_available_bytes": stats.UploadAvailableBytes,
+		"storage_mode":           stats.StorageMode,
+		"storage_limit_bytes":    stats.StorageLimitBytes,
+		"storage_used_bytes":     stats.StorageUsedBytes,
 		"file_count":             stats.FileCount,
 		"dir_count":              stats.DirCount,
 		"trash_count":            stats.TrashCount,

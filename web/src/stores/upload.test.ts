@@ -219,10 +219,12 @@ describe('uploads respect what the server has room for', () => {
     vi.spyOn(api, 'createFolder').mockResolvedValue({ success: true, path: '' })
   })
 
-  function stats(available: number, reserve: number) {
+  function stats(available: number, reserve: number, limit = 0) {
     vi.spyOn(api, 'getStats').mockResolvedValue({
       upload_available_bytes: available,
-      disk_reserve_bytes: reserve
+      disk_reserve_bytes: reserve,
+      storage_mode: limit > 0 ? 'limit' : 'max',
+      storage_limit_bytes: limit
     } as never)
   }
 
@@ -239,6 +241,25 @@ describe('uploads respect what the server has room for', () => {
     expect(store.queue[0].status).toBe('failed')
     expect(store.queue[0].error).toContain('Not enough space')
     expect(store.queue[0].error).toContain('kept for the system')
+  })
+
+  it('says the storage is full when the storage limit is reached', async () => {
+    stats(0, 10 * 1024, 20 * 1024 ** 3)
+    const store = useUploadStore()
+    await store.enqueueSources([bigSrc('any.bin', 4096)], '/')
+    await flushPromises()
+    expect(sent).toHaveLength(0)
+    expect(store.queue[0].error).toContain('Storage is full')
+    expect(store.queue[0].error).toContain('20 GB storage limit')
+  })
+
+  it('names the storage limit when a file does not fit under it', async () => {
+    stats(1024, 10 * 1024, 20 * 1024 ** 3)
+    const store = useUploadStore()
+    await store.enqueueSources([bigSrc('big.bin', 4096)], '/')
+    await flushPromises()
+    expect(store.queue[0].error).toContain('Not enough space')
+    expect(store.queue[0].error).toContain('under the 20 GB storage limit')
   })
 
   it('uploads a file that fits in the free space', async () => {

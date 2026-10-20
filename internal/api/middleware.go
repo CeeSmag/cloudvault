@@ -68,9 +68,22 @@ func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg 
 		WriteErrorCode(w, r, http.StatusConflict, "Destination item already exists", "destination_exists")
 	case errors.Is(err, storage.ErrETagMismatch):
 		WriteETagMismatch(w, r)
+	case errors.Is(err, storage.ErrStorageFull):
+		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Storage is full: the storage limit is reached", "storage_full")
+	case errors.Is(err, storage.ErrReserveExhausted):
+		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free disk space on the server", "insufficient_storage")
 	default:
 		WriteErrorCode(w, r, http.StatusInternalServerError, defaultMsg, "internal_error")
 	}
+}
+
+// writeFSError is WriteFSError that also names the storage limit when a
+// write did not fit under it.
+func (s *Server) writeFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {
+	if s.writeNoRoom(w, r, err) {
+		return
+	}
+	WriteFSError(w, r, err, defaultMsg)
 }
 
 func WriteETagMismatch(w http.ResponseWriter, r *http.Request) {

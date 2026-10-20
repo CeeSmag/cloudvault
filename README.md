@@ -85,13 +85,13 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions ┌───┐ [6 tools] ┌───────────────────────╮  ╭─┐ Settings ┌───┐ [5 options] ┌──────────────────────────╮
-│   [7]  Open Web App       [o]                           │  │   [11] Keep Deleted Files   [30 days]                   │
-│   [8]  Restart Server     [r]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
-│   [9]  Stop Server        [x]                           │  │   [14] Junk File Filter     [ON]                        │
-│   [12] Trash              [1.2 GB]                      │  │   [17] Reset All Settings   [Caution]                   │
-│   [15] Integrity Check    [ON]                          │  │   [99] Uninstall CloudVault [Danger]                    │
-│   [16] Diagnostics & Logs [d · debug log OFF]           │  │                                                         │
+╭─┐ Quick Actions ┌───┐ [6 tools] ┌───────────────────────╮  ╭─┐ Settings ┌───┐ [6 options] ┌──────────────────────────╮
+│   [7]  Open Web App       [o]                           │  │   [10] Storage Limits       [Max · 1 GB reserve]        │
+│   [8]  Restart Server     [r]                           │  │   [11] Keep Deleted Files   [30 days]                   │
+│   [9]  Stop Server        [x]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
+│   [12] Trash              [1.2 GB]                      │  │   [14] Junk File Filter     [ON]                        │
+│   [15] Integrity Check    [ON]                          │  │   [17] Reset All Settings   [Caution]                   │
+│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [99] Uninstall CloudVault [Danger]                    │
 ╰─┘ ↵ open • Tab next panel └─────────────────────────────╯  ╰─┘ ↵ open • [99] uninstall └─────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
@@ -110,9 +110,9 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) runs and checks the server, and **Settings** (`[11]`, `[13]`, `[14]`, `[17]`, `[99]`) changes how it behaves and holds the dangerous options. The two sit side by side on wide terminals and stack on narrower ones. No option appears in two lists or in a sub-menu as well.
+The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) runs and checks the server, and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[17]`, `[99]`) changes how it behaves and holds the dangerous options. The two sit side by side on wide terminals and stack on narrower ones. No option appears in two lists or in a sub-menu as well.
 
-**Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the 10 GB reserve that uploads keep, the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
+**Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the reserve, or less when a storage limit is closer (see `[10] Storage Limits`), the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
 
 | Key | Action | Description |
 |---|---|---|
@@ -125,6 +125,7 @@ The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order
 | `[7]` / `[o]` | **Open Web App** | Opens the web app in your default browser (`xdg-open`). |
 | `[8]` / `[r]` | **Restart Server** | Restarts `cloudvault.service`, e.g. after changing the password or storage folder. |
 | `[9]` / `[x]` | **Stop Server** | Stops `cloudvault.service`; start at boot is unchanged. |
+| `[10]` | **Storage Limits** | How much of the disk CloudVault may fill. A pop-up explains it and offers three choices: `[1]` **Max Storage** (the default) lets the storage folder use the free disk space minus the reserve; `[2]` **Storage Limit** caps what the folder holds, its files and its trash together (e.g. `20GB`); `[3]` **Reserve Limit** is the disk space always kept free for the system (default 1 GB). Both sizes are at least 500 MB, and they are checked against the disk as it is now: a limit cannot be more than what is stored plus the free space minus the reserve, a reserve not more than the free space. A value out of range opens a warning that offers the nearest allowed one (`Esc` goes back to correct it); a limit below what is already stored, or a reserve that leaves the limit out of reach, asks first. When there is no room, uploads, copies and saves are refused with "storage is full" (`507 storage_full`); nothing is ever deleted. A file of any size is accepted while it fits. The badge shows the mode and turns amber when under 5% is left and red when full. Saving restarts the server. |
 | `[11]` | **Keep Deleted Files** | Days files stay in the trash before they are removed for good (default 30). |
 | `[12]` | **Trash** | Shows how much the trash holds and opens a pop-up that explains what the trash is, with two choices: `[1]` **Delete Trash** removes everything in it for good after you type `delete` (a running server does it itself; files that are not in the trash are never touched), and `[2]` **Restore Trash**, which is listed but does nothing yet. |
 | `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
@@ -261,7 +262,8 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "listen_addr": "0.0.0.0:8080",
   "storage_dir": "/home/user/VaultStorage",
   "trash_dir": "/home/user/VaultStorage/.trash",
-  "disk_reserve_mb": 10240,
+  "storage_limit_mb": 0,
+  "disk_reserve_mb": 1024,
   "trash_ttl_days": 30,
   "integrity_scrub": true,
   "tailscale_enabled": true,
@@ -278,7 +280,8 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `listen_addr` | String | Network address and listening port. Default `0.0.0.0:8080` (all networks); `127.0.0.1:8080` limits access to this computer. |
 | `storage_dir` | String | Root directory for file storage (defaults to `~/VaultStorage`; an older `~/cloudvault` that already holds a storage keeps being used). |
 | `trash_dir` | String | Directory where trashed files and metadata manifests are staged. |
-| `disk_reserve_mb` | Integer | Free space never used by uploads, in megabytes (default `10240`, i.e. 10 GB), so a full storage disk cannot take the system down. `0` switches the reserve off (not recommended). |
+| `storage_limit_mb` | Integer or size | The most the storage folder may hold (files and trash), in megabytes or as a size such as `"20GB"`. `0` (the default) is Max Storage: the free disk space minus the reserve. Otherwise at least `500`; a smaller or negative value is corrected when the file is read, with a warning in the log. |
+| `disk_reserve_mb` | Integer or size | Free disk space that is never used, in megabytes (default `1024`, i.e. 1 GB), so a full storage folder cannot take the system down. At least `500`; a smaller value (including `0`) is raised to 500 with a warning. A value that is not a size falls back to the default. |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
 | `integrity_scrub` | Boolean | Slowly re-read stored files and compare them with their recorded SHA-256 to find silent disk damage (default `true`; the dashboard's `[15] Integrity Check` switches it and restarts the server). |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
@@ -308,7 +311,8 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `--addr` | `:8080` | Network address and listening port. |
 | `--dir` | `~/VaultStorage` | Host OS directory where files are stored. |
 | `--trash-dir` | `<dir>/.trash` | Staging path for trashed files with 30-day retention. |
-| `--disk-reserve` | `10240` | Free disk space, in megabytes, that uploads never use; `0` switches the reserve off. Files of any size are accepted while they fit. |
+| `--storage-limit` | `0` | The most the storage folder may hold, e.g. `20GB` (a bare number is megabytes); `0` is Max Storage. At least `500MB` otherwise. |
+| `--disk-reserve` | `1GB` | Free disk space that is never used, e.g. `1GB`; at least `500MB` (smaller values are raised, with a warning). Files of any size are accepted while they fit. |
 | `--debug`, `--livedebug` | `false` | Enable verbose diagnostic logging (opens live streaming logs directly in dashboard mode). |
 
 ---

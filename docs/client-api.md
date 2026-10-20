@@ -74,6 +74,7 @@ Host: 192.0.2.10:8080
 | `durable-writes` | Uploads and saves are flushed to disk before they are acknowledged. |
 | `damage-detection` | A refresh that finds bytes different from the recorded checksum (same size and time) keeps the record and marks the file damaged. `GET /api/fs/checksum` answers `changed`, `damaged`, `previous_sha256`; `GET /api/fs/properties` has `damaged`; `/api/fs/raw` and `/files/*` send `X-CloudVault-Damaged: 1`; `POST /api/fs/checksum?refresh=1&accept=1` adopts the bytes on disk. See 4.9. |
 | `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
+| `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
 
 ---
 
@@ -547,8 +548,11 @@ GET /api/fs/stats HTTP/1.1
   "disk_total_bytes": 1000000000000,
   "disk_used_bytes": 450000000000,
   "disk_free_bytes": 550000000000,
-  "disk_reserve_bytes": 10737418240,
-  "upload_available_bytes": 539262581760,
+  "disk_reserve_bytes": 1073741824,
+  "upload_available_bytes": 86870912000,
+  "storage_mode": "limit",
+  "storage_limit_bytes": 536870912000,
+  "storage_used_bytes": 450000000000,
   "vault_bytes": 420000000000,
   "file_count": 14200,
   "dir_count": 850,
@@ -558,8 +562,8 @@ GET /api/fs/stats HTTP/1.1
 ```
 
 #### Space Calculation Guidelines for Clients
-1. **Available Space**: Use `upload_available_bytes` (`disk_free_bytes` minus the 10 GB system reserve). Do not use `disk_free_bytes` directly, as uploads will be rejected before the disk is 100% full to protect system stability.
-2. **File Size**: There is no per-file size limit. A file of any size is accepted while it fits in `upload_available_bytes`; one that does not is refused with `507 insufficient_storage` before its data is read when the request declares its length, or as soon as the space runs out otherwise.
+1. **Available Space**: Use `upload_available_bytes`: the room left for new data. It is `disk_free_bytes` minus the system reserve (`disk_reserve_bytes`, 1 GB by default, never less than 500 MB), or less when the owner set a storage limit and it is closer (`storage_mode: "limit"`: at most `storage_limit_bytes − storage_used_bytes`, where `storage_used_bytes` counts files and trash). Do not use `disk_free_bytes` directly, as uploads will be rejected before the disk is 100% full to protect system stability. With `storage_mode: "max"` there is no cap of its own and `storage_limit_bytes` is `0`.
+2. **File Size**: There is no per-file size limit. A file of any size is accepted while it fits in `upload_available_bytes`; one that does not is refused with `507 storage_full` (the storage limit) or `507 insufficient_storage` (the disk) before its data is read when the request declares its length (`Upload-Length`, or `Content-Length`), or as soon as the room runs out otherwise.
 3. **Capacity Display**: Display total capacity as used + free, with free = `upload_available_bytes`. Used space is `vault_bytes`, and clients may add `trash_bytes` to it: the trash still takes disk space until it is emptied or expires. `vault_bytes` never includes `.trash` or `.cache`, so the two figures do not overlap. Do not use `disk_total_bytes` or `disk_used_bytes` for a drive's size; they describe the whole server disk, not the vault.
 
 ### 4.9. File Integrity & Checksums
@@ -653,4 +657,5 @@ All error responses return a standardized JSON structure:
 | `422` | `size_mismatch` | The uploaded size differs from the declared `Upload-Length`. The session was deleted; upload again from the start. |
 | `422` | `checksum_mismatch` | The uploaded data does not match the declared SHA-256. The session was deleted; upload again from the start. |
 | `429` | `rate_limited` | Too many failed sign-in attempts. Back off for `Retry-After` seconds. |
-| `507` | `insufficient_storage`| Server storage disk is full or reserve is exhausted. Alert user to free disk space. |
+| `507` | `storage_full` | The storage folder reached the owner's storage limit (`storage-limit`). Nothing more is accepted until files are deleted or the trash is emptied. A resumable session refused before it took data is kept; one that ran out mid-transfer is dropped. |
+| `507` | `insufficient_storage`| The server disk is down to its reserve, or its free space cannot be read. Alert user to free disk space. |

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"os"
 	"path/filepath"
@@ -19,20 +20,23 @@ import (
 )
 
 type Storage struct {
-	rootDir       string
-	trashDir      string
-	diskReserveMB int64
-	trashTTLDays  int
-	trashMu       sync.Mutex
-	scrub         scrubState
+	rootDir        string
+	trashDir       string
+	storageLimitMB int64 // 0 = Max Storage (see quota.go)
+	diskReserveMB  int64
+	trashTTLDays   int
+	trashMu        sync.Mutex
+	scrub          scrubState
+	use            usage
 }
 
 type Options struct {
-	RootDir       string
-	TrashDir      string
-	DiskReserveMB int64
-	TrashTTLDays  int
-	IgnoreOSJunk  bool
+	RootDir        string
+	TrashDir       string
+	StorageLimitMB int64
+	DiskReserveMB  int64
+	TrashTTLDays   int
+	IgnoreOSJunk   bool
 }
 
 // New creates and initializes a Storage instance.
@@ -57,12 +61,15 @@ func New(opts Options) (*Storage, error) {
 	}
 	junk.SetIgnoreOSJunk(opts.IgnoreOSJunk)
 
-	return &Storage{
-		rootDir:       cleanRoot,
-		trashDir:      filepath.Clean(trashDir),
-		diskReserveMB: opts.DiskReserveMB,
-		trashTTLDays:  ttl,
-	}, nil
+	st := &Storage{
+		rootDir:        cleanRoot,
+		trashDir:       filepath.Clean(trashDir),
+		storageLimitMB: opts.StorageLimitMB,
+		diskReserveMB:  opts.DiskReserveMB,
+		trashTTLDays:   ttl,
+	}
+	st.use.dirty = make(chan struct{}, 1)
+	return st, nil
 }
 
 func (s *Storage) RootDir() string {
@@ -352,9 +359,17 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
+	if len(content) > 0 {
+		res, err := s.Reserve(int64(len(content)))
+		if err != nil {
+			return err
+		}
+		defer res.Release()
+	}
 	if err := os.WriteFile(destPath, content, 0644); err != nil {
 		return err
 	}
+	s.usageAdded(int64(len(content)))
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
 	return nil
 }
@@ -406,7 +421,7 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err err
 	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
-	if err := s.CopyInternal(srcPath, finalDest); err != nil {
+	if err := s.copyCounted(srcPath, finalDest); err != nil {
 		return "", err
 	}
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
@@ -415,7 +430,9 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err err
 	return newETag, nil
 }
 
-// CopyMultiple copies multiple relative paths into destRel.
+// CopyMultiple copies multiple relative paths into destRel. Items that
+// cannot be copied are skipped, except when there is no room: then it stops
+// and says so (ErrStorageFull or ErrReserveExhausted).
 func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
 	destPath, err := s.SafePath(destRel)
 	if err != nil {
@@ -427,13 +444,48 @@ func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
 			continue
 		}
 		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		_ = s.CopyInternal(srcPath, finalDest)
+		if err := s.copyCounted(srcPath, finalDest); errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
+			return err
+		}
 	}
 	return nil
 }
 
-// CopyInternal copies a file or directory tree from srcPath to destPath preserving modes and timestamps.
+// copyCounted copies like CopyInternal, after making sure the copy fits:
+// it adds bytes to the storage folder, unlike a move.
+func (s *Storage) copyCounted(srcPath, destPath string) error {
+	res, err := s.Reserve(treeSize(srcPath))
+	if err != nil {
+		return err
+	}
+	defer res.Release()
+	return s.copyTree(srcPath, destPath, res)
+}
+
+// treeSize adds up the regular files under path (or path itself).
+func treeSize(path string) int64 {
+	var total int64
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+// CopyInternal copies a file or directory tree from srcPath to destPath
+// preserving modes and timestamps. It is how a move between file systems
+// works, so it does not count against the storage limit (see copyCounted).
 func (s *Storage) CopyInternal(srcPath, destPath string) error {
+	return s.copyTree(srcPath, destPath, nil)
+}
+
+// copyTree copies srcPath to destPath, counting what it writes on res (nil:
+// not counted). A file it could not finish is removed.
+func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
 	cleanSrc := filepath.Clean(srcPath)
 	cleanDest := filepath.Clean(destPath)
 
@@ -448,13 +500,25 @@ func (s *Storage) CopyInternal(srcPath, destPath string) error {
 		}
 		defer srcF.Close()
 
+		var replaced int64
+		if old, err := os.Lstat(dst); err == nil && old.Mode().IsRegular() {
+			replaced = old.Size()
+		}
 		dstF, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 		if err != nil {
 			return err
 		}
 		defer dstF.Close()
+		if res != nil {
+			s.usageRemoved(replaced)
+		}
 
-		if _, err := io.Copy(dstF, srcF); err != nil {
+		if _, err := io.Copy(GuardedWriter{W: dstF, G: res}, srcF); err != nil {
+			_ = os.Remove(dst)
+			if res != nil {
+				// What was written is gone again.
+				s.UsageChanged()
+			}
 			return err
 		}
 		if err := dstF.Sync(); err != nil {
@@ -531,6 +595,7 @@ func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (n
 				return "", ErrDestinationExists
 			}
 			_ = os.RemoveAll(finalDest)
+			s.UsageChanged()
 		}
 	}
 
@@ -588,6 +653,7 @@ func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool)
 					continue
 				}
 				_ = os.RemoveAll(finalDest)
+				s.UsageChanged()
 			}
 		}
 		if err := os.Rename(srcPath, finalDest); err != nil {
@@ -611,6 +677,7 @@ func (s *Storage) RemovePermanently(relPath string) error {
 	if filepath.Clean(fullPath) == filepath.Clean(s.rootDir) {
 		return ErrDeleteRoot
 	}
+	defer s.UsageChanged()
 	return os.RemoveAll(fullPath)
 }
 
@@ -682,9 +749,24 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 			return "", ErrETagMismatch
 		}
 	}
+	var before int64
+	if info, err := os.Lstat(fullPath); err == nil && info.Mode().IsRegular() {
+		before = info.Size()
+	}
+	// Only growth needs room: a save that keeps or shrinks a file always
+	// works, also when the storage is full.
+	if grow := int64(len(content)) - before; grow > 0 {
+		res, err := s.Reserve(grow)
+		if err != nil {
+			return "", err
+		}
+		defer res.Release()
+	}
 	if err := WriteFileAtomic(fullPath, content, 0644); err != nil {
 		return "", err
 	}
+	s.usageAdded(int64(len(content)))
+	s.usageRemoved(before)
 	if info, err := os.Stat(fullPath); err == nil {
 		newETag = FileETag(info)
 	}

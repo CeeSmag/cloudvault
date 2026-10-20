@@ -129,7 +129,7 @@ loop:
 
 ## 7. Tests to write on the VaultDrive side
 
-Against a throwaway CloudVault (`HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792`; a tmpfs HOME needs `{"disk_reserve_mb":0}` in `$HOME/.config/couldvault-config.json`, because the default 10 GB free-space reserve refuses all uploads when the disk has less):
+Against a throwaway CloudVault (`HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792`; add `--disk-reserve 500MB`, the smallest reserve, on a small tmpfs HOME: the server keeps that much of the disk free and refuses uploads beyond it):
 
 1. Upload with the right checksum → `200`, `sha256` equals yours; downloading it returns the same digest header.
 2. Upload with a wrong checksum → `422 checksum_mismatch`, file not listed (for a resumable upload also `GET /api/fs/upload/status` → `404`).

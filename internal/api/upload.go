@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/storage/junk"
@@ -30,22 +31,50 @@ const (
 	spoolCheckpointInterval = 64 << 20
 )
 
-// rejectNoRoom answers a request whose declared body cannot fit in the free
-// space left above the reserve, before any of it is read. A size alone is
-// never a reason to refuse: only the space is.
-func (s *Server) rejectNoRoom(w http.ResponseWriter, r *http.Request, incoming int64) bool {
-	available := s.storage.UploadAvailableBytes()
-	if available < 0 || incoming <= available {
+// reserveUpload sets room aside for the bytes a request will add, before any
+// of them is read: incoming is what the request declares (0 when it does not
+// say). A file's size alone is never a reason to refuse, only the room is.
+// It answers the request and returns nil when there is no room.
+func (s *Server) reserveUpload(w http.ResponseWriter, r *http.Request, incoming int64) *storage.Reservation {
+	res, err := s.storage.Reserve(incoming)
+	if err != nil {
+		s.writeNoRoom(w, r, err)
+		return nil
+	}
+	return res
+}
+
+// writeNoRoom answers a write that does not fit, saying which bound it hit.
+// It reports false for any other error.
+func (s *Server) writeNoRoom(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, storage.ErrStorageFull):
+		msg := "Storage is full: the storage limit is reached. Delete files or empty the trash to make room."
+		if limit := s.storage.LimitBytes(); limit > 0 {
+			msg = fmt.Sprintf("Storage is full: the storage limit of %s is reached. Delete files or empty the trash to make room.", formatBytes(limit))
+		}
+		WriteErrorCode(w, r, http.StatusInsufficientStorage, msg, "storage_full")
+	case errors.Is(err, storage.ErrDiskUnreadable):
+		diag.LogError("STORAGE", err, "a write was refused because the free disk space cannot be read")
+		WriteErrorCode(w, r, http.StatusInsufficientStorage, "The free space of the server's storage disk cannot be read", "insufficient_storage")
+	case errors.Is(err, storage.ErrReserveExhausted):
+		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free disk space on the server", "insufficient_storage")
+	default:
 		return false
 	}
-	WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")
 	return true
 }
 
+// formatBytes writes a size the way the dashboard does: "20 GB", "1.5 GB".
+func formatBytes(n int64) string {
+	return config.FormatMB(n >> 20)
+}
+
 func (s *Server) failUpload(w http.ResponseWriter, r *http.Request, err error) {
+	if s.writeNoRoom(w, r, err) {
+		return
+	}
 	switch {
-	case errors.Is(err, storage.ErrReserveExhausted):
-		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Free space reserve exhausted", "insufficient_storage")
 	default:
 		WriteError(w, r, http.StatusInternalServerError, "Failed to upload file")
 	}
@@ -133,8 +162,8 @@ type spoolWriter struct {
 	pending int64
 }
 
-func newSpoolWriter(f *os.File, guard *storage.ReserveGuard, store *storage.Storage, sess *storage.ActiveUpload) *spoolWriter {
-	return &spoolWriter{f: f, dst: storage.GuardedWriter{W: f, G: guard}, store: store, sess: sess}
+func newSpoolWriter(f *os.File, res *storage.Reservation, store *storage.Storage, sess *storage.ActiveUpload) *spoolWriter {
+	return &spoolWriter{f: f, dst: storage.GuardedWriter{W: f, G: res}, store: store, sess: sess}
 }
 
 func (w *spoolWriter) Write(p []byte) (int, error) {
@@ -172,7 +201,7 @@ func (w *spoolWriter) flush() (int64, error) {
 // dropUpload ends a session and deletes what it received.
 func (s *Server) dropUpload(u *storage.ActiveUpload) {
 	s.storage.RemoveActiveUpload(u.UploadID)
-	_ = os.Remove(u.TmpPath)
+	s.storage.RemoveSpool(u.TmpPath)
 }
 
 // respondSkippedOnly answers an upload whose files were all dropped (desktop
@@ -264,13 +293,13 @@ func (s *Server) handleUploadAbort(w http.ResponseWriter, r *http.Request) {
 	active := s.storage.GetActiveUpload(uploadID)
 	if active != nil {
 		s.storage.RemoveActiveUpload(uploadID)
-		_ = os.Remove(active.TmpPath)
+		s.storage.RemoveSpool(active.TmpPath)
 		diag.LogInfo("UPLOAD", "Aborted upload session %s (%s removed)", uploadID, active.TmpPath)
 	} else {
 		if spoolDir, err := s.storage.UploadSpoolDir(); err == nil {
 			defensivePath := filepath.Join(spoolDir, uploadID+".tmp")
 			if _, err := os.Stat(defensivePath); err == nil {
-				_ = os.Remove(defensivePath)
+				s.storage.RemoveSpool(defensivePath)
 				diag.LogInfo("UPLOAD", "Aborted upload session %s (%s removed)", uploadID, defensivePath)
 			}
 			s.storage.DeleteUploadMeta(uploadID)
@@ -401,12 +430,6 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	// The bytes before uploadOffset are already on disk; only this chunk
-	// needs room.
-	if s.rejectNoRoom(w, r, r.ContentLength) {
-		return
-	}
-
 	active := s.storage.GetActiveUpload(uploadID)
 	if active == nil {
 		WriteErrorCode(w, r, http.StatusNotFound, "Upload session not found", "upload_not_found")
@@ -456,14 +479,26 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		}
 	}
 
+	// The bytes before uploadOffset are already stored and counted; only what
+	// is still to come needs room. A refusal here keeps the session, so the
+	// client can continue once there is room again.
+	incoming := max(r.ContentLength, 0)
+	if active.ExpectedSize > 0 {
+		incoming = max(active.ExpectedSize-uploadOffset, 0)
+	}
+	res := s.reserveUpload(w, r, incoming)
+	if res == nil {
+		return
+	}
+	defer res.Release()
+
 	f, err := os.OpenFile(active.TmpPath, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to open upload spool file")
 		return
 	}
 
-	guard := s.storage.NewReserveGuard()
-	sw := newSpoolWriter(f, guard, s.storage, active)
+	sw := newSpoolWriter(f, res, s.storage, active)
 
 	// The chunk is the raw body, or the single file part of a multipart body.
 	var form map[string][]string
@@ -553,7 +588,7 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile, guard); err != nil {
+	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile); err != nil {
 		s.dropUpload(active)
 		s.failUpload(w, r, err)
 		return
@@ -627,9 +662,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.rejectNoRoom(w, r, r.ContentLength) {
+	// Room for the whole file when its length is declared, else for the body.
+	incoming := max(r.ContentLength, 0)
+	if declSize > 0 {
+		incoming = declSize
+	}
+	res := s.reserveUpload(w, r, incoming)
+	if res == nil {
 		return
 	}
+	defer res.Release()
 
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -642,8 +684,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to create upload spool directory")
 		return
 	}
-
-	guard := s.storage.NewReserveGuard()
 
 	type spooledUpload struct {
 		tmpPath  string
@@ -670,7 +710,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	cleanup := func() {
 		for _, sp := range spooled {
-			_ = os.Remove(sp.tmpPath)
+			s.storage.RemoveSpool(sp.tmpPath)
 		}
 		if sess != nil {
 			s.storage.RemoveActiveUpload(uploadID)
@@ -769,7 +809,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			releaseSess = holdUpload(w, sess)
 		}
 
-		sw := newSpoolWriter(tmpFile, guard, s.storage, sess)
+		sw := newSpoolWriter(tmpFile, res, s.storage, sess)
 		written, copyErr := io.Copy(sw, part)
 		var flushErr error
 		if sess != nil {
@@ -910,12 +950,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 		destFile, destFilename, ok := storage.ResolveConflictFilename(destDirFullPath, sp.filename, conflictMode)
 		if !ok {
-			_ = os.Remove(sp.tmpPath)
+			s.storage.RemoveSpool(sp.tmpPath)
 			skipped = append(skipped, sp.filename) // conflict=skip
 			continue
 		}
 
-		if err := s.storage.MoveUploadIntoPlace(sp.tmpPath, destFile, guard); err != nil {
+		if err := s.storage.MoveUploadIntoPlace(sp.tmpPath, destFile); err != nil {
 			cleanup()
 			s.failUpload(w, r, err)
 			return

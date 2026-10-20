@@ -96,28 +96,42 @@ export const useUploadStore = defineStore('upload', () => {
     eta.value = 0
   }
 
+  interface UploadRoom {
+    available: number
+    reserve: number
+    limit: number
+  }
+
   /**
-   * The free space the server can still store uploads in: the free disk
-   * space minus the reserve it keeps for the system. -1 when the server did
-   * not say, so nothing is refused on a guess. Checking here means a file
-   * that cannot fit fails at once instead of after a long upload.
+   * The room the server can still store uploads in: the free disk space
+   * minus the reserve it keeps for the system, or less when the owner's
+   * storage limit is closer. available is -1 when the server did not say, so
+   * nothing is refused on a guess. Checking here means a file that cannot
+   * fit fails at once instead of after a long upload.
    */
-  async function uploadRoom(): Promise<{ available: number; reserve: number }> {
+  async function uploadRoom(): Promise<UploadRoom> {
     const system = useSystemStore()
     await system.fetchStats()
     const stats = system.stats
     return {
       available: stats ? stats.upload_available_bytes : -1,
-      reserve: stats?.disk_reserve_bytes ?? 0
+      reserve: stats?.disk_reserve_bytes ?? 0,
+      limit: stats?.storage_mode === 'limit' ? stats.storage_limit_bytes : 0
     }
   }
 
-  function noRoomMessage(size: number, room: { available: number; reserve: number }) {
-    const base = `Not enough space (${formatBytes(size)}): only ${formatBytes(room.available)} is free on the server`
-    if (room.reserve > 0) {
-      return `${base}, after the ${formatBytes(room.reserve)} kept for the system`
+  function noRoomMessage(size: number, room: UploadRoom) {
+    if (room.limit > 0 && room.available === 0) {
+      return `Storage is full: the ${formatBytes(room.limit)} storage limit is reached. Delete files or empty the trash.`
     }
-    return base
+    const base = `Not enough space (${formatBytes(size)}): only ${formatBytes(room.available)} is left`
+    if (room.limit > 0) {
+      return `${base} under the ${formatBytes(room.limit)} storage limit`
+    }
+    if (room.reserve > 0) {
+      return `${base} on the server, after the ${formatBytes(room.reserve)} kept for the system`
+    }
+    return `${base} on the server`
   }
 
   /** Files from a file/folder picker (folders keep their structure). */
@@ -230,7 +244,7 @@ export const useUploadStore = defineStore('upload', () => {
     const queued = newTasks.reduce((n, t) => (t.status === 'failed' ? n : n + t.totalBytes), 0)
     if (room.available > 0 && queued > room.available) {
       useToastStore().error(
-        `These files need ${formatBytes(queued)}, and only ${formatBytes(room.available)} is free for uploads.`
+        `These files need ${formatBytes(queued)}, and only ${formatBytes(room.available)} is left for uploads.`
       )
     }
 

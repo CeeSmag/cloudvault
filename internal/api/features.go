@@ -39,4 +39,5 @@ var advertisedFeatures = []string{
 	"resume-multipart",
 	"damage-detection",
 	"upload-takeover",
+	"storage-limit",
 }
