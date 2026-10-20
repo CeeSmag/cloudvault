@@ -52,3 +52,8 @@ web/test-results/
 web/playwright-report/
 web/blob-report/
 web/.playwright/
+
+# Graphify local cache and interpreter
+graphify-out/cache/
+graphify-out/.graphify_python
+
