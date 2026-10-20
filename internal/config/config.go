@@ -88,7 +88,6 @@ type Config struct {
 	ListenAddr        string `json:"listen_addr"`
 	StorageDir        string `json:"storage_dir"`
 	TrashDir          string `json:"trash_dir"`
-	MaxUploadMB       int64  `json:"max_upload_mb"`
 	DiskReserveMB     int64  `json:"disk_reserve_mb"`
 	TrashTTLDays      int    `json:"trash_ttl_days"`
 	Debug             bool   `json:"debug"`
@@ -166,7 +165,6 @@ func DefaultConfig() *Config {
 		ListenAddr:        DefaultListenAddr,
 		StorageDir:        storagePath,
 		TrashDir:          filepath.Join(storagePath, ".trash"),
-		MaxUploadMB:       5000, // 0 = unlimited: free space minus DiskReserveMB
 		DiskReserveMB:     DefaultDiskReserveMB,
 		TrashTTLDays:      30,
 		Debug:             false,

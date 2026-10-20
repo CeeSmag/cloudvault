@@ -44,12 +44,9 @@ export interface StorageStats {
   disk_reserve_bytes: number
   /** disk_free_bytes minus disk_reserve_bytes: what uploads may still use. */
   upload_available_bytes: number
-  /** Largest single upload the server accepts now (max_upload_mb capped by the space above). */
-  max_upload_bytes: number
   file_count: number
   dir_count: number
   trash_count: number
-  max_upload_mb: number
   tailscale?: {
     online: boolean
     description: string

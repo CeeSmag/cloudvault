@@ -97,25 +97,25 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   /**
-   * What the server accepts right now: its upload size limit and the free
-   * space left above the reserve it keeps for the system. Checking here
-   * means an oversized file fails at once instead of after a long upload.
+   * The free space the server can still store uploads in: the free disk
+   * space minus the reserve it keeps for the system. -1 when the server did
+   * not say, so nothing is refused on a guess. Checking here means a file
+   * that cannot fit fails at once instead of after a long upload.
    */
-  async function uploadRoom(): Promise<{ limit: number; available: number; reserve: number }> {
+  async function uploadRoom(): Promise<{ available: number; reserve: number }> {
     const system = useSystemStore()
     await system.fetchStats()
     const stats = system.stats
     return {
-      limit: stats?.max_upload_bytes ?? 0,
-      available: stats?.upload_available_bytes ?? 0,
+      available: stats ? stats.upload_available_bytes : -1,
       reserve: stats?.disk_reserve_bytes ?? 0
     }
   }
 
-  function tooLargeMessage(size: number, room: { limit: number; available: number; reserve: number }) {
-    const base = `Too large (${formatBytes(size)}): the server accepts up to ${formatBytes(room.limit)}`
-    if (room.reserve > 0 && room.limit === room.available) {
-      return `${base}, the free space left after the ${formatBytes(room.reserve)} kept for the system`
+  function noRoomMessage(size: number, room: { available: number; reserve: number }) {
+    const base = `Not enough space (${formatBytes(size)}): only ${formatBytes(room.available)} is free on the server`
+    if (room.reserve > 0) {
+      return `${base}, after the ${formatBytes(room.reserve)} kept for the system`
     }
     return base
   }
@@ -219,9 +219,9 @@ export const useUploadStore = defineStore('upload', () => {
         progress: 0
       }
       // A file the server cannot store fails here, before a byte is sent.
-      if (room.limit > 0 && s.file.size > room.limit) {
+      if (room.available >= 0 && s.file.size > room.available) {
         task.status = 'failed'
-        task.error = tooLargeMessage(s.file.size, room)
+        task.error = noRoomMessage(s.file.size, room)
       }
       newTasks.push(task)
     }

@@ -176,7 +176,6 @@ func newBTTest(t *testing.T, populated bool) (*btModel, *btFake) {
 		MasterPassword:    "test-password",
 		ListenAddr:        "0.0.0.0:8080",
 		StorageDir:        "/home/test/VaultStorage",
-		MaxUploadMB:       5000,
 		DiskReserveMB:     10240,
 		TrashTTLDays:      30,
 		TailscaleEnabled:  true,

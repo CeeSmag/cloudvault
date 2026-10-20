@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -39,7 +40,6 @@ var (
 	listenAddr       string
 	rootDir          string
 	trashDirPath     string
-	maxUploadMB      int64
 	diskReserveMB    int64
 	forceDashboard   bool
 	forceServer      bool
@@ -56,7 +56,12 @@ func main() {
 	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
 	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
 	flag.StringVar(&trashDirPath, "trash-dir", "", "Trash directory path (default: <dir>/.trash)")
-	flag.Int64Var(&maxUploadMB, "max-upload", -1, "Maximum upload size in megabytes (0 = unlimited, bounded by free space)")
+	// Older service units and scripts may still pass a flag that no longer
+	// does anything; accepting and ignoring it keeps them starting.
+	retiredFlags := []string{"max-upload"}
+	for _, name := range retiredFlags {
+		flag.String(name, "", "")
+	}
 	flag.Int64Var(&diskReserveMB, "disk-reserve", -1, "Free disk space never used by uploads, in megabytes (0 = no reserve)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
@@ -74,6 +79,9 @@ func main() {
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "ignore-os-junk" {
 			ignoreOSJunkGiven = true
+		}
+		if slices.Contains(retiredFlags, f.Name) {
+			log.Printf("Warning: --%s is no longer used and is ignored", f.Name)
 		}
 	})
 
@@ -117,11 +125,7 @@ func main() {
 	if trashDirPath != "" {
 		cfg.TrashDir = trashDirPath
 	}
-	// -1 means the flag was not passed; --max-upload 0 asks for unlimited,
-	// and --disk-reserve 0 for no reserve.
-	if maxUploadMB >= 0 {
-		cfg.MaxUploadMB = maxUploadMB
-	}
+	// -1 means the flag was not passed; --disk-reserve 0 asks for no reserve.
 	if diskReserveMB >= 0 {
 		cfg.DiskReserveMB = diskReserveMB
 	}
@@ -157,7 +161,6 @@ func main() {
 	listenAddr = cfg.ListenAddr
 	rootDir = cfg.StorageDir
 	trashDirPath = cfg.TrashDir
-	maxUploadMB = cfg.MaxUploadMB
 	diskReserveMB = cfg.DiskReserveMB
 
 	if masterPassword == "" {
@@ -187,7 +190,6 @@ func runServer(cfg *config.Config) {
 	store, err := storage.New(storage.Options{
 		RootDir:       rootDir,
 		TrashDir:      trashDirPath,
-		MaxUploadMB:   maxUploadMB,
 		DiskReserveMB: diskReserveMB,
 		TrashTTLDays:  ttlDays,
 		IgnoreOSJunk:  cfg.IgnoreOSJunk,
@@ -254,7 +256,7 @@ func runServer(cfg *config.Config) {
 	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
 	log.Printf("  Storage:    %s                                    ", rootDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
-	log.Printf("  Max Upload: %s                                    ", store.DescribeUploadLimit())
+	log.Printf("  Reserve:    %s kept free on the disk              ", store.DescribeReserve())
 	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
 	log.Printf("====================================================")
 

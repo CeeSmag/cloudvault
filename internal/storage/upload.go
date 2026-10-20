@@ -383,25 +383,6 @@ func (s *Storage) UploadAvailableBytes() int64 {
 	return free - reserve
 }
 
-func (s *Storage) ConfiguredUploadBytes() int64 {
-	if s.maxUploadMB <= 0 {
-		return 0
-	}
-	return s.maxUploadMB * 1024 * 1024
-}
-
-func (s *Storage) UploadLimit() (effective, available int64) {
-	available = s.UploadAvailableBytes()
-	configured := s.ConfiguredUploadBytes()
-	if configured <= 0 {
-		return available, available
-	}
-	if available >= 0 && available < configured {
-		return available, available
-	}
-	return configured, available
-}
-
 func describeMB(mb int64) string {
 	if mb%1024 == 0 {
 		return fmt.Sprintf("%d GB", mb/1024)
@@ -414,21 +395,6 @@ func (s *Storage) DescribeReserve() string {
 		return "none"
 	}
 	return describeMB(s.diskReserveMB)
-}
-
-func (s *Storage) DescribeUploadLimit() string {
-	eff, avail := s.UploadLimit()
-	if eff < 0 {
-		return "unlimited"
-	}
-	cfg := s.ConfiguredUploadBytes()
-	if cfg > 0 && avail >= 0 && avail < cfg {
-		return fmt.Sprintf("%s (limited by free space: %s left)", describeMB(eff/(1024*1024)), describeMB(avail/(1024*1024)))
-	}
-	if s.maxUploadMB <= 0 {
-		return fmt.Sprintf("%s (limited by free space)", describeMB(eff/(1024*1024)))
-	}
-	return describeMB(s.maxUploadMB)
 }
 
 // ReserveGuard monitors written bytes during upload to prevent reserve exhaustion.

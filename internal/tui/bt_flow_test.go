@@ -109,16 +109,16 @@ func TestBTDigitsMoveTheCursorAndEnterOpens(t *testing.T) {
 	if got := btCurrent(m).num; got != 99 {
 		t.Fatalf("typing 99 landed on [%d]", got)
 	}
-	// 1 then 0 is [10].
+	// 1 then 1 is [11].
 	btPress(t, m, "esc")
-	btGoto(t, m, "10")
-	if got := btCurrent(m).num; got != 10 {
-		t.Fatalf("typing 10 landed on [%d]", got)
+	btGoto(t, m, "11")
+	if got := btCurrent(m).num; got != 11 {
+		t.Fatalf("typing 11 landed on [%d]", got)
 	}
 	// A digit that cannot continue starts over rather than doing nothing.
 	btGoto(t, m, "7")
 	if got := btCurrent(m).num; got != 7 {
-		t.Fatalf("typing 7 after 10 landed on [%d]", got)
+		t.Fatalf("typing 7 after 11 landed on [%d]", got)
 	}
 	// Enter is what acts.
 	f.reset()
@@ -358,37 +358,6 @@ func TestBTSecretEditorHidesWhatIsTyped(t *testing.T) {
 	}
 	if !strings.Contains(text, "•••") {
 		t.Errorf("the password field shows nothing: %q", text)
-	}
-}
-
-func TestBTMaxUploadRestartsTheServer(t *testing.T) {
-	m, f := newBTTest(t, true)
-	btSize(t, m, 120, 32)
-	btGoto(t, m, "10")
-	btPress(t, m, "enter")
-	btType(t, m, "200")
-	btPress(t, m, "enter")
-	if !f.has("set:max_upload_mb=200") {
-		t.Fatalf("the limit was not saved: %v", f.calls)
-	}
-	if !f.has("do:restart") {
-		t.Fatalf("a saved limit did not restart the running server: %v", f.calls)
-	}
-
-	// With the server stopped there is nothing to restart.
-	m, f = newBTTest(t, true)
-	f.snap.CVOnline = false
-	m.sync()
-	btSize(t, m, 120, 32)
-	btGoto(t, m, "10")
-	btPress(t, m, "enter")
-	btType(t, m, "200")
-	btPress(t, m, "enter")
-	if f.has("do:restart") {
-		t.Errorf("a stopped server was restarted: %v", f.calls)
-	}
-	if !strings.Contains(m.flash, "when the server starts") {
-		t.Errorf("flash = %q", m.flash)
 	}
 }
 

@@ -59,9 +59,15 @@ func TestStatsFieldsTheDriveSizeIsBuiltFrom(t *testing.T) {
 	if got := stats["trash_bytes"]; got != float64(300) {
 		t.Errorf("trash_bytes = %v, want 300", got)
 	}
-	for _, field := range []string{"upload_available_bytes", "max_upload_bytes", "disk_free_bytes", "disk_total_bytes"} {
+	for _, field := range []string{"upload_available_bytes", "disk_reserve_bytes", "disk_free_bytes", "disk_total_bytes"} {
 		if _, ok := stats[field]; !ok {
 			t.Errorf("/api/fs/stats lost %q", field)
+		}
+	}
+	// There is no per-file size limit, so nothing may announce one.
+	for field := range stats {
+		if strings.HasPrefix(field, "max_upload") {
+			t.Errorf("/api/fs/stats still has %q", field)
 		}
 	}
 }

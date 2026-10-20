@@ -449,10 +449,9 @@ func (m *btModel) dashSections() []btSection {
 	}
 	settings := btSection{
 		title:    "Settings",
-		badge:    stMuted.Render("[6 options]"),
+		badge:    stMuted.Render("[5 options]"),
 		subtitle: "↵ open • [99] uninstall",
 		items: []btItem{
-			{num: 10, label: "Max Upload Size", badge: (*btModel).uploadBadge, run: (*btModel).openMaxUploadEdit},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
 			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
 			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
@@ -479,12 +478,6 @@ func (m *btModel) stopBadge() string {
 		return stMuted.Render("[already stopped]")
 	}
 	return stAmber.Render("[x]")
-}
-
-// uploadBadge is the configured upload limit.
-func (m *btModel) uploadBadge() string {
-	cfg := m.cfg
-	return stWhite.Render("[" + describeConfiguredUpload(&cfg) + "]")
 }
 
 // trashBadge is how long deleted files are kept.
@@ -568,34 +561,6 @@ func (m *btModel) restartServer() tea.Cmd {
 // stopServer stops the service but leaves the dashboard open.
 func (m *btModel) stopServer() tea.Cmd {
 	return m.do(actStop, "", "Stopping CloudVault…")
-}
-
-// openMaxUploadEdit asks for the largest upload the server accepts.
-func (m *btModel) openMaxUploadEdit() tea.Cmd {
-	cfg := m.cfg
-	help := "Largest single upload, in megabytes. 0 means no limit of its own."
-	if cfg.DiskReserveMB > 0 {
-		help += fmt.Sprintf(" Uploads always leave %s of free disk space.", describeMB(cfg.DiskReserveMB))
-	}
-	return m.openEdit(&btEdit{
-		key:     setMaxUpload,
-		title:   "Max Upload Size (MB)",
-		current: strconv.FormatInt(cfg.MaxUploadMB, 10),
-		help:    help,
-		submit:  (*btModel).saveMaxUpload,
-	})
-}
-
-// saveMaxUpload saves the limit and restarts the server, which is what makes
-// the new limit take effect.
-func (m *btModel) saveMaxUpload(value string) tea.Cmd {
-	if value == "" || value == strconv.FormatInt(m.cfg.MaxUploadMB, 10) {
-		m.closeModal()
-		m.setFlash("Nothing was changed.", false, btFlashHint)
-		return nil
-	}
-	m.edit.token = m.token + 1
-	return m.set(setMaxUpload, value)
 }
 
 // openTrashEdit asks how long deleted files are kept.

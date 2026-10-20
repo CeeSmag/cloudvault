@@ -27,7 +27,6 @@ func TestRealBackendSetConfig(t *testing.T) {
 	bad := map[string]string{
 		setPassword:      "  ",
 		setListen:        "not-an-address",
-		setMaxUpload:     "lots",
 		setTrashTTL:      "-3",
 		setHardwareAccel: "invalid-gpu",
 		setTSHostname:    "!!!",
@@ -38,25 +37,12 @@ func TestRealBackendSetConfig(t *testing.T) {
 			t.Errorf("%s=%q must be refused", key, value)
 		}
 	}
-	if _, err := b.SetConfig(setMaxUpload, "-1"); err == nil {
-		t.Error("a negative upload limit must be refused")
-	}
-	if got := loadConfig(); got.MasterPassword != "test-password" || got.MaxUploadMB != defaultConfig().MaxUploadMB {
+	if got := loadConfig(); got.MasterPassword != "test-password" {
 		t.Fatal("refused values must not be saved")
-	}
-
-	// 0 is the way to say "unlimited": free space minus the system reserve.
-	msg, err := b.SetConfig(setMaxUpload, "0")
-	if err != nil || !strings.Contains(msg, "free disk space") {
-		t.Fatalf("max upload 0: %q %v", msg, err)
-	}
-	if got := loadConfig(); got.MaxUploadMB != 0 {
-		t.Fatalf("max_upload_mb = %d, want 0", got.MaxUploadMB)
 	}
 
 	ok := map[string]string{
 		setPassword:      "a", // any length is allowed
-		setMaxUpload:     "750",
 		setTrashTTL:      "14",
 		setHardwareAccel: "nvenc",
 		setTSHostname:    "Office PC",
@@ -70,7 +56,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		}
 	}
 	got := loadConfig()
-	if got.MasterPassword != "a" || got.MaxUploadMB != 750 || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
+	if got.MasterPassword != "a" || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
 		got.TailscaleHostname != "cloudvault-office-pc" || got.TailscaleAuthKey != "tskey-auth-example" || !got.TailscaleEnabled ||
 		got.ListenAddr != "127.0.0.1:2" {
 		t.Fatalf("saved: %+v", got)

@@ -615,7 +615,6 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"disk_used_bytes":        stats.DiskUsedBytes,
 		"disk_reserve_bytes":     stats.DiskReserveBytes,
 		"upload_available_bytes": stats.UploadAvailableBytes,
-		"max_upload_bytes":       stats.MaxUploadBytes,
 		"file_count":             stats.FileCount,
 		"dir_count":              stats.DirCount,
 		"trash_count":            stats.TrashCount,
@@ -623,7 +622,6 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"damaged_count":          scrub.Damaged,
 		"integrity_scrub":        scrub.Enabled,
 		"integrity_last_pass":    scrub.LastPass,
-		"max_upload_mb":          stats.MaxUploadMB,
 		"tailscale": map[string]any{
 			"online":      tsStatus.Connected,
 			"description": tsStatus.BackendState,

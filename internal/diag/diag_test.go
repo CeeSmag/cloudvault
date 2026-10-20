@@ -80,7 +80,6 @@ func TestDoctorReport(t *testing.T) {
 	store, err := storage.New(storage.Options{
 		RootDir:       filepath.Join(tmp, "vault"),
 		TrashDir:      filepath.Join(tmp, "vault", ".trash"),
-		MaxUploadMB:   10,
 		DiskReserveMB: 1,
 	})
 	if err != nil {

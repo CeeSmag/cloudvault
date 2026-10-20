@@ -64,7 +64,6 @@ echo "e2e: serving $STORAGE on 127.0.0.1:$PORT (HOME=$TEST_HOME)" >&2
   --addr "127.0.0.1:$PORT" \
   --dir "$STORAGE" \
   --trash-dir "$STORAGE/.trash" \
-  --max-upload 5000 \
   --disk-reserve 0 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' TERM INT

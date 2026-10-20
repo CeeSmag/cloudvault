@@ -219,9 +219,8 @@ describe('uploads respect what the server has room for', () => {
     vi.spyOn(api, 'createFolder').mockResolvedValue({ success: true, path: '' })
   })
 
-  function stats(maxUpload: number, available: number, reserve: number) {
+  function stats(available: number, reserve: number) {
     vi.spyOn(api, 'getStats').mockResolvedValue({
-      max_upload_bytes: maxUpload,
       upload_available_bytes: available,
       disk_reserve_bytes: reserve
     } as never)
@@ -231,19 +230,19 @@ describe('uploads respect what the server has room for', () => {
     return { file: new File([new Uint8Array(size)], name), relativePath: name }
   }
 
-  it('fails a file larger than the server accepts without sending it', async () => {
-    stats(1024, 1024, 10 * 1024)
+  it('fails a file larger than the free space without sending it', async () => {
+    stats(1024, 10 * 1024)
     const store = useUploadStore()
     await store.enqueueSources([bigSrc('huge.bin', 4096)], '/')
     await flushPromises()
     expect(sent).toHaveLength(0)
     expect(store.queue[0].status).toBe('failed')
-    expect(store.queue[0].error).toContain('Too large')
+    expect(store.queue[0].error).toContain('Not enough space')
     expect(store.queue[0].error).toContain('kept for the system')
   })
 
   it('uploads a file that fits in the free space', async () => {
-    stats(1 << 20, 1 << 20, 10 * 1024)
+    stats(1 << 20, 10 * 1024)
     const store = useUploadStore()
     await store.enqueueSources([bigSrc('fits.bin', 4096)], '/')
     await flushPromises()
@@ -251,8 +250,8 @@ describe('uploads respect what the server has room for', () => {
     expect(store.queue[0].status).toBe('completed')
   })
 
-  it('uploads normally when the server reports no limit', async () => {
-    stats(0, 0, 0)
+  it('uploads normally when the server does not report its free space', async () => {
+    vi.spyOn(api, 'getStats').mockRejectedValue(new Error('offline'))
     const store = useUploadStore()
     await store.enqueueSources([bigSrc('any.bin', 4096)], '/')
     await flushPromises()

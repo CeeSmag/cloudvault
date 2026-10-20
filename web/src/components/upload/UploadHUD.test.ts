@@ -69,10 +69,10 @@ describe('UploadHUD', () => {
   it('cancels a single file and lists the failures with their reason', async () => {
     const store = useUploadStore()
     store.isVisible = true
-    store.queue = [task('a.jpg', { status: 'uploading' }), task('big.iso', { status: 'failed', error: 'Too large (9 GB)' })]
+    store.queue = [task('a.jpg', { status: 'uploading' }), task('big.iso', { status: 'failed', error: 'Not enough space (9 GB)' })]
     const abortTask = vi.spyOn(store, 'abortTask')
     const w = mount(UploadHUD)
-    expect(w.text()).toContain('Too large (9 GB)')
+    expect(w.text()).toContain('Not enough space (9 GB)')
     await w.get('button[aria-label="Cancel a.jpg"]').trigger('click')
     expect(abortTask).toHaveBeenCalledWith('a.jpg')
   })

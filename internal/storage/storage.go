@@ -21,7 +21,6 @@ import (
 type Storage struct {
 	rootDir       string
 	trashDir      string
-	maxUploadMB   int64
 	diskReserveMB int64
 	trashTTLDays  int
 	trashMu       sync.Mutex
@@ -31,7 +30,6 @@ type Storage struct {
 type Options struct {
 	RootDir       string
 	TrashDir      string
-	MaxUploadMB   int64
 	DiskReserveMB int64
 	TrashTTLDays  int
 	IgnoreOSJunk  bool
@@ -62,7 +60,6 @@ func New(opts Options) (*Storage, error) {
 	return &Storage{
 		rootDir:       cleanRoot,
 		trashDir:      filepath.Clean(trashDir),
-		maxUploadMB:   opts.MaxUploadMB,
 		diskReserveMB: opts.DiskReserveMB,
 		trashTTLDays:  ttl,
 	}, nil

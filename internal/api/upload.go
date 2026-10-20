@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxUploadFieldBytes = 1 << 20
+	maxFormFieldBytes = 1 << 20
 
 	// spoolCheckpointInterval is how much of a resumable upload may arrive
 	// before the spool file is flushed and its position recorded in the sidecar.
@@ -30,20 +30,20 @@ const (
 	spoolCheckpointInterval = 64 << 20
 )
 
-func (s *Server) rejectOversizeUpload(w http.ResponseWriter, r *http.Request, available int64) {
-	configured := s.storage.ConfiguredUploadBytes()
-	if configured > 0 && (available < 0 || configured <= available) {
-		WriteError(w, r, http.StatusRequestEntityTooLarge, "Upload exceeds configured limit")
-		return
+// rejectNoRoom answers a request whose declared body cannot fit in the free
+// space left above the reserve, before any of it is read. A size alone is
+// never a reason to refuse: only the space is.
+func (s *Server) rejectNoRoom(w http.ResponseWriter, r *http.Request, incoming int64) bool {
+	available := s.storage.UploadAvailableBytes()
+	if available < 0 || incoming <= available {
+		return false
 	}
 	WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free space to store the upload", "insufficient_storage")
+	return true
 }
 
-func (s *Server) failUpload(w http.ResponseWriter, r *http.Request, available int64, err error) {
-	var maxErr *http.MaxBytesError
+func (s *Server) failUpload(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.As(err, &maxErr):
-		s.rejectOversizeUpload(w, r, available)
 	case errors.Is(err, storage.ErrReserveExhausted):
 		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Free space reserve exhausted", "insufficient_storage")
 	default:
@@ -368,7 +368,7 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 			return err
 		}
 		if part.FileName() == "" {
-			buf, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+			buf, err := io.ReadAll(io.LimitReader(part, maxFormFieldBytes))
 			if err != nil {
 				return err
 			}
@@ -401,13 +401,10 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	effective, available := s.storage.UploadLimit()
-	if effective >= 0 {
-		if r.ContentLength > 0 && uploadOffset+r.ContentLength > effective {
-			s.rejectOversizeUpload(w, r, available)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, effective)
+	// The bytes before uploadOffset are already on disk; only this chunk
+	// needs room.
+	if s.rejectNoRoom(w, r, r.ContentLength) {
+		return
 	}
 
 	active := s.storage.GetActiveUpload(uploadID)
@@ -490,12 +487,12 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 			WriteErrorCode(w, r, http.StatusBadRequest, "Invalid multipart request", "invalid_multipart")
 			return
 		}
-		s.failUpload(w, r, available, copyErr)
+		s.failUpload(w, r, copyErr)
 		return
 	}
 	if flushErr != nil || closeErr != nil {
 		s.dropUpload(active)
-		s.failUpload(w, r, available, errors.Join(flushErr, closeErr))
+		s.failUpload(w, r, errors.Join(flushErr, closeErr))
 		return
 	}
 
@@ -558,7 +555,7 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 
 	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile, guard); err != nil {
 		s.dropUpload(active)
-		s.failUpload(w, r, available, err)
+		s.failUpload(w, r, err)
 		return
 	}
 
@@ -630,13 +627,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	effective, available := s.storage.UploadLimit()
-	if effective >= 0 {
-		if r.ContentLength > effective {
-			s.rejectOversizeUpload(w, r, available)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, effective)
+	if s.rejectNoRoom(w, r, r.ContentLength) {
+		return
 	}
 
 	reader, err := r.MultipartReader()
@@ -696,7 +688,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cleanup()
-			s.failUpload(w, r, available, err)
+			s.failUpload(w, r, err)
 			return
 		}
 
@@ -704,10 +696,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		fileName := part.FileName()
 
 		if fileName == "" {
-			buf, readErr := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+			buf, readErr := io.ReadAll(io.LimitReader(part, maxFormFieldBytes))
 			if readErr != nil {
 				cleanup()
-				s.failUpload(w, r, available, readErr)
+				s.failUpload(w, r, readErr)
 				return
 			}
 			val := string(buf)
@@ -735,7 +727,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		if junk.IsOSJunk(cleanFilename) {
 			if _, err := io.Copy(io.Discard, part); err != nil {
 				cleanup()
-				s.failUpload(w, r, available, err)
+				s.failUpload(w, r, err)
 				return
 			}
 			skipped = append(skipped, cleanFilename)
@@ -791,12 +783,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cleanup()
-			s.failUpload(w, r, available, copyErr)
+			s.failUpload(w, r, copyErr)
 			return
 		}
 		if flushErr != nil || closeErr != nil {
 			cleanup()
-			s.failUpload(w, r, available, errors.Join(flushErr, closeErr))
+			s.failUpload(w, r, errors.Join(flushErr, closeErr))
 			return
 		}
 		sp.bytes = written
@@ -925,7 +917,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 		if err := s.storage.MoveUploadIntoPlace(sp.tmpPath, destFile, guard); err != nil {
 			cleanup()
-			s.failUpload(w, r, available, err)
+			s.failUpload(w, r, err)
 			return
 		}
 

@@ -7,7 +7,7 @@ import (
 	"cloudvault/internal/storage/junk"
 )
 
-// StorageStats summarizes disk space, vault file counts, trash statistics, and upload limits.
+// StorageStats summarizes disk space, vault file counts, trash statistics, and the space uploads may still use.
 type StorageStats struct {
 	TotalBytes           int64  `json:"total_bytes"`
 	VaultBytes           int64  `json:"vault_bytes"`
@@ -16,12 +16,10 @@ type StorageStats struct {
 	DiskUsedBytes        uint64 `json:"disk_used_bytes"`
 	DiskReserveBytes     int64  `json:"disk_reserve_bytes"`
 	UploadAvailableBytes int64  `json:"upload_available_bytes"`
-	MaxUploadBytes       int64  `json:"max_upload_bytes"`
 	FileCount            int    `json:"file_count"`
 	DirCount             int    `json:"dir_count"`
 	TrashCount           int    `json:"trash_count"`
 	TrashBytes           int64  `json:"trash_bytes"`
-	MaxUploadMB          int64  `json:"max_upload_mb"`
 }
 
 // VaultTotals walks the active storage folder (excluding .trash, .cache, OS junk, and temporary uploads)
@@ -78,13 +76,7 @@ func (s *Storage) Stats() (StorageStats, error) {
 		}
 	}
 
-	effectiveLimit, available := s.UploadLimit()
-	if available < 0 {
-		available = 0
-	}
-	if effectiveLimit < 0 {
-		effectiveLimit = 0
-	}
+	available := max(s.UploadAvailableBytes(), 0)
 
 	return StorageStats{
 		TotalBytes:           totalBytes,
@@ -94,11 +86,9 @@ func (s *Storage) Stats() (StorageStats, error) {
 		DiskUsedBytes:        diskUsed,
 		DiskReserveBytes:     s.ReserveBytes(),
 		UploadAvailableBytes: available,
-		MaxUploadBytes:       effectiveLimit,
 		FileCount:            fileCount,
 		DirCount:             dirCount,
 		TrashCount:           len(trashedItems),
 		TrashBytes:           trashBytes,
-		MaxUploadMB:          s.maxUploadMB,
 	}, nil
 }

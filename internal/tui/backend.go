@@ -101,7 +101,6 @@ const (
 	setPassword      = "master_password"
 	setStorage       = "storage_dir"
 	setListen        = "listen_addr"
-	setMaxUpload     = "max_upload_mb"
 	setTrashTTL      = "trash_ttl_days"
 	setHardwareAccel = "hardware_accel"
 	setIgnoreJunk    = "ignore_os_junk"
@@ -409,24 +408,6 @@ func (b *realBackend) SetConfig(key, value string) (string, error) {
 			msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [5] Local Network Access → [2].", op, np)
 		}
 		return msg, nil
-	case setMaxUpload:
-		mb, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || mb < 0 {
-			return "", errors.New("enter a whole number of megabytes, e.g. 5000, or 0 for unlimited")
-		}
-		cfg.MaxUploadMB = mb
-		if err := save(); err != nil {
-			return "", err
-		}
-		// The caller restarts the server, which reads the limit at startup.
-		if mb == 0 {
-			reserve := cfg.DiskReserveMB
-			if reserve <= 0 {
-				return "Upload size limit removed: only the free disk space bounds uploads.", nil
-			}
-			return fmt.Sprintf("Upload size limit removed: the free disk space minus %s bounds uploads.", describeMB(reserve)), nil
-		}
-		return fmt.Sprintf("Max upload limit set to %d MB.", mb), nil
 	case setTrashTTL:
 		days, err := strconv.Atoi(value)
 		if err != nil || days <= 0 {

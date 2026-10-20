@@ -125,7 +125,7 @@ loop:
 - **WebDAV (`/dav/`) was removed on 2026-10-19.** It had no checksums and its `PUT` wrote in place. Use the JSON API (this file) for every write.
 - A session expires after 24 h without activity.
 - The server flushes before it answers, so uploads of many tiny files are somewhat slower than before; batch small files into one multipart request (with per-file `sha256` fields).
-- Free-space rules are unchanged: `413`/`507` from `/api/fs/stats` (`upload_available_bytes`, `max_upload_bytes`).
+- There is no per-file size limit. Free space is `upload_available_bytes` in `/api/fs/stats`; an upload that does not fit gets `507 insufficient_storage`.
 
 ## 7. Tests to write on the VaultDrive side
 

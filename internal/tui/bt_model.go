@@ -262,8 +262,8 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 }
 
 // onResult turns a backend answer into a footer message, and carries on the
-// few flows that need a second step: a new upload limit only takes effect
-// after a restart, and a reset leaves the server with no password at all.
+// few flows that need a second step: some settings only take effect after a
+// restart, and a reset leaves the server with no password at all.
 func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 	// An editor still waiting for this answer shows the error itself, so the
 	// value stays on screen to be corrected.
@@ -283,13 +283,6 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 		}
 		m.quitting = true
 		return tea.Quit
-
-	case msg.kind == "set" && msg.tag == setMaxUpload && msg.err == nil:
-		if m.snap.CVOnline {
-			return m.do(actRestart, "", "Limit saved. Restarting the server…")
-		}
-		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
-		return btRefreshCmd(m.b)
 
 	case msg.kind == "set" && msg.tag == setIgnoreJunk && msg.err == nil:
 		if m.snap.CVOnline {

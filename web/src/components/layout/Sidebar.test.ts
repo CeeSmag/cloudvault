@@ -15,11 +15,9 @@ const stats = (extra: Partial<StorageStats> = {}): StorageStats => ({
   disk_used_bytes: 20 * 1024 ** 3,
   disk_reserve_bytes: 10 * 1024 ** 3,
   upload_available_bytes: 70 * 1024 ** 3,
-  max_upload_bytes: 5 * 1024 ** 3,
   file_count: 42,
   dir_count: 7,
   trash_count: 3,
-  max_upload_mb: 5000,
   ...extra
 })
 

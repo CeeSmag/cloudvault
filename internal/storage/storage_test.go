@@ -18,7 +18,6 @@ func newTestStorage(t *testing.T) (*storage.Storage, string) {
 	store, err := storage.New(storage.Options{
 		RootDir:       tmp,
 		TrashDir:      filepath.Join(tmp, ".trash"),
-		MaxUploadMB:   100,
 		DiskReserveMB: 10,
 		TrashTTLDays:  30,
 		IgnoreOSJunk:  true,

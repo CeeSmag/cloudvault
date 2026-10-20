@@ -78,7 +78,6 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 	openers := map[string]func(*btModel){
 		"edit":        func(m *btModel) { m.openPasswordEdit() },
 		"edit-error":  func(m *btModel) { m.openPasswordEdit(); m.edit.err = "that is not a valid value" },
-		"edit-upload": func(m *btModel) { m.openMaxUploadEdit() },
 		"confirm":     func(m *btModel) { m.confirmResetNode() },
 		"typed":       func(m *btModel) { m.openUninstall() },
 		"typed-files": func(m *btModel) { m.askKeepFiles() },
@@ -128,7 +127,7 @@ func TestBTDashboardKeepsItsElements(t *testing.T) {
 		"Set Master Password", "Choose Storage Folder", "Start the Server",
 		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
 		"Quick Actions", "Settings",
-		"Open Web App", "Restart Server", "Stop Server", "Max Upload Size",
+		"Open Web App", "Restart Server", "Stop Server",
 		"Keep Deleted Files", "Trash", "Video Transcoding", "Junk File Filter", "Integrity Check", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
 		"[1]", "[7]", "[12]", "[13]", "[14]", "[15]", "[16]", "[17]", "[99]", "[Auto - AMD iGPU]", "[ON]", "[Caution]", "[Danger]", "[30 days]",
 		"LIVE 1s", "[q] Quit", "[Ctrl+Q] Stop & Exit", "❯",

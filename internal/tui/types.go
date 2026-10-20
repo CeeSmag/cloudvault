@@ -180,23 +180,6 @@ func listTrashItems() ([]TrashItem, error) {
 	return items, nil
 }
 
-func describeMB(mb int64) string {
-	if mb%1024 == 0 {
-		return fmt.Sprintf("%d GB", mb/1024)
-	}
-	return fmt.Sprintf("%d MB", mb)
-}
-
-func describeConfiguredUpload(cfg *Config) string {
-	if cfg.MaxUploadMB > 0 {
-		return fmt.Sprintf("%d MB", cfg.MaxUploadMB)
-	}
-	if cfg.DiskReserveMB <= 0 {
-		return "Unlimited (free space)"
-	}
-	return fmt.Sprintf("Unlimited (free − %s)", describeMB(cfg.DiskReserveMB))
-}
-
 type TranscodeDevice = storage.TranscodeDevice
 
 var (

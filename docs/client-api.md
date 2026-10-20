@@ -549,8 +549,6 @@ GET /api/fs/stats HTTP/1.1
   "disk_free_bytes": 550000000000,
   "disk_reserve_bytes": 10737418240,
   "upload_available_bytes": 539262581760,
-  "max_upload_bytes": 5242880000,
-  "max_upload_mb": 5000,
   "vault_bytes": 420000000000,
   "file_count": 14200,
   "dir_count": 850,
@@ -561,7 +559,7 @@ GET /api/fs/stats HTTP/1.1
 
 #### Space Calculation Guidelines for Clients
 1. **Available Space**: Use `upload_available_bytes` (`disk_free_bytes` minus the 10 GB system reserve). Do not use `disk_free_bytes` directly, as uploads will be rejected before the disk is 100% full to protect system stability.
-2. **Single Upload Limit**: Use `max_upload_bytes`. This reflects `max_upload_mb` capped by `upload_available_bytes`.
+2. **File Size**: There is no per-file size limit. A file of any size is accepted while it fits in `upload_available_bytes`; one that does not is refused with `507 insufficient_storage` before its data is read when the request declares its length, or as soon as the space runs out otherwise.
 3. **Capacity Display**: Display total capacity as used + free, with free = `upload_available_bytes`. Used space is `vault_bytes`, and clients may add `trash_bytes` to it: the trash still takes disk space until it is emptied or expires. `vault_bytes` never includes `.trash` or `.cache`, so the two figures do not overlap. Do not use `disk_total_bytes` or `disk_used_bytes` for a drive's size; they describe the whole server disk, not the vault.
 
 ### 4.9. File Integrity & Checksums
@@ -652,7 +650,6 @@ All error responses return a standardized JSON structure:
 | `409` | `file_changed` | The file changed while it was being hashed. Try again. |
 | `409` | `upload_in_progress`| Another request is writing this `Upload-ID` and did not stop within 5 seconds of being cancelled (see `upload-takeover`). |
 | `412` | `etag_mismatch` | Target file has changed since the client's `If-Match` tag was acquired. Refresh file metadata. |
-| `413` | `request_too_large` | File size exceeds server's `max_upload_mb` policy limit. |
 | `422` | `size_mismatch` | The uploaded size differs from the declared `Upload-Length`. The session was deleted; upload again from the start. |
 | `422` | `checksum_mismatch` | The uploaded data does not match the declared SHA-256. The session was deleted; upload again from the start. |
 | `429` | `rate_limited` | Too many failed sign-in attempts. Back off for `Retry-After` seconds. |
