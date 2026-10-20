@@ -210,6 +210,10 @@ async function attachPlaybackSource(resumeTime = 0) {
 
       hls.on(HlsClass.Events.ERROR, (_event, data) => {
         if (!data.fatal) return
+        if (data.response?.code === 507) {
+          handleNoRoom()
+          return
+        }
         if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError()
         } else {
@@ -244,6 +248,7 @@ async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
   hasError.value = false
   errorMessage.value = ''
   isBuffering.value = true
+  noRoom.value = false
   currentMode.value = preferredMode
   metadata.value = null
   isLoadingMeta.value = true
@@ -302,8 +307,40 @@ function handleTimeUpdate() {
   }
 }
 
+const NO_ROOM_MESSAGE =
+  "The server's disk is too full to prepare this video. Free some space on the server, or download the file."
+
+// Set when the server answered 507: its disk is down to the reserve, so it
+// cannot prepare (transcode) the video.
+const noRoom = ref(false)
+
+/**
+ * The server has no disk room to prepare the video. Lower qualities need room
+ * too, so they are not tried; playing the file as it is stored needs none,
+ * so that is tried when the format allows it.
+ */
+function handleNoRoom() {
+  noRoom.value = true
+  destroyHls(true)
+  const mayPlayDirectly = metadata.value?.can_direct_play !== false && !isKnownIncompatibleContainer.value
+  if (mayPlayDirectly && currentMode.value !== 'direct') {
+    setMode('direct')
+    return
+  }
+  isBuffering.value = false
+  hasError.value = true
+  errorMessage.value = NO_ROOM_MESSAGE
+}
+
 function handleVideoError() {
   if (isLoadingMeta.value || hasError.value) return
+  // Direct play was the way around a full disk, and it failed too.
+  if (noRoom.value && effectiveMode.value === 'direct') {
+    isBuffering.value = false
+    hasError.value = true
+    errorMessage.value = NO_ROOM_MESSAGE
+    return
+  }
   console.warn('Video error on mode:', effectiveMode.value, 'for file:', activeItem.value.name)
 
   // 1. If initial automatic direct play failed, switch to on-the-fly HLS stream automatically

@@ -87,6 +87,7 @@ const (
 	actStart        = "start"
 	actStop         = "stop"
 	actRestart      = "restart"
+	actRestartSudo  = "restart_sudo" // the fallback: sudo systemctl restart
 	actStartup      = "startup"
 	actStopForExit  = "stop_for_exit"
 	actOpenWeb      = "open_web"
@@ -179,13 +180,18 @@ func (b *realBackend) reload() { b.data.setConfig(loadConfig()) }
 // stopTray closes the tray icon (a variable so tests never touch a real one).
 var stopTray = stopTrayProcesses
 
+// actRestart is not in the list: the server restarts itself on request (see
+// selfRestart), and only falls back to actRestartSudo when it cannot.
 var privilegedActions = map[string]bool{
-	actStart: true, actStop: true, actRestart: true, actStartup: true, actStopForExit: true,
+	actStart: true, actStop: true, actRestartSudo: true, actStartup: true, actStopForExit: true,
 	actFirewallOpen: true, actFirewallShut: true,
 }
 
 // SudoReady reports whether sudo can run without asking for a password.
-func (b *realBackend) SudoReady() bool {
+func (b *realBackend) SudoReady() bool { return sudoReady() }
+
+// sudoReady is SudoReady (a variable so tests never run sudo).
+var sudoReady = func() bool {
 	return exec.Command("sudo", "-n", "true").Run() == nil
 }
 
@@ -265,6 +271,19 @@ func (b *realBackend) Do(action, arg string) (string, error) {
 		}
 		return "CloudVault is stopped.", nil
 	case actRestart:
+		err := selfRestart(&cfg)
+		if err == nil {
+			return "CloudVault restarted.", nil
+		}
+		if !errors.Is(err, errNoSelfRestart) {
+			return "", fmt.Errorf("restart failed: %w", err)
+		}
+		if !sudoReady() {
+			// The model asks for the password and continues with actRestartSudo.
+			return "", errRestartNeedsSudo
+		}
+		fallthrough
+	case actRestartSudo:
 		if err := runPrivileged("systemctl", "restart", "cloudvault"); err != nil {
 			return "", fmt.Errorf("restart failed: %w", err)
 		}

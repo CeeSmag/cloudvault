@@ -658,4 +658,4 @@ All error responses return a standardized JSON structure:
 | `422` | `checksum_mismatch` | The uploaded data does not match the declared SHA-256. The session was deleted; upload again from the start. |
 | `429` | `rate_limited` | Too many failed sign-in attempts. Back off for `Retry-After` seconds. |
 | `507` | `storage_full` | The storage folder reached the owner's storage limit (`storage-limit`). Nothing more is accepted until files are deleted or the trash is emptied. A resumable session refused before it took data is kept; one that ran out mid-transfer is dropped. |
-| `507` | `insufficient_storage`| The server disk is down to its reserve, or its free space cannot be read. Alert user to free disk space. |
+| `507` | `insufficient_storage`| The server disk is down to its reserve, or its free space cannot be read. Alert user to free disk space. Video streaming (`/api/fs/video/hls/*`) answers this too when there is no room to prepare (transcode) the video: playing the file as stored (`/api/fs/raw`) needs no room. |

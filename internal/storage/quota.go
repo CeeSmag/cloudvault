@@ -167,6 +167,21 @@ func (s *Storage) Room() (int64, error) {
 	return max(left, 0), why
 }
 
+// CacheRoom is the room left for the server's own temporary files (video
+// segments, thumbnails): the free disk space above the reserve, minus what
+// writes in progress have set aside. Those files do not count toward the
+// storage limit, but they must not eat into the reserve. An unreadable disk
+// has no room.
+func (s *Storage) CacheRoom() int64 {
+	s.use.mu.Lock()
+	defer s.use.mu.Unlock()
+	disk, err := s.diskLeft()
+	if err != nil {
+		return 0
+	}
+	return max(disk-s.use.pending, 0)
+}
+
 // Reservation is room set aside for one write. It also checks the write as
 // it goes (Track) and must be released when the write is done.
 type Reservation struct {

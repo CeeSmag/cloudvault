@@ -3,6 +3,8 @@ package api_test
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -143,4 +145,36 @@ func TestNoPerFileSizeLimit(t *testing.T) {
 	c := &integrityClient{t: t, handler: handler, token: loginAndGetToken(t, handler, pass), root: root}
 	data := bytes.Repeat([]byte{7}, 8<<20)
 	expectCode(t, c.upload(nil, "big.bin", data, map[string]string{"Upload-Length": strconv.Itoa(len(data))}), http.StatusOK, "")
+}
+
+// On a disk down to its reserve no video is prepared (507), and a picture's
+// thumbnail is still shown but not written to the cache.
+func TestCacheRespectsTheReserve(t *testing.T) {
+	fakeFreeSpace(t, 1<<40, nil)
+	_, store, handler, pass, root := setupTestServerWith(t, storage.Options{DiskReserveMB: 500})
+	store.RefreshUsage()
+	c := &integrityClient{t: t, handler: handler, token: loginAndGetToken(t, handler, pass), root: root}
+	if err := os.WriteFile(filepath.Join(root, "movie.mkv"), []byte("not really a video"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 40, 30))
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pic.png"), buf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeFreeSpace(t, 500<<20, nil) // down to the reserve
+	expectNoRoom(t, c.do(http.MethodGet, "/api/fs/video/hls/segment?path=/movie.mkv&seg=0", nil, nil), "insufficient_storage")
+
+	rec := c.do(http.MethodGet, "/api/fs/thumbnail?path=/pic.png", nil, nil)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("thumbnail without room: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, ".cache", "thumbnails"))
+	if len(entries) != 0 {
+		t.Fatalf("a thumbnail was cached on a full disk: %v", entries)
+	}
 }

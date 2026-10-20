@@ -437,11 +437,12 @@ func (m *btModel) dashSections() []btSection {
 		subtitle: "↵ open • Tab next panel",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
-			{num: 8, label: "Restart Server", badge: func(*btModel) string { return stOrange.Render("[r]") },
-				run: (*btModel).restartServer},
+			{num: 8, label: "Restart Server", badge: (*btModel).restartBadge, run: (*btModel).restartServer},
 			{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
 			{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
-			{num: 15, label: "Integrity Check", badge: (*btModel).scrubBadge, run: (*btModel).openScrub},
+			{num: 15, label: "Integrity Check", badge: func(m *btModel) string {
+				return m.withNotApplied(m.scrubBadge(), setIntegrity)
+			}, run: (*btModel).openScrub},
 			{num: 16, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
 		},
@@ -451,10 +452,16 @@ func (m *btModel) dashSections() []btSection {
 		badge:    stMuted.Render("[6 options]"),
 		subtitle: "↵ open • [99] uninstall",
 		items: []btItem{
-			{num: 10, label: "Storage Limits", badge: (*btModel).storageBadge, run: (*btModel).openStorageSettings},
+			{num: 10, label: "Storage Limits", badge: func(m *btModel) string {
+				return m.withNotApplied(m.storageBadge(), setStorageLimit, setDiskReserve)
+			}, run: (*btModel).openStorageSettings},
 			{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
-			{num: 13, label: "Video Transcoding", badge: (*btModel).hwAccelBadge, run: (*btModel).openHwAccel},
-			{num: 14, label: "Junk File Filter", badge: (*btModel).junkBadge, run: (*btModel).openJunkFilter},
+			{num: 13, label: "Video Transcoding", badge: func(m *btModel) string {
+				return m.withNotApplied(m.hwAccelBadge(), setHardwareAccel)
+			}, run: (*btModel).openHwAccel},
+			{num: 14, label: "Junk File Filter", badge: func(m *btModel) string {
+				return m.withNotApplied(m.junkBadge(), setIgnoreJunk)
+			}, run: (*btModel).openJunkFilter},
 			{num: 17, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },

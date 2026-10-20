@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +31,20 @@ const (
 	hlsSessionIdleTTL  = 5 * time.Minute
 	hlsSegmentWaitMax  = 25 * time.Second
 	hlsSegmentPollStep = 40 * time.Millisecond
+
+	// Video segments live under .cache, which does not count toward the
+	// storage limit but must never eat into the disk reserve.
+	hlsCacheHeadroom = 256 << 20 // free room above the reserve needed to start a batch
+	hlsRoomIdle      = 30 * time.Second
+	hlsKeepBehind    = 10 // segments kept behind the one asked for when room is short
 )
+
+// errCacheNoRoom: the disk is down to its reserve, so no video can be
+// prepared; the client gets 507 insufficient_storage.
+var errCacheNoRoom = errors.New("not enough free disk space to prepare the video")
+
+// hlsRoomCheck is how often a running batch looks at the free disk space.
+var hlsRoomCheck = 2 * time.Second
 
 type hlsSession struct {
 	mu            sync.Mutex
@@ -50,6 +65,11 @@ type hlsSession struct {
 	lastAccess    time.Time
 	doneCh        chan struct{}
 	lastErr       string
+	// room is the free disk space above the reserve (Storage.CacheRoom).
+	room func() int64
+	// noRoom: the last batch was stopped because the disk ran low, which is
+	// not an encoder failure.
+	noRoom bool
 }
 
 type hlsManager struct {
@@ -78,12 +98,19 @@ func (m *hlsManager) reapIdleSessions() {
 	now := time.Now()
 	var expired []*hlsSession
 
+	ttl := hlsSessionIdleTTL
 	m.mu.Lock()
+	for _, sess := range m.sessions {
+		if sess.room != nil && sess.room() < hlsCacheHeadroom {
+			ttl = hlsRoomIdle // the disk is low: give back idle sessions sooner
+		}
+		break
+	}
 	for k, sess := range m.sessions {
 		sess.mu.Lock()
 		idle := now.Sub(sess.lastAccess)
 		sess.mu.Unlock()
-		if idle > hlsSessionIdleTTL {
+		if idle > ttl {
 			delete(m.sessions, k)
 			expired = append(expired, sess)
 		}
@@ -126,6 +153,7 @@ func (m *hlsManager) getOrCreateSession(
 	cacheRoot, relPath, fullPath, quality, hwAccelConfig string,
 	info os.FileInfo,
 	meta storage.VideoMetadata,
+	room func() int64,
 ) (*hlsSession, error) {
 	m.startJanitor()
 
@@ -168,6 +196,7 @@ func (m *hlsManager) getOrCreateSession(
 		startSeg:      -1,
 		endSeg:        -1,
 		lastAccess:    time.Now(),
+		room:          room,
 	}
 	m.sessions[key] = sess
 	return sess, nil
@@ -230,6 +259,14 @@ func (s *hlsSession) stopAndRemove() {
 func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	s.stopLocked()
 
+	// A batch needs room on the disk above the reserve. makeRoom has
+	// already tried to free some; without it nothing is started.
+	if s.room != nil && s.room() < hlsCacheHeadroom {
+		s.noRoom = true
+		return errCacheNoRoom
+	}
+	s.noRoom = false
+
 	if err := os.MkdirAll(s.cacheDir, 0755); err != nil {
 		diag.LogError("VIDEO", err, "Failed to ensure HLS cache directory for %s", s.relPath)
 		return fmt.Errorf("failed to ensure HLS cache dir: %w", err)
@@ -271,6 +308,7 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	s.running = true
 	s.doneCh = doneCh
 	s.lastErr = ""
+	go s.watchRoom(ctx, doneCh)
 
 	go func(c *exec.Cmd, done chan struct{}, cleanup func()) {
 		waitErr := c.Wait()
@@ -440,6 +478,7 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 
 	maxAttempts := 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		globalHLSManager.makeRoom(s, seg)
 		s.mu.Lock()
 		s.lastAccess = time.Now()
 
@@ -510,6 +549,11 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 
 		// If a hardware encoder failed to produce the segment, fall back along the chain (dGPU -> iGPU -> CPU).
 		s.mu.Lock()
+		if s.noRoom {
+			// Stopped because the disk ran low: no encoder is to blame.
+			s.mu.Unlock()
+			return "", errCacheNoRoom
+		}
 		lastErr := s.lastErr
 		if nextDev, ok := s.advanceFallbackDeviceLocked(); ok {
 			if lastErr != "" {
@@ -588,7 +632,7 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	cacheRoot := filepath.Join(s.storage.RootDir(), ".cache")
 	cfg := s.config()
-	sess, err := globalHLSManager.getOrCreateSession(cacheRoot, relPath, fullPath, quality, cfg.HardwareAccel, info, meta)
+	sess, err := globalHLSManager.getOrCreateSession(cacheRoot, relPath, fullPath, quality, cfg.HardwareAccel, info, meta, s.storage.CacheRoom)
 	if err != nil {
 		ServerError(w, r, "Could not initialize video stream session", err)
 		return
@@ -597,11 +641,16 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 	// Pre-start segment 0 generation in the background so it is already encoding
 	// when the mobile browser requests seg=0 moments after parsing the playlist.
 	clientIP := auth.ClientIP(r)
+	globalHLSManager.makeRoom(sess, 0)
 	sess.mu.Lock()
 	if !sess.running && !sess.hasSegmentFile(0) {
-		_ = sess.startFFmpegLocked(0, clientIP)
+		err = sess.startFFmpegLocked(0, clientIP)
 	}
 	sess.mu.Unlock()
+	if errors.Is(err, errCacheNoRoom) {
+		writeVideoNoRoom(w, r, relPath)
+		return
+	}
 
 	segDurations := computeHLSSegmentDurations(meta.Duration)
 
@@ -657,7 +706,7 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 	cacheRoot := filepath.Join(s.storage.RootDir(), ".cache")
 	cfg := s.config()
 
-	sess, err := globalHLSManager.getOrCreateSession(cacheRoot, relPath, fullPath, quality, cfg.HardwareAccel, info, meta)
+	sess, err := globalHLSManager.getOrCreateSession(cacheRoot, relPath, fullPath, quality, cfg.HardwareAccel, info, meta, s.storage.CacheRoom)
 	if err != nil {
 		ServerError(w, r, "Could not access video stream session", err)
 		return
@@ -666,6 +715,10 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 	segFile, err := sess.ensureSegment(r.Context(), seg, auth.ClientIP(r))
 	if err != nil {
 		if r.Context().Err() != nil {
+			return
+		}
+		if errors.Is(err, errCacheNoRoom) {
+			writeVideoNoRoom(w, r, relPath)
 			return
 		}
 		WriteError(w, r, http.StatusInternalServerError, "Failed to generate video segment")
@@ -766,5 +819,101 @@ func normalizeHLSQuality(q string) string {
 		return "480p"
 	default:
 		return "original"
+	}
+}
+
+// writeVideoNoRoom answers a video that cannot be prepared because the disk
+// is down to its reserve.
+func writeVideoNoRoom(w http.ResponseWriter, r *http.Request, relPath string) {
+	diag.LogWarn("VIDEO", "Not enough free disk space to prepare %s for streaming", relPath)
+	WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free disk space on the server to prepare this video", "insufficient_storage")
+}
+
+// makeRoom frees disk space for keep's next batch when the disk is close to
+// its reserve, cheapest first: sessions nobody watched for a while (oldest
+// first), then keep's own segments well behind the one asked for.
+func (m *hlsManager) makeRoom(keep *hlsSession, seg int) {
+	if keep.room == nil || keep.room() >= hlsCacheHeadroom {
+		return
+	}
+	type idleSession struct {
+		key  string
+		sess *hlsSession
+		last time.Time
+	}
+	var idle []idleSession
+	m.mu.Lock()
+	for k, sess := range m.sessions {
+		if sess == keep {
+			continue
+		}
+		sess.mu.Lock()
+		last := sess.lastAccess
+		sess.mu.Unlock()
+		if time.Since(last) > hlsRoomIdle {
+			idle = append(idle, idleSession{k, sess, last})
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(idle, func(i, j int) bool { return idle[i].last.Before(idle[j].last) })
+	for _, it := range idle {
+		if keep.room() >= hlsCacheHeadroom {
+			return
+		}
+		m.mu.Lock()
+		if m.sessions[it.key] == it.sess {
+			delete(m.sessions, it.key)
+		}
+		m.mu.Unlock()
+		it.sess.stopAndRemove()
+	}
+	if keep.room() < hlsCacheHeadroom {
+		keep.trimBefore(seg - hlsKeepBehind)
+	}
+}
+
+// trimBefore deletes the session's segments before seg; seeking back to them
+// prepares them again.
+func (s *hlsSession) trimBefore(seg int) {
+	entries, err := os.ReadDir(s.cacheDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		var n int
+		if _, err := fmt.Sscanf(e.Name(), "seg_%05d.ts", &n); err == nil && n < seg {
+			_ = os.Remove(filepath.Join(s.cacheDir, e.Name()))
+		}
+	}
+}
+
+// watchRoom stops a running batch when the disk is down to its reserve. The
+// segments made so far stay; the next request answers 507 until there is
+// room again.
+func (s *hlsSession) watchRoom(ctx context.Context, done chan struct{}) {
+	if s.room == nil {
+		return
+	}
+	ticker := time.NewTicker(hlsRoomCheck)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case <-ticker.C:
+			if s.room() > 0 {
+				continue
+			}
+			s.mu.Lock()
+			if s.doneCh == done {
+				s.noRoom = true
+				s.stopLocked()
+				diag.LogWarn("VIDEO", "Stopped preparing %s: the disk is down to its reserve", s.relPath)
+			}
+			s.mu.Unlock()
+			return
+		}
 	}
 }

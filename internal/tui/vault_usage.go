@@ -118,3 +118,36 @@ func fetchIntegrity(cfg *Config) integrityStatus {
 	return integrityStatus{Known: true, Enabled: out.Enabled, Running: out.Running, LastPass: out.LastPass,
 		Recorded: out.Recorded, Damaged: out.Damaged, Files: out.Files}
 }
+
+// appliedSettings are the settings the running server uses: it reads them
+// when it starts, so they lag behind a save until the next restart.
+type appliedSettings struct {
+	Known          bool // the server answered
+	StorageLimitMB int64
+	DiskReserveMB  int64
+	IgnoreOSJunk   bool
+	IntegrityScrub bool
+	HardwareAccel  string
+}
+
+// fetchApplied asks the running server (a local-only endpoint). A server that
+// is down, too old to know the endpoint or that refuses the password (it was
+// just changed) leaves Known false, and nothing is claimed.
+func fetchApplied(cfg *Config) appliedSettings {
+	data, status, err := callService(cfg, http.MethodGet, "/api/system/settings", nil, 5*time.Second)
+	if err != nil || status != http.StatusOK {
+		return appliedSettings{}
+	}
+	var out struct {
+		StorageLimitMB int64  `json:"storage_limit_mb"`
+		DiskReserveMB  int64  `json:"disk_reserve_mb"`
+		IgnoreOSJunk   bool   `json:"ignore_os_junk"`
+		IntegrityScrub bool   `json:"integrity_scrub"`
+		HardwareAccel  string `json:"hardware_accel"`
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return appliedSettings{}
+	}
+	return appliedSettings{Known: true, StorageLimitMB: out.StorageLimitMB, DiskReserveMB: out.DiskReserveMB,
+		IgnoreOSJunk: out.IgnoreOSJunk, IntegrityScrub: out.IntegrityScrub, HardwareAccel: out.HardwareAccel}
+}

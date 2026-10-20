@@ -9,6 +9,7 @@ package tui
 // without a terminal.
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -124,6 +125,10 @@ type btModel struct {
 	export  exportResult
 
 	token int // request counter; answers carry the token they belong to
+
+	// pendingApply is the setting just saved whose restart is under way, so
+	// a failed restart can say the value is saved but not in effect.
+	pendingApply string
 
 	afterReset    bool // a reset just happened, so a new password is being set
 	exit          btExitKind
@@ -263,6 +268,12 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// btRestartSettings are read by the server when it starts: saving one
+// restarts a running server so it takes effect.
+var btRestartSettings = map[string]bool{
+	setStorageLimit: true, setDiskReserve: true, setIgnoreJunk: true, setIntegrity: true, setHardwareAccel: true,
+}
+
 // onResult turns a backend answer into a footer message, and carries on the
 // few flows that need a second step: some settings only take effect after a
 // restart, and a reset leaves the server with no password at all.
@@ -286,32 +297,27 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 		m.quitting = true
 		return tea.Quit
 
-	case msg.kind == "set" && (msg.tag == setStorageLimit || msg.tag == setDiskReserve) && msg.err == nil:
+	case msg.kind == "set" && btRestartSettings[msg.tag] && msg.err == nil:
 		if m.snap.CVOnline {
-			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
+			m.pendingApply = btOneLine(msg.text)
+			return m.do(actRestart, "", m.pendingApply+" Restarting the server…")
 		}
 		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
 		return btRefreshCmd(m.b)
 
-	case msg.kind == "set" && msg.tag == setIgnoreJunk && msg.err == nil:
-		if m.snap.CVOnline {
-			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
-		}
-		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
-		return btRefreshCmd(m.b)
+	case msg.kind == "do" && msg.tag == actRestart && errors.Is(msg.err, errRestartNeedsSudo):
+		// The server could not restart itself: the sudo restart is left.
+		return m.do(actRestartSudo, "", "Restarting needs administrator rights…")
 
-	case msg.kind == "set" && msg.tag == setIntegrity && msg.err == nil:
-		if m.snap.CVOnline {
-			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
+	case msg.kind == "do" && (msg.tag == actRestart || msg.tag == actRestartSudo) && m.pendingApply != "":
+		saved := m.pendingApply
+		m.pendingApply = ""
+		if msg.err != nil {
+			m.setFlash("✗ "+saved+" It is saved, but the server did not restart ("+btOneLine(msg.err.Error())+
+				"), so it still uses the old value. [8] Restart Server tries again.", true, btFlashResult)
+		} else {
+			m.setFlash("✓ "+saved+" The server restarted and uses it now.", false, btFlashResult)
 		}
-		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
-		return btRefreshCmd(m.b)
-
-	case msg.kind == "set" && msg.tag == setHardwareAccel && msg.err == nil:
-		if m.snap.CVOnline {
-			return m.do(actRestart, "", btOneLine(msg.text)+" Restarting the server…")
-		}
-		m.setFlash("✓ "+btOneLine(msg.text)+" It applies when the server starts.", false, btFlashResult)
 		return btRefreshCmd(m.b)
 
 	case msg.kind == "set" && msg.tag == setPassword && msg.err == nil && m.afterReset:
@@ -338,6 +344,13 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 // onSudo continues (or abandons) the action that needed administrator rights.
 func (m *btModel) onSudo(msg btSudoMsg) tea.Cmd {
 	if msg.err != nil {
+		if saved := m.pendingApply; saved != "" && msg.action == actRestartSudo {
+			// The setting was saved before the restart was attempted.
+			m.pendingApply = ""
+			m.setFlash("✗ "+saved+" It is saved, but the server was not restarted: administrator rights (sudo) were not granted. "+
+				"It still uses the old value until [8] Restart Server.", true, btFlashResult)
+			return btRefreshCmd(m.b)
+		}
 		m.setFlash("✗ Administrator rights (sudo) were not granted; nothing was changed.", true, btFlashResult)
 		return nil
 	}

@@ -16,28 +16,31 @@ import (
 )
 
 type ServerOptions struct {
-	Storage      *storage.Storage
-	AuthManager  *auth.Manager
-	Tailscale    *tailscale.Manager
-	Config       *config.Config
-	UIFS         fs.FS
-	OnReset      func() error
-	OnSaveConfig func(*config.Config) error
+	Storage     *storage.Storage
+	AuthManager *auth.Manager
+	Tailscale   *tailscale.Manager
+	Config      *config.Config
+	UIFS        fs.FS
+	OnReset     func() error
+	// OnUpdateConfig applies a change to the saved settings (see
+	// config.Update): only the fields the change sets, never the whole
+	// copy the server started with.
+	OnUpdateConfig func(func(*config.Config)) error
 }
 
 type Server struct {
-	storage       *storage.Storage
-	authMgr       *auth.Manager
-	tailscale     *tailscale.Manager
-	cfgMu         sync.RWMutex
-	cfg           *config.Config
-	locked        atomic.Bool
-	startTime     time.Time
-	uiFS          fs.FS
-	routesHandler http.Handler
-	onReset       func() error
-	onSaveConfig  func(*config.Config) error
-	tsLogin       loginState
+	storage        *storage.Storage
+	authMgr        *auth.Manager
+	tailscale      *tailscale.Manager
+	cfgMu          sync.RWMutex
+	cfg            *config.Config
+	locked         atomic.Bool
+	startTime      time.Time
+	uiFS           fs.FS
+	routesHandler  http.Handler
+	onReset        func() error
+	onUpdateConfig func(func(*config.Config)) error
+	tsLogin        loginState
 }
 
 // NewServer initializes a new Server instance.
@@ -54,14 +57,14 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	}
 
 	s := &Server{
-		storage:      opts.Storage,
-		authMgr:      opts.AuthManager,
-		tailscale:    opts.Tailscale,
-		cfg:          cfg,
-		startTime:    time.Now(),
-		uiFS:         opts.UIFS,
-		onReset:      opts.OnReset,
-		onSaveConfig: opts.OnSaveConfig,
+		storage:        opts.Storage,
+		authMgr:        opts.AuthManager,
+		tailscale:      opts.Tailscale,
+		cfg:            cfg,
+		startTime:      time.Now(),
+		uiFS:           opts.UIFS,
+		onReset:        opts.OnReset,
+		onUpdateConfig: opts.OnUpdateConfig,
 	}
 
 	return s, nil
@@ -87,6 +90,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/system/debug", system(AllowMethods(s.handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
 	mux.Handle("/api/system/logs", system(AllowMethods(s.handleSystemLogs, http.MethodGet, http.MethodHead)))
 	mux.Handle("/api/system/integrity", system(AllowMethods(s.handleSystemIntegrity, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/settings", system(AllowMethods(s.handleSystemSettings, http.MethodGet, http.MethodHead)))
 	mux.Handle("/api/system/logs/clear", system(AllowMethods(s.handleSystemLogsClear, http.MethodPost)))
 	mux.Handle("/api/system/tailscale", system(AllowMethods(s.handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
 	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))
@@ -136,12 +140,20 @@ func (s *Server) config() *config.Config {
 	return &cp
 }
 
-func (s *Server) saveConfig(cfg *config.Config) error {
+// updateConfig applies mut to the settings the server runs with and to the
+// saved file. The file gets only mut's changes: a setting the dashboard saved
+// while the server keeps its older copy (waiting for a restart) stays saved.
+func (s *Server) updateConfig(mut func(*config.Config)) error {
 	s.cfgMu.Lock()
-	s.cfg = cfg
+	if s.cfg == nil {
+		s.cfg = config.DefaultConfig()
+	}
+	cp := *s.cfg
+	mut(&cp)
+	s.cfg = &cp
 	s.cfgMu.Unlock()
-	if s.onSaveConfig != nil {
-		return s.onSaveConfig(cfg)
+	if s.onUpdateConfig != nil {
+		return s.onUpdateConfig(mut)
 	}
 	return nil
 }

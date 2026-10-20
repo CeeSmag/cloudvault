@@ -17,6 +17,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/tailscale"
 )
 
@@ -350,7 +351,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if changed {
-			if err := s.saveConfig(cfg); err != nil {
+			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
 				ServerError(w, r, "Could not save the settings", err)
 				return
 			}
@@ -358,7 +359,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 
 		if req.ResetNode {
 			cfg.TailscaleLoginMethod = ""
-			if err := s.saveConfig(cfg); err != nil {
+			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
 				ServerError(w, r, "Could not save the settings", err)
 				return
 			}
@@ -461,7 +462,7 @@ func (s *Server) beginTailscaleLogin(clearAuthKey bool) {
 				cfg.TailscaleLoginMethod = "web_link"
 			}
 			s.tsLogin.Unlock()
-			if err := s.saveConfig(cfg); err != nil {
+			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
 				return fmt.Errorf("logged in, but setting could not be saved: %w", err)
 			}
 			diag.LogInfo("TSNET", "Tailscale login completed")
@@ -576,6 +577,20 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 // handleSystemIntegrity reports the integrity scrub to the dashboard: whether
 // it runs, how far it got and which files carry a damage mark (vault-relative
 // paths only).
+// handleSystemSettings answers the settings this server process runs with,
+// which are read at startup. The dashboard compares them with the saved ones
+// to show that a restart is still needed.
+func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"storage_limit_mb": s.storage.LimitBytes() >> 20,
+		"disk_reserve_mb":  s.storage.ReserveBytes() >> 20,
+		"ignore_os_junk":   junk.GetIgnoreOSJunk(),
+		"integrity_scrub":  s.storage.ScrubStatus().Enabled,
+		"hardware_accel":   config.NormalizeHardwareAccel(s.config().HardwareAccel),
+	})
+}
+
 func (s *Server) handleSystemIntegrity(w http.ResponseWriter, r *http.Request) {
 	st := s.storage.ScrubStatus()
 	if st.DamagedFiles == nil {
@@ -592,4 +607,17 @@ func (s *Server) handleSystemIntegrity(w http.ResponseWriter, r *http.Request) {
 		"damaged":       st.Damaged,
 		"damaged_files": st.DamagedFiles,
 	})
+}
+
+// tailscaleSettingsOf is the change that saves cfg's Tailscale settings and
+// nothing else, so saving them never brings back other settings as the
+// server had them at startup.
+func tailscaleSettingsOf(cfg *config.Config) func(*config.Config) {
+	return func(c *config.Config) {
+		c.TailscaleEnabled = cfg.TailscaleEnabled
+		c.TailscaleAuthKey = cfg.TailscaleAuthKey
+		c.TailscaleHostname = cfg.TailscaleHostname
+		c.TailscaleHTTPS = cfg.TailscaleHTTPS
+		c.TailscaleLoginMethod = cfg.TailscaleLoginMethod
+	}
 }

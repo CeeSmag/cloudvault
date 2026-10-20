@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -261,9 +262,7 @@ func runServer(cfg *config.Config) {
 		OnReset: func() error {
 			return nil
 		},
-		OnSaveConfig: func(c *config.Config) error {
-			return config.SaveConfig(c)
-		},
+		OnUpdateConfig: config.Update,
 	})
 	if err != nil {
 		log.Fatalf("Failed to initialize API server: %v", err)
@@ -300,6 +299,8 @@ func runServer(cfg *config.Config) {
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	var restarting atomic.Bool
+	watchRestartRequests(sigChan, &restarting)
 	done := make(chan struct{})
 	go func() {
 		<-sigChan
@@ -324,6 +325,59 @@ func runServer(cfg *config.Config) {
 		log.Fatalf("Server terminated: %v", err)
 	}
 	<-done
+	if restarting.Load() {
+		diag.LogInfo("SYSTEM", "Restarting: systemd starts CloudVault again")
+		os.Exit(restartExitCode)
+	}
+}
+
+// A restart without sudo: the dashboard, which runs as the same user as the
+// service, sends the server SIGUSR1. The server shuts down cleanly and exits
+// with restartExitCode, and systemd (Restart=on-failure) starts it again.
+const (
+	restartExitCode = 75
+	// restartMinUptime keeps restarts under systemd's start limit (5 in 60 s),
+	// after which the unit would stay down.
+	restartMinUptime = 15 * time.Second
+)
+
+// restartDelay says whether a restart request can be honoured and how long
+// to wait first. Only a server that systemd runs (it sets INVOCATION_ID) is
+// started again after it exits; one started by hand keeps running.
+func restartDelay(invocationID string, uptime time.Duration) (time.Duration, bool) {
+	if invocationID == "" {
+		return 0, false
+	}
+	return max(restartMinUptime-uptime, 0), true
+}
+
+// watchRestartRequests turns SIGUSR1 into a clean shutdown (through
+// shutdown, the channel the stop signals use) that ends in a restart.
+func watchRestartRequests(shutdown chan os.Signal, restarting *atomic.Bool) {
+	started := time.Now()
+	requests := make(chan os.Signal, 1)
+	signal.Notify(requests, syscall.SIGUSR1)
+	go func() {
+		for range requests {
+			wait, ok := restartDelay(os.Getenv("INVOCATION_ID"), time.Since(started))
+			if !ok {
+				diag.LogWarn("SYSTEM", "A restart was requested, but CloudVault was not started by systemd, so it keeps running")
+				continue
+			}
+			if wait > 0 {
+				diag.LogInfo("SYSTEM", "Restart requested; waiting %s so systemd does not stop restarting the service", wait.Round(time.Second))
+				time.Sleep(wait)
+			}
+			restarting.Store(true)
+			select {
+			case shutdown <- syscall.SIGUSR1:
+			default:
+				// A stop is already under way: let it stop, not restart.
+				restarting.Store(false)
+			}
+			return
+		}
+	}()
 }
 
 func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener, error) {

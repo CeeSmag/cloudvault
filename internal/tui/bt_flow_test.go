@@ -362,27 +362,29 @@ func TestBTSecretEditorHidesWhatIsTyped(t *testing.T) {
 }
 
 func TestBTSudoIsAskedForOnlyWhenNeeded(t *testing.T) {
+	// Stopping the service needs sudo; restarting it does not (see
+	// TestBTRestartNeedsNoSudo).
 	// Credentials cached: no hand-over at all.
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btPress(t, m, "r")
+	btPress(t, m, "x")
 	if f.has("suspend:sudo") {
 		t.Errorf("asked for sudo although it was ready: %v", f.calls)
 	}
-	if !f.has("do:restart") {
-		t.Errorf("the restart did not run: %v", f.calls)
+	if !f.has("do:stop") {
+		t.Errorf("the stop did not run: %v", f.calls)
 	}
 
 	// Not cached: exactly one hand-over, then the action.
 	m, f = newBTTest(t, true)
 	f.sudoOK = false
 	btSize(t, m, 120, 32)
-	btPress(t, m, "r")
+	btPress(t, m, "x")
 	if !f.has("suspend:sudo") || !f.has("sudo-auth") {
 		t.Fatalf("no sudo prompt: %v", f.calls)
 	}
-	if !f.has("do:restart") {
-		t.Fatalf("the restart did not follow the sudo prompt: %v", f.calls)
+	if !f.has("do:stop") {
+		t.Fatalf("the stop did not follow the sudo prompt: %v", f.calls)
 	}
 
 	// Refused: nothing is changed and the reason is on screen.
@@ -390,7 +392,7 @@ func TestBTSudoIsAskedForOnlyWhenNeeded(t *testing.T) {
 	f.sudoOK = false
 	f.sudoErr = errBTTest
 	btSize(t, m, 120, 32)
-	btPress(t, m, "r")
+	btPress(t, m, "x")
 	if calls := f.mutating(); len(calls) != 0 {
 		t.Fatalf("a refused sudo prompt still changed something: %v", calls)
 	}
@@ -399,12 +401,14 @@ func TestBTSudoIsAskedForOnlyWhenNeeded(t *testing.T) {
 	}
 
 	// An action that needs no rights never asks.
-	m, f = newBTTest(t, true)
-	f.sudoOK = false
-	btSize(t, m, 120, 32)
-	btPress(t, m, "o")
-	if f.has("suspend:sudo") {
-		t.Errorf("opening the web app asked for sudo: %v", f.calls)
+	for _, key := range []string{"o", "r"} {
+		m, f = newBTTest(t, true)
+		f.sudoOK = false
+		btSize(t, m, 120, 32)
+		btPress(t, m, key)
+		if f.has("suspend:sudo") {
+			t.Errorf("[%s] asked for sudo: %v", key, f.calls)
+		}
 	}
 }
 

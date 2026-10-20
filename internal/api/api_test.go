@@ -27,7 +27,7 @@ func setupTestServer(t *testing.T) (*api.Server, http.Handler, string, string) {
 
 // setupTestServerWith is setupTestServer with storage options of the test's
 // choosing (the folders are always temporary); it also returns the storage.
-func setupTestServerWith(t *testing.T, opts storage.Options) (*api.Server, *storage.Storage, http.Handler, string, string) {
+func setupTestServerWith(t *testing.T, opts storage.Options, mods ...func(*api.ServerOptions)) (*api.Server, *storage.Storage, http.Handler, string, string) {
 	t.Helper()
 	tempDir := t.TempDir()
 	storeDir := filepath.Join(tempDir, "vault")
@@ -50,7 +50,7 @@ func setupTestServerWith(t *testing.T, opts storage.Options) (*api.Server, *stor
 		StateDir: filepath.Join(tempDir, "tsnet-state"),
 	})
 
-	srv, err := api.NewServer(api.ServerOptions{
+	so := api.ServerOptions{
 		Storage:     store,
 		AuthManager: authMgr,
 		Tailscale:   tsMgr,
@@ -58,7 +58,11 @@ func setupTestServerWith(t *testing.T, opts storage.Options) (*api.Server, *stor
 		OnReset: func() error {
 			return nil
 		},
-	})
+	}
+	for _, mod := range mods {
+		mod(&so)
+	}
+	srv, err := api.NewServer(so)
 	if err != nil {
 		t.Fatalf("failed to create server: %v", err)
 	}

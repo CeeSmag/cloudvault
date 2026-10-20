@@ -186,3 +186,32 @@ func TestCheckReserve(t *testing.T) {
 		t.Errorf("300 MB free: %v", err)
 	}
 }
+
+// Update keeps what it does not change: a program holding an older copy of
+// the settings (the running server) must not undo a newer save.
+func TestUpdateKeepsOtherSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := ConfigFilePath(); !strings.HasPrefix(got, home) {
+		t.Fatalf("the configuration path %q is outside the temporary home %q", got, home)
+	}
+	old := LoadConfig() // what the server started with
+
+	saved := LoadConfig() // the dashboard saves a limit afterwards
+	saved.StorageLimitMB, saved.MasterPassword = 20480, "new-password"
+	if err := SaveConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+
+	old.TailscaleHostname = "cloudvault-office"
+	if err := Update(func(c *Config) { c.TailscaleHostname = old.TailscaleHostname }); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadConfig()
+	if got.TailscaleHostname != "cloudvault-office" {
+		t.Errorf("the change was not saved: %q", got.TailscaleHostname)
+	}
+	if got.StorageLimitMB != 20480 || got.MasterPassword != "new-password" {
+		t.Errorf("Update undid a newer save: limit %d, password %q", got.StorageLimitMB, got.MasterPassword)
+	}
+}

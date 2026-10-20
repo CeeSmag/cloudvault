@@ -201,7 +201,23 @@ func ConfigFilePath() string {
 func LoadConfig() *Config {
 	configMutex.Lock()
 	defer configMutex.Unlock()
+	return loadConfigLocked()
+}
 
+// Update changes some settings in the file and keeps every other one as the
+// file has it: it reads the file, applies mut and saves, all under the
+// configuration lock. A program that started with an older copy of the
+// settings must save this way, or it would undo whatever was saved since.
+func Update(mut func(*Config)) error {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+	cfg := loadConfigLocked()
+	mut(cfg)
+	return saveConfigLocked(cfg)
+}
+
+// loadConfigLocked is LoadConfig for a caller holding configMutex.
+func loadConfigLocked() *Config {
 	cfg := DefaultConfig()
 	target := ConfigFilePath()
 	data, err := os.ReadFile(target)

@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -46,6 +47,13 @@ func TestMain(m *testing.M) {
 	}
 	systemctlQuery = func(string) bool { return false }
 	stopTray = func() {}
+	// The real service is never read, signalled or restarted.
+	sudoReady = func() bool { return false }
+	serviceStatus = func() SystemdStatus { return SystemdStatus{UptimeStr: "Inactive"} }
+	signalProcess = func(pid int, sig syscall.Signal) error {
+		return fmt.Errorf("signal %v to %d blocked in tests", sig, pid)
+	}
+	serviceOnline = func(*Config) bool { return false }
 	runPrivilegedOutput = func(args ...string) (string, error) {
 		return "", fmt.Errorf("privileged command blocked in tests: %v", args)
 	}

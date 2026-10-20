@@ -25,6 +25,7 @@ type dashSnapshot struct {
 	Storage   StorageStats
 	Vault     vaultUsage
 	Integrity integrityStatus
+	Applied   appliedSettings
 	StoreErr  string // why the storage folder cannot be used ("" = fine)
 	TS        TailscaleLiveInfo
 	TSEnabled bool // config-on-disk TailscaleEnabled ([9] state)
@@ -250,11 +251,13 @@ func (d *dashData) vaultLoop(ctx context.Context) {
 		cfg := d.cfg.Load()
 		u, uerr := measureVault(cfg)
 		integ := fetchIntegrity(cfg)
+		applied := fetchApplied(cfg)
 		d.mu.Lock()
 		if uerr == nil {
 			d.snap.Vault = u
 		}
 		d.snap.Integrity = integ
+		d.snap.Applied = applied
 		d.mu.Unlock()
 		d.notify()
 		select {

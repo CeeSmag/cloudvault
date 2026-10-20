@@ -72,7 +72,17 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Thumbnails are cached under .cache, which must not eat into the disk
+	// reserve: without room an image is still shown (resized in memory, not
+	// kept), and other kinds wait until there is room.
+	cacheOK := s.storage.CacheRoom() >= thumbCacheHeadroom
+
 	if kind != storage.ThumbImage {
+		if !cacheOK {
+			// No .none marker: this is not "no preview", only "not now".
+			WriteError(w, r, http.StatusNotFound, "No preview available")
+			return
+		}
 		s.serveExternalThumb(w, r, kind, fullPath, thumbFile, noneFile)
 		return
 	}
@@ -90,7 +100,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	if configErr == nil {
 		// Enforce maximum dimension limit of 25 megapixels (e.g. 5000x5000)
 		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
-			if storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
+			if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
 				w.Header().Set("Cache-Control", "public, max-age=86400")
 				http.ServeFile(w, r, thumbFile)
 				return
@@ -122,7 +132,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		// Formats Go cannot decode (WebP, BMP, AVIF, HEIC, TIFF...): try external generator
-		if storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
+		if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
 			w.Header().Set("Cache-Control", "public, max-age=86400")
 			http.ServeFile(w, r, thumbFile)
 			return
@@ -135,6 +145,11 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	// Downsample to max 256x256 using smooth box filtering
 	thumb := storage.ResizeImage(img, 256, 256)
+	if !cacheOK {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
+		return
+	}
 
 	// Save to temporary cache file then atomically rename to avoid race conditions
 	tmpThumb := thumbFile + ".tmp." + strconv.Itoa(os.Getpid())
@@ -157,6 +172,10 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, thumbFile)
 }
+
+// thumbCacheHeadroom is the free room above the disk reserve needed before
+// a thumbnail is written to the cache.
+const thumbCacheHeadroom = 16 << 20
 
 func (s *Server) serveExternalThumb(w http.ResponseWriter, r *http.Request, kind storage.ThumbKind, fullPath, thumbFile, noneFile string) {
 	err := storage.GenerateExternalThumb(r.Context(), kind, fullPath, thumbFile)

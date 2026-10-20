@@ -973,6 +973,10 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
 ExecStart=%s --server
 Restart=on-failure
 RestartSec=5s
+# Exit 75 is a restart the dashboard asked for (SIGUSR1, no sudo needed):
+# started again, and not logged as a failure.
+SuccessExitStatus=75
+RestartForceExitStatus=75
 LimitNOFILE=65536
 
 [Install]
