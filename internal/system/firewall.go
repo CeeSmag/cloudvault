@@ -127,34 +127,6 @@ func PortListIncludes(spec, port string) bool {
 	return false
 }
 
-func LANInterfaceAddrs() []*net.IPNet {
-	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []*net.IPNet
-	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		name := ifc.Name
-		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") ||
-			strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "lxc") {
-			continue
-		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || cgnat.Contains(ipNet.IP) {
-				continue
-			}
-			out = append(out, ipNet)
-		}
-	}
-	return out
-}
-
 func LANSubnets() []string {
 	seen := map[string]bool{}
 	var out []string

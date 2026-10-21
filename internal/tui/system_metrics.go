@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -830,81 +829,6 @@ func checkDesktopEnvironmentWithBrowser() DesktopBrowserCheck {
 			Reason:    "A display session was detected, but no default browser opener ('xdg-open', 'gio') or graphical web browser executable was found in PATH.",
 		}
 	}
-}
-
-// getLocalWebURL computes the local browser-accessible HTTP URL dynamically derived from cfg.ListenAddr.
-// It avoids hardcoding addresses and handles ":port", "0.0.0.0:port", "localhost:port", and custom IP bindings.
-func getLocalWebURL(listenAddr string) string {
-	addr := strings.TrimSpace(listenAddr)
-	if addr == "" {
-		addr = defaultListenAddr
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		if strings.HasPrefix(addr, ":") {
-			return "http://127.0.0.1" + addr
-		}
-		return "http://" + addr
-	}
-	if host == "" || host == "0.0.0.0" || host == "::" || host == "localhost" {
-		return fmt.Sprintf("http://127.0.0.1:%s", port)
-	}
-	return fmt.Sprintf("http://%s:%s", host, port)
-}
-
-// lanWebURLs lists the addresses other devices on the local network can use,
-// e.g. http://192.0.2.10:8080. Empty when CloudVault only listens on this
-// computer. Container/VM bridges and Tailscale addresses are left out.
-func lanWebURLs(listenAddr string) []string {
-	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
-	if err != nil {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
-		if ip.IsLoopback() {
-			return nil
-		}
-		return []string{"http://" + net.JoinHostPort(host, port)}
-	}
-	if host != "" && host != "0.0.0.0" && host != "::" {
-		return nil // a host name: shown as configured elsewhere
-	}
-	var urls []string
-	for _, ipNet := range lanInterfaceAddrs() {
-		urls = append(urls, "http://"+net.JoinHostPort(ipNet.IP.String(), port))
-	}
-	return urls
-}
-
-// lanInterfaceAddrs are the IPv4 addresses of this PC's real network
-// interfaces (Wi-Fi, Ethernet), without loopback, link-local, container/VM
-// bridges and Tailscale addresses.
-func lanInterfaceAddrs() []*net.IPNet {
-	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10") // Tailscale
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []*net.IPNet
-	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		name := ifc.Name
-		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") ||
-			strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "lxc") {
-			continue
-		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || cgnat.Contains(ipNet.IP) {
-				continue
-			}
-			out = append(out, ipNet)
-		}
-	}
-	return out
 }
 
 // createAndInstallSystemdUnit generates and installs the systemd unit file to /etc/systemd/system/cloudvault.service.

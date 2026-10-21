@@ -272,7 +272,7 @@ func runServer(cfg *config.Config) {
 
 	log.Printf("====================================================")
 	log.Printf("  CloudVault File Manager is running!               ")
-	log.Printf("  Address:    http://%s                             ", formatListenAddr(listenAddr))
+	log.Printf("  Address:    http://%s                             ", config.FormatListenAddr(listenAddr))
 	log.Printf("  Storage:    %s                                    ", rootDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
 	log.Printf("  Limit:      %s                                    ", store.DescribeLimit())
@@ -280,7 +280,7 @@ func runServer(cfg *config.Config) {
 	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
 	log.Printf("====================================================")
 
-	diag.LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", formatListenAddr(listenAddr), rootDir, diag.IsVerboseDebug())
+	diag.LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)", config.FormatListenAddr(listenAddr), rootDir, diag.IsVerboseDebug())
 
 	if tsMgr != nil && cfg.TailscaleEnabled {
 		if err := tsMgr.Start(handler, cfg, false); err != nil {
@@ -393,7 +393,7 @@ func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener,
 
 func checkCloudVaultStatus(addr string) (bool, string) {
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	hostAddr := dialListenAddr(addr)
+	hostAddr := config.DialListenAddr(addr)
 	targetURL := "http://" + hostAddr + "/"
 
 	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
@@ -413,7 +413,7 @@ func checkCloudVaultStatus(addr string) (bool, string) {
 func openWebAppInBrowser(listenAddr string) error {
 	opener := "xdg-open"
 	if p, err := exec.LookPath(opener); err == nil {
-		cmd := exec.Command(p, getLocalWebURL(listenAddr))
+		cmd := exec.Command(p, config.LocalWebURL(listenAddr))
 		return tray.StartDetached(cmd)
 	}
 	return fmt.Errorf("no browser opener found")

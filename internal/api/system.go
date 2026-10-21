@@ -65,13 +65,6 @@ type HealthSummary struct {
 	} `json:"metrics"`
 }
 
-func formatListenAddr(addr string) string {
-	if strings.HasPrefix(addr, ":") {
-		return "localhost" + addr
-	}
-	return addr
-}
-
 // GetHealthSummary generates a fast, consolidated system health report.
 func (s *Server) GetHealthSummary() HealthSummary {
 	var summary HealthSummary
@@ -85,7 +78,7 @@ func (s *Server) GetHealthSummary() HealthSummary {
 	uptimeDuration := time.Since(s.startTime).Round(time.Second)
 	summary.CloudVault.Uptime = uptimeDuration.String()
 	summary.CloudVault.UptimeSeconds = int64(uptimeDuration.Seconds())
-	summary.CloudVault.ListenAddr = formatListenAddr(cfg.ListenAddr)
+	summary.CloudVault.ListenAddr = config.FormatListenAddr(cfg.ListenAddr)
 	summary.CloudVault.StorageDir = s.storage.RootDir()
 
 	var stat syscall.Statfs_t
@@ -165,7 +158,7 @@ func sanitizeHealthSummaryForClient(s HealthSummary) HealthSummary {
 	s.CloudVault.StorageDir = "/"
 	s.CloudVault.PID = 0
 	if s.CloudVault.ListenAddr != "" {
-		s.CloudVault.ListenAddr = formatListenAddr(s.CloudVault.ListenAddr)
+		s.CloudVault.ListenAddr = config.FormatListenAddr(s.CloudVault.ListenAddr)
 	}
 
 	var sanitizedChecks []diag.DoctorCheckItem

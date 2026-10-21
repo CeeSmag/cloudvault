@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +40,6 @@ const (
 	tsStateNeedsLogin       = tailscale.StateNeedsLogin
 	tsStateNeedsMachineAuth = tailscale.StateNeedsMachineAuth
 	tailscaleHostnamePrefix = tailscale.DefaultHostnamePrefix
-	defaultListenAddr       = config.DefaultListenAddr
 )
 
 var GlobalLogBuffer = diag.GlobalLogBuffer
@@ -53,6 +51,10 @@ var (
 	configFilePath       = config.ConfigFilePath
 	resolveStorageDir    = config.ResolveStorageDir
 	normalizeHostname    = config.NormalizeHostname
+	formatListenAddr     = config.FormatListenAddr
+	dialListenAddr       = config.DialListenAddr
+	getLocalWebURL       = config.LocalWebURL
+	lanWebURLs           = system.LANWebURLs
 	getUserHome          = config.GetUserHome
 	IsVerboseDebug       = diag.IsVerboseDebug
 	SetVerboseDebug      = diag.SetVerboseDebug
@@ -101,28 +103,6 @@ func LaunchChecks(cfg *Config, out io.Writer) {
 
 func InstallOrEnableSystemdService(cfg *Config) {
 	installOrEnableSystemdService(cfg)
-}
-
-func formatListenAddr(addr string) string {
-	if strings.HasPrefix(addr, ":") {
-		return "localhost" + addr
-	}
-	return addr
-}
-
-func dialListenAddr(addr string) string {
-	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
-	if err != nil {
-		if strings.HasPrefix(addr, ":") {
-			return "127.0.0.1" + addr
-		}
-		return addr
-	}
-	switch host {
-	case "", "0.0.0.0", "::", "localhost":
-		host = "127.0.0.1"
-	}
-	return net.JoinHostPort(host, port)
 }
 
 func getTailscaleStateDir() string {
