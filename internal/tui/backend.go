@@ -235,141 +235,204 @@ func sudoError(err error, out []byte) error {
 	return err
 }
 
+// backendActions maps every action understood by Do to its method.
+var backendActions = map[string]func(b *realBackend, cfg *Config, arg string) (string, error){
+	actStart:        (*realBackend).doStart,
+	actStop:         (*realBackend).doStop,
+	actStopForExit:  (*realBackend).doStopForExit,
+	actRestart:      (*realBackend).doRestart,
+	actRestartSudo:  (*realBackend).doRestartSudo,
+	actStartup:      (*realBackend).doStartup,
+	actOpenWeb:      (*realBackend).doOpenWeb,
+	actTSEnabled:    (*realBackend).doTSEnabled,
+	actTSHTTPS:      (*realBackend).doTSHTTPS,
+	actTSResetNode:  (*realBackend).doTSResetNode,
+	actTSLogin:      (*realBackend).doTSLogin,
+	actTSLoginStop:  (*realBackend).doTSLoginStop,
+	actTSOpenedLink: (*realBackend).doTSOpenedLink,
+	actTrashEmpty:   (*realBackend).doTrashEmpty,
+	actResetAll:     (*realBackend).doResetAll,
+	actFirewallOpen: (*realBackend).doFirewallOpen,
+	actFirewallShut: (*realBackend).doFirewallShut,
+	actDebug:        (*realBackend).doDebug,
+}
+
 // Do runs one action and returns a message for the footer.
 func (b *realBackend) Do(action, arg string) (string, error) {
 	defer b.Refresh()
 	cfg := b.Config()
-	switch action {
-	case actStart:
-		var log bytes.Buffer
-		problems := repairInstallation(&cfg, &log)
-		if err := startServiceVerified(&cfg); err != nil {
-			return "", err
-		}
-		msg := "CloudVault is running at " + getLocalWebURL(cfg.ListenAddr) + "."
-		if len(problems) > 0 {
-			msg += " Note: " + problems[0].Error()
-		}
-		return msg, nil
-	case actStop:
-		if stopped, err := stopServiceQuiet(&cfg); err != nil {
-			return "", err
-		} else if !stopped {
-			return "", fmt.Errorf("CloudVault still answers on %s: it is not stopped", formatListenAddr(cfg.ListenAddr))
-		}
-		return "CloudVault stopped. Startup at boot is unchanged.", nil
-	case actStopForExit:
-		// The next launch starts the service and the tray again.
-		if err := os.WriteFile(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0600); err != nil {
-			return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
-		}
-		stopTray()
-		if stopped, err := stopServiceQuiet(&cfg); err != nil {
-			return "", err
-		} else if !stopped {
-			return "", errors.New("the service may still be running; check it with: systemctl status cloudvault")
-		}
-		return "CloudVault is stopped.", nil
-	case actRestart:
-		err := selfRestart(&cfg)
-		if err == nil {
-			return "CloudVault restarted.", nil
-		}
-		if !errors.Is(err, errNoSelfRestart) {
-			return "", fmt.Errorf("restart failed: %w", err)
-		}
-		if !sudoReady() {
-			// The model asks for the password and continues with actRestartSudo.
-			return "", errRestartNeedsSudo
-		}
-		fallthrough
-	case actRestartSudo:
-		if err := runPrivileged("systemctl", "restart", "cloudvault"); err != nil {
-			return "", fmt.Errorf("restart failed: %w", err)
-		}
-		return "CloudVault restarted.", nil
-	case actStartup:
-		return setStartupEnabled(&cfg, !getCloudVaultServiceStatus().Enabled)
-	case actOpenWeb:
-		if online, _ := checkCloudVaultStatus(cfg.ListenAddr); !online {
-			return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
-		}
-		u := getLocalWebURL(cfg.ListenAddr)
-		if err := openURLInBrowser(u); err != nil {
-			return "", fmt.Errorf("could not open a browser (%v); open %s yourself", err, u)
-		}
-		return "Opened " + u + " in the browser.", nil
-	case actTSEnabled:
-		cfg.TailscaleEnabled = !cfg.TailscaleEnabled
-		return b.saveTailscale(&cfg, false, onOffWord("Tailscale", cfg.TailscaleEnabled))
-	case actTSHTTPS:
-		cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
-		what := "HTTPS with automatic certificates enabled"
-		if !cfg.TailscaleHTTPS {
-			what = "HTTP mode (port 80) enabled"
-		}
-		return b.saveTailscale(&cfg, false, what)
-	case actTSResetNode:
-		_, err := syncTailscaleWithRunningServer(&cfg, true)
-		if errors.Is(err, errServiceDown) {
-			err = resetEmbeddedTailscaleState()
-		}
-		if err != nil {
-			return "", err
-		}
-		return "This device was forgotten. Log in again with [1].", nil
-	case actTSLogin:
-		if err := startServiceLogin(&cfg, arg == "force"); err != nil {
-			return "", err
-		}
-		return "", nil
-	case actTSLoginStop:
-		_, _, err := callService(&cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"cancel": true}, 10*time.Second)
-		if err != nil {
-			return "", err
-		}
-		return "Login cancelled. The saved settings were not changed.", nil
-	case actTSOpenedLink:
-		_, _, err := callService(&cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"opened_link": true}, 5*time.Second)
-		return "", err
-	case actTrashEmpty:
-		return emptyTrash(&cfg)
-	case actResetAll:
-		_, _, err := callService(&cfg, http.MethodPost, "/api/system/reset", map[string]any{}, 30*time.Second)
-		switch {
-		case err == nil:
-		case errors.Is(err, errServiceDown):
-			if lerr := resetAllSettingsFiles(); lerr != nil {
-				return "", lerr
-			}
-		default:
-			return "", fmt.Errorf("nothing was reset: %w", err)
-		}
-		invalidateTailscaleCache()
-		return "All settings were reset.", nil
-	case actFirewallOpen:
-		subnets, err := firewallAllowPort(listenPort(cfg.ListenAddr))
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Port %s allowed from your home network: %s.", listenPort(cfg.ListenAddr), strings.Join(subnets, ", ")), nil
-	case actFirewallShut:
-		removed, err := firewallBlockPort(listenPort(cfg.ListenAddr))
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Port %s blocked (%d firewall rule(s) removed).", listenPort(cfg.ListenAddr), len(removed)), nil
-	case actDebug:
-		on := !(cfg.Debug || IsVerboseDebug())
-		SetVerboseDebug(on)
-		cfg.Debug = on
-		if err := saveConfig(&cfg); err != nil {
-			return "", fmt.Errorf("could not save the debug setting: %w", err)
-		}
-		syncDebugWithRunningServer(on)
-		return onOffWord("Verbose debug mode", on), nil
+	run, ok := backendActions[action]
+	if !ok {
+		return "", fmt.Errorf("unknown action %q", action)
 	}
-	return "", fmt.Errorf("unknown action %q", action)
+	return run(b, &cfg, arg)
+}
+
+// The actions, one method each (see backendActions). cfg is a copy of the
+// current settings; an action that changes it saves it itself.
+
+func (b *realBackend) doStart(cfg *Config, _ string) (string, error) {
+	var log bytes.Buffer
+	problems := repairInstallation(cfg, &log)
+	if err := startServiceVerified(cfg); err != nil {
+		return "", err
+	}
+	msg := "CloudVault is running at " + getLocalWebURL(cfg.ListenAddr) + "."
+	if len(problems) > 0 {
+		msg += " Note: " + problems[0].Error()
+	}
+	return msg, nil
+}
+
+func (b *realBackend) doStop(cfg *Config, _ string) (string, error) {
+	if stopped, err := stopServiceQuiet(cfg); err != nil {
+		return "", err
+	} else if !stopped {
+		return "", fmt.Errorf("CloudVault still answers on %s: it is not stopped", formatListenAddr(cfg.ListenAddr))
+	}
+	return "CloudVault stopped. Startup at boot is unchanged.", nil
+}
+
+func (b *realBackend) doStopForExit(cfg *Config, _ string) (string, error) {
+	// The next launch starts the service and the tray again.
+	if err := os.WriteFile(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0600); err != nil {
+		return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
+	}
+	stopTray()
+	if stopped, err := stopServiceQuiet(cfg); err != nil {
+		return "", err
+	} else if !stopped {
+		return "", errors.New("the service may still be running; check it with: systemctl status cloudvault")
+	}
+	return "CloudVault is stopped.", nil
+}
+
+func (b *realBackend) doRestart(cfg *Config, arg string) (string, error) {
+	err := selfRestart(cfg)
+	if err == nil {
+		return "CloudVault restarted.", nil
+	}
+	if !errors.Is(err, errNoSelfRestart) {
+		return "", fmt.Errorf("restart failed: %w", err)
+	}
+	if !sudoReady() {
+		// The model asks for the password and continues with actRestartSudo.
+		return "", errRestartNeedsSudo
+	}
+	return b.doRestartSudo(cfg, arg)
+}
+
+func (b *realBackend) doRestartSudo(cfg *Config, _ string) (string, error) {
+	if err := runPrivileged("systemctl", "restart", "cloudvault"); err != nil {
+		return "", fmt.Errorf("restart failed: %w", err)
+	}
+	return "CloudVault restarted.", nil
+}
+
+func (b *realBackend) doStartup(cfg *Config, _ string) (string, error) {
+	return setStartupEnabled(cfg, !getCloudVaultServiceStatus().Enabled)
+}
+
+func (b *realBackend) doOpenWeb(cfg *Config, _ string) (string, error) {
+	if online, _ := checkCloudVaultStatus(cfg.ListenAddr); !online {
+		return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
+	}
+	u := getLocalWebURL(cfg.ListenAddr)
+	if err := openURLInBrowser(u); err != nil {
+		return "", fmt.Errorf("could not open a browser (%v); open %s yourself", err, u)
+	}
+	return "Opened " + u + " in the browser.", nil
+}
+
+func (b *realBackend) doTSEnabled(cfg *Config, _ string) (string, error) {
+	cfg.TailscaleEnabled = !cfg.TailscaleEnabled
+	return b.saveTailscale(cfg, false, onOffWord("Tailscale", cfg.TailscaleEnabled))
+}
+
+func (b *realBackend) doTSHTTPS(cfg *Config, _ string) (string, error) {
+	cfg.TailscaleHTTPS = !cfg.TailscaleHTTPS
+	what := "HTTPS with automatic certificates enabled"
+	if !cfg.TailscaleHTTPS {
+		what = "HTTP mode (port 80) enabled"
+	}
+	return b.saveTailscale(cfg, false, what)
+}
+
+func (b *realBackend) doTSResetNode(cfg *Config, _ string) (string, error) {
+	_, err := syncTailscaleWithRunningServer(cfg, true)
+	if errors.Is(err, errServiceDown) {
+		err = resetEmbeddedTailscaleState()
+	}
+	if err != nil {
+		return "", err
+	}
+	return "This device was forgotten. Log in again with [1].", nil
+}
+
+func (b *realBackend) doTSLogin(cfg *Config, arg string) (string, error) {
+	if err := startServiceLogin(cfg, arg == "force"); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+func (b *realBackend) doTSLoginStop(cfg *Config, _ string) (string, error) {
+	_, _, err := callService(cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"cancel": true}, 10*time.Second)
+	if err != nil {
+		return "", err
+	}
+	return "Login cancelled. The saved settings were not changed.", nil
+}
+
+func (b *realBackend) doTSOpenedLink(cfg *Config, _ string) (string, error) {
+	_, _, err := callService(cfg, http.MethodPost, "/api/system/tailscale/login", map[string]bool{"opened_link": true}, 5*time.Second)
+	return "", err
+}
+
+func (b *realBackend) doTrashEmpty(cfg *Config, _ string) (string, error) {
+	return emptyTrash(cfg)
+}
+
+func (b *realBackend) doResetAll(cfg *Config, _ string) (string, error) {
+	_, _, err := callService(cfg, http.MethodPost, "/api/system/reset", map[string]any{}, 30*time.Second)
+	switch {
+	case err == nil:
+	case errors.Is(err, errServiceDown):
+		if lerr := resetAllSettingsFiles(); lerr != nil {
+			return "", lerr
+		}
+	default:
+		return "", fmt.Errorf("nothing was reset: %w", err)
+	}
+	invalidateTailscaleCache()
+	return "All settings were reset.", nil
+}
+
+func (b *realBackend) doFirewallOpen(cfg *Config, _ string) (string, error) {
+	subnets, err := firewallAllowPort(listenPort(cfg.ListenAddr))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Port %s allowed from your home network: %s.", listenPort(cfg.ListenAddr), strings.Join(subnets, ", ")), nil
+}
+
+func (b *realBackend) doFirewallShut(cfg *Config, _ string) (string, error) {
+	removed, err := firewallBlockPort(listenPort(cfg.ListenAddr))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Port %s blocked (%d firewall rule(s) removed).", listenPort(cfg.ListenAddr), len(removed)), nil
+}
+
+func (b *realBackend) doDebug(cfg *Config, _ string) (string, error) {
+	on := !(cfg.Debug || IsVerboseDebug())
+	SetVerboseDebug(on)
+	cfg.Debug = on
+	if err := saveConfig(cfg); err != nil {
+		return "", fmt.Errorf("could not save the debug setting: %w", err)
+	}
+	syncDebugWithRunningServer(on)
+	return onOffWord("Verbose debug mode", on), nil
 }
 
 func onOffWord(what string, on bool) string {
@@ -399,188 +462,235 @@ func appliedText(err error) string {
 	return "Saved, but the running service was not updated: " + err.Error()
 }
 
+// settingAppliers maps every setting understood by SetConfig to the method
+// that validates, saves and applies it.
+var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value string) (string, error){
+	setPassword:      (*realBackend).applyPassword,
+	setStorage:       (*realBackend).applyStorage,
+	setListen:        (*realBackend).applyListen,
+	setStorageLimit:  (*realBackend).applyStorageLimit,
+	setDiskReserve:   (*realBackend).applyDiskReserve,
+	setTrashTTL:      (*realBackend).applyTrashTTL,
+	setHardwareAccel: (*realBackend).applyHardwareAccel,
+	setIgnoreJunk:    (*realBackend).applyIgnoreJunk,
+	setIntegrity:     (*realBackend).applyIntegrity,
+	setTSKey:         (*realBackend).applyTSKey,
+	setTSKeyReplace:  (*realBackend).applyTSKey,
+	setTSHostname:    (*realBackend).applyTSHostname,
+}
+
 // SetConfig validates, saves and applies one setting.
 func (b *realBackend) SetConfig(key, value string) (string, error) {
 	defer b.Refresh()
 	cfg := b.Config()
 	value = strings.TrimSpace(value)
-	save := func() error {
-		if err := saveConfig(&cfg); err != nil {
-			return fmt.Errorf("could not save the settings: %w", err)
-		}
-		return nil
+	apply, ok := settingAppliers[key]
+	if !ok {
+		return "", fmt.Errorf("unknown setting %q", key)
 	}
-	switch key {
-	case setPassword:
-		if value == "" {
-			return "", errors.New("the password cannot be empty")
-		}
-		cfg.MasterPassword = value
-		if err := save(); err != nil {
-			return "", err
-		}
-		return "Master password saved. Restart the service (r) so it uses the new one.", nil
-	case setStorage:
-		if value == "" {
-			return "", errors.New("enter a folder")
-		}
-		dir := resolveStorageDir(value)
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return "", fmt.Errorf("could not create %s: %w", dir, err)
-		}
-		cfg.StorageDir, cfg.TrashDir = dir, filepath.Join(dir, ".trash")
-		if err := os.MkdirAll(cfg.TrashDir, 0755); err != nil {
-			return "", fmt.Errorf("could not create the trash folder: %w", err)
-		}
-		if err := save(); err != nil {
-			return "", err
-		}
-		return "Storage directory set to " + dir + ". Restart the service (r) to use it.", nil
-	case setListen:
-		_, port, err := net.SplitHostPort(value)
-		if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
-			return "", errors.New("use host:port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
-		}
-		old := cfg.ListenAddr
-		cfg.ListenAddr = value
-		if err := save(); err != nil {
-			return "", err
-		}
-		msg := "Listen address set to " + value + ". Restart the service (r) to use it."
-		if op, np := listenPort(old), listenPort(value); op != np && op != "" {
-			msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [5] Local Network Access → [2].", op, np)
-		}
-		return msg, nil
-	case setStorageLimit:
-		mb, err := config.ParseSizeMB(value)
-		if err != nil {
-			return "", err
-		}
-		if mb > 0 {
-			facts, err := b.SpaceFacts()
-			if err != nil {
-				return "", err
-			}
-			// Below what is stored is allowed (the dashboard warned); out of
-			// range is not.
-			if err := config.CheckStorageLimit(mb, cfg.DiskReserveMB, facts); err != nil {
-				return "", err
-			}
-		}
-		cfg.StorageLimitMB = mb
-		if err := save(); err != nil {
-			return "", err
-		}
-		if mb == 0 {
-			return fmt.Sprintf("Max Storage: the folder may use the free disk space minus the %s reserve.", config.FormatMB(cfg.DiskReserveMB)), nil
-		}
-		return fmt.Sprintf("Storage limit set to %s.", config.FormatMB(mb)), nil
-	case setDiskReserve:
-		mb, err := config.ParseSizeMB(value)
-		if err != nil {
-			return "", err
-		}
+	return apply(b, &cfg, key, value)
+}
+
+// saveSettings saves cfg; the error is the one the dashboard shows.
+func saveSettings(cfg *Config) error {
+	if err := saveConfig(cfg); err != nil {
+		return fmt.Errorf("could not save the settings: %w", err)
+	}
+	return nil
+}
+
+// parseOnOff reads an on/off setting: on, true, 1, yes or off, false, 0, no.
+func parseOnOff(value string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "on", "true", "1", "yes":
+		return true, nil
+	case "off", "false", "0", "no":
+		return false, nil
+	}
+	return false, errors.New("choose on or off")
+}
+
+// The settings, one method each (see settingAppliers). value is already
+// trimmed; key tells setTSKey and setTSKeyReplace apart.
+
+func (b *realBackend) applyPassword(cfg *Config, _, value string) (string, error) {
+	if value == "" {
+		return "", errors.New("the password cannot be empty")
+	}
+	cfg.MasterPassword = value
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return "Master password saved. Restart the service (r) so it uses the new one.", nil
+}
+
+func (b *realBackend) applyStorage(cfg *Config, _, value string) (string, error) {
+	if value == "" {
+		return "", errors.New("enter a folder")
+	}
+	dir := resolveStorageDir(value)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("could not create %s: %w", dir, err)
+	}
+	cfg.StorageDir, cfg.TrashDir = dir, filepath.Join(dir, ".trash")
+	if err := os.MkdirAll(cfg.TrashDir, 0755); err != nil {
+		return "", fmt.Errorf("could not create the trash folder: %w", err)
+	}
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return "Storage directory set to " + dir + ". Restart the service (r) to use it.", nil
+}
+
+func (b *realBackend) applyListen(cfg *Config, _, value string) (string, error) {
+	_, port, err := net.SplitHostPort(value)
+	if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
+		return "", errors.New("use host:port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
+	}
+	old := cfg.ListenAddr
+	cfg.ListenAddr = value
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	msg := "Listen address set to " + value + ". Restart the service (r) to use it."
+	if op, np := listenPort(old), listenPort(value); op != np && op != "" {
+		msg += fmt.Sprintf(" The port changed (%s → %s): allow the new port in [5] Local Network Access → [2].", op, np)
+	}
+	return msg, nil
+}
+
+func (b *realBackend) applyStorageLimit(cfg *Config, _, value string) (string, error) {
+	mb, err := config.ParseSizeMB(value)
+	if err != nil {
+		return "", err
+	}
+	if mb > 0 {
 		facts, err := b.SpaceFacts()
 		if err != nil {
 			return "", err
 		}
-		if err := config.CheckReserve(mb, facts); err != nil {
+		// Below what is stored is allowed (the dashboard warned); out of
+		// range is not.
+		if err := config.CheckStorageLimit(mb, cfg.DiskReserveMB, facts); err != nil {
 			return "", err
 		}
-		cfg.DiskReserveMB = mb
-		if err := save(); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Reserve set to %s of free disk space.", config.FormatMB(mb)), nil
-	case setTrashTTL:
-		days, err := strconv.Atoi(value)
-		if err != nil || days <= 0 {
-			return "", errors.New("enter a whole number of days, e.g. 30")
-		}
-		cfg.TrashTTLDays = days
-		if err := save(); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Trash retention set to %d days.", days), nil
-	case setHardwareAccel:
-		if !isValidHardwareAccel(value) {
-			return "", errors.New("choose auto, cpu, or an available GPU encoder")
-		}
-		norm := normalizeHardwareAccel(value)
-		cfg.HardwareAccel = norm
-		if err := save(); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Video transcoding set to %s.", describeHardwareAccelFull(norm)), nil
-	case setIgnoreJunk:
-		var on bool
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "on", "true", "1", "yes":
-			on = true
-		case "off", "false", "0", "no":
-			on = false
-		default:
-			return "", errors.New("choose on or off")
-		}
-		cfg.IgnoreOSJunk = on
-		if err := save(); err != nil {
-			return "", err
-		}
-		if on {
-			return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
-		}
-		return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
-	case setIntegrity:
-		var on bool
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "on", "true", "1", "yes":
-			on = true
-		case "off", "false", "0", "no":
-			on = false
-		default:
-			return "", errors.New("choose on or off")
-		}
-		cfg.IntegrityScrub = on
-		if err := save(); err != nil {
-			return "", err
-		}
-		if on {
-			return "Integrity check is ON: stored files are re-read slowly in the background and compared with their checksums.", nil
-		}
-		return "Integrity check is OFF: stored files are only checked when a client asks.", nil
-	case setTSKey, setTSKeyReplace:
-		if value == "" {
-			return "", errors.New("paste a key, or type clear to remove the saved one")
-		}
-		if strings.EqualFold(value, "clear") {
-			cfg.TailscaleAuthKey = ""
-			return b.saveTailscale(&cfg, false, "Auth key cleared.")
-		}
-		cfg.TailscaleAuthKey = value
-		cfg.TailscaleEnabled = true
-		return b.saveTailscale(&cfg, key == setTSKeyReplace, "Auth key saved; embedded Tailscale enabled.")
-	case setTSHostname:
-		full, err := normalizeHostname(value)
-		if err != nil {
-			return "", err
-		}
-		cfg.TailscaleHostname = full
-		if err := save(); err != nil {
-			return "", err
-		}
-		saved, serr := syncTailscaleWithRunningServer(&cfg, false)
-		if saved != "" {
-			full = saved
-		}
-		msg := "Hostname set to " + full + ". "
-		if serr == nil {
-			msg += "The node restarted with it."
-		} else {
-			msg += "It applies when the node restarts."
-		}
-		return msg + ` If the name is taken in your tailnet, Tailscale adds "-1".`, nil
 	}
-	return "", fmt.Errorf("unknown setting %q", key)
+	cfg.StorageLimitMB = mb
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	if mb == 0 {
+		return fmt.Sprintf("Max Storage: the folder may use the free disk space minus the %s reserve.", config.FormatMB(cfg.DiskReserveMB)), nil
+	}
+	return fmt.Sprintf("Storage limit set to %s.", config.FormatMB(mb)), nil
+}
+
+func (b *realBackend) applyDiskReserve(cfg *Config, _, value string) (string, error) {
+	mb, err := config.ParseSizeMB(value)
+	if err != nil {
+		return "", err
+	}
+	facts, err := b.SpaceFacts()
+	if err != nil {
+		return "", err
+	}
+	if err := config.CheckReserve(mb, facts); err != nil {
+		return "", err
+	}
+	cfg.DiskReserveMB = mb
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Reserve set to %s of free disk space.", config.FormatMB(mb)), nil
+}
+
+func (b *realBackend) applyTrashTTL(cfg *Config, _, value string) (string, error) {
+	days, err := strconv.Atoi(value)
+	if err != nil || days <= 0 {
+		return "", errors.New("enter a whole number of days, e.g. 30")
+	}
+	cfg.TrashTTLDays = days
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Trash retention set to %d days.", days), nil
+}
+
+func (b *realBackend) applyHardwareAccel(cfg *Config, _, value string) (string, error) {
+	if !isValidHardwareAccel(value) {
+		return "", errors.New("choose auto, cpu, or an available GPU encoder")
+	}
+	norm := normalizeHardwareAccel(value)
+	cfg.HardwareAccel = norm
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Video transcoding set to %s.", describeHardwareAccelFull(norm)), nil
+}
+
+func (b *realBackend) applyIgnoreJunk(cfg *Config, _, value string) (string, error) {
+	on, err := parseOnOff(value)
+	if err != nil {
+		return "", err
+	}
+	cfg.IgnoreOSJunk = on
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	if on {
+		return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
+	}
+	return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
+}
+
+func (b *realBackend) applyIntegrity(cfg *Config, _, value string) (string, error) {
+	on, err := parseOnOff(value)
+	if err != nil {
+		return "", err
+	}
+	cfg.IntegrityScrub = on
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	if on {
+		return "Integrity check is ON: stored files are re-read slowly in the background and compared with their checksums.", nil
+	}
+	return "Integrity check is OFF: stored files are only checked when a client asks.", nil
+}
+
+func (b *realBackend) applyTSKey(cfg *Config, key, value string) (string, error) {
+	if value == "" {
+		return "", errors.New("paste a key, or type clear to remove the saved one")
+	}
+	if strings.EqualFold(value, "clear") {
+		cfg.TailscaleAuthKey = ""
+		return b.saveTailscale(cfg, false, "Auth key cleared.")
+	}
+	cfg.TailscaleAuthKey = value
+	cfg.TailscaleEnabled = true
+	return b.saveTailscale(cfg, key == setTSKeyReplace, "Auth key saved; embedded Tailscale enabled.")
+}
+
+func (b *realBackend) applyTSHostname(cfg *Config, _, value string) (string, error) {
+	full, err := normalizeHostname(value)
+	if err != nil {
+		return "", err
+	}
+	cfg.TailscaleHostname = full
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	saved, serr := syncTailscaleWithRunningServer(cfg, false)
+	if saved != "" {
+		full = saved
+	}
+	msg := "Hostname set to " + full + ". "
+	if serr == nil {
+		msg += "The node restarted with it."
+	} else {
+		msg += "It applies when the node restarts."
+	}
+	return msg + ` If the name is taken in your tailnet, Tailscale adds "-1".`, nil
 }
 
 // ---------------------------------------------------------------------------
