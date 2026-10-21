@@ -100,10 +100,11 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 		"login-done": func(m *btModel) {
 			m.modal, m.login = btModalLogin, &btLogin{requested: true, sawOut: true, doneAt: btClock, startedAt: btClock}
 		},
-		"overwrite":      func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
-		"hwaccel-mode":   func(m *btModel) { m.openHwAccel() },
-		"hwaccel-manual": func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
-		"upload-workers": func(m *btModel) { m.openUploadWorkers() },
+		"overwrite":           func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
+		"hwaccel-mode":        func(m *btModel) { m.openHwAccel() },
+		"hwaccel-manual":      func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
+		"upload-workers":      func(m *btModel) { m.openUploadWorkers() },
+		"upload-workers-eval": func(m *btModel) { m.openUploadWorkers(); m.uploadWorkers.step = 1 },
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {

@@ -576,12 +576,13 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"storage_limit_mb": s.storage.LimitBytes() >> 20,
-		"disk_reserve_mb":  s.storage.ReserveBytes() >> 20,
-		"ignore_os_junk":   junk.GetIgnoreOSJunk(),
-		"integrity_scrub":  s.storage.ScrubStatus().Enabled,
-		"hardware_accel":   config.NormalizeHardwareAccel(s.config().HardwareAccel),
-		"upload_workers":   config.NormalizeUploadWorkers(s.config().UploadWorkers),
+		"storage_limit_mb":    s.storage.LimitBytes() >> 20,
+		"disk_reserve_mb":     s.storage.ReserveBytes() >> 20,
+		"ignore_os_junk":      junk.GetIgnoreOSJunk(),
+		"integrity_scrub":     s.storage.ScrubStatus().Enabled,
+		"hardware_accel":      config.NormalizeHardwareAccel(s.config().HardwareAccel),
+		"upload_workers":      config.NormalizeUploadWorkers(s.config().UploadWorkers),
+		"upload_workers_mode": config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
 	})
 }
 

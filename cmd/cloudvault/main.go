@@ -254,6 +254,14 @@ func runServer(cfg *config.Config) {
 		LogDebug: func(f string, a ...any) { diag.LogDebug("TSNET", f, a...) },
 	})
 
+	// Auto-tune upload workers on every server startup if configured in Auto mode
+	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
+		profile := system.EvaluateSystem(cfg.StorageDir)
+		cfg.UploadWorkers = profile.OptimalWorkers
+		diag.LogInfo("SYSTEM", "Upload workers auto-tuned to %d (%s, %s, %d threads)",
+			profile.OptimalWorkers, profile.DriveDescription, profile.NetworkDesc, profile.CPUThreads)
+	}
+
 	server, err := api.NewServer(api.ServerOptions{
 		Storage:     store,
 		AuthManager: authMgr,

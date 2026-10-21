@@ -126,7 +126,7 @@ loop:
 - A session expires after 24 h without activity.
 - The server flushes before it answers, so uploads of many tiny files are somewhat slower than before; batch small files into one multipart request (with per-file `sha256` fields).
 - There is no per-file size limit. Free space is `upload_available_bytes` in `/api/fs/stats`; an upload that does not fit gets `507 insufficient_storage`.
-- Max upload parallelism: `/api/fs/stats` provides `upload_workers` (server-configured concurrent stream count, between 1 and `cpu_cores` hardware threads). VaultDrive can query this to size its parallel upload worker pool.
+- Max upload parallelism: `/api/fs/stats` provides `upload_workers` (server-configured concurrent stream count, auto-evaluated or manually set) and `upload_workers_mode` ("auto" or "manual"). VaultDrive can query this to size its parallel upload worker pool.
 
 ## 7. Tests to write on the VaultDrive side
 

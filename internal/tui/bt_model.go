@@ -57,6 +57,7 @@ const (
 	btModalTrash
 	btModalScrub
 	btModalStorage
+	btModalUploadWorkers
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -126,17 +127,18 @@ type btModel struct {
 	flashBad   bool
 	flashUntil time.Time
 
-	modal   btModalKind
-	edit    *btEdit
-	confirm *btConfirm
-	typed   *btTyped
-	login   *btLogin
-	hwAccel *btHwAccel
-	junk    *btJunkFilter
-	trash   *btTrash
-	scrub   *btScrub
-	storage *btStorage
-	export  exportResult
+	modal         btModalKind
+	edit          *btEdit
+	confirm       *btConfirm
+	typed         *btTyped
+	login         *btLogin
+	hwAccel       *btHwAccel
+	junk          *btJunkFilter
+	trash         *btTrash
+	scrub         *btScrub
+	storage       *btStorage
+	uploadWorkers *btUploadWorkersModal
+	export        exportResult
 
 	token int // request counter; answers carry the token they belong to
 

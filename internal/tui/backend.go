@@ -17,13 +17,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/storage"
+	"cloudvault/internal/system"
 )
 
 // dashBackend is everything the dashboard needs from the outside world.
@@ -697,15 +697,26 @@ func (b *realBackend) applyTSHostname(cfg *Config, _, value string) (string, err
 }
 
 func (b *realBackend) applyUploadWorkers(cfg *Config, _, value string) (string, error) {
-	n, err := strconv.Atoi(strings.TrimSpace(value))
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	profile := system.EvaluateSystem(cfg.StorageDir)
+	if trimmed == "auto" {
+		cfg.UploadWorkersMode = config.UploadWorkersModeAuto
+		cfg.UploadWorkers = profile.OptimalWorkers
+		if err := saveSettings(cfg); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Upload workers set to Auto (%d workers evaluated).", profile.OptimalWorkers), nil
+	}
+
+	n, err := strconv.Atoi(trimmed)
 	if err != nil {
 		return "", errors.New("enter a whole number, e.g. 4")
 	}
-	cores := max(runtime.NumCPU(), 1)
-	val, err := config.ValidateUploadWorkers(n, cores)
+	val, err := config.ValidateUploadWorkers(n, profile.CeilingWorkers)
 	if err != nil {
 		return "", err
 	}
+	cfg.UploadWorkersMode = config.UploadWorkersModeManual
 	cfg.UploadWorkers = val
 	if err := saveSettings(cfg); err != nil {
 		return "", err

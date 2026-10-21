@@ -6,10 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Configurable Upload Workers (Concurrency)**:
-  - Added Dashboard Page 3 setting **`[18] Upload Workers`** (`upload_workers` in configuration): opens a popup modal explaining parallel stream trade-offs and allowing users to configure upload concurrency between 1 and the machine's detected CPU threads.
-  - Input validation and fallbacks: rejects values below 1, values exceeding CPU threads, and non-numeric inputs with clear inline errors. Pressing `Esc` or submitting a blank value cleanly cancels and retains current settings.
-  - Dynamic client adoption: `upload_workers` is served via `GET /api/fs/stats` and `GET /api/system/settings`, and automatically adopted by the Web UI upload queue manager (`MAX_PARALLEL`) with a resilient fallback to 4.
+- **Hardware Evaluator & Auto-tuning Upload Workers**:
+  - Added Dashboard Page 3 setting **`[18] Upload Workers`** (`upload_workers` and `upload_workers_mode` in configuration) featuring 3 choices:
+    - **`[1] Evaluate System`**: inspects CPU hardware threads, SHA-NI acceleration, storage drive rotational type (NVMe SSD vs SATA SSD vs mechanical HDD), and active network interface (Ethernet link speed vs Wi-Fi half-duplex) to diagnose bottlenecks and recommend optimal concurrency.
+    - **`[2] Automatic (Recommended)`**: evaluates optimal worker concurrency dynamically on every server startup and applies it automatically.
+    - **`[3] Manual Input`**: custom concurrency bounded between `1` and the evaluator's detected safe hardware ceiling (e.g. HDD capped at 3 to prevent head thrashing).
+  - Resilient error handling and fallbacks: invalid inputs, non-numeric strings, and numbers exceeding the evaluator ceiling show clear inline guidance; empty inputs and `Esc` cleanly cancel.
+  - Server startup evaluation: in Auto mode, CloudVault runs hardware evaluation upon launching and logs the detected hardware profile.
+  - API exposure: `GET /api/fs/stats` and `GET /api/system/settings` expose `upload_workers` and `upload_workers_mode`.
 - **Three-page TUI dashboard architecture**: the interactive terminal dashboard is separated into three dedicated pages to eliminate crowding:
   - **Page 1: Monitor**: dedicated system and network observability displaying the *CloudVault System* status and *Tailscale Mesh & Proxy* telemetry with an expanded multi-row WireGuard throughput braille waveform.
   - **Page 2: First-Time Setup**: sequential setup checklist (`[1]`–`[6]`) with step badges, allowing full visibility without scrolling.

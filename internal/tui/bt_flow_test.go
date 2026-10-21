@@ -1358,10 +1358,10 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 		t.Fatalf("typing 18 landed on [%d], want 18", got)
 	}
 
-	// Enter opens the Upload Workers modal
+	// Enter opens the 3-choice Upload Workers modal
 	btPress(t, m, "enter")
-	if m.modal != btModalEdit || m.edit == nil || m.edit.key != setUploadWorkers {
-		t.Fatalf("modal = %d, edit = %v; want btModalEdit with key %s", m.modal, m.edit, setUploadWorkers)
+	if m.modal != btModalUploadWorkers || m.uploadWorkers == nil {
+		t.Fatalf("modal = %d, want btModalUploadWorkers", m.modal)
 	}
 
 	// Esc cancels and closes without modifying
@@ -1370,8 +1370,34 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 		t.Fatalf("esc did not close modal: %d", m.modal)
 	}
 
-	// Reopen
+	// Reopen and test Choice [1]: Evaluate System
 	btPress(t, m, "enter")
+	btPress(t, m, "1") // Jump to evaluate step
+	if m.modal != btModalUploadWorkers || m.uploadWorkers.step != 1 {
+		t.Fatalf("expected step 1 for evaluate, got %d", m.uploadWorkers.step)
+	}
+	// 'b' or 'esc' goes back to 3-choice menu
+	btPress(t, m, "b")
+	if m.uploadWorkers.step != 0 {
+		t.Fatalf("expected step 0 after 'b', got %d", m.uploadWorkers.step)
+	}
+
+	// Test Choice [2]: Auto
+	btPress(t, m, "2")
+	if !f.has("set:" + setUploadWorkers + "=auto") {
+		t.Fatalf("expected set:%s=auto call, calls = %v", setUploadWorkers, f.calls)
+	}
+	if m.modal != btModalNone {
+		t.Fatalf("modal should close after applying auto: %d", m.modal)
+	}
+
+	// Reopen and test Choice [3]: Manual Input
+	btPress(t, m, "enter")
+	btPress(t, m, "3")
+	if m.modal != btModalEdit || m.edit == nil || m.edit.key != setUploadWorkers {
+		t.Fatalf("modal = %d, want btModalEdit with key %s", m.modal, setUploadWorkers)
+	}
+
 	// Enter empty string submits nothing and closes with flash
 	btPress(t, m, "enter")
 	if m.modal != btModalNone {
@@ -1381,8 +1407,9 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 		t.Fatalf("expected flash about nothing changed, got %q", m.flash)
 	}
 
-	// Reopen and enter invalid text
+	// Reopen manual input and enter invalid text
 	btPress(t, m, "enter")
+	btPress(t, m, "3")
 	btType(t, m, "abc")
 	btPress(t, m, "enter")
 	if m.modal != btModalEdit || m.edit.err == "" {
@@ -1392,6 +1419,7 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	// Enter 0 (too small)
 	btPress(t, m, "esc")
 	btPress(t, m, "enter")
+	btPress(t, m, "3")
 	btType(t, m, "0")
 	btPress(t, m, "enter")
 	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "at least 1") {
@@ -1401,6 +1429,7 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	// Enter 9999 (too large)
 	btPress(t, m, "esc")
 	btPress(t, m, "enter")
+	btPress(t, m, "3")
 	btType(t, m, "9999")
 	btPress(t, m, "enter")
 	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "Cannot exceed") {
@@ -1410,6 +1439,7 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	// Enter valid value (1)
 	btPress(t, m, "esc")
 	btPress(t, m, "enter")
+	btPress(t, m, "3")
 	btType(t, m, "1")
 	btPress(t, m, "enter")
 	if !f.has("set:" + setUploadWorkers + "=1") {

@@ -57,6 +57,7 @@ export interface StorageStats {
   dir_count: number
   trash_count: number
   upload_workers?: number
+  upload_workers_mode?: 'auto' | 'manual'
   cpu_cores?: number
   tailscale?: {
     online: boolean

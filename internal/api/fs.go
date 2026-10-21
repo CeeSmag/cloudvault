@@ -628,6 +628,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"integrity_scrub":        scrub.Enabled,
 		"integrity_last_pass":    scrub.LastPass,
 		"upload_workers":         config.NormalizeUploadWorkers(s.config().UploadWorkers),
+		"upload_workers_mode":    config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
 		"cpu_cores":              runtime.NumCPU(),
 		"tailscale": map[string]any{
 			"online":      tsStatus.Connected,

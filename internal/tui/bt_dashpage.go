@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"cloudvault/internal/config"
 )
 
 // btLabelW is the width of the label column in a status panel, so values line
@@ -554,43 +556,13 @@ func (m *btModel) debugBadge() string {
 
 // uploadWorkersBadge shows the parallel upload worker count and system CPU threads.
 func (m *btModel) uploadWorkersBadge() string {
-	cores := max(runtime.NumCPU(), 1)
+	threads := max(runtime.NumCPU(), 1)
 	val := normalizeUploadWorkers(m.cfg.UploadWorkers)
-	return stWhite.Render(fmt.Sprintf("[%d / %d threads]", val, cores))
-}
-
-// openUploadWorkers asks for the number of parallel upload workers.
-func (m *btModel) openUploadWorkers() tea.Cmd {
-	cores := max(runtime.NumCPU(), 1)
-	current := normalizeUploadWorkers(m.cfg.UploadWorkers)
-	return m.openEdit(&btEdit{
-		key:     setUploadWorkers,
-		title:   "Upload Workers",
-		current: fmt.Sprintf("%d (system has %d CPU threads)", current, cores),
-		help:    fmt.Sprintf("Sets how many files can upload simultaneously (1 to %d). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Blank keeps current.", cores),
-		submit: func(m *btModel, value string) tea.Cmd {
-			if value == "" {
-				m.closeModal()
-				m.setFlash("Nothing was changed.", false, btFlashHint)
-				return nil
-			}
-			n, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil {
-				m.edit.err = "Please enter a valid whole number"
-				return nil
-			}
-			if n < 1 {
-				m.edit.err = "Must be at least 1 worker"
-				return nil
-			}
-			if n > cores {
-				m.edit.err = fmt.Sprintf("Cannot exceed the %d CPU threads on this system", cores)
-				return nil
-			}
-			m.edit.token = m.token + 1
-			return m.set(setUploadWorkers, strconv.Itoa(n))
-		},
-	})
+	mode := config.NormalizeUploadWorkersMode(m.cfg.UploadWorkersMode)
+	if mode == config.UploadWorkersModeAuto {
+		return stWhite.Render("[Auto - ") + stGreen.Render(fmt.Sprintf("%d", val)) + stWhite.Render(fmt.Sprintf(" / %d threads]", threads))
+	}
+	return stWhite.Render(fmt.Sprintf("[%d / %d threads]", val, threads))
 }
 
 // --- the actions themselves ---

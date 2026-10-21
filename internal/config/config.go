@@ -106,8 +106,25 @@ type Config struct {
 	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
 	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
 	HardwareAccel string `json:"hardware_accel,omitempty"`
-	// UploadWorkers is the maximum number of parallel upload streams (1 to CPU threads).
+	// UploadWorkers is the maximum number of parallel upload streams.
 	UploadWorkers int `json:"upload_workers,omitempty"`
+	// UploadWorkersMode determines concurrency tuning: "auto" (default) or "manual".
+	UploadWorkersMode string `json:"upload_workers_mode,omitempty"`
+}
+
+const (
+	UploadWorkersModeAuto   = "auto"
+	UploadWorkersModeManual = "manual"
+)
+
+// NormalizeUploadWorkersMode returns "auto" or "manual" (defaulting to "auto").
+func NormalizeUploadWorkersMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case UploadWorkersModeManual:
+		return UploadWorkersModeManual
+	default:
+		return UploadWorkersModeAuto
+	}
 }
 
 const (
@@ -171,16 +188,16 @@ func NormalizeUploadWorkers(workers int) int {
 	return workers
 }
 
-// ValidateUploadWorkers checks whether workers is an integer within [1, cores].
-func ValidateUploadWorkers(workers, cores int) (int, error) {
-	if cores < 1 {
-		cores = 1
+// ValidateUploadWorkers checks whether workers is an integer within [1, ceiling].
+func ValidateUploadWorkers(workers, ceiling int) (int, error) {
+	if ceiling < 1 {
+		ceiling = 1
 	}
 	if workers < 1 {
 		return 0, errors.New("upload workers must be at least 1")
 	}
-	if workers > cores {
-		return 0, fmt.Errorf("upload workers cannot exceed the %d CPU threads on this system", cores)
+	if workers > ceiling {
+		return 0, fmt.Errorf("upload workers cannot exceed the evaluator limit of %d on this system", ceiling)
 	}
 	return workers, nil
 }

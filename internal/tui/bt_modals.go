@@ -10,11 +10,15 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/system"
 )
 
 // Input limits: a password or a path can be long, a confirmation word cannot.
@@ -137,7 +141,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.scrub, m.storage = nil, nil, nil, nil, nil, nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.scrub, m.storage, m.uploadWorkers = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -164,6 +168,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.scrubKey(msg)
 	case btModalStorage:
 		return m.storageKey(msg)
+	case btModalUploadWorkers:
+		return m.uploadWorkersKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -423,6 +429,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.scrubBox(cols, rows)
 	case btModalStorage:
 		return m.storageBox(cols, rows)
+	case btModalUploadWorkers:
+		return m.uploadWorkersBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:
@@ -705,4 +713,190 @@ func (m *btModel) junkBox(cols, rows int) []string {
 	body = append(body, choice(2, "OFF", offBadge, "Keep every file exactly as it is uploaded", jf.cursor == 1)...)
 	body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Select    "+stMuted.Render("Esc")+" Cancel", inner))
 	return btClipHeight(btPopup("Junk File Filter", topBadge, w, body), rows)
+}
+
+type btUploadWorkersModal struct {
+	step    int // 0: 3 choices, 1: evaluate details
+	cursor  int // 0: Evaluate, 1: Auto, 2: Manual
+	profile system.SystemProfile
+}
+
+// openUploadWorkers opens the 3-choice Upload Workers modal.
+func (m *btModel) openUploadWorkers() tea.Cmd {
+	prof := system.EvaluateSystem(m.cfg.StorageDir)
+	cur := 1 // Default to [2] Auto
+	if config.NormalizeUploadWorkersMode(m.cfg.UploadWorkersMode) == config.UploadWorkersModeManual {
+		cur = 2 // [3] Manual
+	}
+	m.modal = btModalUploadWorkers
+	m.uploadWorkers = &btUploadWorkersModal{
+		step:    0,
+		cursor:  cur,
+		profile: prof,
+	}
+	return nil
+}
+
+// uploadWorkersKey handles keys inside the Upload Workers modal.
+func (m *btModel) uploadWorkersKey(msg tea.KeyPressMsg) tea.Cmd {
+	uw := m.uploadWorkers
+	if uw == nil {
+		m.closeModal()
+		return nil
+	}
+	key := btKeyName(msg)
+
+	if uw.step == 0 {
+		switch key {
+		case "up", "k", "shift+tab":
+			uw.cursor = (uw.cursor - 1 + 3) % 3
+		case "down", "j", "tab":
+			uw.cursor = (uw.cursor + 1) % 3
+		case "1":
+			uw.cursor = 0
+			uw.step = 1
+		case "2":
+			uw.cursor = 1
+			return m.applyUploadWorkersChoice("auto")
+		case "3":
+			uw.cursor = 2
+			return m.openManualUploadWorkers(uw.profile.CeilingWorkers)
+		case "esc", "q":
+			m.closeModal()
+		case "enter", "space":
+			switch uw.cursor {
+			case 0:
+				uw.step = 1
+			case 1:
+				return m.applyUploadWorkersChoice("auto")
+			case 2:
+				return m.openManualUploadWorkers(uw.profile.CeilingWorkers)
+			}
+		}
+		return nil
+	}
+
+	// Step 1: Hardware Evaluation report
+	switch key {
+	case "1":
+		return m.applyUploadWorkersChoice(strconv.Itoa(uw.profile.OptimalWorkers))
+	case "2":
+		return m.applyUploadWorkersChoice("auto")
+	case "esc", "b", "q":
+		uw.step = 0
+	case "enter", "space":
+		return m.applyUploadWorkersChoice(strconv.Itoa(uw.profile.OptimalWorkers))
+	}
+	return nil
+}
+
+func (m *btModel) applyUploadWorkersChoice(val string) tea.Cmd {
+	m.closeModal()
+	return m.set(setUploadWorkers, val)
+}
+
+func (m *btModel) openManualUploadWorkers(ceiling int) tea.Cmd {
+	current := normalizeUploadWorkers(m.cfg.UploadWorkers)
+	return m.openEdit(&btEdit{
+		key:     setUploadWorkers,
+		title:   "Manual Upload Workers",
+		current: fmt.Sprintf("%d (evaluator limit: %d on this system)", current, ceiling),
+		help:    fmt.Sprintf("Enter the number of simultaneous upload workers (1 to %d). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Blank keeps current.", ceiling),
+		submit: func(m *btModel, value string) tea.Cmd {
+			if value == "" {
+				m.closeModal()
+				m.setFlash("Nothing was changed.", false, btFlashHint)
+				return nil
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
+				m.edit.err = "Please enter a valid whole number"
+				return nil
+			}
+			if n < 1 {
+				m.edit.err = "Must be at least 1 worker"
+				return nil
+			}
+			if n > ceiling {
+				m.edit.err = fmt.Sprintf("Cannot exceed the evaluator limit of %d on this system", ceiling)
+				return nil
+			}
+			m.edit.token = m.token + 1
+			return m.set(setUploadWorkers, strconv.Itoa(n))
+		},
+	})
+}
+
+// uploadWorkersBox renders the Upload Workers pop-up.
+func (m *btModel) uploadWorkersBox(cols, rows int) []string {
+	uw := m.uploadWorkers
+	if uw == nil {
+		return nil
+	}
+	w := btModalWidth(cols, 68)
+	inner := max(w-4, 1)
+	curVal := normalizeUploadWorkers(m.cfg.UploadWorkers)
+	isAuto := config.NormalizeUploadWorkersMode(m.cfg.UploadWorkersMode) == config.UploadWorkersModeAuto
+
+	choice := func(num int, label, badge, detail string, selected bool) []string {
+		mark := "  "
+		if selected {
+			mark = stKey.Render("❯") + " "
+			label = stWhite.Render(label)
+		}
+		line := mark + stKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
+		if badge != "" && btWidth(line)+1+btWidth(badge) <= inner {
+			line += " " + badge
+		}
+		return []string{btTrunc(line, inner), stMuted.Render(btTrunc("      "+detail, inner))}
+	}
+
+	if uw.step == 0 {
+		topBadge := stWhite.Render(fmt.Sprintf("%d threads", curVal))
+		if isAuto {
+			topBadge = stGreen.Render("Auto") + stWhite.Render(fmt.Sprintf(" (%d)", curVal))
+		}
+
+		body := btWrap("Sets how many files can upload simultaneously. More workers speed up multi-file batch transfers on fast networks; fewer workers reduce disk and Wi-Fi contention.", inner)
+		body = append(body, "")
+
+		autoBadge, manualBadge := "", ""
+		if isAuto {
+			autoBadge = stGreen.Render("[✓ active]")
+		} else {
+			manualBadge = stWhite.Render("[✓ active]")
+		}
+
+		body = append(body, choice(1, "Evaluate System", "", "Inspect CPU, storage drive, and network to check optimal tuning", uw.cursor == 0)...)
+		body = append(body, "")
+		body = append(body, choice(2, "Automatic (Recommended)", autoBadge, "Auto-tune upload workers dynamically on every server startup", uw.cursor == 1)...)
+		body = append(body, "")
+		body = append(body, choice(3, "Manual Input", manualBadge, fmt.Sprintf("Set custom worker count (1 to %d ceiling on this system)", uw.profile.CeilingWorkers), uw.cursor == 2)...)
+		body = append(body, "", btTrunc(stMuted.Render("↑↓")+" Move    "+stMuted.Render("Enter")+" Select    "+stMuted.Render("Esc")+" Cancel", inner))
+		return btClipHeight(btPopup("Upload Workers", topBadge, w, body), rows)
+	}
+
+	// Step 1: System Evaluation Report
+	topBadge := stGreen.Render(fmt.Sprintf("Optimal: %d", uw.profile.OptimalWorkers))
+	body := []string{
+		stKey.Render("Hardware Evaluation & Bottleneck Analysis:"),
+		"",
+		btTrunc("  • Storage:  "+uw.profile.DriveDescription, inner),
+		btTrunc("  • Network:  "+uw.profile.NetworkDesc, inner),
+	}
+	cpuStr := fmt.Sprintf("  • CPU:      %d Hardware Threads", uw.profile.CPUThreads)
+	if uw.profile.HasHardwareSHA {
+		cpuStr += " (SHA-NI hardware accelerated)"
+	}
+	body = append(body, btTrunc(cpuStr, inner), "")
+	body = append(body,
+		btTrunc(fmt.Sprintf("  Recommended Optimal: %s", stGreen.Render(fmt.Sprintf("%d workers", uw.profile.OptimalWorkers))), inner),
+		btTrunc(fmt.Sprintf("  Safe System Ceiling: %s", stWhite.Render(fmt.Sprintf("%d workers", uw.profile.CeilingWorkers))), inner),
+		stMuted.Render(btTrunc("  Tuning reason: "+uw.profile.Reason, inner)),
+		"",
+	)
+	body = append(body, choice(1, fmt.Sprintf("Apply Optimal (%d workers)", uw.profile.OptimalWorkers), "", "Save and apply this evaluated optimal worker count", true)...)
+	body = append(body, "")
+	body = append(body, btTrunc(stMuted.Render("1")+" Apply Optimal    "+stMuted.Render("Esc/b")+" Back", inner))
+	return btClipHeight(btPopup("System Hardware Evaluation", topBadge, w, body), rows)
 }

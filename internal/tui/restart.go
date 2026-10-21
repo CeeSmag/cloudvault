@@ -97,6 +97,9 @@ func (m *btModel) notApplied(key string) bool {
 	case setHardwareAccel:
 		return a.HardwareAccel != normalizeHardwareAccel(c.HardwareAccel)
 	case setUploadWorkers:
+		if a.UploadWorkersMode != "" && c.UploadWorkersMode != "" && a.UploadWorkersMode != c.UploadWorkersMode {
+			return true
+		}
 		return a.UploadWorkers != normalizeUploadWorkers(c.UploadWorkers)
 	}
 	return false
