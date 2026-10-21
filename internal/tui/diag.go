@@ -11,27 +11,16 @@ import (
 
 // FetchDaemonDiagnostics queries the running background CloudVault server daemon via HTTP.
 func FetchDaemonDiagnostics(cfg *Config) (*DoctorReport, error) {
-	addr := dialListenAddr(cfg.ListenAddr)
-	targetURL := fmt.Sprintf("http://%s/api/system/debug", addr)
-	client := http.Client{Timeout: 350 * time.Millisecond}
-	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	data, status, err := callService(cfg, http.MethodGet, "/api/system/debug", nil, 350*time.Millisecond)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("fetching the server diagnostics: %w", err)
 	}
-	if cfg.MasterPassword != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("server returned HTTP %d", status)
 	}
 	var rep DoctorReport
-	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return nil, fmt.Errorf("reading the server diagnostics: %w", err)
 	}
 	return &rep, nil
 }

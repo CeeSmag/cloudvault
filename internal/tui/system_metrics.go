@@ -211,16 +211,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	cfg := loadConfig()
 
 	// 1. Query running local CloudVault server for embedded Tailscale status
-	client := http.Client{Timeout: 500 * time.Millisecond}
-	req, reqErr := http.NewRequest("GET", fmt.Sprintf("http://%s/api/system/tailscale", dialListenAddr(cfg.ListenAddr)), nil)
-	if reqErr != nil {
-		return info
-	}
-	if cfg.MasterPassword != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
-	}
-	resp, err := client.Do(req)
-	if err == nil && resp.StatusCode == http.StatusOK {
+	if data, status, err := callService(cfg, http.MethodGet, "/api/system/tailscale", nil, 500*time.Millisecond); err == nil && status == http.StatusOK {
 		var tsData struct {
 			Enabled      bool   `json:"enabled"`
 			Connected    bool   `json:"connected"`
@@ -232,28 +223,23 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 			Hostname     string `json:"hostname"`
 			HTTPSEnabled bool   `json:"https_enabled"`
 		}
-		if json.NewDecoder(resp.Body).Decode(&tsData) == nil {
-			_ = resp.Body.Close()
-			if tsData.Enabled || tsData.Connected {
-				info.Connected = tsData.Connected
-				info.IP = tsData.IP
-				if info.IP == "" {
-					if tsData.Connected {
-						info.IP = "Connected"
-					} else {
-						info.IP = "Connecting..."
-					}
+		if json.Unmarshal(data, &tsData) == nil && (tsData.Enabled || tsData.Connected) {
+			info.Connected = tsData.Connected
+			info.IP = tsData.IP
+			if info.IP == "" {
+				if tsData.Connected {
+					info.IP = "Connected"
+				} else {
+					info.IP = "Connecting..."
 				}
-				info.MagicDNS = tsData.MagicDNS
-				info.ServeURL = tsData.ServeURL
-				info.ServeActive = tsData.ServeActive
-				info.AuthURL = tsData.AuthURL
-				info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Embedded]", tsData.Hostname))
-				info.PeersCount = 1
-				return info
 			}
-		} else {
-			_ = resp.Body.Close()
+			info.MagicDNS = tsData.MagicDNS
+			info.ServeURL = tsData.ServeURL
+			info.ServeActive = tsData.ServeActive
+			info.AuthURL = tsData.AuthURL
+			info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Embedded]", tsData.Hostname))
+			info.PeersCount = 1
+			return info
 		}
 	}
 
@@ -998,19 +984,7 @@ func colorizeLogLine(line string) string {
 // syncDebugWithRunningServer sends a notification to the background server to update debug mode.
 func syncDebugWithRunningServer(enabled bool) {
 	cfg := loadConfig()
-	targetURL := fmt.Sprintf("http://%s/api/system/debug", dialListenAddr(cfg.ListenAddr))
-
-	payload, _ := json.Marshal(map[string]bool{"verbose": enabled})
-	client := http.Client{Timeout: 500 * time.Millisecond}
-	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(string(payload)))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if cfg.MasterPassword != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
-		}
-		resp, reqErr := client.Do(req)
-		if reqErr == nil {
-			_ = resp.Body.Close()
-		}
-	}
+	// Best effort: nothing is shown either way, and a server that is not
+	// running has no debug mode to update.
+	_, _, _ = callService(cfg, http.MethodPost, "/api/system/debug", map[string]bool{"verbose": enabled}, 500*time.Millisecond)
 }
