@@ -145,7 +145,7 @@ func TestUploadWorkersValidationAndDefault(t *testing.T) {
 		t.Error("expected error for negative workers")
 	}
 	if _, err := ValidateUploadWorkers(9, cores); err == nil {
-		t.Error("expected error for workers > cores")
+		t.Error("expected error for workers > threads")
 	}
 	if val, err := ValidateUploadWorkers(4, cores); err != nil || val != 4 {
 		t.Errorf("ValidateUploadWorkers(4, 8) = (%d, %v), want (4, nil)", val, err)
@@ -162,7 +162,7 @@ func TestUploadWorkersValidationAndDefault(t *testing.T) {
 		t.Errorf("NormalizeUploadWorkers(-5) = %d, want %d", NormalizeUploadWorkers(-5), def)
 	}
 	if NormalizeUploadWorkers(9999) > cores {
-		t.Errorf("NormalizeUploadWorkers(9999) should clamp to cores (%d)", cores)
+		t.Errorf("NormalizeUploadWorkers(9999) should clamp to threads (%d)", cores)
 	}
 }
 

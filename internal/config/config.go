@@ -106,7 +106,7 @@ type Config struct {
 	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
 	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
 	HardwareAccel string `json:"hardware_accel,omitempty"`
-	// UploadWorkers is the maximum number of parallel upload streams (1 to CPU cores).
+	// UploadWorkers is the maximum number of parallel upload streams (1 to CPU threads).
 	UploadWorkers int `json:"upload_workers,omitempty"`
 }
 
@@ -154,7 +154,7 @@ func NormalizeHardwareAccel(mode string) string {
 // "127.0.0.1:8080" (dashboard [5] Local Network Access) to allow only this computer.
 const DefaultListenAddr = "0.0.0.0:8080"
 
-// DefaultUploadWorkers returns a sensible default for parallel upload workers (4, or the CPU cores if fewer).
+// DefaultUploadWorkers returns a sensible default for parallel upload workers (4, or the CPU threads if fewer).
 func DefaultUploadWorkers() int {
 	return min(4, max(runtime.NumCPU(), 1))
 }
@@ -180,7 +180,7 @@ func ValidateUploadWorkers(workers, cores int) (int, error) {
 		return 0, errors.New("upload workers must be at least 1")
 	}
 	if workers > cores {
-		return 0, fmt.Errorf("upload workers cannot exceed the %d CPU cores on this system", cores)
+		return 0, fmt.Errorf("upload workers cannot exceed the %d CPU threads on this system", cores)
 	}
 	return workers, nil
 }

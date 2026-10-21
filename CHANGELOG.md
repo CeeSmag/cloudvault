@@ -7,8 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - **Configurable Upload Workers (Concurrency)**:
-  - Added Dashboard Page 3 setting **`[18] Upload Workers`** (`upload_workers` in configuration): opens a popup modal explaining parallel stream trade-offs and allowing users to configure upload concurrency between 1 and the machine's detected CPU cores.
-  - Input validation and fallbacks: rejects values below 1, values exceeding CPU cores, and non-numeric inputs with clear inline errors. Pressing `Esc` or submitting a blank value cleanly cancels and retains current settings.
+  - Added Dashboard Page 3 setting **`[18] Upload Workers`** (`upload_workers` in configuration): opens a popup modal explaining parallel stream trade-offs and allowing users to configure upload concurrency between 1 and the machine's detected CPU threads.
+  - Input validation and fallbacks: rejects values below 1, values exceeding CPU threads, and non-numeric inputs with clear inline errors. Pressing `Esc` or submitting a blank value cleanly cancels and retains current settings.
   - Dynamic client adoption: `upload_workers` is served via `GET /api/fs/stats` and `GET /api/system/settings`, and automatically adopted by the Web UI upload queue manager (`MAX_PARALLEL`) with a resilient fallback to 4.
 - **Three-page TUI dashboard architecture**: the interactive terminal dashboard is separated into three dedicated pages to eliminate crowding:
   - **Page 1: Monitor**: dedicated system and network observability displaying the *CloudVault System* status and *Tailscale Mesh & Proxy* telemetry with an expanded multi-row WireGuard throughput braille waveform.

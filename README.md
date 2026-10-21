@@ -90,7 +90,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [8]  Restart Server     [r]                           │  │   [11] Keep Deleted Files   [30 days]                   │
 │   [9]  Stop Server        [x]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
 │   [12] Trash              [1.2 GB]                      │  │   [14] Junk File Filter     [ON]                        │
-│   [15] Integrity Check    [ON]                          │  │   [18] Upload Workers       [4 / 8 cores]               │
+│   [15] Integrity Check    [ON]                          │  │   [18] Upload Workers       [4 / 8 threads]             │
 │   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [17] Reset All Settings   [Caution]                   │
 │                                                         │  │   [99] Uninstall CloudVault [Danger]                    │
 ╰─┘ ↵ open • Tab next panel └─────────────────────────────╯  ╰─┘ ↵ open • [99] uninstall └─────────────────────────────╯
@@ -99,7 +99,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 
 **Junk File Filter.** `[14]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists and search and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
 
-**Upload Workers.** `[18]` opens a pop-up to configure the maximum number of simultaneous upload workers, bounded between `1` and the machine's detected CPU cores. Increasing workers accelerates multi-file transfers on high-bandwidth networks, while lower values reduce disk and Wi-Fi contention on resource-constrained systems. Saving a changed value updates `upload_workers` in the configuration file and restarts the server; clients and the web UI dynamically adapt their concurrency to match.
+**Upload Workers.** `[18]` opens a pop-up to configure the maximum number of simultaneous upload workers, bounded between `1` and the machine's detected CPU threads. Increasing workers accelerates multi-file transfers on high-bandwidth networks, while lower values reduce disk and Wi-Fi contention on resource-constrained systems. Saving a changed value updates `upload_workers` in the configuration file and restarts the server; clients and the web UI dynamically adapt their concurrency to match.
 
 The dashboard is organized into three dedicated pages so system telemetry and menus never crowd each other:
 1. **Monitor** (`1`): Real-time telemetry in two full panels — **CloudVault System** and **Tailscale Mesh & Proxy** with an expanded multi-row WireGuard throughput waveform.
@@ -139,7 +139,7 @@ The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order
 | `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
 | `[14]` | **Junk File Filter** | Pop-up with ON (default) and OFF: hide desktop junk such as `Thumbs.db` and `.DS_Store` and drop it on upload, or store and show it like any other file. Saving a changed value restarts the server. |
 | `[15]` | **Integrity Check** | Pop-up with ON (default) and OFF for the background check that slowly re-reads stored files and compares them with their recorded SHA-256 to find silent disk damage (bit rot). Damaged files are marked, logged and listed here; the menu row shows `[N DAMAGED]` in red. Saving a changed value restarts the server. |
-| `[18]` | **Upload Workers** | Pop-up setting the maximum number of simultaneous upload workers (`1` to the number of CPU cores detected on the machine). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Validated input with safe fallbacks. Saving a changed value restarts the server. |
+| `[18]` | **Upload Workers** | Pop-up setting the maximum number of simultaneous upload workers (`1` to the number of CPU threads detected on the machine). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Validated input with safe fallbacks. Saving a changed value restarts the server. |
 | `[16]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
 | `[17]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |

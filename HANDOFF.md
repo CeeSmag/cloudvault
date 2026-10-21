@@ -43,7 +43,7 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
 
 ## Recent Updates
 
-- **Upload Workers (2026-10-21)**: Dashboard Page 3 offers `[18] Upload Workers` (1 to CPU cores), saved to configuration and reported by `GET /api/fs/stats` and `GET /api/system/settings` as `upload_workers` (plus `cpu_cores`). The web UI adopts it dynamically for parallel uploads.
+- **Upload Workers (2026-10-21)**: Dashboard Page 3 offers `[18] Upload Workers` (1 to CPU threads), saved to configuration and reported by `GET /api/fs/stats` and `GET /api/system/settings` as `upload_workers` (plus `cpu_cores`). The web UI adopts it dynamically for parallel uploads.
 - **Upload `etags` back (2026-10-21)**: every upload answer (multipart, finished resumable upload, all-skipped) has `etags` again: final name → new ETag of each stored file (after `mtimes`), `{}` when nothing was stored. Additive, no ping flag; `etag` still names the last file. Use it instead of re-listing after a write.
 - **Versioning**: the server version is `YYYY.M.D.N` (UTC date + the commit's number that day), derived from git and reported as `version` (plus `commit`) by `/api/ping`. It never signals compatibility: use the `features` list. Work happens only on `main` (no branches or merges).
 - **File Integrity**: uploads can declare `Upload-Length` + `X-Checksum-Sha256` and are verified before they are published; downloads carry `X-Checksum-Sha256`/`Repr-Digest`; `GET /api/fs/checksum` hashes a stored file; all writes are fsynced. Resumable uploads work again (session creation had been lost). Resume accepts a raw or a multipart (`resume-multipart`) continuation chunk. The client side of this is in [`HANDOFF_CLIENT.md`](HANDOFF_CLIENT.md).

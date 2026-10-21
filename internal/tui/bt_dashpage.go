@@ -552,11 +552,11 @@ func (m *btModel) debugBadge() string {
 	return stMuted.Render("[d · debug log OFF]")
 }
 
-// uploadWorkersBadge shows the parallel upload worker count and system CPU cores.
+// uploadWorkersBadge shows the parallel upload worker count and system CPU threads.
 func (m *btModel) uploadWorkersBadge() string {
 	cores := max(runtime.NumCPU(), 1)
 	val := normalizeUploadWorkers(m.cfg.UploadWorkers)
-	return stWhite.Render(fmt.Sprintf("[%d / %d cores]", val, cores))
+	return stWhite.Render(fmt.Sprintf("[%d / %d threads]", val, cores))
 }
 
 // openUploadWorkers asks for the number of parallel upload workers.
@@ -566,7 +566,7 @@ func (m *btModel) openUploadWorkers() tea.Cmd {
 	return m.openEdit(&btEdit{
 		key:     setUploadWorkers,
 		title:   "Upload Workers",
-		current: fmt.Sprintf("%d (system has %d CPU cores)", current, cores),
+		current: fmt.Sprintf("%d (system has %d CPU threads)", current, cores),
 		help:    fmt.Sprintf("Sets how many files can upload simultaneously (1 to %d). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Blank keeps current.", cores),
 		submit: func(m *btModel, value string) tea.Cmd {
 			if value == "" {
@@ -584,7 +584,7 @@ func (m *btModel) openUploadWorkers() tea.Cmd {
 				return nil
 			}
 			if n > cores {
-				m.edit.err = fmt.Sprintf("Cannot exceed the %d CPU cores on this system", cores)
+				m.edit.err = fmt.Sprintf("Cannot exceed the %d CPU threads on this system", cores)
 				return nil
 			}
 			m.edit.token = m.token + 1
