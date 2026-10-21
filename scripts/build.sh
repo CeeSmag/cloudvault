@@ -15,12 +15,14 @@ if [[ "${1:-}" != "--backend" ]]; then
     (cd "$ROOT/web" && npm ci --no-audit --no-fund && npm run build)
 fi
 
+# YYYY.M.D.N, derived from git history; never edited by hand (see RULES.md).
+# version.sh also decides whether the tree is dirty, so the version and the
+# commit always agree.
+VERSION="$("$ROOT/scripts/version.sh" "$ROOT")"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
-if [[ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]]; then
+if [[ "$VERSION" == *-dirty ]]; then
     COMMIT="${COMMIT}-dirty"
 fi
-# YYYY.M.D.N, derived from git history; never edited by hand (see RULES.md).
-VERSION="$("$ROOT/scripts/version.sh" "$ROOT")"
 
 echo "==> Building backend -> $OUT (version: $VERSION, commit: $COMMIT)"
 (cd "$ROOT" && go build -trimpath -ldflags "-s -w -X main.Commit=${COMMIT} -X main.Version=${VERSION} -X cloudvault/internal/config.Commit=${COMMIT} -X cloudvault/internal/config.Version=${VERSION}" -o "$OUT" ./cmd/cloudvault)

@@ -128,6 +128,39 @@ func TestVersionMarksUncommittedChangesDirty(t *testing.T) {
 	r.want("2026.10.19.1-dirty")
 }
 
+// graphify-out/ is rewritten by a hook after every commit, so changes in it
+// (edited, new and untracked files) must not make a build dirty.
+func TestVersionIgnoresGeneratedGraphifyOutput(t *testing.T) {
+	r := newVersionRepo(t)
+	out := filepath.Join(r.dir, "graphify-out")
+	if err := os.MkdirAll(out, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "graph.json"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r.git("add", "graphify-out/graph.json")
+	r.gitEnv([]string{"GIT_AUTHOR_DATE=2026-10-19T08:00:00Z", "GIT_COMMITTER_DATE=2026-10-19T08:00:00Z"}, "commit", "-q", "-m", "c")
+	r.want("2026.10.19.1")
+
+	if err := os.WriteFile(filepath.Join(out, "graph.json"), []byte(`{"changed":1}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(out, "2026-10-19"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "2026-10-19", "backup.json"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r.want("2026.10.19.1")
+
+	// Anything else still counts, next to the ignored folder.
+	if err := os.WriteFile(filepath.Join(r.dir, "new.txt"), []byte("untracked"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r.want("2026.10.19.1-dirty")
+}
+
 func TestVersionOutsideGitIsDev(t *testing.T) {
 	r := newVersionRepo(t)
 	empty := t.TempDir()
