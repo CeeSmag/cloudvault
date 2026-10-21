@@ -291,7 +291,7 @@ Content-Type: application/pdf
 - `sha256`: (Optional) Hex SHA-256 of the corresponding file in `files`; repeat once per file, in the same order, like `mtimes`. A single-file upload may send `X-Checksum-Sha256` as a header instead.
 - `upload_length`: (Optional, single file) The file's size in bytes; a single-file upload may send `Upload-Length` as a header instead.
 
-`skipped` is always present (an empty list when nothing was skipped). It names the files that were accepted but not stored: files hit by `conflict=skip`, and desktop junk while `os-junk-filter` is announced. A request whose files were all skipped still answers `200 {"success":true,"uploaded":[],"skipped":[...]}`; for a resumable upload it also carries `"complete":true` and no session is kept.
+`skipped` is always present (an empty list when nothing was skipped). It names the files that were accepted but not stored: files hit by `conflict=skip`, and desktop junk while `os-junk-filter` is announced. A request whose files were all skipped still answers `200 {"success":true,"uploaded":[],"skipped":[...],"etags":{}}`; for a resumable upload it also carries `"complete":true` and no session is kept.
 
 Every file is checked against what was declared **before** any file of the request is published. A mismatch answers `422 size_mismatch` or `422 checksum_mismatch`, publishes nothing and leaves no spool file behind.
 
@@ -302,12 +302,13 @@ Every file is checked against what was declared **before** any file of the reque
   "directory": "/Documents",
   "uploaded": ["report.pdf"],
   "skipped": [],
+  "etags": {"report.pdf": "\"1048576-1700000000000000000\""},
   "etag": "\"1048576-1700000000000000000\"",
   "bytes": 1048576,
   "sha256": "9f86d0…"
 }
 ```
-`sha256` (and `checksums`, a name → digest map for multi-file requests) is present when the server verified a declared checksum.
+`etags` maps every stored file (its final name, as in `uploaded`) to its new ETag, read after the `mtimes` value was applied, so a client does not have to list the folder again; it is `{}` when nothing was stored. `etag` (and the `ETag` header) is the tag of the last stored file. `sha256` (and `checksums`, a name → digest map for multi-file requests) is present when the server verified a declared checksum.
 
 ---
 
@@ -338,7 +339,7 @@ Content-Type: application/octet-stream
 | Situation | Answer |
 |---|---|
 | Chunk accepted, file not complete (fewer than `Upload-Length` bytes held) | `202 Accepted` `{"success":true,"complete":false,"upload_id":"…","offset":N,"expected_size":M}` and header `Upload-Offset: N` |
-| Last bytes arrived, length and checksum verified, file published | `200 OK` `{"success":true,"complete":true,"filename":"…","bytes":M,"sha256":"…","etag":"…"}` |
+| Last bytes arrived, length and checksum verified, file published | `200 OK` `{"success":true,"complete":true,"filename":"…","bytes":M,"sha256":"…","etag":"…","etags":{"…":"…"}}` |
 | More bytes than declared, or the wrong length at the end | `422 size_mismatch`. The session and its data are deleted: start over. |
 | SHA-256 of the finished file differs from the declared one | `422 checksum_mismatch`. The session and its data are deleted: start over. |
 | `Upload-Offset` is not what the server holds | `409 offset_mismatch`. Ask for the status and continue from its offset. |

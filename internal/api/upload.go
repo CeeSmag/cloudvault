@@ -208,7 +208,7 @@ func (s *Server) dropUpload(u *storage.ActiveUpload) {
 // respondSkippedOnly answers an upload whose files were all dropped (desktop
 // junk, or a conflict=skip collision): a success with nothing stored.
 func respondSkippedOnly(w http.ResponseWriter, uploadID string, skipped []string) {
-	resp := map[string]any{"success": true, "uploaded": []string{}, "skipped": skipped}
+	resp := map[string]any{"success": true, "uploaded": []string{}, "skipped": skipped, "etags": map[string]string{}}
 	if uploadID != "" {
 		resp["upload_id"] = uploadID
 		resp["complete"] = true
@@ -612,11 +612,14 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	if sum != "" {
 		resp["sha256"] = sum
 	}
+	etags := map[string]string{}
 	if info, err := os.Stat(destFile); err == nil {
 		tag := storage.FileETag(info)
 		w.Header().Set("ETag", tag)
 		resp["etag"] = tag
+		etags[destFilename] = tag
 	}
+	resp["etags"] = etags
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -1046,6 +1049,7 @@ func (u *multipartUpload) destination() (string, bool) {
 type uploadResult struct {
 	uploaded         []string
 	checksums        map[string]string
+	etags            map[string]string // name -> ETag of every stored file
 	lastDestFile     string
 	lastDestFilename string
 	lastWritten      int64
@@ -1057,7 +1061,7 @@ type uploadResult struct {
 // checksum record.
 func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult, bool) {
 	mtimes := u.form["mtimes"]
-	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}}
+	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}, etags: map[string]string{}}
 
 	for i, sp := range u.spooled {
 		if u.ifMatch != "" {
@@ -1091,6 +1095,11 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 		}
 
 		res.uploaded = append(res.uploaded, destFilename)
+		// The new tag is read after the mtime was applied, so a client
+		// does not have to re-list to learn it.
+		if info, err := os.Stat(destFile); err == nil {
+			res.etags[destFilename] = storage.FileETag(info)
+		}
 		res.lastDestFile = destFile
 		res.lastDestFilename = destFilename
 		res.lastWritten = sp.bytes
@@ -1108,6 +1117,7 @@ func (u *multipartUpload) respond(res *uploadResult) {
 		"bytes":     res.lastWritten,
 		"filename":  res.lastDestFilename,
 		"directory": u.targetDir,
+		"etags":     res.etags,
 	}
 	if res.lastSum != "" {
 		resp["sha256"] = res.lastSum
