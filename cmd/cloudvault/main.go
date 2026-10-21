@@ -25,6 +25,7 @@ import (
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/storage/junk"
+	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
 	"cloudvault/internal/tray"
 	"cloudvault/internal/tui"
@@ -95,7 +96,7 @@ func main() {
 	if forceTray {
 		tray.Run(tray.Callbacks{
 			CheckStatus: func() (bool, error) {
-				online, _ := checkCloudVaultStatus(cfg.ListenAddr)
+				online, _ := system.CloudVaultOnline(cfg.ListenAddr)
 				return online, nil
 			},
 			LaunchDash: func() {
@@ -389,25 +390,6 @@ func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener,
 		return nil, err
 	}
 	return tailscale.NewKeepAliveListener(ln, keepAlive), nil
-}
-
-func checkCloudVaultStatus(addr string) (bool, string) {
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	hostAddr := config.DialListenAddr(addr)
-	targetURL := "http://" + hostAddr + "/"
-
-	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
-	if err != nil {
-		return false, targetURL
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return false, targetURL
-	}
-	_ = resp.Body.Close()
-
-	return true, targetURL
 }
 
 func openWebAppInBrowser(listenAddr string) error {

@@ -28,6 +28,7 @@ type FirewallState = system.FirewallState
 type fwState = system.FirewallState
 type FirewallRule = system.FirewallRule
 type fwRule = system.FirewallRule
+type SystemdStatus = system.ServiceStatus
 type TrashItem = storage.TrashItem
 
 const (
@@ -45,34 +46,36 @@ const (
 var GlobalLogBuffer = diag.GlobalLogBuffer
 
 var (
-	loadConfig           = config.LoadConfig
-	saveConfig           = config.SaveConfig
-	defaultConfig        = config.DefaultConfig
-	configFilePath       = config.ConfigFilePath
-	resolveStorageDir    = config.ResolveStorageDir
-	normalizeHostname    = config.NormalizeHostname
-	formatListenAddr     = config.FormatListenAddr
-	dialListenAddr       = config.DialListenAddr
-	getLocalWebURL       = config.LocalWebURL
-	lanWebURLs           = system.LANWebURLs
-	getUserHome          = config.GetUserHome
-	IsVerboseDebug       = diag.IsVerboseDebug
-	SetVerboseDebug      = diag.SetVerboseDebug
-	stopTrayProcesses    = tray.StopTrayProcesses
-	removeTrayAutostart  = tray.RemoveAutostart
-	hasGraphicalSession  = tray.HasGraphicalSession
-	installTrayAutostart = tray.InstallAutostart
-	startTrayNow         = tray.StartTrayNow
-	trayAutostartPath    = tray.AutostartPath
-	desktopExecQuote     = tray.DesktopExecQuote
-	readFirewall         = system.ReadFirewall
-	listenPort           = system.ListenPort
-	listensOnNetwork     = system.ListensOnNetwork
-	firewallAllowPort    = system.FirewallAllowPort
-	firewallBlockPort    = system.FirewallBlockPort
-	renderQR             = tailscale.RenderQR
-	Version              = config.Version
-	Commit               = config.Commit
+	loadConfig                 = config.LoadConfig
+	saveConfig                 = config.SaveConfig
+	defaultConfig              = config.DefaultConfig
+	configFilePath             = config.ConfigFilePath
+	resolveStorageDir          = config.ResolveStorageDir
+	normalizeHostname          = config.NormalizeHostname
+	formatListenAddr           = config.FormatListenAddr
+	dialListenAddr             = config.DialListenAddr
+	getLocalWebURL             = config.LocalWebURL
+	lanWebURLs                 = system.LANWebURLs
+	getCloudVaultServiceStatus = system.CloudVaultServiceStatus
+	checkCloudVaultStatus      = system.CloudVaultOnline
+	getUserHome                = config.GetUserHome
+	IsVerboseDebug             = diag.IsVerboseDebug
+	SetVerboseDebug            = diag.SetVerboseDebug
+	stopTrayProcesses          = tray.StopTrayProcesses
+	removeTrayAutostart        = tray.RemoveAutostart
+	hasGraphicalSession        = tray.HasGraphicalSession
+	installTrayAutostart       = tray.InstallAutostart
+	startTrayNow               = tray.StartTrayNow
+	trayAutostartPath          = tray.AutostartPath
+	desktopExecQuote           = tray.DesktopExecQuote
+	readFirewall               = system.ReadFirewall
+	listenPort                 = system.ListenPort
+	listensOnNetwork           = system.ListensOnNetwork
+	firewallAllowPort          = system.FirewallAllowPort
+	firewallBlockPort          = system.FirewallBlockPort
+	renderQR                   = tailscale.RenderQR
+	Version                    = config.Version
+	Commit                     = config.Commit
 )
 
 // DashboardOption configures how the dashboard starts.

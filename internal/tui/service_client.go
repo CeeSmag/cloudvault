@@ -72,3 +72,11 @@ func callService(cfg *Config, method, path string, payload any, timeout time.Dur
 	}
 	return data, resp.StatusCode, nil
 }
+
+// syncDebugWithRunningServer sends a notification to the background server to update debug mode.
+func syncDebugWithRunningServer(enabled bool) {
+	cfg := loadConfig()
+	// Best effort: nothing is shown either way, and a server that is not
+	// running has no debug mode to update.
+	_, _, _ = callService(cfg, http.MethodPost, "/api/system/debug", map[string]bool{"verbose": enabled}, 500*time.Millisecond)
+}

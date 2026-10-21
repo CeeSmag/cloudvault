@@ -1,0 +1,149 @@
+package system
+
+import (
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"cloudvault/internal/config"
+)
+
+// ServiceStatus represents systemctl status information.
+type ServiceStatus struct {
+	Active      bool
+	Enabled     bool
+	UptimeStr   string
+	PID         int
+	ActiveEnter time.Time
+}
+
+// CloudVaultServiceStatus reads the cloudvault unit's state with
+// `systemctl show` (no sudo needed).
+func CloudVaultServiceStatus() ServiceStatus {
+	st := ServiceStatus{
+		UptimeStr: "Inactive",
+	}
+
+	out, err := exec.Command("systemctl", "show", "cloudvault",
+		"-p", "ActiveState",
+		"-p", "UnitFileState",
+		"-p", "MainPID",
+		"-p", "ActiveEnterTimestamp",
+	).Output()
+	if err != nil {
+		return st
+	}
+
+	lines := strings.Split(string(out), "\n")
+	var rawTimestamp string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "ActiveState=") {
+			st.Active = (strings.TrimPrefix(l, "ActiveState=") == "active")
+		} else if strings.HasPrefix(l, "UnitFileState=") {
+			st.Enabled = (strings.TrimPrefix(l, "UnitFileState=") == "enabled")
+		} else if strings.HasPrefix(l, "MainPID=") {
+			if pid, err := strconv.Atoi(strings.TrimPrefix(l, "MainPID=")); err == nil {
+				st.PID = pid
+			}
+		} else if strings.HasPrefix(l, "ActiveEnterTimestamp=") {
+			rawTimestamp = strings.TrimPrefix(l, "ActiveEnterTimestamp=")
+		}
+	}
+
+	if st.Active && rawTimestamp != "" {
+		layouts := []string{
+			"Mon 2006-01-02 15:04:05 MST",
+			"2006-01-02 15:04:05 MST",
+			time.ANSIC,
+		}
+		for _, layout := range layouts {
+			t, err := time.Parse(layout, rawTimestamp)
+			if err == nil {
+				st.ActiveEnter = t
+				dur := time.Since(t)
+				if dur < time.Hour {
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dm", int(dur.Minutes()))
+				} else if dur < 24*time.Hour {
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dh %dm", int(dur.Hours()), int(dur.Minutes())%60)
+				} else {
+					days := int(dur.Hours()) / 24
+					hours := int(dur.Hours()) % 24
+					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dd %dh", days, hours)
+				}
+				break
+			}
+		}
+		if st.UptimeStr == "Inactive" {
+			st.UptimeStr = "Active (running)"
+		}
+	}
+
+	return st
+}
+
+// CloudVaultOnline checks if the CloudVault HTTP server answers on its listen
+// address. Any HTTP answer counts; the URL that was tried is returned too.
+func CloudVaultOnline(addr string) (bool, string) {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	hostAddr := config.DialListenAddr(addr)
+	targetURL := "http://" + hostAddr + "/"
+
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false, targetURL
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, targetURL
+	}
+	_ = resp.Body.Close()
+
+	return true, targetURL
+}
+
+// ServiceUnitParams are the values written into the cloudvault systemd unit.
+type ServiceUnitParams struct {
+	User       string
+	Group      string
+	WorkDir    string
+	Home       string
+	Desktop    string // XDG_CURRENT_DESKTOP
+	UID        string
+	Executable string
+}
+
+// ServiceUnit is the text of /etc/systemd/system/cloudvault.service.
+func ServiceUnit(p ServiceUnitParams) string {
+	return fmt.Sprintf(`[Unit]
+Description=CloudVault Personal Cloud Storage & Web File Manager
+After=network.target network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=%s
+Group=%s
+WorkingDirectory=%s
+Environment=HOME=%s
+Environment=XDG_CURRENT_DESKTOP=%s
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
+ExecStart=%s --server
+Restart=on-failure
+RestartSec=5s
+# Exit 75 is a restart the dashboard asked for (SIGUSR1, no sudo needed):
+# started again, and not logged as a failure.
+SuccessExitStatus=75
+RestartForceExitStatus=75
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+`, p.User, p.Group, p.WorkDir, p.Home, p.Desktop, p.UID, p.Executable)
+}
