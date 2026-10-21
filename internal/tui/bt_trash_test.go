@@ -36,10 +36,12 @@ func TestBTStorageRowsBeforeTheFirstMeasurement(t *testing.T) {
 	m, _ := newBTTest(t, true) // the fake starts with no vault measurement
 	btSize(t, m, 120, 44)
 	plain := btPlain(t, m, 120, 44)
-	if strings.Count(plain, "measuring…") < 3 { // vault, trash and the menu badge
+	if strings.Count(plain, "measuring…") < 2 { // vault and trash rows on Monitor page
 		t.Errorf("an unmeasured vault is not shown as measuring…")
 	}
-	if !strings.Contains(plain, "[12]") || !strings.Contains(plain, "[measuring…]") {
+	m.dashPage = btDashActions
+	plainActions := btPlain(t, m, 120, 44)
+	if !strings.Contains(plainActions, "[12]") || !strings.Contains(plainActions, "[measuring…]") {
 		t.Errorf("the Trash menu item does not wait for the measurement")
 	}
 }
@@ -48,6 +50,7 @@ func TestBTTrashIsInTheMenuWithItsSize(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btWithVault(f)
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 44)
 	plain := btPlain(t, m, 120, 44)
 	for _, want := range []string{"[12] Trash", "[1.2 GB]", "[6 tools]"} {

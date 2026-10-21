@@ -54,9 +54,9 @@ func (m *btModel) navKey(key string) (tea.Cmd, bool) {
 		m.moveCursor(-1)
 	case "down", "j":
 		m.moveCursor(1)
-	case "tab", "right":
+	case "right":
 		m.movePanel(1)
-	case "shift+tab", "left":
+	case "left":
 		m.movePanel(-1)
 	case "pgdown":
 		m.moveCursor(5)
@@ -79,6 +79,14 @@ func (m *btModel) navKey(key string) (tea.Cmd, bool) {
 
 // dashKey handles the main dashboard.
 func (m *btModel) dashKey(key string) tea.Cmd {
+	switch key {
+	case "tab":
+		m.nextDashPage(1)
+		return nil
+	case "shift+tab":
+		m.nextDashPage(-1)
+		return nil
+	}
 	if cmd, ok := m.navKey(key); ok {
 		return cmd
 	}
@@ -104,7 +112,7 @@ func (m *btModel) dashKey(key string) tea.Cmd {
 	case "m":
 		return btRefreshCmd(m.b)
 	case "?":
-		m.setFlash("↑↓ move · Enter opens · Tab switches panel · numbers jump · q quits", false, btFlashResult)
+		m.setFlash("Tab switches page · ↑↓ move · Enter opens · numbers jump · q quits", false, btFlashResult)
 	default:
 		m.setFlash(m.invalidHint(key), true, btFlashHint)
 	}

@@ -36,6 +36,7 @@ func btCurrent(m *btModel) btItem {
 func TestBTCursorMovesAndWraps(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	btSize(t, m, 120, 32)
+	btPress(t, m, "tab") // Switch from Page 1 (Monitor) to Page 2 (First-Time Setup)
 	if got := btCurrent(m).num; got != 1 {
 		t.Fatalf("cursor starts on [%d], want [1]", got)
 	}
@@ -73,22 +74,67 @@ func TestBTCursorMovesAndWraps(t *testing.T) {
 func TestBTTabSwitchesPanelAndRemembersTheRow(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	btSize(t, m, 120, 32)
-	btPress(t, m, "down", "down") // setup [3]
+
+	// Starts on Page 1: Monitor
+	if m.dashPage != btDashMonitor {
+		t.Fatalf("dashboard started on page %d, want Monitor (0)", m.dashPage)
+	}
+
+	// Tab switches to Page 2: First-Time Setup
 	btPress(t, m, "tab")
-	if m.sect != 1 {
-		t.Fatalf("tab left the cursor in panel %d", m.sect)
+	if m.dashPage != btDashSetup {
+		t.Fatalf("tab moved to page %d, want Setup (1)", m.dashPage)
+	}
+	if got := btCurrent(m).num; got != 1 {
+		t.Fatalf("setup page starts on [%d], want [1]", got)
+	}
+	btPress(t, m, "down", "down") // setup [3]
+	if got := btCurrent(m).num; got != 3 {
+		t.Fatalf("cursor on setup is [%d], want [3]", got)
+	}
+
+	// Tab switches to Page 3: Quick Actions & Settings
+	btPress(t, m, "tab")
+	if m.dashPage != btDashActions {
+		t.Fatalf("tab moved to page %d, want Actions (2)", m.dashPage)
 	}
 	if got := btCurrent(m).num; got != 7 {
-		t.Fatalf("tab landed on [%d], want [7]", got)
+		t.Fatalf("actions page starts on [%d], want [7]", got)
 	}
 	btPress(t, m, "down") // actions [8]
-	btPress(t, m, "shift+tab")
-	if m.sect != 0 || btCurrent(m).num != 3 {
-		t.Fatalf("shift+tab returned to panel %d item [%d], want panel 0 item [3]", m.sect, btCurrent(m).num)
-	}
-	btPress(t, m, "tab")
 	if got := btCurrent(m).num; got != 8 {
-		t.Fatalf("the actions panel forgot its row: [%d], want [8]", got)
+		t.Fatalf("cursor on actions is [%d], want [8]", got)
+	}
+
+	// On Page 3: Left/Right switches between Quick Actions and Settings panels
+	btPress(t, m, "right")
+	if m.sect != 1 {
+		t.Fatalf("right arrow did not switch to Settings panel (sect %d)", m.sect)
+	}
+	if got := btCurrent(m).num; got != 10 {
+		t.Fatalf("settings panel starts on [%d], want [10]", got)
+	}
+	btPress(t, m, "left")
+	if m.sect != 0 || btCurrent(m).num != 8 {
+		t.Fatalf("left arrow did not return to Actions panel item [8] (sect %d, got [%d])", m.sect, btCurrent(m).num)
+	}
+
+	// Shift+Tab returns to Page 2: First-Time Setup, remembering row [3]
+	btPress(t, m, "shift+tab")
+	if m.dashPage != btDashSetup || btCurrent(m).num != 3 {
+		t.Fatalf("shift+tab returned to page %d item [%d], want Setup item [3]", m.dashPage, btCurrent(m).num)
+	}
+
+	// Tab advances back to Page 3: Quick Actions, remembering row [8]
+	btPress(t, m, "tab")
+	if m.dashPage != btDashActions || btCurrent(m).num != 8 {
+		t.Fatalf("the actions panel forgot its row: page %d [%d], want [8]", m.dashPage, btCurrent(m).num)
+	}
+
+	// Tab advances to Page 1: Monitor (cycling back to start)
+	btPress(t, m, "tab")
+	if m.dashPage != btDashMonitor {
+		t.Fatalf("tab from page 3 did not cycle to Monitor, got page %d", m.dashPage)
 	}
 }
 
@@ -1122,6 +1168,7 @@ func TestBTMouseIsLeftToTheTerminal(t *testing.T) {
 	// Mouse messages would only arrive if the mode above were ever set, and
 	// nothing acts on one.
 	before := btPlain(t, m, 120, 32)
+	beforeNum := btCurrent(m).num
 	for _, msg := range []tea.Msg{
 		tea.MouseClickMsg{X: 5, Y: 8, Button: tea.MouseLeft},
 		tea.MouseClickMsg{X: 60, Y: 25, Button: tea.MouseLeft},
@@ -1135,7 +1182,7 @@ func TestBTMouseIsLeftToTheTerminal(t *testing.T) {
 	if len(f.mutating()) != 0 {
 		t.Errorf("a mouse message ran something: %v", f.mutating())
 	}
-	if btCurrent(m).num != 1 {
+	if btCurrent(m).num != beforeNum {
 		t.Errorf("a mouse message moved the cursor to [%d]", btCurrent(m).num)
 	}
 	if btPlain(t, m, 120, 32) != before {

@@ -90,15 +90,23 @@ func (m *btModel) activate() tea.Cmd {
 // both reachable with no timer and nothing opens by accident.
 func (m *btModel) typeDigit(d rune) tea.Cmd {
 	want := m.digits + string(d)
-	if sect, idx, ok := m.findByPrefix(want); ok {
+	if page, sect, idx, ok := m.findItemByPrefix(want); ok {
 		m.digits = want
-		m.setCursor(sect, idx)
+		if m.view == btViewDash && m.dashPage != page {
+			m.setDashPage(page, sect, idx)
+		} else {
+			m.setCursor(sect, idx)
+		}
 		return nil
 	}
 	// The digits so far cannot be continued; treat this one as a fresh start.
-	if sect, idx, ok := m.findByPrefix(string(d)); ok {
+	if page, sect, idx, ok := m.findItemByPrefix(string(d)); ok {
 		m.digits = string(d)
-		m.setCursor(sect, idx)
+		if m.view == btViewDash && m.dashPage != page {
+			m.setDashPage(page, sect, idx)
+		} else {
+			m.setCursor(sect, idx)
+		}
 		return nil
 	}
 	m.digits = ""
@@ -106,23 +114,64 @@ func (m *btModel) typeDigit(d rune) tea.Cmd {
 	return nil
 }
 
-// findByPrefix finds the first item whose number begins with prefix.
-func (m *btModel) findByPrefix(prefix string) (int, int, bool) {
+// findItemByPrefix finds the first item whose number begins with prefix across views and dashboard pages.
+func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
+	if m.view != btViewDash {
+		for si, sec := range m.sections() {
+			for ii, it := range sec.items {
+				if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+					return 0, si, ii, true
+				}
+			}
+		}
+		return 0, 0, 0, false
+	}
+
+	// On dashboard: check active page's sections first
 	for si, sec := range m.sections() {
 		for ii, it := range sec.items {
 			if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
-				return si, ii, true
+				return m.dashPage, si, ii, true
 			}
 		}
 	}
-	return 0, 0, false
+
+	// Then check all pages:
+	// Page 2: Setup (items 1-6)
+	setupSec := m.setupSection()
+	for ii, it := range setupSec.items {
+		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+			return btDashSetup, 0, ii, true
+		}
+	}
+	// Page 3: Quick Actions (items 7-9, 12, 15, 16)
+	actionsSec := m.actionsSection()
+	for ii, it := range actionsSec.items {
+		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+			return btDashActions, 0, ii, true
+		}
+	}
+	// Page 3: Settings (items 10, 11, 13, 14, 17, 99)
+	settingsSec := m.settingsSection()
+	for ii, it := range settingsSec.items {
+		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+			return btDashActions, 1, ii, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// findByPrefix preserves the original signature for backward compatibility.
+func (m *btModel) findByPrefix(prefix string) (int, int, bool) {
+	_, sect, idx, ok := m.findItemByPrefix(prefix)
+	return sect, idx, ok
 }
 
 // invalidHint names the keys that do work on this page.
 func (m *btModel) invalidHint(key string) string {
 	switch m.view {
 	case btViewDash:
-		return fmt.Sprintf("Nothing on [%s]. Use [1-6] for setup, [7-17] for actions, [99], or [q].", key)
+		return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-17] for actions, [99], or [q].", key)
 	case btViewDiag:
 		return fmt.Sprintf("Nothing on [%s]. Choose [1-6], or Esc to go back.", key)
 	default:

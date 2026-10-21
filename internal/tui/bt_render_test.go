@@ -118,7 +118,13 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 
 func TestBTDashboardKeepsItsElements(t *testing.T) {
 	m, _ := newBTTest(t, true)
-	plain := btPlain(t, m, 160, 50)
+	var sb strings.Builder
+	for _, page := range []btDashPage{btDashMonitor, btDashSetup, btDashActions} {
+		m.dashPage = page
+		sb.WriteString(btPlain(t, m, 160, 50))
+		sb.WriteString("\n")
+	}
+	plain := sb.String()
 	want := []string{
 		"CloudVault v" + Version, "test-host-名前", "Example Linux 1.0", "Load: 1.23", "15:04:05",
 		"CloudVault System", "● ONLINE", "cloudvault.service",
@@ -309,6 +315,7 @@ func TestBTBadgesStayNextToTheirLabels(t *testing.T) {
 	// space after the longest label in the list rather than at the panel's
 	// right-hand edge, which on a wide terminal is half a screen away.
 	m, _ := newBTTest(t, true)
+	m.dashPage = btDashSetup
 	rows := strings.Split(btPlain(t, m, 120, 32), "\n")
 	labels := []string{
 		"Set Master Password", "Choose Storage Folder", "Start the Server",

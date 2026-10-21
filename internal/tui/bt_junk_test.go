@@ -10,6 +10,7 @@ func TestBTJunkFilterIsOnByDefaultAndShownInTheMenu(t *testing.T) {
 		t.Fatal("the junk file filter must be ON by default")
 	}
 	m, _ := newBTTest(t, true)
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 32)
 	plain := strings.Join(btFrameOf(t, m, 120, 32), "\n")
 	for _, want := range []string{"Junk File Filter", "[14]", "[ON]", "[6 tools]"} {
@@ -54,6 +55,7 @@ func TestBTJunkFilterSwitchesOnWhenItIsOff(t *testing.T) {
 	m, f := newBTTest(t, true)
 	f.cfg.IgnoreOSJunk = false
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 32)
 	if plain := strings.Join(btFrameOf(t, m, 120, 32), "\n"); !strings.Contains(plain, "[OFF]") {
 		t.Fatal("the menu does not show [OFF]")

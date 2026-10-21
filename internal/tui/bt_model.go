@@ -28,6 +28,17 @@ const (
 	btViewStreams
 )
 
+// btDashPage is one tab/page of the main dashboard.
+type btDashPage int
+
+const (
+	btDashMonitor btDashPage = iota // Page 1: CloudVault System & Tailscale Mesh & Proxy
+	btDashSetup                     // Page 2: First-Time Setup
+	btDashActions                   // Page 3: Quick Actions & Settings
+)
+
+const btDashPageCount = 3
+
 // btModalKind is the pop-up on top of the page, if any.
 type btModalKind int
 
@@ -90,8 +101,11 @@ type btModel struct {
 
 	cols, rows int
 
-	view  btView
-	stack []btView // pages to come back to
+	view     btView
+	stack    []btView // pages to come back to
+	dashPage btDashPage
+	pageSect [btDashPageCount]int
+	pageCur  [btDashPageCount][]int
 
 	snap dashSnapshot
 	diag diagSnapshot
@@ -467,8 +481,62 @@ func (m *btModel) sections() []btSection {
 	case btViewLogs, btViewStreams:
 		return nil
 	default:
-		return m.dashSections()
+		switch m.dashPage {
+		case btDashMonitor:
+			return nil
+		case btDashSetup:
+			return []btSection{m.setupSection()}
+		case btDashActions:
+			return []btSection{m.actionsSection(), m.settingsSection()}
+		default:
+			return m.dashSections()
+		}
 	}
+}
+
+// nextDashPage cycles between the dashboard pages (Monitor -> Setup -> Quick Actions & Settings).
+func (m *btModel) nextDashPage(delta int) {
+	m.digits = ""
+	oldPage := m.dashPage
+	if oldPage >= 0 && int(oldPage) < btDashPageCount {
+		m.pageSect[oldPage] = m.sect
+		m.pageCur[oldPage] = append([]int(nil), m.cur...)
+	}
+
+	m.dashPage = (m.dashPage + btDashPage(delta)%btDashPageCount + btDashPageCount) % btDashPageCount
+
+	newPage := m.dashPage
+	secs := m.sections()
+	m.sect = 0
+	if newPage >= 0 && int(newPage) < btDashPageCount && m.pageSect[newPage] < len(secs) {
+		m.sect = m.pageSect[newPage]
+	}
+	m.cur = make([]int, max(len(secs), 1))
+	if newPage >= 0 && int(newPage) < btDashPageCount && len(m.pageCur[newPage]) == len(secs) {
+		copy(m.cur, m.pageCur[newPage])
+	}
+}
+
+// setDashPage switches directly to a dashboard page and focuses a section and item.
+func (m *btModel) setDashPage(page btDashPage, sect, idx int) {
+	if page < 0 || int(page) >= btDashPageCount {
+		return
+	}
+	if m.dashPage != page {
+		oldPage := m.dashPage
+		if oldPage >= 0 && int(oldPage) < btDashPageCount {
+			m.pageSect[oldPage] = m.sect
+			m.pageCur[oldPage] = append([]int(nil), m.cur...)
+		}
+		m.dashPage = page
+	}
+	secs := m.sections()
+	m.sect = 0
+	if sect >= 0 && sect < len(secs) {
+		m.sect = sect
+	}
+	m.cur = make([]int, max(len(secs), 1))
+	m.setCursor(m.sect, idx)
 }
 
 // btOneLine flattens a backend message so it cannot break the footer.

@@ -12,6 +12,7 @@ func TestBTIntegrityCheckIsOnByDefaultAndShownInTheMenu(t *testing.T) {
 	m, f := newBTTest(t, true)
 	f.cfg.IntegrityScrub = true
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 44)
 	plain := btPlain(t, m, 120, 44)
 	for _, want := range []string{"[15] Integrity Check", "[16] Diagnostics & Logs", "[17] Reset All Settings"} {
@@ -59,6 +60,7 @@ func TestBTIntegrityCheckChoosingTheCurrentValueChangesNothing(t *testing.T) {
 	m, f := newBTTest(t, true)
 	f.cfg.IntegrityScrub = true
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 44)
 	btGoto(t, m, "15")
 	btPress(t, m, "enter", "enter")
@@ -80,6 +82,7 @@ func TestBTIntegrityCheckShowsDamagedFiles(t *testing.T) {
 	f.cfg.IntegrityScrub = true
 	f.snap.Integrity = integrityStatus{Known: true, Enabled: true, Damaged: 2, Files: []string{"/photos/a.jpg", "/docs/b.pdf"}}
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 44)
 	if plain := btPlain(t, m, 120, 44); !strings.Contains(plain, "[2 DAMAGED]") {
 		t.Error("the menu does not warn about damaged files")
@@ -99,6 +102,7 @@ func TestBTIntegrityCheckWithTheServerStopped(t *testing.T) {
 	f.snap.CVOnline = false
 	f.cfg.IntegrityScrub = false
 	m.sync()
+	m.dashPage = btDashActions
 	btSize(t, m, 120, 44)
 	if plain := btPlain(t, m, 120, 44); !strings.Contains(plain, "[OFF]") {
 		t.Error("the menu does not show [OFF]")

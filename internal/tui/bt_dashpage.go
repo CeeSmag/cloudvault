@@ -74,15 +74,37 @@ func (m *btModel) footer(cols int, mode string, hints []btHint) string {
 // dashFooter is the dashboard's hint bar. Quit has the highest priority, so
 // it is the one hint that never disappears.
 func (m *btModel) dashFooter(cols int) string {
-	hints := []btHint{
-		{key: "↑↓", label: "Move", style: stKey, prio: 60},
-		{key: "↵", label: "Open", style: stKey, prio: 55},
-		{key: "Tab", label: "Panel", style: stKey, prio: 35},
-		{key: "d", label: "Diagnostics", style: stKey, prio: 40},
-		{key: "o", label: "Web", style: stCyan, prio: 30},
-		{key: "r", label: "Restart", style: stOrange, prio: 20},
-		{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
-		{key: "q", label: "Quit", style: stRed, prio: 1000},
+	var hints []btHint
+	switch m.dashPage {
+	case btDashMonitor:
+		hints = []btHint{
+			{key: "Tab", label: "Page 2/3", style: stKey, prio: 70},
+			{key: "d", label: "Diagnostics", style: stKey, prio: 40},
+			{key: "o", label: "Web", style: stCyan, prio: 30},
+			{key: "r", label: "Restart", style: stOrange, prio: 20},
+			{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
+			{key: "q", label: "Quit", style: stRed, prio: 1000},
+		}
+	case btDashSetup:
+		hints = []btHint{
+			{key: "↑↓", label: "Move", style: stKey, prio: 60},
+			{key: "↵", label: "Open", style: stKey, prio: 55},
+			{key: "Tab", label: "Page 3/3", style: stKey, prio: 70},
+			{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
+			{key: "q", label: "Quit", style: stRed, prio: 1000},
+		}
+	default: // btDashActions
+		hints = []btHint{
+			{key: "↑↓", label: "Move", style: stKey, prio: 60},
+			{key: "←→", label: "Panel", style: stKey, prio: 50},
+			{key: "↵", label: "Open", style: stKey, prio: 55},
+			{key: "Tab", label: "Page 1/3", style: stKey, prio: 70},
+			{key: "d", label: "Diagnostics", style: stKey, prio: 40},
+			{key: "o", label: "Web", style: stCyan, prio: 30},
+			{key: "r", label: "Restart", style: stOrange, prio: 20},
+			{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
+			{key: "q", label: "Quit", style: stRed, prio: 1000},
+		}
 	}
 	return m.footer(cols, "LIVE 1s", hints)
 }
@@ -269,144 +291,139 @@ func (m *btModel) summaryLines(inner int) []string {
 	}
 }
 
-// dashScreen draws the whole dashboard.
+// dashScreen draws the active dashboard page with header, tab bar, body, and footer.
 func (m *btModel) dashScreen(cols, rows int) []string {
-	body := rows - 2
-	secs := m.dashSections()
-	menuH := btMenuHeight(secs, cols, false)
-	// One item per row reads better and never truncates a state badge, so
-	// take it whenever the status panels can still be shown in full.
-	if oneCol := btMenuHeight(secs, cols, true); body-oneCol >= btStatusPanelH {
-		for i := range secs {
-			secs[i].oneCol = true
-		}
-		menuH = oneCol
+	body := rows - 3 // 1 header, 1 tab bar, 1 footer
+	if body < 1 {
+		body = 1
 	}
+	tabBar := m.dashTabBar(cols)
 	var lines []string
-
-	switch btChooseLayout(cols, body) {
-	case btLayoutWide:
-		lw := (cols - 2) / 2
-		rw := cols - 2 - lw
-		spare := max(body-menuH-btStatusPanelH, 0)
-		gr := btGraphRows(rw-4, spare)
-		ph := btStatusPanelH + gr
-		left := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", lw, ph, m.cvLines(lw-4, gr))
-		right := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", rw, ph,
-			m.tsLines(rw-4, gr))
-		lines = btHJoin(2, left, right)
-		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
-	case btLayoutStacked:
-		gr := btGraphRows(cols-4, max(body-menuH-2*btStatusPanelH, 0))
-		cv := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, btStatusPanelH, m.cvLines(cols-4, 0))
-		ts := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", cols, btStatusPanelH+gr,
-			m.tsLines(cols-4, gr))
-		lines = btVStack(cv, ts)
-		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
+	switch m.dashPage {
+	case btDashMonitor:
+		lines = m.dashMonitorScreen(cols, body)
+	case btDashSetup:
+		lines = m.dashSetupScreen(cols, body)
+	case btDashActions:
+		lines = m.dashActionsScreen(cols, body)
 	default:
-		sh := min(max(body-menuH, 3), len(m.summaryLines(cols-4))+2)
-		lines = btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
-		lines = append(lines, m.menuBlock(cols, body-len(lines), secs)...)
+		lines = m.dashMonitorScreen(cols, body)
 	}
 
-	out := append([]string{m.dashHeader(cols)}, btFrame(lines, cols, body)...)
+	out := append([]string{m.dashHeader(cols), tabBar}, btFrame(lines, cols, body)...)
 	return append(out, m.dashFooter(cols))
 }
 
-// btMenuSplit reports whether the two action panels sit side by side under
-// First-Time Setup. Narrower terminals stack all three panels instead.
-func btMenuSplit(cols int) bool { return cols >= btWideCols }
+// dashTabBar renders the tab navigation bar across the top of the dashboard pages.
+func (m *btModel) dashTabBar(cols int) string {
+	active := m.dashPage
 
-// btMenuHeight is how many rows the menu panels need to show every item, with
-// one item per row when oneCol is set.
-func btMenuHeight(secs []btSection, cols int, oneCol bool) int {
-	rows := func(sec btSection, w int) int {
-		if oneCol {
-			return len(sec.items) + 2
+	tab := func(page btDashPage, num, label string) string {
+		if page == active {
+			return stBorder.Render("[") + stWhite.Render(num) + " " + stGreen.Render("●") + " " + stTitle.Render(label) + stBorder.Render("]")
 		}
-		return btMenuRows(sec, w)
+		return stMuted.Render(num + " " + label)
 	}
-	if !btMenuSplit(cols) {
-		h := 0
-		for _, sec := range secs {
-			h += rows(sec, cols)
+
+	setupLabel := "First-Time Setup"
+	if active == btDashSetup {
+		if steps := m.btSetupSteps(); steps != nil {
+			setupLabel = "Setup " + btSetupBadge(steps)
 		}
-		return h
+	} else if cols < 90 {
+		setupLabel = "Setup"
 	}
-	lw := (cols - 2) / 2
-	return rows(secs[0], cols) + max(rows(secs[1], lw), rows(secs[2], cols-2-lw))
+
+	actionsLabel := "Quick Actions & Settings"
+	if cols < 90 {
+		actionsLabel = "Actions & Settings"
+	}
+	if cols < 65 {
+		actionsLabel = "Actions"
+	}
+
+	t1 := tab(btDashMonitor, "1", "Monitor")
+	t2 := tab(btDashSetup, "2", setupLabel)
+	t3 := tab(btDashActions, "3", actionsLabel)
+
+	sep := stBorder.Render(" │ ")
+	tabs := " " + t1 + sep + t2 + sep + t3
+	hint := stKey.Render("[Tab]") + " " + stMuted.Render("Next Page") + " "
+
+	if btWidth(tabs)+btWidth(hint)+2 <= cols {
+		return btPad(tabs, cols-btWidth(hint)) + hint
+	}
+	hint = stKey.Render("[Tab]") + " "
+	if btWidth(tabs)+btWidth(hint)+1 <= cols {
+		return btPad(tabs, cols-btWidth(hint)) + hint
+	}
+	return btFit(tabs, cols)
 }
 
-// btShareRows divides h rows between menu blocks. The block the cursor is in
-// keeps its rows; the others scroll, so moving the cursor never pushes it out
-// of sight. No block gets fewer than three rows (two borders and one item).
-func btShareRows(want []int, focus, h int) []int {
-	total := 0
-	for _, w := range want {
-		total += w
-	}
-	if total <= h {
-		return want
-	}
-	out := append([]int(nil), want...)
-	others := len(want) - 1
-	out[focus] = min(want[focus], h-3*others)
-	left := h - out[focus]
-	for i := range want {
-		if i == focus {
-			continue
-		}
-		others--
-		out[i] = min(want[i], left-3*others)
-		left -= out[i]
-	}
-	return out
-}
-
-// menuBlock draws the menu panels, sharing whatever height is left. When
-// there is only room for one, it shows the one the cursor is in, so every
-// item is still reachable by moving or by typing its number.
-func (m *btModel) menuBlock(cols, h int, secs []btSection) []string {
-	if h < 3 {
-		return m.shortMenuNote(cols, h)
-	}
-	if h < 7 {
-		idx := min(max(m.sect, 0), len(secs)-1)
-		return m.btMenuPanel(secs[idx], idx, cols, h)
-	}
-	if !btMenuSplit(cols) {
-		want := make([]int, len(secs))
-		for i, sec := range secs {
-			want[i] = btMenuRows(sec, cols)
-		}
-		heights := btShareRows(want, min(max(m.sect, 0), len(secs)-1), h)
-		blocks := make([][]string, len(secs))
-		for i, sec := range secs {
-			blocks[i] = m.btMenuPanel(sec, i, cols, heights[i])
-		}
-		return btVStack(blocks...)
-	}
-	lw := (cols - 2) / 2
-	rw := cols - 2 - lw
-	pairH := max(btMenuRows(secs[1], lw), btMenuRows(secs[2], rw))
-	heights := btShareRows([]int{btMenuRows(secs[0], cols), pairH}, min(m.sect, 1), h)
-	setup := m.btMenuPanel(secs[0], 0, cols, heights[0])
-	actions := m.btMenuPanel(secs[1], 1, lw, heights[1])
-	settings := m.btMenuPanel(secs[2], 2, rw, heights[1])
-	return btVStack(setup, btHJoin(2, actions, settings))
-}
-
-// shortMenuNote replaces the menus when there is no room for them at all.
-func (m *btModel) shortMenuNote(cols, h int) []string {
-	if h <= 0 {
+// dashMonitorScreen draws Page 1: CloudVault System and Tailscale Mesh & Proxy.
+func (m *btModel) dashMonitorScreen(cols, body int) []string {
+	if body <= 0 {
 		return nil
 	}
-	return btFrame([]string{stAmber.Render(btCenter("enlarge the window to see the menu", cols))}, cols, h)
+	if cols >= btTightCols && body >= 8 {
+		lw := (cols - 2) / 2
+		rw := cols - 2 - lw
+		gr := btGraphRows(rw-4, max(body-btStatusPanelH, 0))
+		ph := body
+		left := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", lw, ph, m.cvLines(lw-4, gr))
+		right := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", rw, ph, m.tsLines(rw-4, gr))
+		return btHJoin(2, left, right)
+	}
+
+	if body >= 2*btStatusPanelH {
+		topH := min(btStatusPanelH+2, body/2)
+		botH := body - topH
+		gr := btGraphRows(cols-4, max(botH-btStatusPanelH, 0))
+		cv := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, topH, m.cvLines(cols-4, 2))
+		ts := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", cols, botH, m.tsLines(cols-4, gr))
+		return btVStack(cv, ts)
+	}
+
+	sh := min(body, len(m.summaryLines(cols-4))+2)
+	return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
 }
 
-// dashSections is the dashboard's menu: the setup steps, then the quick
-// actions and the settings.
-func (m *btModel) dashSections() []btSection {
+// dashSetupScreen draws Page 2: First-Time Setup.
+func (m *btModel) dashSetupScreen(cols, body int) []string {
+	if body <= 0 {
+		return nil
+	}
+	sec := m.setupSection()
+	sec.oneCol = true
+	return m.btMenuPanel(sec, 0, cols, body)
+}
+
+// dashActionsScreen draws Page 3: Quick Actions & Settings.
+func (m *btModel) dashActionsScreen(cols, body int) []string {
+	if body <= 0 {
+		return nil
+	}
+	secs := []btSection{m.actionsSection(), m.settingsSection()}
+	for i := range secs {
+		secs[i].oneCol = true
+	}
+	if cols >= btTightCols && body >= 8 {
+		lw := (cols - 2) / 2
+		rw := cols - 2 - lw
+		actions := m.btMenuPanel(secs[0], 0, lw, body)
+		settings := m.btMenuPanel(secs[1], 1, rw, body)
+		return btHJoin(2, actions, settings)
+	}
+
+	h1 := min(btMenuRows(secs[0], cols), max(body/2, 3))
+	h2 := max(body-h1, 3)
+	actions := m.btMenuPanel(secs[0], 0, cols, h1)
+	settings := m.btMenuPanel(secs[1], 1, cols, h2)
+	return btVStack(actions, settings)
+}
+
+// setupSection is the menu for First-Time Setup.
+func (m *btModel) setupSection() btSection {
 	steps := m.btSetupSteps()
 	setup := btSection{
 		title:    "First-Time Setup",
@@ -430,11 +447,15 @@ func (m *btModel) dashSections() []btSection {
 			run:   openers[i],
 		})
 	}
+	return setup
+}
 
-	actions := btSection{
+// actionsSection is the menu for Quick Actions.
+func (m *btModel) actionsSection() btSection {
+	return btSection{
 		title:    "Quick Actions",
 		badge:    stMuted.Render("[6 tools]"),
-		subtitle: "↵ open • Tab next panel",
+		subtitle: "↵ open • ←→ switch panel",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
 			{num: 8, label: "Restart Server", badge: (*btModel).restartBadge, run: (*btModel).restartServer},
@@ -447,10 +468,14 @@ func (m *btModel) dashSections() []btSection {
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
 		},
 	}
-	settings := btSection{
+}
+
+// settingsSection is the menu for Settings.
+func (m *btModel) settingsSection() btSection {
+	return btSection{
 		title:    "Settings",
 		badge:    stMuted.Render("[6 options]"),
-		subtitle: "↵ open • [99] uninstall",
+		subtitle: "↵ open • ←→ switch panel • [99] uninstall",
 		items: []btItem{
 			{num: 10, label: "Storage Limits", badge: func(m *btModel) string {
 				return m.withNotApplied(m.storageBadge(), setStorageLimit, setDiskReserve)
@@ -468,7 +493,11 @@ func (m *btModel) dashSections() []btSection {
 				run: (*btModel).openUninstall},
 		},
 	}
-	return []btSection{setup, actions, settings}
+}
+
+// dashSections is all sections across the dashboard.
+func (m *btModel) dashSections() []btSection {
+	return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection()}
 }
 
 // webBadge shows the shortcut, or why the web app cannot be opened.
