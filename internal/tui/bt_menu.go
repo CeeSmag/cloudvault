@@ -161,12 +161,6 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 	return 0, 0, 0, false
 }
 
-// findByPrefix preserves the original signature for backward compatibility.
-func (m *btModel) findByPrefix(prefix string) (int, int, bool) {
-	_, sect, idx, ok := m.findItemByPrefix(prefix)
-	return sect, idx, ok
-}
-
 // invalidHint names the keys that do work on this page.
 func (m *btModel) invalidHint(key string) string {
 	switch m.view {

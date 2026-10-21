@@ -2,11 +2,11 @@ module cloudvault
 
 go 1.27.1
 
-// Go 1.27.2 fixes the net/http, crypto/tls, mime/multipart and os
-// vulnerabilities govulncheck reports; the `go` line stays at 1.27.1 so the
-// staticcheck step can still run under 1.27.1 (no staticcheck release reads
-// 1.27.2 export data yet - see .github/workflows/ci.yml).
-toolchain go1.27.2
+// Go 1.27.3 fixes the vulnerabilities govulncheck reports (1.27.2: net/http,
+// crypto/tls, mime/multipart, os; 1.27.3: crypto/x509 GO-2026-6809); the `go`
+// line stays at 1.27.1 so the staticcheck step can still run under 1.27.1 (no
+// staticcheck release reads newer export data yet - see .github/workflows/ci.yml).
+toolchain go1.27.3
 
 require (
 	charm.land/bubbles/v2 v2.2.1
