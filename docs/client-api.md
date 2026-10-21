@@ -558,7 +558,9 @@ GET /api/fs/stats HTTP/1.1
   "file_count": 14200,
   "dir_count": 850,
   "trash_bytes": 30000000000,
-  "trash_count": 120
+  "trash_count": 120,
+  "upload_workers": 4,
+  "cpu_cores": 8
 }
 ```
 
@@ -566,6 +568,7 @@ GET /api/fs/stats HTTP/1.1
 1. **Available Space**: Use `upload_available_bytes`: the room left for new data. It is `disk_free_bytes` minus the system reserve (`disk_reserve_bytes`, 1 GB by default, never less than 500 MB), or less when the owner set a storage limit and it is closer (`storage_mode: "limit"`: at most `storage_limit_bytes − storage_used_bytes`, where `storage_used_bytes` counts files and trash). Do not use `disk_free_bytes` directly, as uploads will be rejected before the disk is 100% full to protect system stability. With `storage_mode: "max"` there is no cap of its own and `storage_limit_bytes` is `0`.
 2. **File Size**: There is no per-file size limit. A file of any size is accepted while it fits in `upload_available_bytes`; one that does not is refused with `507 storage_full` (the storage limit) or `507 insufficient_storage` (the disk) before its data is read when the request declares its length (`Upload-Length`, or `Content-Length`), or as soon as the room runs out otherwise.
 3. **Capacity Display**: Display total capacity as used + free, with free = `upload_available_bytes`. Used space is `vault_bytes`, and clients may add `trash_bytes` to it: the trash still takes disk space until it is emptied or expires. `vault_bytes` never includes `.trash` or `.cache`, so the two figures do not overlap. Do not use `disk_total_bytes` or `disk_used_bytes` for a drive's size; they describe the whole server disk, not the vault.
+4. **Upload Concurrency**: `upload_workers` is the server's configured maximum parallel upload stream count (configured by the server owner via Dashboard Page 3 between 1 and `cpu_cores`). Clients may read this to tune client-side worker pools.
 
 ### 4.9. File Integrity & Checksums
 

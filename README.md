@@ -99,6 +99,8 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 
 **Junk File Filter.** `[14]` opens a pop-up with ON and OFF and a short explanation. ON (the default) hides desktop junk (`Thumbs.db`, `.DS_Store`, files starting with `._`, ...) from lists and search and throws it away when it is uploaded; OFF stores and shows it like any other file. Choosing a different value saves it and restarts the server; files that are already stored are never deleted. The same setting is `ignore_os_junk` in the configuration file, and `--ignore-os-junk` / `--ignore-os-junk=false` override it for one run.
 
+**Upload Workers.** `[18]` opens a pop-up to configure the maximum number of simultaneous upload workers, bounded between `1` and the machine's detected CPU cores. Increasing workers accelerates multi-file transfers on high-bandwidth networks, while lower values reduce disk and Wi-Fi contention on resource-constrained systems. Saving a changed value updates `upload_workers` in the configuration file and restarts the server; clients and the web UI dynamically adapt their concurrency to match.
+
 The dashboard is organized into three dedicated pages so system telemetry and menus never crowd each other:
 1. **Monitor** (`1`): Real-time telemetry in two full panels — **CloudVault System** and **Tailscale Mesh & Proxy** with an expanded multi-row WireGuard throughput waveform.
 2. **First-Time Setup** (`2`): The six setup steps (`[1]`–`[6]`) in sequential order with status badges and checklist indicators.
