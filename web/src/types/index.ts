@@ -56,6 +56,8 @@ export interface StorageStats {
   file_count: number
   dir_count: number
   trash_count: number
+  upload_workers?: number
+  cpu_cores?: number
   tailscale?: {
     online: boolean
     description: string

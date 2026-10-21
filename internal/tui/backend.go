@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -118,6 +119,7 @@ const (
 	setTSKey         = "ts_auth_key"
 	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname    = "ts_hostname"
+	setUploadWorkers = "upload_workers"
 )
 
 // ---------------------------------------------------------------------------
@@ -477,6 +479,7 @@ var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value st
 	setTSKey:         (*realBackend).applyTSKey,
 	setTSKeyReplace:  (*realBackend).applyTSKey,
 	setTSHostname:    (*realBackend).applyTSHostname,
+	setUploadWorkers: (*realBackend).applyUploadWorkers,
 }
 
 // SetConfig validates, saves and applies one setting.
@@ -691,6 +694,23 @@ func (b *realBackend) applyTSHostname(cfg *Config, _, value string) (string, err
 		msg += "It applies when the node restarts."
 	}
 	return msg + ` If the name is taken in your tailnet, Tailscale adds "-1".`, nil
+}
+
+func (b *realBackend) applyUploadWorkers(cfg *Config, _, value string) (string, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return "", errors.New("enter a whole number, e.g. 4")
+	}
+	cores := max(runtime.NumCPU(), 1)
+	val, err := config.ValidateUploadWorkers(n, cores)
+	if err != nil {
+		return "", err
+	}
+	cfg.UploadWorkers = val
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Upload workers set to %d.", val), nil
 }
 
 // ---------------------------------------------------------------------------

@@ -103,6 +103,7 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 		"overwrite":      func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
 		"hwaccel-mode":   func(m *btModel) { m.openHwAccel() },
 		"hwaccel-manual": func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
+		"upload-workers": func(m *btModel) { m.openUploadWorkers() },
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {

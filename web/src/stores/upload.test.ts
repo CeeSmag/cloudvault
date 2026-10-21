@@ -115,6 +115,29 @@ describe('upload speed and cancelling', () => {
     expect(store.completedCount).toBe(6)
   })
 
+  it('uses max_upload_workers from system stats when available', async () => {
+    let inFlight = 0
+    let peak = 0
+    const releases: (() => void)[] = []
+    vi.spyOn(api, 'uploadFiles').mockImplementation(() => {
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      const promise = new Promise<{ success: boolean }>((resolve) => releases.push(() => { inFlight--; resolve({ success: true }) }))
+      return { promise, abort: () => {} }
+    })
+    vi.spyOn(api, 'getStats').mockResolvedValue({ upload_workers: 6 } as never)
+    const { useSystemStore } = await import('./system')
+    const system = useSystemStore()
+    await system.fetchStats()
+    const store = useUploadStore()
+    const big = (n: number) => ({ file: new File([new Uint8Array(3 * 1024 * 1024)], `dyn${n}.mov`), relativePath: `dyn${n}.mov` })
+    await store.enqueueSources([1, 2, 3, 4, 5, 6, 7].map(big), '/')
+    await flushPromises()
+    expect(peak).toBe(6)
+    while (releases.length) { releases.shift()!(); await flushPromises() }
+    expect(store.completedCount).toBe(7)
+  })
+
   it('cancel all stops in-flight and waiting uploads', async () => {
     const aborts: (() => void)[] = []
     vi.spyOn(api, 'uploadFiles').mockImplementation(() => {

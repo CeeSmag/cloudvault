@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,6 +106,8 @@ type Config struct {
 	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
 	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
 	HardwareAccel string `json:"hardware_accel,omitempty"`
+	// UploadWorkers is the maximum number of parallel upload streams (1 to CPU cores).
+	UploadWorkers int `json:"upload_workers,omitempty"`
 }
 
 const (
@@ -151,6 +154,37 @@ func NormalizeHardwareAccel(mode string) string {
 // "127.0.0.1:8080" (dashboard [5] Local Network Access) to allow only this computer.
 const DefaultListenAddr = "0.0.0.0:8080"
 
+// DefaultUploadWorkers returns a sensible default for parallel upload workers (4, or the CPU cores if fewer).
+func DefaultUploadWorkers() int {
+	return min(4, max(runtime.NumCPU(), 1))
+}
+
+// NormalizeUploadWorkers ensures the worker count stays within [1, runtime.NumCPU()].
+func NormalizeUploadWorkers(workers int) int {
+	cores := max(runtime.NumCPU(), 1)
+	if workers <= 0 {
+		return min(4, cores)
+	}
+	if workers > cores {
+		return cores
+	}
+	return workers
+}
+
+// ValidateUploadWorkers checks whether workers is an integer within [1, cores].
+func ValidateUploadWorkers(workers, cores int) (int, error) {
+	if cores < 1 {
+		cores = 1
+	}
+	if workers < 1 {
+		return 0, errors.New("upload workers must be at least 1")
+	}
+	if workers > cores {
+		return 0, fmt.Errorf("upload workers cannot exceed the %d CPU cores on this system", cores)
+	}
+	return workers, nil
+}
+
 // DefaultConfig returns sensible default configuration values for new users.
 func DefaultConfig() *Config {
 	home := GetUserHome()
@@ -170,6 +204,7 @@ func DefaultConfig() *Config {
 		IntegrityScrub:    true, // find silent disk damage without a client asking
 		IgnoreOSJunk:      true, // hide desktop junk (Thumbs.db, .DS_Store, ...) and drop it on upload
 		HardwareAccel:     HWAccelAuto,
+		UploadWorkers:     DefaultUploadWorkers(),
 	}
 }
 
@@ -261,6 +296,7 @@ func loadConfigLocked() *Config {
 		}
 	}
 	cfg.HardwareAccel = NormalizeHardwareAccel(cfg.HardwareAccel)
+	cfg.UploadWorkers = NormalizeUploadWorkers(cfg.UploadWorkers)
 	for _, w := range cfg.NormalizeStorage() {
 		logWarn("%s", w)
 	}

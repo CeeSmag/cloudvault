@@ -128,6 +128,7 @@ type appliedSettings struct {
 	IgnoreOSJunk   bool
 	IntegrityScrub bool
 	HardwareAccel  string
+	UploadWorkers  int
 }
 
 // fetchApplied asks the running server (a local-only endpoint). A server that
@@ -144,10 +145,12 @@ func fetchApplied(cfg *Config) appliedSettings {
 		IgnoreOSJunk   bool   `json:"ignore_os_junk"`
 		IntegrityScrub bool   `json:"integrity_scrub"`
 		HardwareAccel  string `json:"hardware_accel"`
+		UploadWorkers  int    `json:"upload_workers"`
 	}
 	if json.Unmarshal(data, &out) != nil {
 		return appliedSettings{}
 	}
 	return appliedSettings{Known: true, StorageLimitMB: out.StorageLimitMB, DiskReserveMB: out.DiskReserveMB,
-		IgnoreOSJunk: out.IgnoreOSJunk, IntegrityScrub: out.IntegrityScrub, HardwareAccel: out.HardwareAccel}
+		IgnoreOSJunk: out.IgnoreOSJunk, IntegrityScrub: out.IntegrityScrub, HardwareAccel: out.HardwareAccel,
+		UploadWorkers: out.UploadWorkers}
 }

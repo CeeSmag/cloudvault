@@ -10,6 +10,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -474,7 +475,7 @@ func (m *btModel) actionsSection() btSection {
 func (m *btModel) settingsSection() btSection {
 	return btSection{
 		title:    "Settings",
-		badge:    stMuted.Render("[6 options]"),
+		badge:    stMuted.Render("[7 options]"),
 		subtitle: "↵ open • ←→ switch panel • [99] uninstall",
 		items: []btItem{
 			{num: 10, label: "Storage Limits", badge: func(m *btModel) string {
@@ -487,6 +488,9 @@ func (m *btModel) settingsSection() btSection {
 			{num: 14, label: "Junk File Filter", badge: func(m *btModel) string {
 				return m.withNotApplied(m.junkBadge(), setIgnoreJunk)
 			}, run: (*btModel).openJunkFilter},
+			{num: 18, label: "Upload Workers", badge: func(m *btModel) string {
+				return m.withNotApplied(m.uploadWorkersBadge(), setUploadWorkers)
+			}, run: (*btModel).openUploadWorkers},
 			{num: 17, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
 				run: (*btModel).openResetAll},
 			{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
@@ -546,6 +550,47 @@ func (m *btModel) debugBadge() string {
 		return stGreen.Render("[d · debug log ON]")
 	}
 	return stMuted.Render("[d · debug log OFF]")
+}
+
+// uploadWorkersBadge shows the parallel upload worker count and system CPU cores.
+func (m *btModel) uploadWorkersBadge() string {
+	cores := max(runtime.NumCPU(), 1)
+	val := normalizeUploadWorkers(m.cfg.UploadWorkers)
+	return stWhite.Render(fmt.Sprintf("[%d / %d cores]", val, cores))
+}
+
+// openUploadWorkers asks for the number of parallel upload workers.
+func (m *btModel) openUploadWorkers() tea.Cmd {
+	cores := max(runtime.NumCPU(), 1)
+	current := normalizeUploadWorkers(m.cfg.UploadWorkers)
+	return m.openEdit(&btEdit{
+		key:     setUploadWorkers,
+		title:   "Upload Workers",
+		current: fmt.Sprintf("%d (system has %d CPU cores)", current, cores),
+		help:    fmt.Sprintf("Sets how many files can upload simultaneously (1 to %d). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Blank keeps current.", cores),
+		submit: func(m *btModel, value string) tea.Cmd {
+			if value == "" {
+				m.closeModal()
+				m.setFlash("Nothing was changed.", false, btFlashHint)
+				return nil
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
+				m.edit.err = "Please enter a valid whole number"
+				return nil
+			}
+			if n < 1 {
+				m.edit.err = "Must be at least 1 worker"
+				return nil
+			}
+			if n > cores {
+				m.edit.err = fmt.Sprintf("Cannot exceed the %d CPU cores on this system", cores)
+				return nil
+			}
+			m.edit.token = m.token + 1
+			return m.set(setUploadWorkers, strconv.Itoa(n))
+		},
+	})
 }
 
 // --- the actions themselves ---

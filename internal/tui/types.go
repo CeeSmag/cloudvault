@@ -59,6 +59,8 @@ var (
 	getCloudVaultServiceStatus = system.CloudVaultServiceStatus
 	checkCloudVaultStatus      = system.CloudVaultOnline
 	getUserHome                = config.GetUserHome
+	normalizeUploadWorkers     = config.NormalizeUploadWorkers
+	validateUploadWorkers      = config.ValidateUploadWorkers
 	IsVerboseDebug             = diag.IsVerboseDebug
 	SetVerboseDebug            = diag.SetVerboseDebug
 	stopTrayProcesses          = tray.StopTrayProcesses

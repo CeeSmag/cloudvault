@@ -1347,3 +1347,72 @@ func TestBTDataMessageRefreshesTheSnapshot(t *testing.T) {
 		t.Error("new data did not reach the screen")
 	}
 }
+
+func TestBTUploadWorkersOptionFlow(t *testing.T) {
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+
+	// Jump to item 18
+	btGoto(t, m, "18")
+	if got := btCurrent(m).num; got != 18 {
+		t.Fatalf("typing 18 landed on [%d], want 18", got)
+	}
+
+	// Enter opens the Upload Workers modal
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit || m.edit == nil || m.edit.key != setUploadWorkers {
+		t.Fatalf("modal = %d, edit = %v; want btModalEdit with key %s", m.modal, m.edit, setUploadWorkers)
+	}
+
+	// Esc cancels and closes without modifying
+	btPress(t, m, "esc")
+	if m.modal != btModalNone {
+		t.Fatalf("esc did not close modal: %d", m.modal)
+	}
+
+	// Reopen
+	btPress(t, m, "enter")
+	// Enter empty string submits nothing and closes with flash
+	btPress(t, m, "enter")
+	if m.modal != btModalNone {
+		t.Fatalf("empty enter did not close modal: %d", m.modal)
+	}
+	if !strings.Contains(m.flash, "Nothing was changed") {
+		t.Fatalf("expected flash about nothing changed, got %q", m.flash)
+	}
+
+	// Reopen and enter invalid text
+	btPress(t, m, "enter")
+	btType(t, m, "abc")
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit || m.edit.err == "" {
+		t.Fatalf("expected error for 'abc', modal=%d, err=%q", m.modal, m.edit.err)
+	}
+
+	// Enter 0 (too small)
+	btPress(t, m, "esc")
+	btPress(t, m, "enter")
+	btType(t, m, "0")
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "at least 1") {
+		t.Fatalf("expected 'at least 1' error for 0, got %q", m.edit.err)
+	}
+
+	// Enter 9999 (too large)
+	btPress(t, m, "esc")
+	btPress(t, m, "enter")
+	btType(t, m, "9999")
+	btPress(t, m, "enter")
+	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "Cannot exceed") {
+		t.Fatalf("expected 'Cannot exceed' error for 9999, got %q", m.edit.err)
+	}
+
+	// Enter valid value (1)
+	btPress(t, m, "esc")
+	btPress(t, m, "enter")
+	btType(t, m, "1")
+	btPress(t, m, "enter")
+	if !f.has("set:" + setUploadWorkers + "=1") {
+		t.Fatalf("expected set:%s=1 call, calls = %v", setUploadWorkers, f.calls)
+	}
+}

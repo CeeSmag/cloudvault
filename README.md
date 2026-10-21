@@ -85,13 +85,14 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [5] Local Network Access                                                                          [○ This PC only] │
 │   [6] Remote Access (Tailscale)                                                                        [✓ Connected] │
 ╰─┘ steps in order • ↑↓ move • ↵ open └────────────────────────────────────────────────────────────────────────────────╯
-╭─┐ Quick Actions ┌───┐ [6 tools] ┌───────────────────────╮  ╭─┐ Settings ┌───┐ [6 options] ┌──────────────────────────╮
+╭─┐ Quick Actions ┌───┐ [6 tools] ┌───────────────────────╮  ╭─┐ Settings ┌───┐ [7 options] ┌──────────────────────────╮
 │   [7]  Open Web App       [o]                           │  │   [10] Storage Limits       [Max · 1 GB reserve]        │
 │   [8]  Restart Server     [r]                           │  │   [11] Keep Deleted Files   [30 days]                   │
 │   [9]  Stop Server        [x]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
 │   [12] Trash              [1.2 GB]                      │  │   [14] Junk File Filter     [ON]                        │
-│   [15] Integrity Check    [ON]                          │  │   [17] Reset All Settings   [Caution]                   │
-│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [99] Uninstall CloudVault [Danger]                    │
+│   [15] Integrity Check    [ON]                          │  │   [18] Upload Workers       [4 / 8 cores]               │
+│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [17] Reset All Settings   [Caution]                   │
+│                                                         │  │   [99] Uninstall CloudVault [Danger]                    │
 ╰─┘ ↵ open • Tab next panel └─────────────────────────────╯  ╰─┘ ↵ open • [99] uninstall └─────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
 ```
@@ -101,7 +102,7 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 The dashboard is organized into three dedicated pages so system telemetry and menus never crowd each other:
 1. **Monitor** (`1`): Real-time telemetry in two full panels — **CloudVault System** and **Tailscale Mesh & Proxy** with an expanded multi-row WireGuard throughput waveform.
 2. **First-Time Setup** (`2`): The six setup steps (`[1]`–`[6]`) in sequential order with status badges and checklist indicators.
-3. **Quick Actions & Settings** (`3`): Administrative tools and system settings in two balanced panels — **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) on the left and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[17]`, `[99]`) on the right.
+3. **Quick Actions & Settings** (`3`): Administrative tools and system settings in two balanced panels — **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) on the left and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[18]`, `[17]`, `[99]`) on the right.
 
 The layout adapts to the window: side-by-side panels on wide terminals, stacked panels on narrower ones, and a compact summary on small ones (below 40×10 only a "terminal too small" notice is shown; `q` still quits). The traffic graph on the Monitor page always shows the last 120 seconds, with its scale next to it (for example `≤5M/s · 120s`).
 
@@ -115,7 +116,7 @@ The dashboard is built with [Bubble Tea](https://github.com/charmbracelet/bubble
 
 ### Dashboard Menu Options
 
-The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) runs and checks the server, and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[17]`, `[99]`) changes how it behaves and holds the dangerous options. The two sit side by side on wide terminals and stack on narrower ones. No option appears in two lists or in a sub-menu as well.
+The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order to set CloudVault up in; every step shows whether it is done: **green ✓** set, **red ✗** still needs to be set, **red ⚠** set but something is wrong (for example *Firewall blocks 8080* or *Not responding*), **grey ○** optional and not used. The panel title counts the finished steps (*5/6 ready*); when the window is short the lists scroll around the highlight instead of hiding entries, and the list without the highlight is the one that gives up rows first. **Quick Actions** (`[7]`, `[8]`, `[9]`, `[12]`, `[15]`, `[16]`) runs and checks the server, and **Settings** (`[10]`, `[11]`, `[13]`, `[14]`, `[18]`, `[17]`, `[99]`) changes how it behaves and holds the dangerous options. The two sit side by side on wide terminals and stack on narrower ones. No option appears in two lists or in a sub-menu as well.
 
 **Storage rows.** In the *CloudVault System* panel, `Storage` has three lines. `System` is what the whole disk holds and has left (the disk the storage folder is on). `Vault` is what CloudVault's own files take and how much more it may use: the free disk space minus the reserve, or less when a storage limit is closer (see `[10] Storage Limits`), the same number VaultDrive reads as `upload_available_bytes`. `Trash` is what deleted files still take; it counts in `System` but not in `Vault`. Walking a big storage folder takes a while, so `Vault` and `Trash` are measured every 30 seconds (and again after the trash is emptied) and read `measuring…` until the first measurement is done. Sizes count in 1024s, like the `Disk` row.
 
@@ -136,6 +137,7 @@ The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order
 | `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
 | `[14]` | **Junk File Filter** | Pop-up with ON (default) and OFF: hide desktop junk such as `Thumbs.db` and `.DS_Store` and drop it on upload, or store and show it like any other file. Saving a changed value restarts the server. |
 | `[15]` | **Integrity Check** | Pop-up with ON (default) and OFF for the background check that slowly re-reads stored files and compares them with their recorded SHA-256 to find silent disk damage (bit rot). Damaged files are marked, logged and listed here; the menu row shows `[N DAMAGED]` in red. Saving a changed value restarts the server. |
+| `[18]` | **Upload Workers** | Pop-up setting the maximum number of simultaneous upload workers (`1` to the number of CPU cores detected on the machine). More workers speed up multi-file transfers on fast networks; fewer workers reduce disk and Wi-Fi contention. Validated input with safe fallbacks. Saving a changed value restarts the server. |
 | `[16]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
 | `[17]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
 | `[99]` | **Uninstall CloudVault** | Type `uninstall`, then press Enter to keep your files (or type `delete-storage`); the dashboard closes and the cleanup runs in the terminal. |

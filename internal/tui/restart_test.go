@@ -81,6 +81,7 @@ func TestBTNotAppliedSettingsAreMarked(t *testing.T) {
 		Known: true, StorageLimitMB: cfg.StorageLimitMB, DiskReserveMB: cfg.DiskReserveMB,
 		IgnoreOSJunk: cfg.IgnoreOSJunk, IntegrityScrub: cfg.IntegrityScrub,
 		HardwareAccel: normalizeHardwareAccel(cfg.HardwareAccel),
+		UploadWorkers: normalizeUploadWorkers(cfg.UploadWorkers),
 	}
 	m.sync()
 	if b := m.restartBadge(); strings.Contains(b, "restart to apply") {

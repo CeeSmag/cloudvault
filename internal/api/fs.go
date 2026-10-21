@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
+	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 )
@@ -625,6 +627,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"damaged_count":          scrub.Damaged,
 		"integrity_scrub":        scrub.Enabled,
 		"integrity_last_pass":    scrub.LastPass,
+		"upload_workers":         config.NormalizeUploadWorkers(s.config().UploadWorkers),
+		"cpu_cores":              runtime.NumCPU(),
 		"tailscale": map[string]any{
 			"online":      tsStatus.Connected,
 			"description": tsStatus.BackendState,

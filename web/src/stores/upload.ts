@@ -260,10 +260,16 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   // Parallel workers; small files for the same folder share one request.
-  const MAX_PARALLEL = 4
+  const DEFAULT_PARALLEL = 4
   const BATCH_MAX_FILES = 25
   const BATCH_SMALL_FILE = 2 * 1024 * 1024
   const BATCH_MAX_BYTES = 8 * 1024 * 1024
+
+  const maxParallel = computed(() => {
+    const system = useSystemStore()
+    const w = system.stats?.upload_workers
+    return typeof w === 'number' && w >= 1 ? w : DEFAULT_PARALLEL
+  })
 
   let runGeneration = 0
   // Conflict prompts are shown one at a time even with parallel workers.
@@ -391,7 +397,7 @@ export const useUploadStore = defineStore('upload', () => {
         await uploadBatch(job.tasks, job.mode)
       }
     }
-    await Promise.all(Array.from({ length: MAX_PARALLEL }, worker))
+    await Promise.all(Array.from({ length: maxParallel.value }, worker))
 
     if (gen === runGeneration) {
       isUploading.value = false

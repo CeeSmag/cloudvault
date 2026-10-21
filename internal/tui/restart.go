@@ -96,6 +96,8 @@ func (m *btModel) notApplied(key string) bool {
 		return a.IntegrityScrub != c.IntegrityScrub
 	case setHardwareAccel:
 		return a.HardwareAccel != normalizeHardwareAccel(c.HardwareAccel)
+	case setUploadWorkers:
+		return a.UploadWorkers != normalizeUploadWorkers(c.UploadWorkers)
 	}
 	return false
 }

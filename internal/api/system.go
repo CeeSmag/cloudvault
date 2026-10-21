@@ -581,6 +581,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		"ignore_os_junk":   junk.GetIgnoreOSJunk(),
 		"integrity_scrub":  s.storage.ScrubStatus().Enabled,
 		"hardware_accel":   config.NormalizeHardwareAccel(s.config().HardwareAccel),
+		"upload_workers":   config.NormalizeUploadWorkers(s.config().UploadWorkers),
 	})
 }
 

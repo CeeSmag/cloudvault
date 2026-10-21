@@ -124,3 +124,69 @@ func TestIgnoreOSJunkInSavedConfigurations(t *testing.T) {
 		t.Error("an explicit true must stay true")
 	}
 }
+
+func TestUploadWorkersValidationAndDefault(t *testing.T) {
+	def := DefaultUploadWorkers()
+	if def < 1 {
+		t.Fatalf("DefaultUploadWorkers must be >= 1, got %d", def)
+	}
+
+	cfg := DefaultConfig()
+	if cfg.UploadWorkers != def {
+		t.Fatalf("DefaultConfig().UploadWorkers = %d, want %d", cfg.UploadWorkers, def)
+	}
+
+	// Validate boundaries
+	cores := 8
+	if _, err := ValidateUploadWorkers(0, cores); err == nil {
+		t.Error("expected error for 0 workers")
+	}
+	if _, err := ValidateUploadWorkers(-1, cores); err == nil {
+		t.Error("expected error for negative workers")
+	}
+	if _, err := ValidateUploadWorkers(9, cores); err == nil {
+		t.Error("expected error for workers > cores")
+	}
+	if val, err := ValidateUploadWorkers(4, cores); err != nil || val != 4 {
+		t.Errorf("ValidateUploadWorkers(4, 8) = (%d, %v), want (4, nil)", val, err)
+	}
+	if val, err := ValidateUploadWorkers(cores, cores); err != nil || val != cores {
+		t.Errorf("ValidateUploadWorkers(8, 8) = (%d, %v), want (8, nil)", val, err)
+	}
+
+	// Normalize boundaries
+	if NormalizeUploadWorkers(0) != def {
+		t.Errorf("NormalizeUploadWorkers(0) = %d, want %d", NormalizeUploadWorkers(0), def)
+	}
+	if NormalizeUploadWorkers(-5) != def {
+		t.Errorf("NormalizeUploadWorkers(-5) = %d, want %d", NormalizeUploadWorkers(-5), def)
+	}
+	if NormalizeUploadWorkers(9999) > cores {
+		t.Errorf("NormalizeUploadWorkers(9999) should clamp to cores (%d)", cores)
+	}
+}
+
+func TestUploadWorkersInSavedConfigurations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Configuration without upload_workers gets default
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().UploadWorkers; got < 1 {
+		t.Errorf("expected positive default upload_workers, got %d", got)
+	}
+
+	// Explicit valid upload_workers is kept
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","upload_workers":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().UploadWorkers; got != 2 {
+		t.Errorf("expected upload_workers = 2, got %d", got)
+	}
+}
