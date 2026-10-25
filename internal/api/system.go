@@ -567,9 +567,6 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 }
 
-// handleSystemIntegrity reports the integrity scrub to the dashboard: whether
-// it runs, how far it got and which files carry a damage mark (vault-relative
-// paths only).
 // handleSystemSettings answers the settings this server process runs with,
 // which are read at startup. The dashboard compares them with the saved ones
 // to show that a restart is still needed.
@@ -579,28 +576,9 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		"storage_limit_mb":    s.storage.LimitBytes() >> 20,
 		"disk_reserve_mb":     s.storage.ReserveBytes() >> 20,
 		"ignore_os_junk":      junk.GetIgnoreOSJunk(),
-		"integrity_scrub":     s.storage.ScrubStatus().Enabled,
 		"hardware_accel":      config.NormalizeHardwareAccel(s.config().HardwareAccel),
 		"upload_workers":      config.NormalizeUploadWorkers(s.config().UploadWorkers),
 		"upload_workers_mode": config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
-	})
-}
-
-func (s *Server) handleSystemIntegrity(w http.ResponseWriter, r *http.Request) {
-	st := s.storage.ScrubStatus()
-	if st.DamagedFiles == nil {
-		st.DamagedFiles = []string{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"enabled":       st.Enabled,
-		"running":       st.Running,
-		"last_pass":     st.LastPass,
-		"recorded":      st.Recorded,
-		"due":           st.Due,
-		"checked":       st.Checked,
-		"damaged":       st.Damaged,
-		"damaged_files": st.DamagedFiles,
 	})
 }
 

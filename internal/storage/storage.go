@@ -26,7 +26,6 @@ type Storage struct {
 	diskReserveMB  int64
 	trashTTLDays   int
 	trashMu        sync.Mutex
-	scrub          scrubState
 	use            usage
 }
 

@@ -55,7 +55,6 @@ const (
 	btModalHwAccel
 	btModalJunk
 	btModalTrash
-	btModalScrub
 	btModalStorage
 	btModalUploadWorkers
 )
@@ -135,7 +134,6 @@ type btModel struct {
 	hwAccel       *btHwAccel
 	junk          *btJunkFilter
 	trash         *btTrash
-	scrub         *btScrub
 	storage       *btStorage
 	uploadWorkers *btUploadWorkersModal
 	export        exportResult
@@ -287,7 +285,7 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 // btRestartSettings are read by the server when it starts: saving one
 // restarts a running server so it takes effect.
 var btRestartSettings = map[string]bool{
-	setStorageLimit: true, setDiskReserve: true, setIgnoreJunk: true, setIntegrity: true, setHardwareAccel: true, setUploadWorkers: true,
+	setStorageLimit: true, setDiskReserve: true, setIgnoreJunk: true, setHardwareAccel: true, setUploadWorkers: true,
 }
 
 // onResult turns a backend answer into a footer message, and carries on the

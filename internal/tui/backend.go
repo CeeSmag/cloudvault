@@ -115,7 +115,6 @@ const (
 	setTrashTTL      = "trash_ttl_days"
 	setHardwareAccel = "hardware_accel"
 	setIgnoreJunk    = "ignore_os_junk"
-	setIntegrity     = "integrity_scrub"
 	setTSKey         = "ts_auth_key"
 	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname    = "ts_hostname"
@@ -475,7 +474,6 @@ var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value st
 	setTrashTTL:      (*realBackend).applyTrashTTL,
 	setHardwareAccel: (*realBackend).applyHardwareAccel,
 	setIgnoreJunk:    (*realBackend).applyIgnoreJunk,
-	setIntegrity:     (*realBackend).applyIntegrity,
 	setTSKey:         (*realBackend).applyTSKey,
 	setTSKeyReplace:  (*realBackend).applyTSKey,
 	setTSHostname:    (*realBackend).applyTSHostname,
@@ -644,21 +642,6 @@ func (b *realBackend) applyIgnoreJunk(cfg *Config, _, value string) (string, err
 		return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
 	}
 	return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
-}
-
-func (b *realBackend) applyIntegrity(cfg *Config, _, value string) (string, error) {
-	on, err := parseOnOff(value)
-	if err != nil {
-		return "", err
-	}
-	cfg.IntegrityScrub = on
-	if err := saveSettings(cfg); err != nil {
-		return "", err
-	}
-	if on {
-		return "Integrity check is ON: stored files are re-read slowly in the background and compared with their checksums.", nil
-	}
-	return "Integrity check is OFF: stored files are only checked when a client asks.", nil
 }
 
 func (b *realBackend) applyTSKey(cfg *Config, key, value string) (string, error) {

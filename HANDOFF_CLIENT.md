@@ -12,7 +12,7 @@ Read this first; it changes the plan below in two places.
 2. **The test double hid it.** Your fake server parsed multipart on resume while the real one did not. **A test against the real server binary is now required, not optional** (section 7): build `cloudvault` from the server repo and run it on a throwaway HOME. Tests 4 and 10 would have caught this.
 3. **Risk 2 (a `202` counted as success): confirmed.** With `Upload-Length` declared, a request that ends short answers `202 {"complete":false,"offset":N}`. Success is `200` with `"complete":true` (the one-shot answer has no `complete` field; use the `200` and the `sha256`). Never treat another `2xx` as done.
 4. **Risk 3 (long wait after the last byte): mild.** The server only hashes when a checksum was declared, and it reads the spool it just wrote (page cache), so expect seconds, up to a minute or two for tens of GB. The server sets no write timeout. Do not put a short response timeout on the final request of a big upload.
-5. **Your decisions:** hash-before-send is the right default; make sure the staged file cannot change between hashing and sending, or you will loop on `422`. Defer the scrub. WebDAV: removed on 2026-10-19 (see HANDOFF.md).
+5. **Your decisions:** hash-before-send is the right default; make sure the staged file cannot change between hashing and sending, or you will loop on `422`. Defer any integrity re-check; the server no longer scrubs on its own. WebDAV: removed on 2026-10-19 (see HANDOFF.md).
 6. **422 is never retried in place.** The session is deleted by the server; retry from scratch with a new `Upload-ID` after re-hashing, at most 3 times, outside the generic 8-attempt back-off loop (as you planned).
 7. **Order:** the server side is done. Start with your Phase 0 and 1 plus the real-server test, then Phase 2.
 
@@ -25,7 +25,7 @@ A file can be damaged on its way to or from the server, while it is stored, or w
 1. **Detect support** (§1).
 2. **Upload with `Upload-Length` + SHA-256** and handle the new answers (§2). This is the important one.
 3. **Verify downloads** (§3).
-4. **Remember server checksums and run an integrity scrub** (§4) — optional, for sync features.
+4. **Remember server checksums and re-check on request** (§4) — optional, for sync features.
 5. **Tests** (§6) and the checklist (§7).
 
 ## 1. Detect support
@@ -107,12 +107,12 @@ loop:
 - When the header is absent the checksum is simply not recorded yet. If the user needs verification (or your sync engine wants it), call `GET /api/fs/checksum?path=…` first; it computes and records it (large files take time; it stops when you disconnect).
 - Never let a missing digest block a download.
 
-## 4. Remembering checksums and scrubbing (optional, for sync)
+## 4. Remembering checksums and re-checking (optional, for sync)
 
 - Store `sha256` + `etag` + size per synced file after each verified upload or download. `etag` is size and modification time, so it detects edits but **not** silent damage.
-- Periodic integrity check: `GET /api/fs/checksum?path=…&refresh=1`. It re-reads the stored file. If the result differs from the checksum you stored while the `etag` is unchanged, the file on the server is damaged (disk fault). Do **not** upload the local copy over it blindly; surface it to the user, and if the local copy still hashes to the stored value, offer to re-upload it. Since 2026-10-19 the server also notices this itself (`damage-detection`): the answer has `changed`, `damaged` and `previous_sha256`, the server keeps vouching for the good checksum, and "keep the server copy" is `POST /api/fs/checksum?path=…&refresh=1&accept=1[&sha256=…]`. See HANDOFF.md.
+- Integrity check on request (the server does not scrub on its own): `GET /api/fs/checksum?path=…&refresh=1`. It re-reads the stored file. If the result differs from the checksum you stored while the `etag` is unchanged, the file on the server is damaged (disk fault). Do **not** upload the local copy over it blindly; surface it to the user, and if the local copy still hashes to the stored value, offer to re-upload it. Since 2026-10-19 the server also notices this itself (`damage-detection`): the answer has `changed`, `damaged` and `previous_sha256`, the server keeps vouching for the good checksum, and "keep the server copy" is `POST /api/fs/checksum?path=…&refresh=1&accept=1[&sha256=…]`. See HANDOFF.md.
 - `GET /api/fs/properties` includes `sha256` for small or already-recorded files at no cost.
-- Rate: refreshes read whole files and the server hashes two at a time. Spread a scrub out; do not run it on every sync.
+- Rate: refreshes read whole files and the server hashes two at a time. Spread re-checks out; do not run them on every sync.
 
 ## 5. Behaviour you must not change
 
@@ -150,7 +150,7 @@ Against a throwaway CloudVault (`HOME=$(mktemp -d) ./cloudvault --no-install --p
 - [ ] Every upload sends `Upload-Length` and a SHA-256 (early, or late as described).
 - [ ] Resumable uploads persist their state, ask the status offset after every failure, and handle `202`, `409`, `422`, `404`.
 - [ ] Downloads verify against `X-Checksum-Sha256` / `Repr-Digest` and re-download once on mismatch.
-- [ ] Sync state stores `sha256` and the optional scrub uses `checksum?refresh=1`.
+- [ ] Sync state stores `sha256` and the optional re-check uses `checksum?refresh=1`.
 - [ ] Tests 1–11 above pass, and at least tests 3, 4, 5 and 10 run against a real server binary (not only a fake).
 - [ ] `HANDOFF.md` in the VaultDrive repo (or its equivalent) notes which server version/flags it needs.
 

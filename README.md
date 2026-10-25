@@ -90,8 +90,8 @@ Running `cloudvault` in any interactive terminal opens a rich `btop`-inspired te
 │   [8]  Restart Server     [r]                           │  │   [11] Keep Deleted Files   [30 days]                   │
 │   [9]  Stop Server        [x]                           │  │   [13] Video Transcoding    [Auto - AMD iGPU]           │
 │   [12] Trash              [1.2 GB]                      │  │   [14] Junk File Filter     [ON]                        │
-│   [15] Integrity Check    [ON]                          │  │   [18] Upload Workers       [Auto - 8 / 8 threads]      │
-│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [17] Reset All Settings   [Caution]                   │
+│   [16] Diagnostics & Logs [d · debug log OFF]           │  │   [18] Upload Workers       [Auto - 8 / 8 threads]      │
+│                                                         │  │   [17] Reset All Settings   [Caution]                   │
 │                                                         │  │   [99] Uninstall CloudVault [Danger]                    │
 ╰─┘ ↵ open • Tab next panel └─────────────────────────────╯  ╰─┘ ↵ open • [99] uninstall └─────────────────────────────╯
  ⠋ LIVE 1s │ [↑↓] Move [↵] Open [Tab] Panel [d] Diagnostics [o] Web [r] Restart [Ctrl+Q] Stop & Exit [q] Quit           
@@ -138,7 +138,6 @@ The dashboard has three lists. **First-Time Setup** (`[1]`–`[6]`) is the order
 | `[12]` | **Trash** | Shows how much the trash holds and opens a pop-up that explains what the trash is, with two choices: `[1]` **Delete Trash** removes everything in it for good after you type `delete` (a running server does it itself; files that are not in the trash are never touched), and `[2]` **Restore Trash**, which is listed but does nothing yet. |
 | `[13]` | **Video Transcoding** | Pop-up selector for on-the-fly HLS video transcoding with `dGPU`/`iGPU` detection: `[1]` **Automatic (Recommended)** prioritizes discrete GPU (`dGPU`) → integrated GPU (`iGPU`) → `CPU`, and `[2]` **Manual Encoder** lists only the GPUs actually available on the machine (e.g. `Nvidia dGPU`, `AMD dGPU`, `AMD iGPU`, `Intel iGPU`) plus `CPU`. |
 | `[14]` | **Junk File Filter** | Pop-up with ON (default) and OFF: hide desktop junk such as `Thumbs.db` and `.DS_Store` and drop it on upload, or store and show it like any other file. Saving a changed value restarts the server. |
-| `[15]` | **Integrity Check** | Pop-up with ON (default) and OFF for the background check that slowly re-reads stored files and compares them with their recorded SHA-256 to find silent disk damage (bit rot). Damaged files are marked, logged and listed here; the menu row shows `[N DAMAGED]` in red. Saving a changed value restarts the server. |
 | `[18]` | **Upload Workers** | Pop-up with 3 choices: `[1]` **Evaluate System** (inspects CPU, drive, network), `[2]` **Automatic (Recommended)** (auto-evaluates and applies on every boot), and `[3]` **Manual Input** (bounded between `1` and the evaluator ceiling). Saving a changed value restarts the server. |
 | `[16]` / `[d]` | **Diagnostics & Logs** | Health check (including Video Transcoding & FFmpeg verification), live logs, recent errors, active streams, detailed debug logging on/off, and saving a diagnostic report. |
 | `[17]` | **Reset All Settings** | Danger: see [below](#remote-access-tailscale-submenu-6). |
@@ -274,7 +273,6 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "storage_limit_mb": 0,
   "disk_reserve_mb": 1024,
   "trash_ttl_days": 30,
-  "integrity_scrub": true,
   "tailscale_enabled": true,
   "tailscale_auth_key": "",
   "tailscale_hostname": "cloudvault",
@@ -292,7 +290,6 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `storage_limit_mb` | Integer or size | The most the storage folder may hold (files and trash), in megabytes or as a size such as `"20GB"`. `0` (the default) is Max Storage: the free disk space minus the reserve. Otherwise at least `500`; a smaller or negative value is corrected when the file is read, with a warning in the log. |
 | `disk_reserve_mb` | Integer or size | Free disk space that is never used, in megabytes (default `1024`, i.e. 1 GB), so a full storage folder cannot take the system down. At least `500`; a smaller value (including `0`) is raised to 500 with a warning. A value that is not a size falls back to the default. |
 | `trash_ttl_days` | Integer | Retention window before trashed files are permanently auto-purged. |
-| `integrity_scrub` | Boolean | Slowly re-read stored files and compare them with their recorded SHA-256 to find silent disk damage (default `true`; the dashboard's `[15] Integrity Check` switches it and restarts the server). |
 | `tailscale_enabled` | Boolean | Whether embedded Tailscale node starts automatically. |
 | `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
 | `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |

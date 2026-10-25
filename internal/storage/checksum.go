@@ -28,12 +28,6 @@ const checksumAttr = "user.cloudvault.sha256"
 // expire when the size or mtime changes.
 const damagedAttr = "user.cloudvault.damaged"
 
-// verifiedAttr holds when a read last confirmed that the file still hashes to
-// its record: "<size and mtime prefix><unix seconds>". It is separate from the
-// record on purpose: the record is read into a fixed-size expectation by older
-// binaries, and a longer value would look like no record at all.
-const verifiedAttr = "user.cloudvault.verified"
-
 // ErrAcceptMismatch means the file does not hash to the value the caller asked
 // to accept, so nothing was adopted.
 var ErrAcceptMismatch = errors.New("the file does not hash to the checksum to accept")
@@ -132,7 +126,6 @@ type checksumState struct {
 	damaged    bool
 	damagedSum string // the hash the damaged bytes gave
 	damagedAt  int64  // Unix seconds
-	verifiedAt int64  // Unix seconds of the last read that confirmed the record
 }
 
 func readChecksumState(f *os.File, info os.FileInfo) checksumState {
@@ -151,14 +144,7 @@ func readChecksumState(f *os.File, info os.FileInfo) checksumState {
 			st.damagedAt, _ = strconv.ParseInt(at, 10, 64)
 		}
 	}
-	if val, ok := getAttr(f, verifiedAttr); ok && st.sum != "" && strings.HasPrefix(string(val), prefix) {
-		st.verifiedAt, _ = strconv.ParseInt(strings.TrimPrefix(string(val), prefix), 10, 64)
-	}
 	return st
-}
-
-func setVerified(f *os.File, info os.FileInfo, at time.Time) {
-	_ = unix.Fsetxattr(int(f.Fd()), verifiedAttr, []byte(checksumRecord(info, "")+strconv.FormatInt(at.Unix(), 10)), 0)
 }
 
 func damagedRecord(info os.FileInfo, observed string, at time.Time) string {
@@ -179,7 +165,6 @@ type ChecksumInfo struct {
 	Damaged    bool
 	DamagedSum string // the hash the damaged bytes gave
 	DamagedAt  int64  // Unix seconds
-	VerifiedAt int64  // Unix seconds of the last read that confirmed the record; 0 = never
 }
 
 // RecordedChecksum returns what is recorded for the file as it is now. It
@@ -194,7 +179,7 @@ func RecordedChecksum(fullPath string, info os.FileInfo) ChecksumInfo {
 		return ChecksumInfo{}
 	}
 	st := readChecksumState(f, info)
-	return ChecksumInfo{SHA256: st.sum, Damaged: st.damaged, DamagedSum: st.damagedSum, DamagedAt: st.damagedAt, VerifiedAt: st.verifiedAt}
+	return ChecksumInfo{SHA256: st.sum, Damaged: st.damaged, DamagedSum: st.damagedSum, DamagedAt: st.damagedAt}
 }
 
 // CachedSHA256 returns the recorded SHA-256 of the file when it is still valid
@@ -307,7 +292,6 @@ func CheckFile(ctx context.Context, fullPath string, opts CheckOptions) (Checksu
 		}
 		setRecord(f, info, sum)
 		clearDamaged(f)
-		setVerified(f, info, time.Now())
 		res.Accepted = true
 	case st.sum == "":
 		if stable {
@@ -319,7 +303,6 @@ func CheckFile(ctx context.Context, fullPath string, opts CheckOptions) (Checksu
 			if st.damaged {
 				clearDamaged(f) // the good bytes are back
 			}
-			setVerified(f, info, time.Now())
 		}
 	case !stable:
 		// The file changed while it was read: no verdict either way.
@@ -368,9 +351,6 @@ func CarryChecksum(fullPath string, old, now os.FileInfo) {
 		return
 	}
 	setRecord(f, now, st.sum)
-	if st.verifiedAt > 0 {
-		setVerified(f, now, time.Unix(st.verifiedAt, 0))
-	}
 	if st.damaged {
 		_ = unix.Fsetxattr(int(f.Fd()), damagedAttr,
 			[]byte(damagedRecord(now, st.damagedSum, time.Unix(st.damagedAt, 0))), 0)

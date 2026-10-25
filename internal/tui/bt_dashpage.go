@@ -457,16 +457,13 @@ func (m *btModel) setupSection() btSection {
 func (m *btModel) actionsSection() btSection {
 	return btSection{
 		title:    "Quick Actions",
-		badge:    stMuted.Render("[6 tools]"),
+		badge:    stMuted.Render("[5 tools]"),
 		subtitle: "↵ open • ←→ switch panel",
 		items: []btItem{
 			{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
 			{num: 8, label: "Restart Server", badge: (*btModel).restartBadge, run: (*btModel).restartServer},
 			{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
 			{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
-			{num: 15, label: "Integrity Check", badge: func(m *btModel) string {
-				return m.withNotApplied(m.scrubBadge(), setIntegrity)
-			}, run: (*btModel).openScrub},
 			{num: 16, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
 				run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
 		},

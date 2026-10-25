@@ -144,7 +144,7 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 			return btDashSetup, 0, ii, true
 		}
 	}
-	// Page 3: Quick Actions (items 7-9, 12, 15, 16)
+	// Page 3: Quick Actions (items 7-9, 12, 16)
 	actionsSec := m.actionsSection()
 	for ii, it := range actionsSec.items {
 		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {

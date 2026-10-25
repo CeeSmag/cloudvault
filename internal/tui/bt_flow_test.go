@@ -243,7 +243,6 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"12": {modal: btModalTrash},
 		"13": {modal: btModalHwAccel},
 		"14": {modal: btModalJunk},
-		"15": {modal: btModalScrub},
 		"16": {view: btViewDiag},
 		"17": {modal: btModalTyped},
 		"99": {modal: btModalTyped},

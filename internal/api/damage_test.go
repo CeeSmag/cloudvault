@@ -164,60 +164,20 @@ func TestTouchDoesNotHideDamage(t *testing.T) {
 	}
 }
 
-func TestStatsAndDashboardEndpointCountDamagedFiles(t *testing.T) {
+func TestNoBackgroundIntegrityScrub(t *testing.T) {
 	c := newIntegrityClient(t)
-	data := []byte("counted when damaged")
-	expectCode(t, c.upload([][2]string{{"path", "/"}}, "n.txt", data, map[string]string{"X-Checksum-Sha256": sha(data)}), http.StatusOK, "")
-	stored := filepath.Join(c.root, "n.txt")
-	if res := decode(t, c.do(http.MethodGet, "/api/fs/checksum?path=/n.txt", nil, nil)); res["cached"] != true {
-		t.Skip("filesystem keeps no extended attributes")
-	}
-	if stats := decode(t, c.do(http.MethodGet, "/api/fs/stats", nil, nil)); stats["damaged_count"] != float64(0) {
-		t.Fatalf("stats before any damage: %v", stats)
-	}
-
-	local := func() map[string]any {
-		req := httptest.NewRequest(http.MethodGet, "/api/system/integrity", nil)
-		req.RemoteAddr = "127.0.0.1:50000"
-		req.Header.Set("Authorization", "Bearer "+c.token)
-		rec := httptest.NewRecorder()
-		c.handler.ServeHTTP(rec, req)
-		expectCode(t, rec, http.StatusOK, "")
-		return decode(t, rec)
-	}
-	if files, ok := local()["damaged_files"].([]any); !ok || len(files) != 0 {
-		t.Fatalf("with nothing damaged damaged_files must be an empty list, got %v", local()["damaged_files"])
-	}
-
-	info, _ := os.Stat(stored)
-	_ = os.WriteFile(stored, append([]byte{data[0] ^ 0xff}, data[1:]...), 0o644)
-	_ = os.Chtimes(stored, info.ModTime(), info.ModTime())
-	decode(t, c.do(http.MethodGet, "/api/fs/checksum?path=/n.txt&refresh=1", nil, nil))
-
 	stats := decode(t, c.do(http.MethodGet, "/api/fs/stats", nil, nil))
-	if stats["damaged_count"] != float64(1) {
-		t.Fatalf("stats after the damage was found: %v", stats)
-	}
-	for _, field := range []string{"integrity_scrub", "integrity_last_pass"} {
-		if _, ok := stats[field]; !ok {
-			t.Errorf("/api/fs/stats lost %q", field)
+	for _, field := range []string{"damaged_count", "integrity_scrub", "integrity_last_pass"} {
+		if _, ok := stats[field]; ok {
+			t.Errorf("/api/fs/stats still reports %q although nothing scrubs in the background", field)
 		}
 	}
-
-	// The dashboard's endpoint: local only, and it names the file by its vault path.
-	remote := c.do(http.MethodGet, "/api/system/integrity", nil, nil)
-	if remote.Code != http.StatusNotFound {
-		t.Fatalf("a remote request reached /api/system/integrity: HTTP %d", remote.Code)
-	}
-	res := local()
-	files, _ := res["damaged_files"].([]any)
-	if res["damaged"] != float64(1) || len(files) != 1 || files[0] != "/n.txt" {
-		t.Fatalf("integrity status: %v", res)
-	}
-
-	// Accepting clears it from the count.
-	expectCode(t, c.do(http.MethodPost, "/api/fs/checksum?path=/n.txt&refresh=1&accept=1", nil, nil), http.StatusOK, "")
-	if stats = decode(t, c.do(http.MethodGet, "/api/fs/stats", nil, nil)); stats["damaged_count"] != float64(0) {
-		t.Fatalf("stats after accept: %v", stats)
+	req := httptest.NewRequest(http.MethodGet, "/api/system/integrity", nil)
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	rec := httptest.NewRecorder()
+	c.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/api/system/integrity still answers: HTTP %d", rec.Code)
 	}
 }

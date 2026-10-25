@@ -86,39 +86,6 @@ func btBytes(n int64) string {
 	return fmt.Sprintf("%.1f %s", v, units[i])
 }
 
-// integrityStatus is the running server's answer about the integrity check.
-type integrityStatus struct {
-	Known    bool // the server answered
-	Enabled  bool
-	Running  bool
-	LastPass int64 // Unix seconds; 0 until the first look
-	Recorded int
-	Damaged  int
-	Files    []string // vault paths that carry a damage mark
-}
-
-// fetchIntegrity asks the running server (a local-only endpoint). A server
-// that is down or too old to know the endpoint leaves Known false.
-func fetchIntegrity(cfg *Config) integrityStatus {
-	data, _, err := callService(cfg, http.MethodGet, "/api/system/integrity", nil, 5*time.Second)
-	if err != nil {
-		return integrityStatus{}
-	}
-	var out struct {
-		Enabled  bool     `json:"enabled"`
-		Running  bool     `json:"running"`
-		LastPass int64    `json:"last_pass"`
-		Recorded int      `json:"recorded"`
-		Damaged  int      `json:"damaged"`
-		Files    []string `json:"damaged_files"`
-	}
-	if json.Unmarshal(data, &out) != nil {
-		return integrityStatus{}
-	}
-	return integrityStatus{Known: true, Enabled: out.Enabled, Running: out.Running, LastPass: out.LastPass,
-		Recorded: out.Recorded, Damaged: out.Damaged, Files: out.Files}
-}
-
 // appliedSettings are the settings the running server uses: it reads them
 // when it starts, so they lag behind a save until the next restart.
 type appliedSettings struct {
@@ -126,7 +93,6 @@ type appliedSettings struct {
 	StorageLimitMB    int64
 	DiskReserveMB     int64
 	IgnoreOSJunk      bool
-	IntegrityScrub    bool
 	HardwareAccel     string
 	UploadWorkers     int
 	UploadWorkersMode string
@@ -144,7 +110,6 @@ func fetchApplied(cfg *Config) appliedSettings {
 		StorageLimitMB    int64  `json:"storage_limit_mb"`
 		DiskReserveMB     int64  `json:"disk_reserve_mb"`
 		IgnoreOSJunk      bool   `json:"ignore_os_junk"`
-		IntegrityScrub    bool   `json:"integrity_scrub"`
 		HardwareAccel     string `json:"hardware_accel"`
 		UploadWorkers     int    `json:"upload_workers"`
 		UploadWorkersMode string `json:"upload_workers_mode"`
@@ -153,6 +118,6 @@ func fetchApplied(cfg *Config) appliedSettings {
 		return appliedSettings{}
 	}
 	return appliedSettings{Known: true, StorageLimitMB: out.StorageLimitMB, DiskReserveMB: out.DiskReserveMB,
-		IgnoreOSJunk: out.IgnoreOSJunk, IntegrityScrub: out.IntegrityScrub, HardwareAccel: out.HardwareAccel,
+		IgnoreOSJunk: out.IgnoreOSJunk, HardwareAccel: out.HardwareAccel,
 		UploadWorkers: out.UploadWorkers, UploadWorkersMode: out.UploadWorkersMode}
 }

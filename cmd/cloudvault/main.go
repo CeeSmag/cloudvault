@@ -222,13 +222,6 @@ func runServer(cfg *config.Config) {
 	stopCleaners := make(chan struct{})
 	store.StartTrashCleanerWorker(stopCleaners)
 	store.StartUsageWorker(stopCleaners)
-	if cfg.IntegrityScrub {
-		store.StartScrubWorker(stopCleaners, storage.ScrubOptions{
-			OnDamaged: func(rel string, res storage.ChecksumResult) {
-				diag.LogError("INTEGRITY", nil, "%s is damaged (found by the integrity scrub): it hashes to %s but %s was recorded and its size and time are unchanged", rel, res.DamagedSum, res.Previous)
-			},
-		})
-	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
