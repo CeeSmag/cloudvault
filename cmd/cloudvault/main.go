@@ -219,6 +219,13 @@ func runServer(cfg *config.Config) {
 		log.Fatalf("Failed to initialize storage: %v", err)
 	}
 
+	// The change journal (GET /api/fs/changes) keeps its numbers across
+	// restarts. Without its file it still works, but every start is a new
+	// epoch, so clients list again.
+	if err := store.OpenJournal(storage.JournalOptions{}); err != nil {
+		diag.LogWarn("SYSTEM", "Change journal is memory-only this run: %v", err)
+	}
+
 	stopCleaners := make(chan struct{})
 	store.StartTrashCleanerWorker(stopCleaners)
 	store.StartUsageWorker(stopCleaners)
@@ -312,6 +319,9 @@ func runServer(cfg *config.Config) {
 		defer cancel()
 		if err := httpServer.Shutdown(ctx); err != nil {
 			diag.LogWarn("SYSTEM", "Requests still running after 5s were cut off: %v", err)
+		}
+		if err := store.CloseJournal(); err != nil {
+			diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
 		}
 		if tsMgr != nil {
 			tsMgr.Stop()

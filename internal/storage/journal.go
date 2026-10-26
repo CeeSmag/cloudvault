@@ -1,0 +1,549 @@
+package storage
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// Change operations carried by ChangeEvent.Op.
+const (
+	OpAdd    = "add"
+	OpChange = "change"
+	OpRemove = "remove"
+	OpRename = "rename"
+)
+
+// Defaults of the change journal (see JournalOptions).
+const (
+	DefaultJournalRing         = 50000
+	DefaultJournalMaxFileBytes = 16 << 20
+	DefaultJournalFlush        = 100 * time.Millisecond
+
+	journalVersion = 1
+	// MaxJournalWaiters is how many requests may wait for news at once.
+	MaxJournalWaiters = 64
+)
+
+// ErrJournalLocked means another process holds the journal file.
+var ErrJournalLocked = errors.New("change journal is in use by another process")
+
+// ChangeEvent is one entry of the change journal: something that changed in
+// the storage folder, spelled the way the API spells paths.
+type ChangeEvent struct {
+	Seq     int64  `json:"seq"`
+	Op      string `json:"op"`
+	Path    string `json:"path"`
+	From    string `json:"from,omitempty"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size"`
+	MtimeMs int64  `json:"mtime_ms"`
+	ETag    string `json:"etag,omitempty"`
+}
+
+// JournalOptions tunes the journal; zero values mean the defaults.
+type JournalOptions struct {
+	// RingSize is how many of the latest events are kept (memory and file).
+	RingSize int
+	// MaxFileBytes is the size at which the file is compacted down to the
+	// ring (it also compacts when it is larger than twice its last compacted
+	// size, so a ring of very long paths does not compact on every flush).
+	MaxFileBytes int64
+	// FlushInterval is how often new events are written and fsynced.
+	FlushInterval time.Duration
+}
+
+func (o JournalOptions) withDefaults() JournalOptions {
+	if o.RingSize <= 0 {
+		o.RingSize = DefaultJournalRing
+	}
+	if o.MaxFileBytes <= 0 {
+		o.MaxFileBytes = DefaultJournalMaxFileBytes
+	}
+	if o.FlushInterval <= 0 {
+		o.FlushInterval = DefaultJournalFlush
+	}
+	return o
+}
+
+// Journal numbers changes and keeps the latest ones in a ring. Persisted
+// (OpenJournalFile), it also appends them to a file that is fsynced in
+// batches, so the numbers and the epoch survive a restart.
+//
+// Recording never touches the disk: the event is stored in memory and queued,
+// and a background writer appends the queue to the file. No lock is held
+// across disk I/O.
+type Journal struct {
+	opts JournalOptions
+
+	mu      sync.Mutex
+	epoch   string
+	seq     int64
+	ring    []ChangeEvent // circular; len(ring) <= opts.RingSize
+	start   int           // index of the oldest event once the ring is full
+	changed chan struct{} // closed (and replaced) whenever an event is appended
+	pending []byte        // encoded lines not yet written to the file
+	file    *journalFile  // nil: memory only
+	waiters atomic.Int32
+}
+
+func newEpoch() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// NewJournal returns an empty in-memory journal with a new epoch.
+func NewJournal(opts JournalOptions) *Journal {
+	opts = opts.withDefaults()
+	return &Journal{opts: opts, epoch: newEpoch(), changed: make(chan struct{})}
+}
+
+// State returns the epoch and the latest sequence number.
+func (j *Journal) State() (epoch string, seq int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.epoch, j.seq
+}
+
+// Append numbers ev and stores it. It returns the event with its seq.
+func (j *Journal) Append(ev ChangeEvent) ChangeEvent {
+	j.mu.Lock()
+	j.seq++
+	ev.Seq = j.seq
+	if len(j.ring) < j.opts.RingSize {
+		j.ring = append(j.ring, ev)
+	} else {
+		j.ring[j.start] = ev
+		j.start = (j.start + 1) % len(j.ring)
+	}
+	if j.file != nil && !j.file.closed {
+		j.pending = append(j.pending, encodeLine(ev)...)
+	}
+	woken := j.changed
+	j.changed = make(chan struct{})
+	j.mu.Unlock()
+	close(woken)
+	return ev
+}
+
+func encodeLine(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil { // a plain struct of strings and numbers cannot fail
+		return nil
+	}
+	return append(b, '\n')
+}
+
+// ReadResult is the answer of Journal.Read.
+type ReadResult struct {
+	Epoch  string
+	Seq    int64
+	Events []ChangeEvent
+	// More says the limit cut the events short.
+	More bool
+	// Reset says the caller cannot continue from what it has: its epoch is not
+	// this journal's, or its position is older than the oldest event kept or
+	// ahead of the latest one. Events is empty then.
+	Reset bool
+	// Wake is closed when an event is appended after this read.
+	Wake <-chan struct{}
+}
+
+// Read returns the events after since (nil: only the current state, to
+// bootstrap), at most limit of them. epoch is the one the caller last saw
+// ("" if unknown). Everything is read under one lock, so Wake cannot miss an
+// event that arrives after Events was taken.
+func (j *Journal) Read(since *int64, epoch string, limit int) ReadResult {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	res := ReadResult{Epoch: j.epoch, Seq: j.seq, Wake: j.changed, Events: []ChangeEvent{}}
+	if since == nil {
+		return res
+	}
+	oldest := j.seq - int64(len(j.ring)) + 1
+	if (epoch != "" && epoch != j.epoch) || *since > j.seq || *since < 0 || *since+1 < oldest {
+		res.Reset = true
+		return res
+	}
+	n := j.seq - *since
+	if n == 0 {
+		return res
+	}
+	if limit > 0 && n > int64(limit) {
+		n, res.More = int64(limit), true
+	}
+	res.Events = make([]ChangeEvent, 0, n)
+	for seq := *since + 1; seq < *since+1+n; seq++ {
+		// index of seq: the oldest event sits at start, and has seq oldest
+		idx := (j.start + int(seq-oldest)) % len(j.ring)
+		res.Events = append(res.Events, j.ring[idx])
+	}
+	return res
+}
+
+// AcquireWaiter reserves one of the MaxJournalWaiters waiting places.
+func (j *Journal) AcquireWaiter() bool {
+	if j.waiters.Add(1) > MaxJournalWaiters {
+		j.waiters.Add(-1)
+		return false
+	}
+	return true
+}
+
+// ReleaseWaiter gives back a place taken by AcquireWaiter.
+func (j *Journal) ReleaseWaiter() { j.waiters.Add(-1) }
+
+// snapshotLocked copies the ring, oldest first.
+func (j *Journal) snapshotLocked() []ChangeEvent {
+	out := make([]ChangeEvent, 0, len(j.ring))
+	for i := range j.ring {
+		out = append(out, j.ring[(j.start+i)%len(j.ring)])
+	}
+	return out
+}
+
+// --- persistence -----------------------------------------------------------
+
+// journalFile is the append-only file behind a persistent journal.
+//
+// Layout, one JSON object per line:
+//
+//	{"v":1,"epoch":"<hex>"}            first line
+//	{"seq":1,"op":"add",...}           events, consecutive seq
+//	{"closed":true}                    written by a clean Close, then cut off at the next start
+type journalFile struct {
+	path          string
+	f             *os.File
+	size          int64
+	compactedSize int64
+	broken        bool // a write failed: stop writing, the next start begins a new epoch
+	closed        bool
+	stop          chan struct{}
+	done          chan struct{}
+}
+
+type journalLine struct {
+	V      int    `json:"v,omitempty"`
+	Epoch  string `json:"epoch,omitempty"`
+	Closed bool   `json:"closed,omitempty"`
+	ChangeEvent
+}
+
+func headerLine(epoch string) []byte {
+	return encodeLine(journalLine{V: journalVersion, Epoch: epoch})
+}
+
+type journalLoad struct {
+	epoch    string
+	events   []ChangeEvent
+	endOff   int64 // end of the last header/event line
+	clean    bool  // the last line is the closed marker
+	fileSize int64
+}
+
+// parseJournal reads a journal file. An error means it is damaged: bad
+// header, a line in the middle that does not parse, or sequence numbers that
+// are not consecutive. A torn last line (a crash while writing) is cut off.
+func parseJournal(r io.Reader, ring int) (journalLoad, error) {
+	var res journalLoad
+	br := bufio.NewReaderSize(r, 256<<10)
+	var off int64
+	first := true
+	lastClosed := false
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				// bytes without a newline are a write that never finished
+				res.fileSize = off + int64(len(line))
+				break
+			}
+			return res, fmt.Errorf("reading change journal: %w", err)
+		}
+		off += int64(len(line))
+		res.fileSize = off
+		var l journalLine
+		if err := json.Unmarshal(bytes.TrimSpace(line), &l); err != nil {
+			return res, fmt.Errorf("bad line in change journal: %w", err)
+		}
+		switch {
+		case first:
+			if l.V != journalVersion || len(l.Epoch) != 32 {
+				return res, errors.New("change journal has no valid header")
+			}
+			res.epoch = l.Epoch
+			first = false
+			res.endOff = off
+			lastClosed = false
+		case l.Closed:
+			lastClosed = true
+		case l.Seq > 0 && (l.Op == OpAdd || l.Op == OpChange || l.Op == OpRemove || l.Op == OpRename):
+			if n := len(res.events); n > 0 && l.Seq != res.events[n-1].Seq+1 {
+				return res, errors.New("change journal has a gap in its sequence")
+			}
+			res.events = append(res.events, l.ChangeEvent)
+			if len(res.events) > ring*2 {
+				res.events = append([]ChangeEvent(nil), res.events[len(res.events)-ring:]...)
+			}
+			res.endOff = off
+			lastClosed = false
+		default:
+			return res, errors.New("unknown line in change journal")
+		}
+	}
+	if first {
+		return res, errors.New("change journal is empty")
+	}
+	if len(res.events) > ring {
+		res.events = res.events[len(res.events)-ring:]
+	}
+	res.clean = lastClosed && res.fileSize == off
+	return res, nil
+}
+
+func lockFile(f *os.File) error {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return ErrJournalLocked
+		}
+		return fmt.Errorf("locking change journal: %w", err)
+	}
+	return nil
+}
+
+// rewriteJournal atomically replaces the file at path with a header and the
+// given events, and returns it open for appending and locked.
+func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return nil, 0, fmt.Errorf("creating change journal: %w", err)
+	}
+	tmpName := tmp.Name()
+	var buf bytes.Buffer
+	buf.Write(headerLine(epoch))
+	for _, ev := range events {
+		buf.Write(encodeLine(ev))
+	}
+	fail := func(err error) (*os.File, int64, error) {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return nil, 0, err
+	}
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		return fail(fmt.Errorf("writing change journal: %w", err))
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		return fail(fmt.Errorf("setting change journal mode: %w", err))
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(fmt.Errorf("syncing change journal: %w", err))
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return nil, 0, fmt.Errorf("closing change journal: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return nil, 0, fmt.Errorf("replacing change journal: %w", err)
+	}
+	if err := SyncDir(dir); err != nil {
+		return nil, 0, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0600)
+	if err != nil {
+		return nil, 0, fmt.Errorf("reopening change journal: %w", err)
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	return f, int64(buf.Len()), nil
+}
+
+// OpenJournalFile makes j persistent in the file at path (created with its
+// folder if needed). A file that is missing, damaged or was not closed cleanly
+// (the process died, so events the clients saw may not have been written)
+// starts a new journal with a new epoch; otherwise the events and the epoch
+// are loaded. Call it before the first event is recorded.
+func (j *Journal) OpenJournalFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("creating change journal folder: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		return fmt.Errorf("opening change journal: %w", err)
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	st, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return fmt.Errorf("checking change journal: %w", statErr)
+	}
+	loaded, parseErr := parseJournal(io.NewSectionReader(f, 0, st.Size()), j.opts.RingSize)
+
+	var (
+		epoch   string
+		events  []ChangeEvent
+		size    int64
+		compact int64
+	)
+	switch {
+	case parseErr != nil || !loaded.clean:
+		switch {
+		case parseErr != nil && st.Size() > 0:
+			log.Printf("Warning: change journal %s is damaged (%v): starting a new one", path, parseErr)
+		case parseErr == nil:
+			log.Printf("Change journal %s was not closed cleanly: starting a new epoch so clients re-list", path)
+		}
+		epoch = newEpoch()
+		nf, n, err := rewriteJournal(path, epoch, nil)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+		f, size = nf, n
+		compact = n
+	case loaded.fileSize > j.opts.MaxFileBytes:
+		epoch, events = loaded.epoch, loaded.events
+		nf, n, err := rewriteJournal(path, epoch, events)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+		f, size = nf, n
+		compact = n
+	default:
+		// Cut the closed marker: if the process dies before the next Close,
+		// the file must not look as if it ended cleanly.
+		epoch, events = loaded.epoch, loaded.events
+		if err := f.Truncate(loaded.endOff); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("truncating change journal: %w", err)
+		}
+		size, compact = loaded.endOff, loaded.endOff
+	}
+
+	jf := &journalFile{path: path, f: f, size: size, compactedSize: compact,
+		stop: make(chan struct{}), done: make(chan struct{})}
+	j.mu.Lock()
+	j.epoch = epoch
+	j.ring, j.start = events, 0
+	j.seq = 0
+	if n := len(events); n > 0 {
+		j.seq = events[n-1].Seq
+	}
+	j.pending = nil
+	j.file = jf
+	j.mu.Unlock()
+	go j.flushLoop(jf)
+	return nil
+}
+
+func (j *Journal) flushLoop(jf *journalFile) {
+	defer close(jf.done)
+	t := time.NewTicker(j.opts.FlushInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			j.flush(jf)
+		case <-jf.stop:
+			return
+		}
+	}
+}
+
+// flush appends the queued events to the file and fsyncs it; when the file has
+// outgrown its cap it is rewritten with just the ring instead. Only the writer
+// goroutine (and Close, once it has stopped) calls it.
+func (j *Journal) flush(jf *journalFile) {
+	j.mu.Lock()
+	if len(j.pending) == 0 || jf.broken {
+		j.mu.Unlock()
+		return
+	}
+	limit := max(j.opts.MaxFileBytes, 2*jf.compactedSize)
+	var buf []byte
+	var snap []ChangeEvent
+	compact := jf.size+int64(len(j.pending)) > limit
+	if compact {
+		snap = j.snapshotLocked()
+	} else {
+		buf = j.pending
+	}
+	j.pending = nil
+	epoch := j.epoch
+	j.mu.Unlock()
+
+	if compact {
+		nf, n, err := rewriteJournal(jf.path, epoch, snap)
+		if err != nil {
+			jf.fail(err)
+			return
+		}
+		_ = jf.f.Close()
+		jf.f, jf.size, jf.compactedSize = nf, n, n
+		return
+	}
+	if _, err := jf.f.Write(buf); err != nil {
+		jf.fail(err)
+		return
+	}
+	if err := jf.f.Sync(); err != nil {
+		jf.fail(err)
+		return
+	}
+	jf.size += int64(len(buf))
+}
+
+func (jf *journalFile) fail(err error) {
+	jf.broken = true
+	log.Printf("Warning: change journal stopped writing (%v); the next start begins a new epoch", err)
+}
+
+// Close writes what is queued and the closed marker, and closes the file. The
+// journal keeps working in memory afterwards. A memory-only journal ignores it.
+func (j *Journal) Close() error {
+	j.mu.Lock()
+	jf := j.file
+	j.mu.Unlock()
+	if jf == nil || jf.closed {
+		return nil
+	}
+	close(jf.stop)
+	<-jf.done
+	j.flush(jf)
+	j.mu.Lock()
+	jf.closed = true
+	j.pending = nil
+	j.mu.Unlock()
+	var err error
+	if !jf.broken {
+		if _, werr := jf.f.Write(encodeLine(journalLine{Closed: true})); werr != nil {
+			err = fmt.Errorf("closing change journal: %w", werr)
+		} else if serr := jf.f.Sync(); serr != nil {
+			err = fmt.Errorf("syncing change journal: %w", serr)
+		}
+	}
+	if cerr := jf.f.Close(); cerr != nil && err == nil {
+		err = fmt.Errorf("closing change journal file: %w", cerr)
+	}
+	return err
+}

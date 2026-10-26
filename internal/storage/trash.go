@@ -86,6 +86,7 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 		}
 		_ = os.RemoveAll(srcPath)
 	}
+	s.recordRemoved(srcPath, info)
 
 	ttlDays := s.trashTTLDays
 	if ttlDays <= 0 {
@@ -176,7 +177,7 @@ func (s *Storage) RestoreTrash(id string) error {
 	}
 
 	parentDir := filepath.Dir(destPath)
-	if err := os.MkdirAll(parentDir, 0755); err != nil {
+	if err := s.mkdirAll(parentDir, 0755); err != nil {
 		return fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
@@ -193,6 +194,7 @@ func (s *Storage) RestoreTrash(id string) error {
 		}
 		_ = os.RemoveAll(srcPath)
 	}
+	s.record(OpAdd, destPath)
 
 	_ = os.Remove(manifestPath)
 	return nil

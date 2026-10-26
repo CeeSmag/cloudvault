@@ -566,7 +566,7 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	if err := os.MkdirAll(active.DestDir, 0755); err != nil {
+	if err := s.storage.EnsureDir(active.DestDir); err != nil {
 		s.dropUpload(active)
 		WriteError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
 		return
@@ -589,6 +589,8 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
+	_, statErr := os.Lstat(destFile)
+	replaced := statErr == nil
 	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile); err != nil {
 		s.dropUpload(active)
 		s.failUpload(w, r, err)
@@ -601,6 +603,7 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	if sum != "" {
 		storage.RecordSHA256(destFile, sum)
 	}
+	s.storage.RecordUpload(destFile, replaced)
 
 	resp := map[string]any{
 		"success":   true,
@@ -1028,7 +1031,7 @@ func (u *multipartUpload) destination() (string, bool) {
 		WriteError(u.w, u.r, http.StatusBadRequest, "Invalid upload destination directory")
 		return "", false
 	}
-	if err := os.MkdirAll(destDirFullPath, 0755); err != nil {
+	if err := u.s.storage.EnsureDir(destDirFullPath); err != nil {
 		u.cleanup()
 		WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to create destination directory")
 		return "", false
@@ -1079,6 +1082,8 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 			continue
 		}
 
+		_, statErr := os.Lstat(destFile)
+		replaced := statErr == nil
 		if err := u.s.storage.MoveUploadIntoPlace(sp.tmpPath, destFile); err != nil {
 			u.cleanup()
 			u.s.failUpload(u.w, u.r, err)
@@ -1093,6 +1098,7 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 			storage.RecordSHA256(destFile, sums[i])
 			res.checksums[destFilename] = sums[i]
 		}
+		u.s.storage.RecordUpload(destFile, replaced)
 
 		res.uploaded = append(res.uploaded, destFilename)
 		// The new tag is read after the mtime was applied, so a client

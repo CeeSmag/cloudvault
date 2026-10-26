@@ -1,0 +1,158 @@
+package storage
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"cloudvault/internal/storage/junk"
+)
+
+// journalFileRel is where the persistent change journal lives, below the
+// storage root. .cache is hidden from listings, left out of the storage
+// totals and never journaled, like the upload spool next to it.
+var journalFileRel = filepath.Join(".cache", "journal", "changes.log")
+
+// Journal returns the change journal. Every mutation of the storage folder
+// goes through record* below, so each one gets exactly one event.
+func (s *Storage) Journal() *Journal { return s.journal.Load() }
+
+// OpenJournal makes the change journal persistent (see Journal.OpenJournalFile).
+// Call it once, right after New, in the process that serves the API: a second
+// Storage on the same folder (the dashboard's) keeps a memory-only journal.
+func (s *Storage) OpenJournal(opts JournalOptions) error {
+	j := NewJournal(opts)
+	if err := j.OpenJournalFile(filepath.Join(s.rootDir, journalFileRel)); err != nil {
+		return err
+	}
+	s.journal.Store(j)
+	return nil
+}
+
+// JournalPath is the journal file of a persistent journal.
+func (s *Storage) JournalPath() string { return filepath.Join(s.rootDir, journalFileRel) }
+
+// CloseJournal writes what is queued and marks the journal file closed.
+func (s *Storage) CloseJournal() error { return s.Journal().Close() }
+
+// journalPath turns an absolute path into the path events use, and reports
+// false for what is never journaled: anything outside the root, the trash and
+// .cache folders, upload/write temp files and OS junk (while its filter is on).
+func (s *Storage) journalPath(full string) (string, bool) {
+	full = filepath.Clean(full)
+	if !IsWithin(full, s.rootDir) || IsWithin(full, s.trashDir) {
+		return "", false
+	}
+	rel := s.ToRelPath(full)
+	if rel == "/" {
+		return rel, true
+	}
+	segs := strings.Split(rel[1:], "/")
+	if segs[0] == ".trash" || segs[0] == ".cache" {
+		return "", false
+	}
+	for _, seg := range segs {
+		if isTempName(seg) || junk.IsOSJunk(seg) {
+			return "", false
+		}
+	}
+	return rel, true
+}
+
+func eventFor(op, rel string, info os.FileInfo) ChangeEvent {
+	ev := ChangeEvent{Op: op, Path: rel}
+	if info != nil {
+		ev.IsDir = info.IsDir()
+		ev.Size = info.Size()
+		ev.MtimeMs = info.ModTime().UnixMilli()
+		if !ev.IsDir {
+			ev.ETag = FileETag(info)
+		}
+	}
+	return ev
+}
+
+// emit stores one event. It runs after the filesystem operation succeeded and
+// before the caller answers its client.
+func (s *Storage) emit(ev ChangeEvent) {
+	s.Journal().Append(ev)
+}
+
+// record journals op for the item at full, with its metadata as it is now.
+func (s *Storage) record(op, full string) {
+	info, _ := os.Stat(full) // gone again already: the event carries the path only
+	s.recordInfo(op, full, info)
+}
+
+// recordInfo is record for a caller that already has the item's metadata.
+func (s *Storage) recordInfo(op, full string, info os.FileInfo) {
+	if rel, ok := s.journalPath(full); ok {
+		s.emit(eventFor(op, rel, info))
+	}
+}
+
+// recordRemoved journals that the item at full is gone; before is what it
+// looked like (nil if unknown).
+func (s *Storage) recordRemoved(full string, before os.FileInfo) {
+	s.recordInfo(OpRemove, full, before)
+}
+
+// recordRename journals one rename event for the moved root, however many
+// items are below it. A move between a journaled and an unjournaled place
+// (into the trash folder) is a remove or an add for the journaled side.
+func (s *Storage) recordRename(from, to string) {
+	if filepath.Clean(from) == filepath.Clean(to) {
+		return
+	}
+	info, _ := os.Stat(to)
+	fromRel, fromOK := s.journalPath(from)
+	toRel, toOK := s.journalPath(to)
+	switch {
+	case fromOK && toOK:
+		ev := eventFor(OpRename, toRel, info)
+		ev.From = fromRel
+		s.emit(ev)
+	case fromOK:
+		s.emit(eventFor(OpRemove, fromRel, info))
+	case toOK:
+		s.emit(eventFor(OpAdd, toRel, info))
+	}
+}
+
+// mkdirAll is os.MkdirAll that journals an add for every folder it creates.
+func (s *Storage) mkdirAll(full string, perm os.FileMode) error {
+	var missing []string
+	for p := filepath.Clean(full); ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			break
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	err := os.MkdirAll(full, perm)
+	for i := len(missing) - 1; i >= 0; i-- { // parents first
+		if _, statErr := os.Stat(missing[i]); statErr == nil {
+			s.record(OpAdd, missing[i])
+		}
+	}
+	return err
+}
+
+// EnsureDir creates the folder at the absolute path full and its parents,
+// journaling the ones it creates. Uploads use it for their destination.
+func (s *Storage) EnsureDir(full string) error {
+	return s.mkdirAll(full, 0755)
+}
+
+// RecordUpload journals a finished upload: a change when it replaced a file
+// that was there, an add otherwise. Call it after the file's time and
+// checksum record are set, so the event carries its final ETag.
+func (s *Storage) RecordUpload(destFile string, replaced bool) {
+	op := OpAdd
+	if replaced {
+		op = OpChange
+	}
+	s.record(op, destFile)
+}

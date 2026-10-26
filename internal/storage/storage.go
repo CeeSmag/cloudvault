@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ type Storage struct {
 	trashTTLDays   int
 	trashMu        sync.Mutex
 	use            usage
+	journal        atomic.Pointer[Journal] // see journal_record.go
 }
 
 type Options struct {
@@ -68,6 +70,7 @@ func New(opts Options) (*Storage, error) {
 		trashTTLDays:   ttl,
 	}
 	st.use.dirty = make(chan struct{}, 1)
+	st.journal.Store(NewJournal(JournalOptions{}))
 	return st, nil
 }
 
@@ -338,7 +341,7 @@ func (s *Storage) Mkdir(relPath string) error {
 	if _, err := os.Stat(destPath); err == nil {
 		return ErrDestinationExists
 	}
-	if err := os.MkdirAll(destPath, 0755); err != nil {
+	if err := s.mkdirAll(destPath, 0755); err != nil {
 		return err
 	}
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
@@ -355,7 +358,7 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 		return ErrDestinationExists
 	}
 	parent := filepath.Dir(destPath)
-	if err := os.MkdirAll(parent, 0755); err != nil {
+	if err := s.mkdirAll(parent, 0755); err != nil {
 		return err
 	}
 	if len(content) > 0 {
@@ -370,6 +373,7 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 	}
 	s.usageAdded(int64(len(content)))
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
+	s.record(OpAdd, destPath)
 	return nil
 }
 
@@ -394,6 +398,7 @@ func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err e
 	if err := os.Rename(srcPath, destPath); err != nil {
 		return "", err
 	}
+	s.recordRename(srcPath, destPath)
 	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -421,8 +426,12 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err err
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
 	if err := s.copyCounted(srcPath, finalDest); err != nil {
+		if _, statErr := os.Stat(finalDest); statErr == nil {
+			s.record(OpAdd, finalDest) // part of it may have been copied
+		}
 		return "", err
 	}
+	s.record(OpAdd, finalDest)
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -443,7 +452,10 @@ func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
 			continue
 		}
 		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		if err := s.copyCounted(srcPath, finalDest); errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
+		err = s.copyCounted(srcPath, finalDest)
+		if err == nil {
+			s.record(OpAdd, finalDest)
+		} else if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
 			return err
 		}
 	}
@@ -604,6 +616,7 @@ func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (n
 		}
 		_ = os.RemoveAll(srcPath)
 	}
+	s.recordRename(srcPath, finalDest)
 
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
@@ -662,6 +675,7 @@ func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool)
 			}
 			_ = os.RemoveAll(srcPath)
 		}
+		s.recordRename(srcPath, finalDest)
 		moved = append(moved, p)
 	}
 	return moved, failed
@@ -677,7 +691,14 @@ func (s *Storage) RemovePermanently(relPath string) error {
 		return ErrDeleteRoot
 	}
 	defer s.UsageChanged()
-	return os.RemoveAll(fullPath)
+	before, statErr := os.Lstat(fullPath)
+	if err := os.RemoveAll(fullPath); err != nil {
+		return err
+	}
+	if statErr == nil {
+		s.recordRemoved(fullPath, before)
+	}
+	return nil
 }
 
 // SetTimes sets the access and modification times of an item.
@@ -711,6 +732,7 @@ func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch strin
 				CarryChecksum(fullPath, before, info)
 			}
 		}
+		s.recordInfo(OpChange, fullPath, info)
 	}
 	return modTimeMs, newETag, nil
 }
@@ -749,8 +771,12 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		}
 	}
 	var before int64
-	if info, err := os.Lstat(fullPath); err == nil && info.Mode().IsRegular() {
-		before = info.Size()
+	existed := false
+	if info, err := os.Lstat(fullPath); err == nil {
+		existed = true
+		if info.Mode().IsRegular() {
+			before = info.Size()
+		}
 	}
 	// Only growth needs room: a save that keeps or shrinks a file always
 	// works, also when the storage is full.
@@ -766,8 +792,13 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 	}
 	s.usageAdded(int64(len(content)))
 	s.usageRemoved(before)
+	op := OpAdd
+	if existed {
+		op = OpChange
+	}
 	if info, err := os.Stat(fullPath); err == nil {
 		newETag = FileETag(info)
+		s.recordInfo(op, fullPath, info)
 	}
 	return newETag, nil
 }
