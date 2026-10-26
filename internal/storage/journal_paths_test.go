@@ -18,6 +18,7 @@ var mutatingCalls = map[string]bool{
 	"os.OpenFile": true, "os.Truncate": true, "os.Chtimes": true, "os.Symlink": true,
 	"os.Link": true, "syscall.Rename": true, "syscall.Unlink": true, "syscall.Mkdir": true,
 	"syscall.Rmdir": true, "WriteFileAtomic": true,
+	"s.rename": true, "s.renameNoReplace": true,
 }
 
 // recorders are the journal helpers (journal_record.go). A function that
@@ -54,6 +55,14 @@ var unjournaled = map[string]string{
 	"internal/storage/journal.go:rewriteJournal":                   "the journal's own file in .cache/journal",
 	"internal/api/idempotency_store.go:idemStore.open":             "the idempotency answers' own file in .cache/idempotency",
 	"internal/api/idempotency_store.go:writeIdemFile":              "the idempotency answers' own file in .cache/idempotency",
+	"internal/storage/replace.go:Storage.rename":                   "the single os.Rename wrapper; the callers record",
+	"internal/storage/replace.go:Storage.renameNoReplace":          "the single no-clobber rename wrapper; the callers record",
+	"internal/storage/replace.go:Storage.moveNew":                  "the callers (moveReplacing) record the move",
+	"internal/storage/replace.go:Storage.moveReplacing":            "the callers (Cut, CutMultiple, Copy) record the move and the removal of the replaced item",
+	"internal/storage/replace.go:Storage.restoreReplaced":          "puts back what moveReplacing took away: the caller only reports the error",
+	"internal/storage/trash.go:Storage.putInTrash":                 "the callers (MoveToTrash, Cut, Copy) record the removal",
+	"internal/storage/trash.go:Storage.discardTrashItem":           "removes a trash link inside .trash, which is never journaled",
+	"internal/storage/storage.go:Storage.copyOnto":                 "Copy and CopyMultiple record the copy",
 	"internal/storage/durable.go:WriteFileAtomic":                  "the callers record",
 	"internal/storage/storage.go:New":                              "creates the root and the trash folder at startup",
 	"internal/storage/storage.go:Storage.CopyInternal":             "a move between file systems or the restore/trash fallback: the caller records the move",

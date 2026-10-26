@@ -143,12 +143,12 @@ func listCacheProperty(t *testing.T, seed int64) {
 		case 4:
 			op = "cut"
 			if len(items) > 0 {
-				_, opErr = st.Cut(pick(items), pick(dirs), false, "")
+				_, _, opErr = st.Cut(pick(items), pick(dirs), false, "")
 			}
 		case 5:
 			op = "copy"
 			if len(items) > 0 {
-				_, opErr = st.Copy(pick(items), pick(dirs), "")
+				_, _, opErr = st.Copy(pick(items), pick(dirs), "")
 			}
 		case 6:
 			op = "remove"
@@ -177,7 +177,7 @@ func listCacheProperty(t *testing.T, seed int64) {
 		case 10:
 			op = "cutmany"
 			if len(items) > 1 {
-				if _, failed := st.CutMultiple([]string{pick(items), pick(items)}, pick(dirs), false); len(failed) > 0 {
+				if _, failed, _ := st.CutMultiple([]string{pick(items), pick(items)}, pick(dirs), false); len(failed) > 0 {
 					opErr = fmt.Errorf("%d items failed", len(failed))
 				}
 			}

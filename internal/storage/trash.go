@@ -4,11 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -64,6 +66,25 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 		return nil, err
 	}
 
+	item, err := s.putInTrash(srcPath, relPath, info, false)
+	if err != nil {
+		return nil, err
+	}
+	s.recordRemoved(srcPath, info)
+	return item, nil
+}
+
+// putInTrash puts the item at srcPath (info is what Stat said about it) into
+// the trash under a new id and returns its manifest. relPath is the path the
+// item had, kept in the manifest for restoring.
+//
+// The manifest is written first (temp file, rename, fsync): an item is never in
+// the trash without one, and if it cannot be written nothing moves. Then the
+// item is moved (or, with keepSrc, hard-linked, so it stays where it is) and,
+// when that fails, the manifest is removed again.
+//
+// putInTrash records no journal event; callers record the removal.
+func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, keepSrc bool) (*TrashItem, error) {
 	var sizeBytes int64 = info.Size()
 	if info.IsDir() {
 		_ = filepath.Walk(srcPath, func(_ string, fi os.FileInfo, err error) error {
@@ -77,45 +98,55 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
-	id := generateTrashID(info.Name())
-	destPath := filepath.Join(s.trashDir, id)
-
-	if err := os.Rename(srcPath, destPath); err != nil {
-		if copyErr := s.CopyInternal(srcPath, destPath); copyErr != nil {
-			return nil, fmt.Errorf("failed to move to trash: %w", copyErr)
-		}
-		_ = os.RemoveAll(srcPath)
-	}
-	s.recordRemoved(srcPath, info)
-
 	ttlDays := s.trashTTLDays
 	if ttlDays <= 0 {
 		ttlDays = 30
 	}
 	deletedAt := time.Now().Unix()
-	expiresAt := deletedAt + int64(ttlDays*24*3600)
-
 	item := TrashItem{
-		ID:           id,
+		ID:           generateTrashID(info.Name()),
 		Name:         info.Name(),
 		OriginalPath: relPath,
 		IsDir:        info.IsDir(),
 		SizeBytes:    sizeBytes,
 		DeletedAt:    deletedAt,
-		ExpiresAt:    expiresAt,
+		ExpiresAt:    deletedAt + int64(ttlDays*24*3600),
 	}
-
 	manifestBytes, err := json.MarshalIndent(item, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to encode trash manifest: %w", err)
+	}
+	manifestPath := s.getTrashManifestPath(item.ID)
+	if err := WriteFileAtomic(manifestPath, manifestBytes, 0644); err != nil {
+		return nil, fmt.Errorf("failed to write trash manifest: %w", err)
 	}
 
-	manifestPath := s.getTrashManifestPath(id)
-	if err := os.WriteFile(manifestPath, manifestBytes, 0644); err != nil {
-		log.Printf("Warning: failed to write trash manifest: %v", err)
+	destPath := filepath.Join(s.trashDir, item.ID)
+	if keepSrc {
+		err = os.Link(srcPath, destPath)
+	} else if err = s.rename(srcPath, destPath); errors.Is(err, syscall.EXDEV) {
+		if err = s.CopyInternal(srcPath, destPath); err != nil {
+			_ = os.RemoveAll(destPath) // what the failed copy made
+		} else {
+			_ = os.RemoveAll(srcPath)
+		}
 	}
-
+	if err != nil {
+		_ = os.Remove(manifestPath)
+		return nil, fmt.Errorf("failed to move to trash: %w", err)
+	}
+	s.UsageChanged()
 	return &item, nil
+}
+
+// discardTrashItem undoes putInTrash for an item that is still where it was
+// (hard-linked, not moved): the link and the manifest go, the data stays.
+func (s *Storage) discardTrashItem(item *TrashItem) {
+	s.trashMu.Lock()
+	defer s.trashMu.Unlock()
+	_ = os.Remove(filepath.Join(s.trashDir, item.ID))
+	_ = os.Remove(s.getTrashManifestPath(item.ID))
+	s.UsageChanged()
 }
 
 // ListTrash returns all items currently in the trash directory.

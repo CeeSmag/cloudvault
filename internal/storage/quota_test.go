@@ -200,13 +200,13 @@ func TestWritesRespectTheLimit(t *testing.T) {
 	writeBytes(t, filepath.Join(root, "a.bin"), 600*kib)
 	st.RefreshUsage()
 
-	if _, err := st.Copy("/a.bin", "/b.bin", ""); !errors.Is(err, storage.ErrStorageFull) {
+	if _, _, err := st.Copy("/a.bin", "/b.bin", ""); !errors.Is(err, storage.ErrStorageFull) {
 		t.Fatalf("copying 600 KiB with 424 KiB left: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "b.bin")); !os.IsNotExist(err) {
 		t.Fatal("a refused copy left a file behind")
 	}
-	if err := st.CopyMultiple([]string{"/a.bin"}, "/sub"); !errors.Is(err, storage.ErrStorageFull) {
+	if _, _, err := st.CopyMultiple([]string{"/a.bin"}, "/sub"); !errors.Is(err, storage.ErrStorageFull) {
 		t.Fatalf("CopyMultiple: %v", err)
 	}
 	if err := st.CreateFile("/c.txt", make([]byte, 500*kib)); !errors.Is(err, storage.ErrStorageFull) {
@@ -223,7 +223,7 @@ func TestWritesRespectTheLimit(t *testing.T) {
 	if used, _ := st.UsedBytes(); used != 100*kib {
 		t.Fatalf("used = %d after shrinking to 100 KiB", used)
 	}
-	if _, err := st.Copy("/a.bin", "/b.bin", ""); err != nil {
+	if _, _, err := st.Copy("/a.bin", "/b.bin", ""); err != nil {
 		t.Fatalf("a copy that fits: %v", err)
 	}
 	if used, _ := st.UsedBytes(); used != 200*kib {

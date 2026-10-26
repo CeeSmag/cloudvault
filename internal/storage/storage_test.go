@@ -180,7 +180,7 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 	}
 
 	// Copy
-	_, err = store.Copy("/renamed.txt", "/copied.txt", "")
+	_, _, err = store.Copy("/renamed.txt", "/copied.txt", "")
 	if err != nil {
 		t.Fatalf("Copy failed: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 	}
 
 	// Cut
-	_, err = store.Cut("/copied.txt", "/moved.txt", false, "")
+	_, _, err = store.Cut("/copied.txt", "/moved.txt", false, "")
 	if err != nil {
 		t.Fatalf("Cut failed: %v", err)
 	}

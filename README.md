@@ -347,8 +347,8 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | `GET` | `/api/fs/checksum?path=<FILE>` | SHA-256 of a stored file (`?refresh=1` re-reads it to detect silent damage). Downloads carry `X-Checksum-Sha256` / `Repr-Digest` when it is recorded. |
 | `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`). `new`, `mkdir`, `rename`, `copy`, `cut`, the trash routes and `permanent` accept an `Idempotency-Key` header (`idempotency-key`): repeating a request with the same key returns the first answer without doing it again, for 24 hours and across server restarts (`idempotency-persistent`). |
 | `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`); honors `If-Match` |
-| `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps; honors `If-Match` |
-| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); guards against overwrite (409 `destination_exists` unless `"overwrite": true`). Supports batch moves (`paths`) with per-item status; honors `If-Match`. |
+| `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps; honors `If-Match`. A copy onto an existing file replaces it and moves the old file to the trash (`replaced_trash_id`); onto an existing folder it is 409 `destination_exists`. |
+| `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); guards against overwrite (409 `destination_exists` unless `"overwrite": true`). Supports batch moves (`paths`) with per-item status; honors `If-Match`. With `overwrite` the replaced item goes to the trash first and the answer names it (`replaced_trash_id`). |
 | `POST` | `/api/fs/touch` | Sets an item's modification time on its own (`path`, `mtime_ms`, optional `atime_ms`); honors `If-Match` |
 | `POST` | `/api/fs/trash` | Moves item to `.trash/` with 30-day retention manifest, or deletes it outright with `"permanent": true`; honors `If-Match` |
 | `GET` | `/api/fs/trash` | Lists trashed items with deletion and expiration timestamps |

@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace",
     "tree-listing", "batch-stat"
   ]
 }
@@ -79,6 +79,7 @@ Host: 192.0.2.10:8080
 | `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
 | `idempotency-key` | `POST /api/fs/new`, `/mkdir`, `/rename`, `/copy`, `/cut`, the trash routes and `/api/fs/permanent` accept an `Idempotency-Key` header: a repeat of the same request returns the stored answer instead of doing it again. See 4.11. |
 | `idempotency-persistent` | The answers kept for `Idempotency-Key` live 24 hours (up to 20,000 answers / 64 MB of bodies) and survive a server restart, so a queued request can be replayed hours later. Announced only while the server could open its answer file; without it the server keeps them in memory and does not announce the flag. See 4.11. |
+| `safe-replace` | `POST /api/fs/cut` with `"overwrite": true` and `POST /api/fs/copy` onto an existing **file** never delete the old item: it goes to the trash first and the answer names it in `replaced_trash_id` (restore it with `POST /api/fs/trash/restore`). A failed move puts the old item back. `rename` never replaces anything. A copy onto an existing **folder** is `409 destination_exists` (no more silent merging). See 4.5. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -428,7 +429,13 @@ Content-Type: application/json
   "overwrite": false
 }
 ```
-*If `dest` exists and `overwrite` is `false`, returns HTTP `409 destination_exists`.*
+*If `dest` exists and `overwrite` is `false`, returns HTTP `409 destination_exists` and nothing changes. If `dest` is an existing folder, the item is moved **into** it (`/Archive/old.txt`), and that is the path checked.*
+
+**Answer** (`safe-replace`):
+```json
+{ "success": true, "moved": ["/Documents/old.txt"], "etag": "\"...\"", "replaced_trash_id": "1700000000_525761f3_new.txt" }
+```
+`replaced_trash_id` is always present: empty when nothing stood at the destination. With `"overwrite": true` the old destination is **never deleted**: it is moved to the trash with a manifest first (a file over a file is hard-linked into the trash and then replaced atomically by `rename(2)`, so the destination exists at every moment; a folder, or a trash on another file system, is moved into the trash first and put back if the move then fails), so `POST /api/fs/trash/restore {"id": replaced_trash_id}` brings it back for the usual retention (30 days). The journal gets a `remove` for the replaced path and then the `rename`. A move that fails after the old item was set aside puts it back and answers the error; nothing is lost either way. Moving a folder into itself is refused before anything moves.
 
 ##### Batch Move
 ```http
@@ -448,9 +455,11 @@ Content-Type: application/json
   "moved": ["/Documents/a.txt"],
   "failed": [
     { "path": "/Documents/b.txt", "error": "Destination exists", "code": "destination_exists" }
-  ]
+  ],
+  "replaced_trash_ids": { "/Documents/a.txt": "1700000000_525761f3_a.txt" }
 }
 ```
+`replaced_trash_ids` (maps the moved path to the trash id of the item it replaced) is present only when something was replaced.
 
 #### Copy (`POST /api/fs/copy`)
 Duplicates a file or directory tree recursively with original permissions and timestamps:
@@ -463,6 +472,10 @@ Content-Type: application/json
   "dest": "/Documents/report.docx"
 }
 ```
+If `dest` is an existing folder the copy goes into it. Answer: `{"success": true, "etag": "...", "replaced_trash_id": ""}` (`safe-replace`). If a **file** already stands at the target and the source is a file, the copy replaces it: it is written next to it, fsynced and renamed over it (no half-written file is ever visible), and the old file goes to the trash (`replaced_trash_id`). If the target is a **folder**, or kinds differ (folder over file, file over folder), nothing changes and the answer is `409 destination_exists`: copying a folder onto a folder of the same name used to merge and overwrite the files inside without a trace; ask the user, then trash or rename the old one. Several sources (`"paths"`) answer `{"success": false, "failed": [{"path", "error", "code"}], "replaced_trash_ids": {...}}` with the items that could not be copied named in `failed` (before this, they were skipped silently).
+
+#### Rename (`POST /api/fs/rename`)
+Never replaces an existing item: the kernel refuses (`RENAME_NOREPLACE`), so even a file created at the same moment is not overwritten. `409 destination_exists`, nothing changes.
 
 #### Timestamp Modification (`POST /api/fs/touch` or `/api/fs/times`)
 Explicitly sets modification and access timestamps on an item:

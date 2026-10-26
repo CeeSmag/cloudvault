@@ -47,6 +47,7 @@ var advertisedFeatures = []string{
 	"storage-limit",
 	"changes-feed",
 	"idempotency-key",
+	"safe-replace",
 	"tree-listing",
 	"batch-stat",
 }

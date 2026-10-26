@@ -40,6 +40,8 @@ var pingFeatures = []string{
 	"changes-feed",
 	// Idempotency-Key on create, rename, copy, move, trash and delete
 	"idempotency-key",
+	// cut with overwrite and copy over a file move the old file to the trash first (replaced_trash_id)
+	"safe-replace",
 	// the answers of those requests are kept 24 h and survive a restart
 	"idempotency-persistent",
 	// GET /api/fs/tree (paged recursive listing) and POST /api/fs/stat (many paths at once)

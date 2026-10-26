@@ -1,0 +1,157 @@
+package storage
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// fsHooks replace file system calls whose failure is hard to cause for real.
+// They are nil outside tests (see export_test.go).
+type fsHooks struct {
+	rename func(oldpath, newpath string) error
+}
+
+// rename is os.Rename, except in tests.
+func (s *Storage) rename(oldpath, newpath string) error {
+	if h := s.hooks.rename; h != nil {
+		return h(oldpath, newpath)
+	}
+	return os.Rename(oldpath, newpath)
+}
+
+// renameNoReplace renames oldpath to newpath and fails with ErrDestinationExists
+// instead of replacing something already at newpath. The kernel decides
+// (renameat2 RENAME_NOREPLACE), so a file that appears between a caller's check
+// and the rename is not overwritten. On a file system without the flag it falls
+// back to check-then-rename.
+func (s *Storage) renameNoReplace(oldpath, newpath string) error {
+	if h := s.hooks.rename; h != nil {
+		if _, err := os.Lstat(newpath); err == nil {
+			return ErrDestinationExists
+		}
+		return h(oldpath, newpath)
+	}
+	err := unix.Renameat2(unix.AT_FDCWD, oldpath, unix.AT_FDCWD, newpath, unix.RENAME_NOREPLACE)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, syscall.EEXIST):
+		return ErrDestinationExists
+	case errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTSUP):
+		if _, statErr := os.Lstat(newpath); statErr == nil {
+			return ErrDestinationExists
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err}
+}
+
+// moveNew moves src to dest, where nothing exists at dest. A move between file
+// systems (EXDEV) copies and then removes the source; a copy that did not
+// finish is removed again, so nothing half-made is left at dest. Any other
+// failure of the rename is the answer.
+func (s *Storage) moveNew(srcPath, destPath string) error {
+	err := s.renameNoReplace(srcPath, destPath)
+	if err == nil || !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	if copyErr := s.CopyInternal(srcPath, destPath); copyErr != nil {
+		_ = os.RemoveAll(destPath) // only what the failed copy made: nothing was there before
+		s.noteChurn(destPath)
+		return copyErr
+	}
+	_ = os.RemoveAll(srcPath)
+	return nil
+}
+
+// moveReplacing moves srcPath to finalDest, which may already hold an item.
+//
+// Without overwrite, an existing destination is ErrDestinationExists and
+// nothing changes. With overwrite the old destination is never deleted: it goes
+// to the trash (with a manifest, so it can be restored for the usual retention),
+// and replaced says which trash item it is. The sequence is the safest one the
+// two items allow:
+//
+//   - file over file: the old file is hard-linked into the trash first, then
+//     the source is renamed over the destination. rename(2) replaces
+//     atomically, so the destination always exists, as the old file or as the
+//     new one. If the rename fails the link is removed again.
+//   - anything else (a folder, a different kind, or a trash on another file
+//     system where no link can be made): the old destination is moved into the
+//     trash, then the source is moved to the destination. If that second step
+//     fails the old destination is moved back from the trash and the error is
+//     returned.
+//
+// moveReplacing records no journal events; the caller records the removal of
+// the replaced item (old is what it looked like) and the move.
+func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (replaced *TrashItem, old os.FileInfo, err error) {
+	cleanSrc, cleanDest := filepath.Clean(srcPath), filepath.Clean(finalDest)
+	if cleanSrc == cleanDest {
+		return nil, nil, nil // already there
+	}
+	if IsWithin(cleanDest, cleanSrc) {
+		return nil, nil, ErrCopyIntoSelf
+	}
+	srcInfo, err := os.Lstat(cleanSrc)
+	if err != nil {
+		return nil, nil, err
+	}
+	old, err = os.Lstat(cleanDest)
+	switch {
+	case err == nil:
+		if !overwrite || os.SameFile(srcInfo, old) {
+			return nil, nil, ErrDestinationExists
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil, s.moveNew(cleanSrc, cleanDest)
+	default:
+		return nil, nil, err
+	}
+
+	rel := s.ToRelPath(cleanDest)
+	if old.Mode().IsRegular() && srcInfo.Mode().IsRegular() {
+		if item, linkErr := s.putInTrash(cleanDest, rel, old, true); linkErr == nil {
+			if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
+				return item, old, nil
+			}
+			s.discardTrashItem(item) // the destination was never touched
+		}
+	}
+
+	item, err := s.putInTrash(cleanDest, rel, old, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.moveNew(cleanSrc, cleanDest); err != nil {
+		if backErr := s.restoreReplaced(item, cleanDest); backErr != nil {
+			return nil, nil, fmt.Errorf("%w (the previous item could not be put back and is in the trash as %s: %v)", err, item.ID, backErr)
+		}
+		return nil, nil, err
+	}
+	return item, old, nil
+}
+
+// restoreReplaced puts an item that putInTrash moved away back at dest.
+func (s *Storage) restoreReplaced(item *TrashItem, dest string) error {
+	s.trashMu.Lock()
+	defer s.trashMu.Unlock()
+	trashPath := filepath.Join(s.trashDir, item.ID)
+	if err := s.rename(trashPath, dest); err != nil {
+		if copyErr := s.CopyInternal(trashPath, dest); copyErr != nil {
+			_ = os.RemoveAll(dest)
+			log.Printf("Warning: could not put %s back from the trash: %v", item.ID, copyErr)
+			return copyErr
+		}
+		_ = os.RemoveAll(trashPath)
+	}
+	_ = os.Remove(s.getTrashManifestPath(item.ID))
+	s.noteChurn(dest)
+	return nil
+}

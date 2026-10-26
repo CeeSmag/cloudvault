@@ -34,6 +34,7 @@ type Storage struct {
 	listReads      atomic.Int64
 	snap           snapshots // see rescan.go
 	activeOps      atomic.Int32
+	hooks          fsHooks // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
 	// folder and its comparison with the snapshot.
 	rescanAfterRead func()
@@ -419,10 +420,9 @@ func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err e
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(destPath); err == nil {
-		return "", ErrDestinationExists
-	}
-	if err := os.Rename(srcPath, destPath); err != nil {
+	// The kernel refuses to replace an existing destination, so a rename never
+	// overwrites anything, also when the destination appears at the same moment.
+	if err := s.renameNoReplace(srcPath, destPath); err != nil {
 		return "", err
 	}
 	s.recordRename(srcPath, destPath)
@@ -433,69 +433,135 @@ func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err e
 }
 
 // Copy copies a single file or directory from srcRel to destRel.
-func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err error) {
+//
+// If the destination (destRel, or the item of that name inside it when destRel
+// is a folder) is a file and the source is a file, the copy replaces it: the
+// copy is written next to it first and renamed over it, and the old file goes
+// to the trash (replacedTrashID). Any other existing destination, such as a
+// folder, answers ErrDestinationExists and nothing changes: merging a folder
+// into another would overwrite the files inside without a trash item each.
+func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag, replacedTrashID string, err error) {
 	srcPath, err := s.SafePath(srcRel)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
-			return "", ErrETagMismatch
+			return "", "", ErrETagMismatch
 		}
 	}
 	destPath, err := s.SafePath(destRel)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	finalDest := destPath
 	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
-	if err := s.copyCounted(srcPath, finalDest); err != nil {
-		if _, statErr := os.Stat(finalDest); statErr == nil {
-			s.record(OpAdd, finalDest) // part of it may have been copied
-		} else {
-			s.noteChurn(finalDest)
-		}
-		return "", err
+	replaced, err := s.copyOnto(srcPath, finalDest)
+	if err != nil {
+		return "", "", err
 	}
 	s.record(OpAdd, finalDest)
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
-	return newETag, nil
+	if replaced != nil {
+		replacedTrashID = replaced.ID
+	}
+	return newETag, replacedTrashID, nil
 }
 
-// CopyMultiple copies multiple relative paths into destRel. Items that
-// cannot be copied are skipped, except when there is no room: then it stops
-// and says so (ErrStorageFull or ErrReserveExhausted).
-func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return err
-	}
-	for _, p := range srcPaths {
-		srcPath, err := s.SafePath(p)
-		if err != nil {
-			continue
+// copyOnto copies srcPath to finalDest (see Copy for what an existing
+// destination does) and returns the trash item of the file it replaced.
+func (s *Storage) copyOnto(srcPath, finalDest string) (replaced *TrashItem, err error) {
+	old, statErr := os.Lstat(finalDest)
+	if statErr != nil {
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			return nil, statErr
 		}
-		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		err = s.copyCounted(srcPath, finalDest)
-		if err == nil {
-			s.record(OpAdd, finalDest)
-		} else {
+		if err := s.copyCounted(srcPath, finalDest); err != nil {
 			if _, statErr := os.Stat(finalDest); statErr == nil {
 				s.record(OpAdd, finalDest) // part of it may have been copied
 			} else {
 				s.noteChurn(finalDest)
 			}
-			if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
-				return err
-			}
+			return nil, err
 		}
+		return nil, nil
 	}
-	return nil
+
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Clean(srcPath) == filepath.Clean(finalDest) {
+		return nil, ErrCopyIntoSelf
+	}
+	if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
+		return nil, ErrDestinationExists
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(finalDest), writeTempPrefix+"copy-*")
+	if err != nil {
+		return nil, err
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(tmpPath) // copyTree creates it with the source's mode
+	if err := s.copyCounted(srcPath, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		s.noteChurn(tmpPath)
+		return nil, err
+	}
+	replaced, _, err = s.moveReplacing(tmpPath, finalDest, true)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		s.noteChurn(tmpPath)
+		return nil, err
+	}
+	s.UsageChanged()
+	return replaced, nil
+}
+
+// CopyMultiple copies multiple relative paths into destRel. Items that
+// cannot be copied are skipped and named in failed (code destination_exists
+// when the destination is a folder or the item is a folder over a file; a file
+// over a file replaces it like Copy does, with the old file in the trash, and
+// is named in replaced by its path), except when there is no room: then it
+// stops and says so (ErrStorageFull or ErrReserveExhausted).
+func (s *Storage) CopyMultiple(srcPaths []string, destRel string) (failed []FailedCutItem, replaced map[string]string, err error) {
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return nil, nil, err
+	}
+	failed = []FailedCutItem{}
+	replaced = map[string]string{}
+	for _, p := range srcPaths {
+		srcPath, err := s.SafePath(p)
+		if err != nil {
+			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
+			continue
+		}
+		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
+		item, err := s.copyOnto(srcPath, finalDest)
+		if err == nil {
+			s.record(OpAdd, finalDest)
+			if item != nil {
+				replaced[p] = item.ID
+			}
+			continue
+		}
+		if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
+			return failed, replaced, err
+		}
+		code := "copy_failed"
+		if errors.Is(err, ErrDestinationExists) {
+			code = "destination_exists"
+		}
+		failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be copied", Code: code})
+	}
+	return failed, replaced, nil
 }
 
 // copyCounted copies like CopyInternal, after making sure the copy fits:
@@ -607,58 +673,51 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
 	})
 }
 
-// Cut moves a single item from srcRel to destRel.
-func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (newETag string, err error) {
+// Cut moves a single item from srcRel to destRel. An existing destination is
+// ErrDestinationExists unless overwrite is set; then it is moved to the trash
+// first (see moveReplacing) and replacedTrashID names that trash item.
+func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
 	srcPath, err := s.SafePath(srcRel)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := os.Stat(srcPath); err != nil {
 		if os.IsNotExist(err) {
-			return "", ErrNotFound
+			return "", "", ErrNotFound
 		}
 		if os.IsPermission(err) {
-			return "", ErrPermission
+			return "", "", ErrPermission
 		}
-		return "", err
+		return "", "", err
 	}
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
-			return "", ErrETagMismatch
+			return "", "", ErrETagMismatch
 		}
 	}
 	destPath, err := s.SafePath(destRel)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	finalDest := destPath
 	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
-	if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
-		if _, err := os.Lstat(finalDest); err == nil {
-			if !overwrite {
-				return "", ErrDestinationExists
-			}
-			_ = os.RemoveAll(finalDest)
-			s.UsageChanged()
-		}
+	replaced, old, err := s.moveReplacing(srcPath, finalDest, overwrite)
+	if err != nil {
+		return "", "", err
 	}
-
-	if err := os.Rename(srcPath, finalDest); err != nil {
-		if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
-			s.noteChurn(finalDest)
-			return "", copyErr
-		}
-		_ = os.RemoveAll(srcPath)
+	if replaced != nil {
+		s.recordRemoved(finalDest, old)
+		replacedTrashID = replaced.ID
 	}
 	s.recordRename(srcPath, finalDest)
 
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
-	return newETag, nil
+	return newETag, replacedTrashID, nil
 }
 
 type FailedCutItem struct {
@@ -667,18 +726,20 @@ type FailedCutItem struct {
 	Code  string `json:"code"`
 }
 
-// CutMultiple moves multiple items into destRel.
-func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem) {
+// CutMultiple moves multiple items into destRel. replaced maps the path of
+// each moved item to the trash id of the destination it replaced (overwrite).
+func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem, replaced map[string]string) {
 	destPath, err := s.SafePath(destRel)
 	if err != nil {
 		for _, p := range srcPaths {
 			failed = append(failed, FailedCutItem{Path: p, Error: err.Error(), Code: "invalid_path"})
 		}
-		return nil, failed
+		return nil, failed, nil
 	}
 
 	moved = []string{}
 	failed = []FailedCutItem{}
+	replaced = map[string]string{}
 
 	for _, p := range srcPaths {
 		srcPath, err := s.SafePath(p)
@@ -695,28 +756,23 @@ func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool)
 			continue
 		}
 		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		if filepath.Clean(srcPath) != filepath.Clean(finalDest) {
-			if _, err := os.Lstat(finalDest); err == nil {
-				if !overwrite {
-					failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
-					continue
-				}
-				_ = os.RemoveAll(finalDest)
-				s.UsageChanged()
+		item, old, err := s.moveReplacing(srcPath, finalDest, overwrite)
+		if err != nil {
+			if errors.Is(err, ErrDestinationExists) {
+				failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
+			} else {
+				failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be moved", Code: "move_failed"})
 			}
+			continue
 		}
-		if err := os.Rename(srcPath, finalDest); err != nil {
-			if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
-				s.noteChurn(finalDest)
-				failed = append(failed, FailedCutItem{Path: p, Error: copyErr.Error(), Code: "move_failed"})
-				continue
-			}
-			_ = os.RemoveAll(srcPath)
+		if item != nil {
+			s.recordRemoved(finalDest, old)
+			replaced[p] = item.ID
 		}
 		s.recordRename(srcPath, finalDest)
 		moved = append(moved, p)
 	}
-	return moved, failed
+	return moved, failed, replaced
 }
 
 // RemovePermanently deletes an item outright without sending it to .trash.

@@ -101,25 +101,26 @@ func TestJournal_EveryMutationRecordsTheRightEvent(t *testing.T) {
 	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Rename("/docs", "/papers", ""); must(t, err) }), "rename /papers <- /docs")
 
 	// copy: an add for the copied root only
-	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Copy("/papers/two.txt", "/papers/copy.txt", ""); must(t, err) }), "add /papers/copy.txt")
-	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Copy("/papers", "/mirror", ""); must(t, err) }), "add /mirror")
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy("/papers/two.txt", "/papers/copy.txt", ""); must(t, err) }), "add /papers/copy.txt")
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy("/papers", "/mirror", ""); must(t, err) }), "add /mirror")
 	wantEvents(t, eventsAfter(t, st, func() {
 		must(t, st.Mkdir("/dst"))
-		must(t, st.CopyMultiple([]string{"/papers/two.txt", "/papers/fresh.txt"}, "/dst"))
+		_, _, err := st.CopyMultiple([]string{"/papers/two.txt", "/papers/fresh.txt"}, "/dst")
+		must(t, err)
 	}),
 		"add /dst", "add /dst/two.txt", "add /dst/fresh.txt")
 
 	// cut: one rename event per moved root
-	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Cut("/papers/copy.txt", "/dst", false, ""); must(t, err) }), "rename /dst/copy.txt <- /papers/copy.txt")
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Cut("/papers/copy.txt", "/dst", false, ""); must(t, err) }), "rename /dst/copy.txt <- /papers/copy.txt")
 	must(t, st.Mkdir("/dst2"))
 	wantEvents(t, eventsAfter(t, st, func() {
-		moved, failed := st.CutMultiple([]string{"/mirror", "/papers/fresh.txt"}, "/dst2", false)
+		moved, failed, _ := st.CutMultiple([]string{"/mirror", "/papers/fresh.txt"}, "/dst2", false)
 		if len(moved) != 2 || len(failed) != 0 {
 			t.Fatalf("CutMultiple moved %v failed %v", moved, failed)
 		}
 	}), "rename /dst2/mirror <- /mirror", "rename /dst2/fresh.txt <- /papers/fresh.txt")
 	// the same place again moves nothing
-	wantEvents(t, eventsAfter(t, st, func() { _, _ = st.Cut("/dst/two.txt", "/dst", true, "") }))
+	wantEvents(t, eventsAfter(t, st, func() { _, _, _ = st.Cut("/dst/two.txt", "/dst", true, "") }))
 
 	// delete: a remove, with what the item looked like
 	evs = eventsAfter(t, st, func() { must(t, st.RemovePermanently("/dst/two.txt")) })

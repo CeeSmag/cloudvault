@@ -281,12 +281,12 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Src != "" {
-		newETag, err := s.storage.Copy(req.Src, req.Dest, ifMatch)
+		newETag, replacedID, err := s.storage.Copy(req.Src, req.Dest, ifMatch)
 		if err != nil {
 			s.writeFSError(w, r, err, "Failed to copy item")
 			return
 		}
-		resp := map[string]any{"success": true}
+		resp := map[string]any{"success": true, "replaced_trash_id": replacedID}
 		if newETag != "" {
 			w.Header().Set("ETag", newETag)
 			resp["etag"] = newETag
@@ -296,13 +296,18 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.storage.CopyMultiple(req.Paths, req.Dest); err != nil {
+	failed, replaced, err := s.storage.CopyMultiple(req.Paths, req.Dest)
+	if err != nil {
 		s.writeFSError(w, r, err, "Failed to copy items")
 		return
 	}
 
+	resp := map[string]any{"success": len(failed) == 0, "failed": failed}
+	if len(replaced) > 0 {
+		resp["replaced_trash_ids"] = replaced
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
@@ -334,14 +339,15 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Src != "" {
-		newETag, err := s.storage.Cut(req.Src, req.Dest, req.Overwrite, ifMatch)
+		newETag, replacedID, err := s.storage.Cut(req.Src, req.Dest, req.Overwrite, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item")
 			return
 		}
 		resp := map[string]any{
-			"success": true,
-			"moved":   []string{req.Src},
+			"success":           true,
+			"moved":             []string{req.Src},
+			"replaced_trash_id": replacedID,
 		}
 		if newETag != "" {
 			w.Header().Set("ETag", newETag)
@@ -352,13 +358,17 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	moved, failed := s.storage.CutMultiple(req.Paths, req.Dest, req.Overwrite)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	moved, failed, replaced := s.storage.CutMultiple(req.Paths, req.Dest, req.Overwrite)
+	resp := map[string]any{
 		"success": len(failed) == 0,
 		"moved":   moved,
 		"failed":  failed,
-	})
+	}
+	if len(replaced) > 0 {
+		resp["replaced_trash_ids"] = replaced
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
