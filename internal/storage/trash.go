@@ -188,6 +188,9 @@ func (s *Storage) ListTrash() ([]TrashItem, error) {
 			}
 			var item TrashItem
 			if err := json.Unmarshal(data, &item); err == nil {
+				if _, err := os.Lstat(filepath.Join(s.trashDir, strings.TrimSuffix(entry.Name(), ".meta.json"))); err != nil {
+					continue // the item is gone (a leftover manifest): it cannot be restored, so it is not listed
+				}
 				items = append(items, item)
 			}
 		}
@@ -198,8 +201,27 @@ func (s *Storage) ListTrash() ([]TrashItem, error) {
 	return items, nil
 }
 
+// RestoreResult says where RestoreTrash put the item back.
+type RestoreResult struct {
+	// Path is the item's path in the API's spelling.
+	Path string
+	// Renamed says the original name was taken, so another one was picked.
+	Renamed bool
+}
+
+// validTrashID reports whether id can be a trash item id: one plain name, so
+// it cannot point outside the trash folder.
+func validTrashID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\\x00") && !strings.HasSuffix(id, ".meta.json")
+}
+
 // RestoreTrash restores an item from the trash back to its original location.
-func (s *Storage) RestoreTrash(id string) error {
+// An unknown id is ErrNotFound. When the original name is taken the item comes
+// back under another name (name_restored_<time>.ext) and Renamed says so.
+func (s *Storage) RestoreTrash(id string) (RestoreResult, error) {
+	if !validTrashID(id) {
+		return RestoreResult{}, ErrNotFound
+	}
 	s.nsMu.Lock() // before trashMu, the order everywhere
 	defer s.nsMu.Unlock()
 	s.trashMu.Lock()
@@ -209,51 +231,77 @@ func (s *Storage) RestoreTrash(id string) error {
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return ErrNotFound
+			return RestoreResult{}, ErrNotFound
 		}
-		return fmt.Errorf("trash item manifest not found: %w", err)
+		return RestoreResult{}, fmt.Errorf("trash item manifest not readable: %w", err)
 	}
 
 	var item TrashItem
 	if err := json.Unmarshal(data, &item); err != nil {
-		return fmt.Errorf("corrupt trash item manifest: %w", err)
+		return RestoreResult{}, fmt.Errorf("corrupt trash item manifest: %w", err)
 	}
 
 	srcPath := filepath.Join(s.trashDir, id)
+	if _, err := os.Lstat(srcPath); err != nil {
+		if os.IsNotExist(err) {
+			_ = os.Remove(manifestPath) // a manifest without its item lists nothing real
+			return RestoreResult{}, ErrNotFound
+		}
+		return RestoreResult{}, err
+	}
 	destPath, err := s.SafePath(item.OriginalPath)
 	if err != nil {
-		return err
+		return RestoreResult{}, err
 	}
 
 	parentDir := filepath.Dir(destPath)
 	if err := s.mkdirAll(parentDir, 0755); err != nil {
-		return fmt.Errorf("failed to create destination directory: %w", err)
+		return RestoreResult{}, fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
-	// If destination already exists, generate an alternate name
-	if _, err := os.Stat(destPath); err == nil {
+	// If the destination already exists, pick an alternate name that is free.
+	renamed := false
+	if _, err := os.Lstat(destPath); err == nil {
 		ext := filepath.Ext(destPath)
 		base := strings.TrimSuffix(destPath, ext)
-		destPath = fmt.Sprintf("%s_restored_%d%s", base, time.Now().Unix(), ext)
+		stamp := time.Now().Unix()
+		for n := 0; ; n++ {
+			candidate := fmt.Sprintf("%s_restored_%d%s", base, stamp, ext)
+			if n > 0 {
+				candidate = fmt.Sprintf("%s_restored_%d_%d%s", base, stamp, n, ext)
+			}
+			if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+				destPath = candidate
+				break
+			}
+		}
+		renamed = true
 	}
 
 	if err := s.rename(srcPath, destPath); err != nil {
 		if !errors.Is(err, syscall.EXDEV) {
-			return fmt.Errorf("failed to restore file: %w", err)
+			return RestoreResult{}, fmt.Errorf("failed to restore file: %w", err)
 		}
 		if copyErr := s.copyThenRemove(srcPath, destPath); copyErr != nil {
 			s.noteChurn(destPath)
-			return fmt.Errorf("failed to restore file: %w", copyErr)
+			return RestoreResult{}, fmt.Errorf("failed to restore file: %w", copyErr)
 		}
 	}
 	s.record(OpAdd, destPath)
+	res := RestoreResult{Path: s.ToRelPath(destPath), Renamed: renamed}
 
-	_ = os.Remove(manifestPath)
-	return s.syncDirs(filepath.Dir(destPath), s.trashDir)
+	if err := os.Remove(manifestPath); err != nil {
+		log.Printf("Warning: restored %s but could not remove its trash manifest: %v", id, err)
+	}
+	s.UsageChanged()
+	return res, s.syncDirs(filepath.Dir(destPath), s.trashDir)
 }
 
 // DeletePermanentlyFromTrash deletes a single item and its manifest permanently from the trash.
 func (s *Storage) DeletePermanentlyFromTrash(id string) error {
+	if !validTrashID(id) {
+		return ErrNotFound
+	}
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 

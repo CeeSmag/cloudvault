@@ -166,7 +166,7 @@ func listCacheProperty(t *testing.T, seed int64) {
 		case 8:
 			op = "restore"
 			if lastTrash != "" {
-				opErr = st.RestoreTrash(lastTrash)
+				_, opErr = st.RestoreTrash(lastTrash)
 				lastTrash = ""
 			}
 		case 9:

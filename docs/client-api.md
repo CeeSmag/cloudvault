@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info",
     "tree-listing", "batch-stat"
   ]
 }
@@ -80,6 +80,7 @@ Host: 192.0.2.10:8080
 | `idempotency-key` | `POST /api/fs/new`, `/mkdir`, `/rename`, `/copy`, `/cut`, the trash routes and `/api/fs/permanent` accept an `Idempotency-Key` header: a repeat of the same request returns the stored answer instead of doing it again. See 4.11. |
 | `idempotency-persistent` | The answers kept for `Idempotency-Key` live 24 hours (up to 20,000 answers / 64 MB of bodies) and survive a server restart, so a queued request can be replayed hours later. Announced only while the server could open its answer file; without it the server keeps them in memory and does not announce the flag. See 4.11. |
 | `safe-replace` | `POST /api/fs/cut` with `"overwrite": true` and `POST /api/fs/copy` onto an existing **file** never delete the old item: it goes to the trash first and the answer names it in `replaced_trash_id` (restore it with `POST /api/fs/trash/restore`). A failed move puts the old item back. `rename` never replaces anything. A copy onto an existing **folder** is `409 destination_exists` (no more silent merging). See 4.5. |
+| `trash-restore-info` | `POST /api/fs/trash/restore` answers `restored_path` and `renamed`; an unknown id is `404 not_found`. See 4.6. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -511,6 +512,8 @@ Content-Type: application/json
 ```
 *To bypass the trash and delete immediately from disk, pass `"permanent": true`.*
 
+**Answer**: `{"success": true, "item": {"id": "1700000000_525761f3_obsolete.docx", "name": "obsolete.docx", "original_path": "/Documents/obsolete.docx", "is_dir": false, "size_bytes": 2048, "deleted_at": 1700000000, "expires_at": 1702592000}}`. **`item.id` is part of the contract**: keep it, it is what you pass to `trash/restore` to undo the delete (also `replaced_trash_id` from `cut`/`copy` is such an id). The item's manifest is written (and fsynced) **before** the item moves, and removed again if the move fails; if the manifest cannot be written the answer is `500` and the item stays where it was, so an item is never in the trash without being listed and restorable.
+
 #### List Trash Contents (`GET /api/fs/trash`)
 ```http
 GET /api/fs/trash HTTP/1.1
@@ -540,6 +543,7 @@ Content-Type: application/json
   "id": "1700000000_525761f3_obsolete.docx"
 }
 ```
+**Answer** (`trash-restore-info`): `{"success": true, "message": "Restored successfully", "restored_path": "/Documents/obsolete.docx", "renamed": false}`. When something already stands at the original path the item is **not** refused (`409` is not used): it comes back under another name, `restored_path` is that path (for example `/Documents/obsolete_restored_1700000100.docx`) and `renamed` is `true`; the existing item is never touched. Missing folders above the original path are created. An unknown, already restored or purged id (or an id with `/`, `\` or `..`) is `404 not_found`. Errors are the usual ones of the other routes (`403 permission_denied`, `500 internal_error`). The route honours `Idempotency-Key` (a repeat gets the stored answer; without the key a second restore of the same id is `404`). A trash folder entry whose item is gone is no longer listed.
 
 #### Purge Trash (`DELETE /api/fs/trash`)
 - Delete single item: `DELETE /api/fs/trash?id=1700000000_525761f3_obsolete.docx`

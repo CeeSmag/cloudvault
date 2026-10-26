@@ -108,7 +108,7 @@ func TestRescan_DoesNotReportWhatTheAPIAlreadyRecorded(t *testing.T) {
 		must(t, err)
 		item, err := st.MoveToTrash("/d/renamed.txt", "")
 		must(t, err)
-		must(t, st.RestoreTrash(item.ID))
+		mustRestore(t, st, item.ID)
 		must(t, st.RemovePermanently("/d/sub/s.txt"))
 		_, err = st.Rename("/d/newdir", "/d/moved-dir", "")
 		must(t, err)

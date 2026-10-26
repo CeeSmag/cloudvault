@@ -90,7 +90,7 @@ func TestDurability_EachOperationFlushesTheFoldersItTouched(t *testing.T) {
 		must(t, err)
 		id = item.ID
 	})
-	step("restore", trash+" /a/d", func() { must(t, st.RestoreTrash(id)) })
+	step("restore", trash+" /a/d", func() { mustRestore(t, st, id) })
 	step("delete", "/.cache/deleting /a/d", func() { must(t, st.RemovePermanently("/a/d/copy.txt")) })
 	step("empty a gone item", "", func() { _ = st.RemovePermanently("/never-existed") })
 

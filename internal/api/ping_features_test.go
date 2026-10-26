@@ -42,6 +42,8 @@ var pingFeatures = []string{
 	"idempotency-key",
 	// cut with overwrite and copy over a file move the old file to the trash first (replaced_trash_id)
 	"safe-replace",
+	// POST /api/fs/trash/restore answers restored_path and renamed; unknown ids are 404
+	"trash-restore-info",
 	// the answers of those requests are kept 24 h and survive a restart
 	"idempotency-persistent",
 	// GET /api/fs/tree (paged recursive listing) and POST /api/fs/stat (many paths at once)

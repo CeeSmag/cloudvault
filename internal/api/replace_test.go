@@ -89,3 +89,51 @@ func TestSyncFailureAnswers500WithoutHostDetailsAndTheChangeStays(t *testing.T) 
 	// the directory was made; the client finds that out from the journal or a listing
 	expectCode(t, e.do("POST", "/api/fs/mkdir", `{"path":"/made"}`, nil), http.StatusConflict, "destination_exists")
 }
+
+func TestTrashRestore_AnswersPathAndRenamedFlag(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	e.ok("POST", "/api/fs/new", `{"path":"/docs","name":"a.txt","type":"file","content":"one"}`)
+
+	trashed := jsonBody(t, e.ok("POST", "/api/fs/trash", `{"path":"/docs/a.txt"}`).Body.String())
+	item, _ := trashed["item"].(map[string]any)
+	id, _ := item["id"].(string)
+	if id == "" || item["original_path"] != "/docs/a.txt" {
+		t.Fatalf("trash answer = %v: the client needs item.id for undo", trashed)
+	}
+
+	res := jsonBody(t, e.ok("POST", "/api/fs/trash/restore", `{"id":"`+id+`"}`).Body.String())
+	if res["success"] != true || res["restored_path"] != "/docs/a.txt" || res["renamed"] != false {
+		t.Fatalf("restore answer = %v", res)
+	}
+
+	// the name is taken: restored under another name, and the answer says so
+	trashed = jsonBody(t, e.ok("POST", "/api/fs/trash", `{"path":"/docs/a.txt"}`).Body.String())
+	id2, _ := trashed["item"].(map[string]any)["id"].(string)
+	e.ok("POST", "/api/fs/new", `{"path":"/docs","name":"a.txt","type":"file","content":"occupant"}`)
+	res = jsonBody(t, e.ok("POST", "/api/fs/trash/restore", `{"id":"`+id2+`"}`).Body.String())
+	path, _ := res["restored_path"].(string)
+	if res["renamed"] != true || !strings.HasPrefix(path, "/docs/a_restored_") {
+		t.Fatalf("restore answer = %v, want renamed with a new path", res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(e.root, "docs", "a.txt")); string(got) != "occupant" {
+		t.Fatalf("the occupant was touched: %q", got)
+	}
+}
+
+func TestTrashRestore_UnknownIDIs404AndKeysApply(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	expectCode(t, e.do("POST", "/api/fs/trash/restore", `{"id":"no-such-item"}`, nil), http.StatusNotFound, "not_found")
+	expectCode(t, e.do("POST", "/api/fs/trash/restore", `{"id":"../x"}`, nil), http.StatusNotFound, "not_found")
+	expectCode(t, e.do("POST", "/api/fs/trash/restore", `{}`, nil), http.StatusBadRequest, "")
+
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"a.txt","type":"file","content":"one"}`)
+	id, _ := jsonBody(t, e.ok("POST", "/api/fs/trash", `{"path":"/a.txt"}`).Body.String())["item"].(map[string]any)["id"].(string)
+	body := `{"id":"` + id + `"}`
+	first := e.do("POST", "/api/fs/trash/restore", body, withKey("undo-1"))
+	again := e.do("POST", "/api/fs/trash/restore", body, withKey("undo-1"))
+	if first.Code != http.StatusOK || again.Code != http.StatusOK || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("first %d %s; replay %d %s replayed=%q", first.Code, first.Body.String(), again.Code, again.Body.String(), again.Header().Get("Idempotent-Replayed"))
+	}
+	// without the key the second restore finds nothing
+	expectCode(t, e.do("POST", "/api/fs/trash/restore", body, nil), http.StatusNotFound, "not_found")
+}

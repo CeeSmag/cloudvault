@@ -133,7 +133,7 @@ func TestJournal_EveryMutationRecordsTheRightEvent(t *testing.T) {
 	// trash: a remove; restoring is an add; emptying or purging is silent
 	var item *storage.TrashItem
 	wantEvents(t, eventsAfter(t, st, func() { var err error; item, err = st.MoveToTrash("/dst/copy.txt", ""); must(t, err) }), "remove /dst/copy.txt")
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.RestoreTrash(item.ID)) }), "add /dst/copy.txt")
+	wantEvents(t, eventsAfter(t, st, func() { mustRestore(t, st, item.ID) }), "add /dst/copy.txt")
 	wantEvents(t, eventsAfter(t, st, func() {
 		item, err := st.MoveToTrash("/dst/fresh.txt", "")
 		must(t, err)

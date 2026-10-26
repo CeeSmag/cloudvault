@@ -97,7 +97,7 @@ func TestCut_OverwriteMovesTheReplacedFileToTheTrash(t *testing.T) {
 	wantEvents(t, evs, "remove /b.txt", "rename /b.txt <- /a.txt")
 
 	// and it can be restored: the name is taken, so it comes back under another one
-	must(t, st.RestoreTrash(replaced))
+	mustRestore(t, st, replaced)
 	found := false
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
@@ -342,4 +342,13 @@ func TestCopyMultiple_ReplacedFilesAreNamedByPath(t *testing.T) {
 		readText(t, filepath.Join(root, "dst", "a.txt")) != "A" || readText(t, filepath.Join(root, "dst", "b.txt")) != "B" {
 		t.Fatalf("failed %v replaced %v", failed, replaced)
 	}
+}
+
+func mustRestore(t *testing.T, st *storage.Storage, id string) storage.RestoreResult {
+	t.Helper()
+	res, err := st.RestoreTrash(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }

@@ -232,7 +232,7 @@ func TestStorage_TrashOperations(t *testing.T) {
 	}
 
 	// Restore from trash
-	err = store.RestoreTrash(item.ID)
+	_, err = store.RestoreTrash(item.ID)
 	if err != nil {
 		t.Fatalf("RestoreTrash failed: %v", err)
 	}
