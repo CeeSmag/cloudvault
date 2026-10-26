@@ -284,6 +284,45 @@ if ! echo "$ERR" | grep -q '"request_id"' || echo "$ERR" | grep -q "$TEST_DIR"; 
 fi
 echo "PASS: Generic error with request_id, no host path"
 
+echo "=== 18c. Test Change Feed Round Trip (/api/fs/changes) ==="
+if ! curl -s "$BASE_URL/api/ping" | grep -q '"changes-feed"'; then
+    echo "FAIL: /api/ping does not announce changes-feed"
+    exit 1
+fi
+BOOT=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes")
+echo "Bootstrap: $BOOT"
+FEED_EPOCH=$(echo "$BOOT" | grep -o '"epoch":"[^"]*"' | cut -d'"' -f4)
+FEED_SEQ=$(echo "$BOOT" | grep -o '"seq":[0-9]*' | cut -d: -f2)
+if [ -z "$FEED_EPOCH" ] || [ -z "$FEED_SEQ" ] || ! echo "$BOOT" | grep -q '"events":\[\]'; then
+    echo "FAIL: bootstrap must give an epoch, a seq and no events"
+    exit 1
+fi
+FEED_FILE="$(mktemp)"
+echo "feed round trip" > "$FEED_FILE"
+# a long-poll started before the upload must be woken by it
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes?since=$FEED_SEQ&epoch=$FEED_EPOCH&wait=20" > "$FEED_FILE.poll" &
+POLL_PID=$!
+sleep 0.5
+curl -s -b "$COOKIE_JAR" -X POST -F "path=/Documents" -F "files=@$FEED_FILE;filename=feed.txt" "$BASE_URL/api/fs/upload" > /dev/null
+wait "$POLL_PID"
+echo "Long-poll answer: $(cat "$FEED_FILE.poll")"
+if ! grep -q '"op":"add"' "$FEED_FILE.poll" || ! grep -q '"path":"/Documents/feed.txt"' "$FEED_FILE.poll"; then
+    echo "FAIL: the waiting request did not receive the upload's add event"
+    exit 1
+fi
+AFTER=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes?since=$FEED_SEQ&epoch=$FEED_EPOCH")
+if ! echo "$AFTER" | grep -q '"path":"/Documents/feed.txt"' || echo "$AFTER" | grep -q '"reset":true'; then
+    echo "FAIL: events after since must list the upload: $AFTER"
+    exit 1
+fi
+STALE=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes?since=$FEED_SEQ&epoch=00000000000000000000000000000000")
+if ! echo "$STALE" | grep -q '"reset":true'; then
+    echo "FAIL: a foreign epoch must answer reset: $STALE"
+    exit 1
+fi
+rm -f "$FEED_FILE" "$FEED_FILE.poll"
+echo "PASS: Change feed: bootstrap, long-poll wake-up, events after since and reset on a foreign epoch"
+
 echo "=== 19. Test Logout ==="
 LOGOUT_RES=$(curl -s -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/logout")
 echo "Logout Response: $LOGOUT_RES"

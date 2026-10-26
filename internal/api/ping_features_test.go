@@ -36,6 +36,8 @@ var pingFeatures = []string{
 	"upload-takeover",
 	// writes stop at the owner's storage limit with 507 storage_full
 	"storage-limit",
+	// GET /api/fs/changes: what changed after a sequence number, long-pollable
+	"changes-feed",
 }
 
 // conditionalFeatures are documented flags that are announced only while the

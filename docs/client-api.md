@@ -48,7 +48,8 @@ Host: 192.0.2.10:8080
     "upload-session-idle-expiry", "upload-session-persistent", "cut-no-overwrite",
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
-    "durable-writes", "resume-multipart"
+    "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
+    "storage-limit", "changes-feed"
   ]
 }
 ```
@@ -75,6 +76,7 @@ Host: 192.0.2.10:8080
 | `damage-detection` | A refresh that finds bytes different from the recorded checksum (same size and time) keeps the record and marks the file damaged. `GET /api/fs/checksum` answers `changed`, `damaged`, `previous_sha256`; `GET /api/fs/properties` has `damaged`; `/api/fs/raw` and `/files/*` send `X-CloudVault-Damaged: 1`; `POST /api/fs/checksum?refresh=1&accept=1` adopts the bytes on disk. See 4.9. |
 | `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
 | `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
+| `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
 
@@ -617,6 +619,85 @@ Limits: records live in extended attributes, so a filesystem without `user.*` at
 - **Upload**: hash the local file, send `Upload-Length` and `X-Checksum-Sha256` with the first request. On `422` re-read the local file and upload again; do not retry the same bytes blindly if the local file changed.
 - **Download**: if the response has `X-Checksum-Sha256` (or `Repr-Digest`), hash the received bytes and compare. For a ranged or resumed download, hash the assembled file, not the range. When the header is absent, call `GET /api/fs/checksum`.
 - **Sync clients**: keep the server's `sha256` next to your local copy; a later `checksum?refresh=1` that differs while `etag` is unchanged means the stored file was damaged. The server says so itself too (`damaged`, `previous_sha256`).
+
+### 4.10. Change Feed (`GET /api/fs/changes`)
+
+Announced by the `changes-feed` flag. A client that caches folder listings uses it to learn **what changed** instead of listing every folder again. The server keeps a numbered journal of the changes made through the API (and, with a delay of up to the rescan interval, of files added or removed on the machine itself, see below). Authentication and the rules of the other `/api/fs` routes apply; only `GET` and `HEAD` are accepted.
+
+```http
+GET /api/fs/changes?since=1042&epoch=9f2c0e5d7a3b4c1e8d6f5a4b3c2d1e0f&wait=25&limit=1000 HTTP/1.1
+Authorization: Bearer <token>
+```
+
+#### Query parameters
+| Parameter | Meaning |
+|---|---|
+| `since` | The sequence number you have applied. **Omit it to bootstrap**: you get no events, just the current `epoch` and `seq`. |
+| `epoch` | The epoch you saw last (optional). If it differs from the server's, you get `reset: true`. |
+| `wait` | Seconds to hold the request when nothing newer exists. Default `0`, maximum `30` (larger values are cut to 30). It ends the moment an event arrives, or when you disconnect. |
+| `limit` | Maximum events per answer. Default `1000`, maximum `5000`. |
+
+A value that is not a non-negative whole number answers `400` `invalid_request`.
+
+#### Response (HTTP 200)
+```json
+{
+  "epoch": "9f2c0e5d7a3b4c1e8d6f5a4b3c2d1e0f",
+  "seq": 1045,
+  "events": [
+    {"seq": 1043, "op": "add", "path": "/Documents/new.txt", "is_dir": false, "size": 12, "mtime_ms": 1700000000123, "etag": "\"12-1700000000123456789\""},
+    {"seq": 1044, "op": "rename", "path": "/Photos/2026", "from": "/Photos/Trip", "is_dir": true, "size": 4096, "mtime_ms": 1700000001000},
+    {"seq": 1045, "op": "remove", "path": "/Documents/old.txt", "is_dir": false, "size": 7, "mtime_ms": 1699999999000}
+  ],
+  "reset": false,
+  "more": false
+}
+```
+
+- `epoch`: identifies this journal. It is created together with the journal file and **changes when the journal starts over** (file missing or damaged, or the server did not shut down cleanly). Sequence numbers only mean something inside one epoch.
+- `seq`: the latest sequence number. Remember it, or the `seq` of the last event you applied if the answer was cut short (`more`).
+- `events`: events with `seq` greater than `since`, oldest first, at most `limit`. Empty when you are up to date, when you bootstrap, and when `reset` is true.
+- `more`: `true` when there are more events than `limit`; ask again with `since` = the last `seq` you got.
+- `reset`: `true` (with an empty `events`) when you cannot continue from what you have: `epoch` is given and differs, `since` is older than the oldest event the server still keeps (it keeps the latest 50,000), or `since` is greater than the latest `seq`. Throw away what depends on the journal, list again, and start over from `epoch`/`seq` of this answer (or from the headers of your new listing, 4.1).
+
+#### Events
+| Field | Meaning |
+|---|---|
+| `seq` | Strictly increasing, starting at 1 in every epoch. |
+| `op` | `add`, `change`, `remove` or `rename`. |
+| `path` | Storage path with a leading slash, spelled as in the other endpoints. |
+| `from` | Only for `rename`: the old path. |
+| `is_dir`, `size`, `mtime_ms` | What the item is now (for `remove`: what it was, or `0` if unknown). `mtime_ms` is in Unix milliseconds, like `modified_at` in listings. |
+| `etag` | Files only (not for `remove`): the same value as the listing's `etag`. |
+
+| What happened | Event |
+|---|---|
+| New file or folder; copy | `add` for the file, or for the root of the copied folder (the content below it is not listed) |
+| Upload over an existing file, save, touch | `change` |
+| Delete; move to the trash | `remove` |
+| Rename; move (cut) | **one** `rename` for the moved root; a folder rename is a single event, so **invalidate by prefix** (everything under `from` is now under `path`) |
+| Restore from the trash | `add` at the restored path (which may differ from the original if that name was taken) |
+| A folder created on the way (an upload into a new folder) | `add` for each folder created, parents first |
+
+Never reported: anything under `.trash` and `.cache`, upload and save temporary files, OS junk while `os-junk-filter` is on, and purging items that are already in the trash.
+
+**Treat every event as "refresh this path".** An `add` can name something you already know (a copy over an existing entry, or an event for a change your own listing already contains). A `remove` for something you do not have, or a `rename` whose `from` you do not know, is not an error. Applying the same event twice is harmless.
+
+#### Long-poll loop
+```
+bootstrap:  GET /api/fs/changes                       -> epoch E, seq N
+loop:       GET /api/fs/changes?since=N&epoch=E&wait=25
+              events -> apply them, N = last event's seq (or the answer's seq when more=false)
+              more   -> ask again at once
+              reset  -> re-list what you cached, then bootstrap again
+```
+At most 64 requests may be waiting at the same time; further ones are answered `429` (`rate_limited`, with `Retry-After`). A waiting request is cancelled the moment the client disconnects. Idle proxies in front of the server must allow responses of more than 30 seconds.
+
+#### Consistency with listings
+`GET /api/fs/list` and `GET /api/fs/properties` carry `X-CloudVault-Epoch` and `X-CloudVault-Seq` (see 4.1). Take them from the response you cache; when you then apply the events after that `seq`, nothing is missed.
+
+#### What the journal does not see
+A change made by the API is recorded before the API answers. A file that someone adds or removes **directly in the storage folder** (not through the API) is found by a periodic rescan of the folders that were listed in the last hour (every 5 minutes by default, configurable by the owner, can be switched off), so such a change reaches the feed with a delay, and only for folders a client has listed. Do not rely on the feed alone for folders nobody lists.
 
 ---
 

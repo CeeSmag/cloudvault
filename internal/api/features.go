@@ -40,4 +40,5 @@ var advertisedFeatures = []string{
 	"damage-detection",
 	"upload-takeover",
 	"storage-limit",
+	"changes-feed",
 }

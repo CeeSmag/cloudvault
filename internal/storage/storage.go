@@ -28,6 +28,7 @@ type Storage struct {
 	trashTTLDays   int
 	trashMu        sync.Mutex
 	use            usage
+	journalOpts    JournalOptions
 	journal        atomic.Pointer[Journal] // see journal_record.go
 }
 
@@ -38,6 +39,8 @@ type Options struct {
 	DiskReserveMB  int64
 	TrashTTLDays   int
 	IgnoreOSJunk   bool
+	// Journal tunes the change journal (zero values: the defaults).
+	Journal JournalOptions
 }
 
 // New creates and initializes a Storage instance.
@@ -68,9 +71,10 @@ func New(opts Options) (*Storage, error) {
 		storageLimitMB: opts.StorageLimitMB,
 		diskReserveMB:  opts.DiskReserveMB,
 		trashTTLDays:   ttl,
+		journalOpts:    opts.Journal,
 	}
 	st.use.dirty = make(chan struct{}, 1)
-	st.journal.Store(NewJournal(JournalOptions{}))
+	st.journal.Store(NewJournal(opts.Journal))
 	return st, nil
 }
 

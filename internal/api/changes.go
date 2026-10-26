@@ -1,0 +1,96 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+
+	"cloudvault/internal/storage"
+)
+
+const (
+	changesDefaultLimit = 1000
+	changesMaxLimit     = 5000
+	changesMaxWait      = 30 // seconds
+)
+
+// changesResponse is the answer of GET /api/fs/changes.
+type changesResponse struct {
+	Epoch  string                `json:"epoch"`
+	Seq    int64                 `json:"seq"`
+	Events []storage.ChangeEvent `json:"events"`
+	Reset  bool                  `json:"reset"`
+	More   bool                  `json:"more"`
+}
+
+// intParam reads an optional non-negative integer query parameter. ok is false
+// (and the request answered) when the value is not a number.
+func intParam(w http.ResponseWriter, r *http.Request, name string) (v int64, present, ok bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, false, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		WriteErrorCode(w, r, http.StatusBadRequest, name+" must be a non-negative whole number", "invalid_request")
+		return 0, false, false
+	}
+	return n, true, true
+}
+
+// handleChanges serves the change feed: what changed in the storage folder
+// after the sequence number the client has applied. See docs/client-api.md.
+func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
+	sinceVal, hasSince, ok := intParam(w, r, "since")
+	if !ok {
+		return
+	}
+	waitSecs, _, ok := intParam(w, r, "wait")
+	if !ok {
+		return
+	}
+	limitVal, _, ok := intParam(w, r, "limit")
+	if !ok {
+		return
+	}
+	limit := int(min(limitVal, changesMaxLimit))
+	if limit == 0 {
+		limit = changesDefaultLimit
+	}
+	wait := time.Duration(min(waitSecs, changesMaxWait)) * time.Second
+	if r.Method == http.MethodHead {
+		wait = 0
+	}
+	var since *int64
+	if hasSince {
+		since = &sinceVal
+	}
+	epoch := r.URL.Query().Get("epoch")
+
+	j := s.storage.Journal()
+	res := j.Read(since, epoch, limit)
+	if hasSince && !res.Reset && len(res.Events) == 0 && wait > 0 {
+		if !j.AcquireWaiter() {
+			WriteRateLimited(w, r, time.Second, "Too many clients are waiting for changes. Try again shortly.")
+			return
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-res.Wake:
+		case <-timer.C:
+		case <-r.Context().Done(): // the client went away: nobody is left to answer
+			timer.Stop()
+			j.ReleaseWaiter()
+			return
+		}
+		timer.Stop()
+		j.ReleaseWaiter()
+		res = j.Read(since, epoch, limit)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(changesResponse{
+		Epoch: res.Epoch, Seq: res.Seq, Events: res.Events, Reset: res.Reset, More: res.More,
+	})
+}

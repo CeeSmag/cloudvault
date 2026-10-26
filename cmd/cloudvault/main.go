@@ -304,6 +304,8 @@ func runServer(cfg *config.Config) {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		// No WriteTimeout: it would cut GET /api/fs/changes?wait=30 long-polls
+		// and big downloads and uploads.
 	}
 
 	sigChan := make(chan os.Signal, 1)
