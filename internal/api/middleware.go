@@ -77,6 +77,14 @@ func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg 
 	}
 }
 
+func isNotFound(err error) bool {
+	return errors.Is(err, storage.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err)
+}
+
+func isPermission(err error) bool {
+	return errors.Is(err, storage.ErrPermission) || errors.Is(err, fs.ErrPermission) || os.IsPermission(err)
+}
+
 // writeFSError is WriteFSError that also names the storage limit when a
 // write did not fit under it.
 func (s *Server) writeFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {

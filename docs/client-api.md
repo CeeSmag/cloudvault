@@ -49,7 +49,8 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key"
+    "storage-limit", "changes-feed", "idempotency-key",
+    "tree-listing", "batch-stat"
   ]
 }
 ```
@@ -77,6 +78,8 @@ Host: 192.0.2.10:8080
 | `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
 | `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
 | `idempotency-key` | `POST /api/fs/new`, `/mkdir`, `/rename`, `/copy`, `/cut`, the trash routes and `/api/fs/permanent` accept an `Idempotency-Key` header: a repeat of the same request returns the stored answer instead of doing it again. See 4.11. |
+| `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
+| `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
@@ -736,6 +739,46 @@ Content-Type: application/json
 | Body size | A request body over 1 MiB on these routes answers `413` `request_too_large`. |
 
 The key is not tied to a user: the server has one master password, so any client holding a session shares the key space. Generate keys that cannot collide.
+
+### 4.12. Recursive Listing and Batch Stat (`tree-listing`, `batch-stat`)
+
+For a client that has to learn a whole folder tree or check many names, instead of one `list` per folder or one `properties` per name.
+
+#### Paged tree (`GET /api/fs/tree`)
+```http
+GET /api/fs/tree?path=/Documents&limit=1000&cursor=/Documents/Projects/a.txt HTTP/1.1
+Authorization: Bearer <token>
+```
+| Parameter | Meaning |
+|---|---|
+| `path` | Folder to walk (default `/`). Its own entry is not listed; everything below it is. |
+| `limit` | Entries per page. Default `1000`, maximum `5000` (larger values are cut to 5000); `0`, negative or not a number answers `400` `invalid_request`. |
+| `cursor` | The `X-Next-Cursor` of the previous page. It must be a path below `path` (`400` `invalid_path` otherwise). |
+
+The answer is a JSON array in **depth-first order**: a folder comes before its content, and the entries of every folder are in name order (the order of `GET /api/fs/list`). Each entry is
+```json
+{"name": "a.txt", "path": "/Documents/Projects/a.txt", "is_dir": false, "size": 1024, "mtime_ms": 1700000000123, "etag": "\"1024-1700000000123456789\""}
+```
+(`etag` for files only, the same value as in listings; `mtime_ms` is `modified_at`.) Response headers: `X-Next-Cursor` (the `path` of the last entry of this page, present only when more follow; send it back as `cursor`), and `X-CloudVault-Epoch` / `X-CloudVault-Seq` (4.1), taken before the first folder is read. The same entries are left out as in listings (`.trash`, `.cache`, temporary files, OS junk). A link to a folder is listed as a folder but not entered. The cursor is compared by path, not looked up, so a page can be resumed even if the entry it names was deleted between requests; but a tree that changes while you page can show an entry twice or miss one, so apply the change feed (4.10) from the `X-CloudVault-Seq` of your **first** page.
+
+#### Batch stat (`POST /api/fs/stat`)
+```http
+POST /api/fs/stat HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"paths": ["/Documents/a.txt", "/Documents/gone.txt", "/Photos"]}
+```
+```json
+{
+  "results": [
+    {"path": "/Documents/a.txt", "exists": true, "entry": {"name": "a.txt", "path": "/Documents/a.txt", "is_dir": false, "size_bytes": 1024, "modified_at": 1700000000123, "etag": "\"1024-1700000000123456789\"", "...": "same fields as a listing entry"}},
+    {"path": "/Documents/gone.txt", "exists": false},
+    {"path": "/Photos", "exists": true, "entry": {"name": "Photos", "is_dir": true, "dir_etag": "...", "...": "..."}}
+  ]
+}
+```
+One result per path, in request order. `entry` is the object a listing gives for that item (without `item_count`). A path that cannot be looked at has `exists: false` and `error`: `invalid_path` (it escapes the storage folder or is malformed) or `permission_denied`; a missing item is just `exists: false`. At most 200 paths (`400` `too_many_paths`); an empty or malformed body is `400` `invalid_request`. The answer carries `X-CloudVault-Epoch` and `X-CloudVault-Seq`, read before any path is looked at. It only reads, although it is a `POST` (the list does not fit in a URL).
 
 ---
 

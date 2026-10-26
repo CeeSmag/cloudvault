@@ -52,6 +52,10 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleListDir(w, r)
 	case subpath == "/changes" && isGetOrHead:
 		s.handleChanges(w, r)
+	case subpath == "/tree" && isGetOrHead:
+		s.handleTree(w, r)
+	case subpath == "/stat" && r.Method == http.MethodPost:
+		s.handleStat(w, r)
 	case (subpath == "/upload" || subpath == "/upload/abort") && (r.Method == http.MethodDelete || (r.Method == http.MethodPost && subpath == "/upload/abort")):
 		s.handleUploadAbort(w, r)
 	case (subpath == "/upload/status" || subpath == "/upload/resume") && isGetOrHead:
