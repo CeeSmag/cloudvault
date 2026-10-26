@@ -195,4 +195,34 @@ changes by ID; give items made offline a temporary local ID that the server's ID
 
 ## Status
 
-- Nothing built yet.
+Updated after each build step (2026-10-27).
+
+### Step 1: the index package (done)
+
+`internal/storage/itemindex` (not wired into the server yet): open, schema, vault ID, ID generation, xattr
+helpers, the start-up walk (`Reconcile`), a cheap trash-only walk (`ReconcileTrash`), the damaged / foreign /
+unclean / no-xattr handling. `modernc.org/sqlite` v1.61.0; the tests also pass with `CGO_ENABLED=0`.
+
+What the code made different from the text above (all additive, none bends a rule):
+
+- **The vault ID is also an xattr on the storage root** (`user.cloudvault.vault`). That is what makes a database
+  "foreign" (its `vault_id` differs from the one on the folder) and what lets a deleted database come back with
+  the same vault ID. If both the xattr and the database are lost the vault ID is new, as risk 2 says.
+- **A trashed tree is one row in state 1; the rows below it stay state 0** and are "in the trash" through their
+  parent chain (`Chain`). Trashing and restoring a folder therefore changes one row, like a rename. Retiring a
+  tree (delete from the trash) retires the rows below it in one recursive statement.
+- **State 3, "lost"**: a row whose name was taken by another item through a change made outside the API. It is
+  not answered, comes back if its ID is found on disk again, and is removed after 30 days like a retired row.
+  (Without it, `mv a c; mv b a` made on the server machine would retire an ID that still exists.)
+- **Symbolic links and special files get no ID** (an xattr cannot be put on a link). Hard links: the second and
+  later names get an ID that lives in the index only (rule 7).
+- **The walk takes a lock hook per batch of 256 entries** (the storage passes `nsMu`), so a rename through the
+  API cannot interleave with the tagging. A `seen` column carries the walk generation, so rows the walk did not
+  meet are retired at the end and rows written by API calls during the walk are not.
+- **Duplicates:** the walk remembers the inode the index had recorded for an ID *before* it rewrites the row,
+  because the first inode met overwrites the row. The earlier one is given a new ID (and its children are
+  re-parented) when the later one is the known owner.
+- **Cheap trash check at every start** (`ReconcileTrash`): the dashboard can empty the trash while the server is
+  off, which a clean shutdown flag would not show.
+- Read-only files (mode 0444) cannot take a user xattr as the owner; the helper makes them writable for the
+  moment of the `setxattr`.
