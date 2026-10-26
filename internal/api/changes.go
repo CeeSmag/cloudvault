@@ -39,6 +39,24 @@ func intParam(w http.ResponseWriter, r *http.Request, name string) (v int64, pre
 	return n, true, true
 }
 
+// Headers that tell a client where in the change journal a read was taken.
+const (
+	headerEpoch = "X-CloudVault-Epoch"
+	headerSeq   = "X-CloudVault-Seq"
+)
+
+// stampJournalPosition adds the journal's epoch and latest sequence number to
+// the response. A handler calls it BEFORE it reads the directory or the file:
+// every change with a number up to that seq was recorded after it reached the
+// disk, so what is read next contains it, and the client can apply the events
+// after that seq on top of what it caches. (A change that lands while the read
+// runs may be in the data and arrive as an event later; events are idempotent.)
+func (s *Server) stampJournalPosition(w http.ResponseWriter) {
+	epoch, seq := s.storage.Journal().State()
+	w.Header().Set(headerEpoch, epoch)
+	w.Header().Set(headerSeq, strconv.FormatInt(seq, 10))
+}
+
 // handleChanges serves the change feed: what changed in the storage folder
 // after the sequence number the client has applied. See docs/client-api.md.
 func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {

@@ -164,6 +164,7 @@ Authorization: Bearer <token>
 #### Response Headers
 - `ETag`: Strong ETag representing the directory's contents.
 - `X-Next-Cursor`: Name of the last item in the page when more items remain (only when `limit` was specified).
+- `X-CloudVault-Epoch` and `X-CloudVault-Seq` (`changes-feed`): the change journal's epoch and latest sequence number **as they were before the directory was read** (also on `304`, and on `GET /api/fs/properties`). The listing is at least as new as that `seq`: every change numbered up to it is already in it. Cache the listing together with these two values, then apply the events of `GET /api/fs/changes?since=<seq>&epoch=<epoch>` on top (section 4.10). A change that happened while the folder was being read can be in the listing and still come as an event later; events are idempotent.
 
 #### Caching with `If-None-Match`
 Clients should cache directory listings and send `If-None-Match: <etag>`. If unchanged, the server returns **HTTP 304 Not Modified** with an empty body:

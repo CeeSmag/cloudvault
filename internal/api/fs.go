@@ -107,6 +107,7 @@ func (s *Server) handleListDir(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.stampJournalPosition(w) // before the directory is read, see there
 	result, nextCursor, listingETag, err := s.storage.ListDir(targetRel, includeItemCount, cursor, limit)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to read directory")
@@ -393,6 +394,7 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 		relPath = "/"
 	}
 
+	s.stampJournalPosition(w) // before the item is read, see there
 	fi, err := s.storage.GetFileInfo(relPath, true)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to get properties")
