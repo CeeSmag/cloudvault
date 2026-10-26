@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"cloudvault/internal/storage/itemindex"
 	"cloudvault/internal/storage/junk"
 )
 
@@ -41,7 +42,9 @@ type Storage struct {
 	lcache      listCache               // see listcache.go
 	dirSeq      dirSeqs                 // see dirseq.go
 	listReads   atomic.Int64
-	snap        snapshots // see rescan.go
+	snap        snapshots                       // see rescan.go
+	idx         atomic.Pointer[itemindex.Index] // item IDs, see itemids.go; nil = off
+	idxState    indexState
 	activeOps   atomic.Int32
 	hooks       atomic.Pointer[TestHooks] // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
@@ -389,7 +392,9 @@ func (s *Storage) Mkdir(ctx context.Context, relPath string) error {
 // CreateFile creates a new file at relPath with the given initial content.
 // The file is created exclusively: an existing item is ErrDestinationExists
 // even if it appeared a moment ago. The content is in memory and small, so the
-// namespace lock is held while it is written.
+// namespace lock is held while it is written. It is written to a hidden temp
+// file, which gets the file's ID, and published with one no-replace rename, so
+// the file is never visible without its content or its ID.
 func (s *Storage) CreateFile(ctx context.Context, relPath string, content []byte) error {
 	destPath, err := s.SafePath(relPath)
 	if err != nil {
@@ -412,27 +417,22 @@ func (s *Storage) CreateFile(ctx context.Context, relPath string, content []byte
 		}
 		defer res.Release()
 	}
-	f, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	var id string
+	tmpPath, err := writeTemp(parent, content, 0644, func(p string) {
+		SetFileCreatedAttr(p, time.Now().UnixMilli())
+		id = s.idxTagFresh(p)
+	})
 	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return ErrDestinationExists
-		}
+		s.noteChurn(destPath) // its temp file came and went in the folder
 		return err
 	}
-	_, werr := f.Write(content)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(destPath)
-		s.noteChurn(destPath) // a partly written file may have been visible
-		return werr
+	if err := s.renameNoReplace(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		s.noteChurn(destPath)
+		return err
 	}
 	s.usageAdded(int64(len(content)))
-	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
+	s.idxPlaceAs(destPath, id)
 	s.record(origin, OpAdd, destPath)
 	return s.syncDirs(parent) // the file's data was flushed above
 }
@@ -457,11 +457,13 @@ func (s *Storage) Rename(ctx context.Context, srcRel, destRel, ifMatch string) (
 	if err := s.checkDirSeq(ctx, srcPath); err != nil {
 		return "", err
 	}
+	id := s.idBefore(srcPath)
 	// The kernel refuses to replace an existing destination, so a rename never
 	// overwrites anything, also when the destination appears at the same moment.
 	if err := s.renameNoReplace(srcPath, destPath); err != nil {
 		return "", err
 	}
+	s.idxPlaceAs(destPath, id) // the ID is kept
 	s.recordRename(OriginFrom(ctx), srcPath, destPath)
 	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
@@ -546,16 +548,20 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 			return nil, err
 		}
 	}
+	// The copy has IDs of its own all the way down (copyTree gave them to every
+	// file and folder as it made them); their rows are written once it is in place.
+	rootID, below := s.idxReadTree(tmpPath)
 
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
-	replaced, _, err = s.commitCopy(tmpPath, finalDest, srcInfo)
+	replaced, _, err = s.commitCopy(tmpPath, finalDest, srcInfo, rootID)
 	if err != nil {
 		_ = os.RemoveAll(tmpPath)
 		s.UsageChanged()
 		s.noteChurn(tmpPath)
 		return nil, err
 	}
+	s.idxPutTree(below)
 	s.record(origin, OpAdd, finalDest)
 	dirs := []string{filepath.Dir(finalDest)}
 	if replaced != nil {
@@ -591,16 +597,20 @@ func (s *Storage) prepareCopy(origin, srcPath, finalDest string, srcInfo os.File
 // commitCopy publishes the finished copy at tmpPath as finalDest. The caller
 // holds nsMu. A file over a file replaces it (the old one goes to the trash);
 // anything else already at finalDest is ErrDestinationExists.
-func (s *Storage) commitCopy(tmpPath, finalDest string, srcInfo os.FileInfo) (*TrashItem, os.FileInfo, error) {
+func (s *Storage) commitCopy(tmpPath, finalDest string, srcInfo os.FileInfo, rootID string) (*TrashItem, os.FileInfo, error) {
 	old, err := os.Lstat(finalDest)
 	switch {
 	case err == nil:
 		if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
 			return nil, nil, ErrDestinationExists
 		}
-		return s.moveReplacing(tmpPath, finalDest, true)
+		return s.moveReplacing(tmpPath, finalDest, true, rootID)
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil, s.renameNoReplace(tmpPath, finalDest)
+		if err := s.renameNoReplace(tmpPath, finalDest); err != nil {
+			return nil, nil, err
+		}
+		s.idxPlaceAs(finalDest, rootID)
+		return nil, nil, nil
 	}
 	return nil, nil, err
 }
@@ -652,7 +662,7 @@ func (s *Storage) copyCounted(srcPath, destPath string) error {
 		return err
 	}
 	defer res.Release()
-	return s.copyTree(srcPath, destPath, res)
+	return s.copyTree(srcPath, destPath, res, idsFresh)
 }
 
 // treeSize adds up the regular files under path (or path itself).
@@ -673,12 +683,25 @@ func treeSize(path string) int64 {
 // preserving modes and timestamps. It is how a move between file systems
 // works, so it does not count against the storage limit (see copyCounted).
 func (s *Storage) CopyInternal(srcPath, destPath string) error {
-	return s.copyTree(srcPath, destPath, nil)
+	return s.copyTree(srcPath, destPath, nil, idsCarry)
 }
 
+// idMode says what a copy does about item IDs.
+type idMode int
+
+const (
+	// idsFresh: the copy is a new item: every file and folder gets a NEW ID,
+	// set as it is made (before its data is flushed).
+	idsFresh idMode = iota
+	// idsCarry: the copy is a move across file systems: every file and folder
+	// keeps the ID it had.
+	idsCarry
+)
+
 // copyTree copies srcPath to destPath, counting what it writes on res (nil:
-// not counted). A file it could not finish is removed.
-func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
+// not counted). A file it could not finish is removed. ids says what the
+// copies do about item IDs.
+func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMode) error {
 	cleanSrc := filepath.Clean(srcPath)
 	cleanDest := filepath.Clean(destPath)
 
@@ -686,6 +709,13 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
 		return ErrCopyIntoSelf
 	}
 
+	tagDst := func(src, dst string) {
+		if ids == idsCarry {
+			s.carryID(src, dst)
+		} else {
+			s.idxTagFresh(dst)
+		}
+	}
 	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time) error {
 		srcF, err := os.Open(src)
 		if err != nil {
@@ -702,6 +732,7 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
 			return err
 		}
 		defer dstF.Close()
+		tagDst(src, dst)
 		if res != nil {
 			s.usageRemoved(replaced)
 		}
@@ -747,7 +778,11 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation) error {
 		d := filepath.Join(destPath, rel)
 
 		if info.IsDir() {
-			return os.MkdirAll(d, info.Mode())
+			if err := os.MkdirAll(d, info.Mode()); err != nil {
+				return err
+			}
+			tagDst(path, d)
+			return nil
 		}
 		return copySingleFile(path, d, info.Mode(), info.ModTime())
 	})
@@ -801,7 +836,7 @@ func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFol
 	} else if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
-	replaced, old, err := s.moveReplacing(srcPath, finalDest, overwrite)
+	replaced, old, err := s.moveReplacing(srcPath, finalDest, overwrite, s.idBefore(srcPath))
 	if err != nil {
 		return "", "", err
 	}
@@ -901,9 +936,14 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 		return err
 	}
 	before, statErr := os.Lstat(fullPath)
+	id := ""
+	if statErr == nil {
+		id = s.idLookup(fullPath)
+	}
 	if statErr == nil {
 		parked := filepath.Join(s.rootDir, deletingDirRel, randomHex(8))
 		if os.MkdirAll(filepath.Dir(parked), 0700) == nil && s.rename(fullPath, parked) == nil {
+			s.idxRetire(id) // for good: this ID is never handed out again
 			s.recordRemoved(origin, fullPath, before)
 			syncErr := s.syncDirs(filepath.Dir(fullPath), filepath.Dir(parked))
 			s.nsMu.Unlock()
@@ -919,6 +959,7 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 		return err
 	}
 	if statErr == nil {
+		s.idxRetire(id)
 		s.recordRemoved(origin, fullPath, before)
 		return s.syncDirs(filepath.Dir(fullPath))
 	}
@@ -998,6 +1039,7 @@ func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 }
 
 // WriteFile atomically writes content to relPath using a temporary file and rename.
+// The new inode carries the ID of the file it replaces.
 func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (newETag string, err error) {
 	fullPath, err := s.SafePath(relPath)
 	if err != nil {
@@ -1025,8 +1067,27 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		}
 		defer res.Release()
 	}
-	if err := WriteFileAtomic(fullPath, content, 0644); err != nil {
+	// The ID of the file being replaced goes onto the temp file before it is
+	// flushed; it is checked again under the namespace lock, because the file
+	// may have been renamed meanwhile.
+	id := ""
+	if existed {
+		id = s.idBefore(fullPath)
+	}
+	tmpPath, err := writeTemp(filepath.Dir(fullPath), content, 0644, func(p string) {
+		if id == "" {
+			id = s.idxTagFresh(p)
+		} else {
+			s.idxTagAs(p, id)
+		}
+	})
+	if err != nil {
 		s.noteChurn(fullPath) // its temp file came and went in the folder
+		return "", err
+	}
+	if err := s.publishSaved(tmpPath, fullPath, &id); err != nil {
+		_ = os.Remove(tmpPath)
+		s.noteChurn(fullPath)
 		return "", err
 	}
 	s.usageAdded(int64(len(content)))
@@ -1040,6 +1101,31 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		s.recordInfo("", op, fullPath, info)
 	}
 	return newETag, nil
+}
+
+// publishSaved renames the flushed temp file over fullPath under the namespace
+// lock and records the ID it carries. id is the ID put on the temp file; when
+// the file at fullPath has another ID by now (it was renamed or replaced since
+// it was read), the temp file is re-tagged first.
+func (s *Storage) publishSaved(tmpPath, fullPath string, id *string) error {
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	if s.ix() != nil {
+		if old, err := os.Lstat(fullPath); err == nil && old.Mode().IsRegular() {
+			if now := s.idBefore(fullPath); now != *id {
+				*id = now
+				s.idxTagAs(tmpPath, now)
+				if err := SyncFile(tmpPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err := s.rename(tmpPath, fullPath); err != nil {
+		return fmt.Errorf("failed to move file into place: %w", err)
+	}
+	s.idxPlaceAs(fullPath, *id)
+	return SyncDir(filepath.Dir(fullPath))
 }
 
 // Search searches for files or directories matching query inside startPath.

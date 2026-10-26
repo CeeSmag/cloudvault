@@ -171,6 +171,7 @@ func (s *Storage) mkdirAll(origin, full string, perm os.FileMode) error {
 	var created []string
 	for i := len(missing) - 1; i >= 0; i-- { // parents first
 		if _, statErr := os.Stat(missing[i]); statErr == nil {
+			s.idxNewDir(missing[i]) // its ID is on disk before the answer
 			s.record(origin, OpAdd, missing[i])
 			created = append(created, missing[i])
 		}
@@ -180,8 +181,13 @@ func (s *Storage) mkdirAll(origin, full string, perm os.FileMode) error {
 	}
 	// Each new folder is an entry of its parent, and the deeper ones are
 	// entries of the new folders: flush the parent of the first and every new
-	// folder (the last one only holds nothing yet).
-	syncErr := s.syncDirs(append([]string{filepath.Dir(created[0])}, created[:len(created)-1]...)...)
+	// folder (the last one only holds nothing yet, but with item IDs on it also
+	// holds the ID just set on it, which must be on disk before the answer).
+	flush := created[:len(created)-1]
+	if s.ix() != nil {
+		flush = created
+	}
+	syncErr := s.syncDirs(append([]string{filepath.Dir(created[0])}, flush...)...)
 	if err == nil {
 		err = syncErr
 	}

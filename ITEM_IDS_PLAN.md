@@ -226,3 +226,53 @@ What the code made different from the text above (all additive, none bends a rul
   off, which a clean shutdown flag would not show.
 - Read-only files (mode 0444) cannot take a user xattr as the owner; the helper makes them writable for the
   moment of the `setxattr`.
+
+### Step 2: every write path assigns, keeps or carries the ID (done)
+
+`internal/storage/itemids.go` holds the hooks; each write path calls them in the same two steps: the ID is read
+(or given) **before** the change (`idBefore`, `idxTagFresh`), the row is written **after** the disk change
+succeeded and under `nsMu` (`idxPlaceAs`, `idxTrashed`, `idxRetire*`). `Storage.OpenIndex` / `CloseIndex` /
+`WaitIndex` / `ItemIDAt` turn it on; **the server (`runServer`) does not open the index yet, that comes with
+step 3**, so nothing in production writes an ID until then. Without `OpenIndex` every hook is a no-op (the
+dashboard's second `Storage` stays that way).
+
+Covered: `Mkdir` / `mkdirAll` / `EnsureDir`, `CreateFile`, `WriteFile`, `MoveUploadIntoPlace` (rename and
+cross-file-system copy; resumed uploads end there too), `Rename`, `Cut` / `moveOne` / `CutMultiple`,
+`moveReplacing` / `moveNew` / `copyThenRemove`, `Copy` / `copyTree` / `CopyMultiple` / `commitCopy`,
+`MoveToTrash` / `putInTrash`, `RestoreTrash`, `restoreReplaced`, `RemovePermanently` / `ReapDeleting`,
+`DeletePermanentlyFromTrash`, `EmptyTrash`, `PurgeExpiredTrash`. `SetTimes` (touch) changes the same inode, so
+the ID stays. A new test (`TestItemIDs_EveryMutationPathHandlesIDsOrIsListed`) fails for any future function
+that changes the storage folder without handling IDs, like the journal test does for events. Grep found no other
+creator/renamer/deleter of items (the API only writes spool, thumbnail, HLS and idempotency files below `.cache`).
+
+What the real code made different or added:
+
+- **`CreateFile` no longer creates the final name directly.** It writes a hidden temp file, tags it, and
+  publishes it with `renameNoReplace` (still exclusive), so the file is never visible without content or ID.
+- **The ID is flushed with the data.** The tag is set before the temp/spool/copy is fsynced (`writeTemp` takes a
+  `tag` callback; copies tag each file as `copyTree` creates it; the upload spool is tagged before `SyncFile`).
+  New folders are fsynced after tagging (with IDs on). Otherwise an xattr set after the fsync could be lost in
+  a power cut after the client had been told the ID.
+- **Carrying across a race:** `WriteFile` and uploads read the old file's ID before the unlocked data write and
+  check it again under `nsMu` right before the rename (re-tag and re-sync only if it changed).
+- **A copy tags its tree as it is made** and reads the IDs back (`idxReadTree`) to write the rows once the
+  copy is published; `copyTree` has a mode: `idsFresh` (copy) or `idsCarry` (move across file systems).
+- **`TrashItem.ItemID` (`item_id`) and `RestoreResult.ItemID`** are already there (manifest field, omitted when
+  empty); they reach the API answers in step 3.
+- **Publish renames go through `s.rename`** (the test-hookable wrapper), which lets a test prove the ID is on
+  the temp file at the moment of the rename.
+- **No directory-level fsync of IDs given lazily** (not part of step 2): IDs given to items that already exist
+  (a legacy item that is renamed) are written but not individually fsynced; step 3 adds a debounced `syncfs`.
+- **Known limits, documented for the README in step 3:** an editor on the server machine that saves by
+  rename-over gives the file a new ID (no xattr on the new inode); hard links share one attribute (rule 7).
+
+Tests (`itemids_test.go`): ID on the temp file at publish; rename, cut, folder rename (children too), move
+across file systems (EXDEV injected); content save, upload over a file, touch; copy (new IDs all the way down,
+originals untouched); move/copy with overwrite (replaced item to the trash with its own ID, restore brings it
+back); trash and restore (also under another name); permanent delete, delete from trash, empty trash and purge
+retire the IDs (never handed out again, `Put` refuses them); 6 goroutines of mixed operations; the same
+without xattrs; reopen without a walk; trash emptied while the server was off; folders made on the way. Every
+scenario ends with `requireIndexMatchesDisk` (same names in every folder, same ID on disk and in the index,
+trash rows match the trash, no lost rows).
+
+Results: `gofmt`, `go vet`, `staticcheck` clean; `go test -race -short ./...` passes; `CGO_ENABLED=0` builds.

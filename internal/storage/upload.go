@@ -387,12 +387,17 @@ func clampUint64(v uint64) int64 {
 // The spool's bytes were counted while they arrived, so moving them changes
 // nothing in the storage folder's total; a file the upload replaces is taken
 // off it.
+//
+// The new file carries the item ID of the file it replaces, else a new one. The
+// ID is put on the spool file before it is flushed, so it is on disk before the
+// file is visible under its name.
 func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	defer func() {
 		if err != nil {
 			s.noteChurn(destFile) // a copy across file systems leaves its temp file here for a moment
 		}
 	}()
+	id := s.uploadID(tmpPath, destFile)
 	if err := SyncFile(tmpPath); err != nil {
 		return err
 	}
@@ -408,9 +413,14 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
 		replaced = old.Size()
 	}
-	err = os.Rename(tmpPath, destFile)
+	if id, err = s.recheckUploadID(tmpPath, destFile, id); err != nil {
+		s.nsMu.Unlock()
+		return err
+	}
+	err = s.rename(tmpPath, destFile)
 	if err == nil {
 		s.usageRemoved(replaced)
+		s.idxPlaceAs(destFile, id)
 		s.nsMu.Unlock()
 		return syncRenameDirs(tmpPath, destFile)
 	}
@@ -437,6 +447,7 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 		return err
 	}
 	tmpCopy := out.Name()
+	s.idxTagAs(tmpCopy, id)
 	_, copyErr := io.Copy(out, src)
 	if copyErr == nil {
 		copyErr = out.Sync()
@@ -450,7 +461,11 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	}
 	if copyErr == nil {
 		s.nsMu.Lock()
-		copyErr = os.Rename(tmpCopy, destFile)
+		if id, copyErr = s.recheckUploadID(tmpCopy, destFile, id); copyErr == nil {
+			if copyErr = s.rename(tmpCopy, destFile); copyErr == nil {
+				s.idxPlaceAs(destFile, id)
+			}
+		}
 		s.nsMu.Unlock()
 	}
 	if copyErr != nil {
@@ -460,6 +475,42 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	_ = os.Remove(tmpPath)
 	s.usageRemoved(replaced)
 	return SyncDir(filepath.Dir(destFile))
+}
+
+// uploadID puts the item ID the upload will have on its spool file and returns
+// it: the ID of the file at destFile when the upload replaces one, else a new
+// one. "" when item IDs are off.
+func (s *Storage) uploadID(tmpPath, destFile string) string {
+	if s.ix() == nil {
+		return ""
+	}
+	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
+		if id := s.idBefore(destFile); id != "" {
+			s.idxTagAs(tmpPath, id)
+			return id
+		}
+	}
+	return s.idxTagFresh(tmpPath)
+}
+
+// recheckUploadID is called under the namespace lock just before the spool file
+// is renamed over destFile: when the file there has another ID than the one the
+// spool carries (it was renamed or replaced since uploadID looked), the spool
+// is re-tagged and flushed again.
+func (s *Storage) recheckUploadID(tmpPath, destFile, id string) (string, error) {
+	if s.ix() == nil {
+		return id, nil
+	}
+	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
+		if now := s.idBefore(destFile); now != "" && now != id {
+			s.idxTagAs(tmpPath, now)
+			if err := SyncFile(tmpPath); err != nil {
+				return id, err
+			}
+			return now, nil
+		}
+	}
+	return id, nil
 }
 
 // syncRenameDirs flushes the directories a rename touched.

@@ -52,33 +52,48 @@ func SyncFile(path string) error {
 // directory is flushed too.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, writeTempPrefix+"*")
+	tmpName, err := writeTemp(dir, data, perm, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	fail := func(err error) error {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return fail(fmt.Errorf("failed to write temp file: %w", err))
-	}
-	if err := tmp.Sync(); err != nil {
-		return fail(fmt.Errorf("failed to sync temp file: %w", err))
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("failed to close temp file: %w", err)
-	}
-	if err := os.Chmod(tmpName, perm); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("failed to set file mode: %w", err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("failed to move file into place: %w", err)
 	}
 	return SyncDir(dir)
+}
+
+// writeTemp writes data to a new hidden temp file in dir, flushes it and sets
+// its mode, and returns its path. The caller renames it into place (or removes
+// it); it is not visible in listings meanwhile. tag, if set, runs on the file
+// before it is flushed, so that an attribute it sets is flushed with the data.
+func writeTemp(dir string, data []byte, perm os.FileMode, tag func(path string)) (string, error) {
+	tmp, err := os.CreateTemp(dir, writeTempPrefix+"*")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) (string, error) {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(fmt.Errorf("failed to write temp file: %w", err))
+	}
+	if tag != nil {
+		tag(tmpName)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(fmt.Errorf("failed to sync temp file: %w", err))
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("failed to close temp file: %w", err)
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("failed to set file mode: %w", err)
+	}
+	return tmpName, nil
 }

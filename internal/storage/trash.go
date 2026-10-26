@@ -17,7 +17,10 @@ import (
 
 // TrashItem represents an item moved to the CloudVault trash folder with its restoration metadata.
 type TrashItem struct {
-	ID           string `json:"id"`
+	ID string `json:"id"`
+	// ItemID is the permanent ID of the trashed file or folder: it keeps it in
+	// the trash and when it is restored (empty without item IDs).
+	ItemID       string `json:"item_id,omitempty"`
 	Name         string `json:"name"`
 	OriginalPath string `json:"original_path"`
 	IsDir        bool   `json:"is_dir"`
@@ -81,10 +84,12 @@ func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch strin
 		size = treeBytes(srcPath, info)
 	}
 
-	item, err := s.putInTrash(srcPath, relPath, info, size, false)
+	id := s.idBefore(srcPath)
+	item, err := s.putInTrash(srcPath, relPath, info, size, false, id)
 	if err != nil {
 		return nil, err
 	}
+	s.idxTrashed(id, item.ID, info.Name(), info.IsDir()) // the ID is kept
 	s.recordRemoved(OriginFrom(ctx), srcPath, info)
 	if err := s.syncDirs(filepath.Dir(srcPath), s.trashDir); err != nil {
 		return nil, err
@@ -110,7 +115,8 @@ func treeBytes(path string, info os.FileInfo) int64 {
 // putInTrash puts the item at srcPath (info is what Stat said about it,
 // sizeBytes its size as treeBytes measures it) into the trash under a new id
 // and returns its manifest. relPath is the path the item had, kept in the
-// manifest for restoring. The callers hold the namespace lock.
+// manifest for restoring; itemID is its permanent ID, kept there too. The
+// callers hold the namespace lock and record the item in the index.
 //
 // The manifest is written first (temp file, rename, fsync): an item is never in
 // the trash without one, and if it cannot be written nothing moves. Then the
@@ -118,7 +124,7 @@ func treeBytes(path string, info os.FileInfo) int64 {
 // when that fails, the manifest is removed again.
 //
 // putInTrash records no journal event; callers record the removal.
-func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeBytes int64, keepSrc bool) (*TrashItem, error) {
+func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeBytes int64, keepSrc bool, itemID string) (*TrashItem, error) {
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
@@ -129,6 +135,7 @@ func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeByte
 	deletedAt := time.Now().Unix()
 	item := TrashItem{
 		ID:           generateTrashID(info.Name()),
+		ItemID:       itemID,
 		Name:         info.Name(),
 		OriginalPath: relPath,
 		IsDir:        info.IsDir(),
@@ -211,6 +218,9 @@ type RestoreResult struct {
 	Path string
 	// Renamed says the original name was taken, so another one was picked.
 	Renamed bool
+	// ItemID is the permanent ID of the restored item: the one it had before it
+	// was trashed (empty without item IDs).
+	ItemID string
 }
 
 // validTrashID reports whether id can be a trash item id: one plain name, so
@@ -283,6 +293,7 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 		renamed = true
 	}
 
+	itemID := s.trashEntryID(id, srcPath, item.ItemID)
 	if err := s.rename(srcPath, destPath); err != nil {
 		if !errors.Is(err, syscall.EXDEV) {
 			return RestoreResult{}, fmt.Errorf("failed to restore file: %w", err)
@@ -292,8 +303,9 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 			return RestoreResult{}, fmt.Errorf("failed to restore file: %w", copyErr)
 		}
 	}
+	s.idxPlaceAs(destPath, itemID) // the ID is kept, also under another name
 	s.record(origin, OpAdd, destPath)
-	res := RestoreResult{Path: s.ToRelPath(destPath), Renamed: renamed}
+	res := RestoreResult{Path: s.ToRelPath(destPath), Renamed: renamed, ItemID: itemID}
 
 	if err := os.Remove(manifestPath); err != nil {
 		log.Printf("Warning: restored %s but could not remove its trash manifest: %v", id, err)
@@ -315,6 +327,7 @@ func (s *Storage) DeletePermanentlyFromTrash(id string) error {
 
 	_ = os.RemoveAll(srcPath)
 	_ = os.Remove(manifestPath)
+	s.idxRetireTrash(id) // for good: the IDs inside are never handed out again
 	s.UsageChanged()
 	return s.syncDirs(s.trashDir)
 }
@@ -336,6 +349,7 @@ func (s *Storage) EmptyTrash() error {
 		p := filepath.Join(s.trashDir, entry.Name())
 		_ = os.RemoveAll(p)
 	}
+	s.idxRetireAllTrash()
 	s.UsageChanged()
 	return nil
 }
@@ -380,6 +394,7 @@ func (s *Storage) PurgeExpiredTrash() int {
 				itemPath := filepath.Join(s.trashDir, itemID)
 				_ = os.RemoveAll(itemPath)
 				_ = os.Remove(manifestPath)
+				s.idxRetireTrash(itemID)
 				purgedCount++
 				s.UsageChanged()
 				log.Printf("[Trash Cleaner] Purged expired trash item: %s (original: %s, deleted: %s)", item.Name, item.OriginalPath, time.Unix(item.DeletedAt, 0).Format(time.RFC3339))
@@ -404,6 +419,7 @@ func (s *Storage) StartTrashCleanerWorker(stopCh <-chan struct{}) {
 			select {
 			case <-ticker.C:
 				s.PurgeExpiredTrash()
+				s.purgeRetiredIDs()
 			case <-stopCh:
 				return
 			}

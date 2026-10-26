@@ -67,6 +67,8 @@ var unjournaled = map[string]string{
 	"internal/storage/storage.go:Storage.commitCopy":               "copyOnto records the copy after the commit",
 	"internal/storage/storage.go:Storage.copyOnto":                 "Copy and CopyMultiple record the copy",
 	"internal/storage/durable.go:WriteFileAtomic":                  "the callers record",
+	"internal/storage/durable.go:writeTemp":                        "the temp file is hidden and not journaled; the callers (CreateFile, WriteFile) publish and record it",
+	"internal/storage/storage.go:Storage.publishSaved":             "WriteFile records the saved file after it",
 	"internal/storage/storage.go:New":                              "creates the root and the trash folder at startup",
 	"internal/storage/storage.go:Storage.CopyInternal":             "a move between file systems or the restore/trash fallback: the caller records the move",
 	"internal/storage/storage.go:Storage.copyTree":                 "the callers (Copy, CopyMultiple, the move fallbacks) record",

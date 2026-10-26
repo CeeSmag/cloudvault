@@ -96,9 +96,13 @@ func (s *Storage) moveNew(srcPath, destPath string) error {
 //     fails the old destination is moved back from the trash and the error is
 //     returned.
 //
+// srcID is the ID of the item being moved (it keeps it; a published copy has a
+// new one). The replaced item goes to the trash with its own ID, and the item
+// that is now at the name has srcID.
+//
 // moveReplacing records no journal events; the caller records the removal of
 // the replaced item (old is what it looked like) and the move.
-func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (replaced *TrashItem, old os.FileInfo, err error) {
+func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool, srcID string) (replaced *TrashItem, old os.FileInfo, err error) {
 	cleanSrc, cleanDest := filepath.Clean(srcPath), filepath.Clean(finalDest)
 	if cleanSrc == cleanDest {
 		return nil, nil, nil // already there
@@ -117,27 +121,34 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (repl
 			return nil, nil, ErrDestinationExists
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil, s.moveNew(cleanSrc, cleanDest)
+		if err := s.moveNew(cleanSrc, cleanDest); err != nil {
+			return nil, nil, err
+		}
+		s.idxPlaceAs(cleanDest, srcID)
+		return nil, nil, nil
 	default:
 		return nil, nil, err
 	}
 
 	rel := s.ToRelPath(cleanDest)
+	oldID := s.idBefore(cleanDest)
 	if old.Mode().IsRegular() && srcInfo.Mode().IsRegular() {
-		if item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true); linkErr == nil {
+		if item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true, oldID); linkErr == nil {
 			// The link must be on disk before the old name is replaced.
 			if err := s.syncDir(s.trashDir); err != nil {
 				s.discardTrashItem(item)
 				return nil, nil, err
 			}
 			if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
+				s.idxTrashed(oldID, item.ID, old.Name(), false)
+				s.idxPlaceAs(cleanDest, srcID)
 				return item, old, nil
 			}
 			s.discardTrashItem(item) // the destination was never touched
 		}
 	}
 
-	item, err := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), false)
+	item, err := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), false, oldID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -147,6 +158,8 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (repl
 		}
 		return nil, nil, err
 	}
+	s.idxTrashed(oldID, item.ID, old.Name(), old.IsDir())
+	s.idxPlaceAs(cleanDest, srcID)
 	return item, old, nil
 }
 
