@@ -45,7 +45,7 @@ func walkOpts(trash ...itemindex.TrashEntry) itemindex.WalkOptions {
 		Skip: func(dir, name string) bool {
 			return name == ".cache" || name == ".trash" || strings.HasPrefix(name, ".cv-")
 		},
-		Trash: func() []itemindex.TrashEntry { return trash },
+		Trash: func() ([]itemindex.TrashEntry, error) { return trash, nil },
 	}
 }
 
@@ -86,7 +86,8 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// pathOf follows the parents of id up to the root and returns the path.
+// pathOf follows the parents of id up to the root and returns the path. The
+// row, and every row above it, must be live (or the root of a trashed tree).
 func pathOf(t *testing.T, x *itemindex.Index, id string) string {
 	t.Helper()
 	chain, ok, err := x.Chain(id)
@@ -95,6 +96,9 @@ func pathOf(t *testing.T, x *itemindex.Index, id string) string {
 	}
 	var parts []string
 	for _, it := range chain {
+		if it.State != itemindex.StateLive && it.State != itemindex.StateTrash {
+			t.Fatalf("pathOf(%s): row %s (%q) is in state %d, not live", id, it.ID, it.Name, it.State)
+		}
 		if it.ParentID == "" {
 			break
 		}
@@ -103,11 +107,20 @@ func pathOf(t *testing.T, x *itemindex.Index, id string) string {
 	return "/" + strings.Join(parts, "/")
 }
 
+// idAt is the ID the item at path carries; its row must be live (or the root of
+// a trashed tree).
 func idAt(t *testing.T, x *itemindex.Index, path string) string {
 	t.Helper()
 	id, err := x.ReadID(path)
 	if err != nil {
 		t.Fatalf("ReadID(%s): %v", path, err)
+	}
+	row, found, err := x.Get(id)
+	if err != nil || !found {
+		t.Fatalf("idAt(%s): no row for %s (found=%v err=%v)", path, id, found, err)
+	}
+	if row.State != itemindex.StateLive && row.State != itemindex.StateTrash {
+		t.Fatalf("idAt(%s): the row of %s is in state %d, not live", path, id, row.State)
 	}
 	return id
 }
@@ -446,6 +459,161 @@ func reopenUnclean(t *testing.T, root string) (*itemindex.Index, *logSink) {
 		t.Fatalf("expected a walk after an unclean close")
 	}
 	return y, sink2
+}
+
+// cp -a of a file into the same folder, the copy sorting before the original:
+// the copy gets a new ID whose row is live, and a second walk leaves it alone.
+func TestReconcile_SameFolderCopyGetsALiveNewID(t *testing.T) {
+	root := t.TempDir()
+	requireXattr(t, root)
+	write(t, filepath.Join(root, "report.txt"), "content")
+	x, _ := openIndex(t, root)
+	reconcile(t, x)
+	idReport := idAt(t, x, filepath.Join(root, "report.txt"))
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(root, "a-copy.txt")
+	if out, err := exec.Command("cp", "-a", filepath.Join(root, "report.txt"), copyPath).CombinedOutput(); err != nil {
+		t.Skipf("cp -a: %v %s", err, out)
+	}
+	if got, err := x.ReadID(copyPath); err != nil || got != idReport {
+		t.Skipf("cp -a did not copy the attribute on this system (got %q)", got)
+	}
+
+	w, _ := reopenUnclean(t, root)
+	reconcile(t, w)
+	idCopy := idAt(t, w, copyPath) // fails when the row is not live
+	if idCopy == idReport {
+		t.Fatalf("the copy kept the id of the original")
+	}
+	if got := idAt(t, w, filepath.Join(root, "report.txt")); got != idReport {
+		t.Errorf("report.txt lost its id: %s, want %s", got, idReport)
+	}
+	if row, ok, _ := w.Child(w.RootID(), "a-copy.txt"); !ok || row.ID != idCopy {
+		t.Errorf("Child(root, a-copy.txt) = %+v ok=%v, want %s", row, ok, idCopy)
+	}
+	if got := pathOf(t, w, idCopy); got != "/a-copy.txt" {
+		t.Errorf("the index puts the copy at %s", got)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	v, _ := reopenUnclean(t, root)
+	res := reconcile(t, v)
+	if got := idAt(t, v, copyPath); got != idCopy {
+		t.Errorf("a second walk changed the copy's id: %s, want %s", got, idCopy)
+	}
+	if res.Duplicates != 0 || res.Tagged != 0 {
+		t.Errorf("a second walk found work to do: %+v", res)
+	}
+}
+
+// A walk that did not see the trash must not retire the trashed trees.
+func TestReconcile_WithoutTheTrashListLeavesTrashRowsAlone(t *testing.T) {
+	root := t.TempDir()
+	requireXattr(t, root)
+	write(t, filepath.Join(root, "keep.txt"), "k")
+	write(t, filepath.Join(root, ".trash", "1_a_dir", "inside.txt"), "i")
+	trash := itemindex.TrashEntry{TrashID: "1_a_dir", Path: filepath.Join(root, ".trash", "1_a_dir")}
+	x, _ := openIndex(t, root)
+	reconcile(t, x, trash)
+	idDir := idAt(t, x, trash.Path)
+	idInside := idAt(t, x, filepath.Join(trash.Path, "inside.txt"))
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	noList := walkOpts()
+	failing := walkOpts()
+	failing.Trash = func() ([]itemindex.TrashEntry, error) { return nil, errors.New("the trash could not be listed") }
+	notListed := map[string]itemindex.WalkOptions{
+		"no lister": func() itemindex.WalkOptions { o := noList; o.Trash = nil; return o }(),
+		"error":     failing,
+	}
+	for name, opts := range notListed {
+		t.Run(name, func(t *testing.T) {
+			y, _ := reopenUnclean(t, root)
+			res, err := y.Reconcile(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Retired != 0 {
+				t.Errorf("retired %d rows although the trash was not listed", res.Retired)
+			}
+			if row, ok, _ := y.Get(idDir); !ok || row.State != itemindex.StateTrash {
+				t.Errorf("the trash root row = %+v ok=%v", row, ok)
+			}
+			if row, ok, _ := y.Get(idInside); !ok || row.State != itemindex.StateLive {
+				t.Errorf("the row below the trash root = %+v ok=%v", row, ok)
+			}
+			if res, err := y.ReconcileTrash(context.Background(), opts); err != nil || res.Retired != 0 {
+				t.Errorf("ReconcileTrash without a list: %+v, %v", res, err)
+			}
+			if row, _, _ := y.Get(idDir); row.State != itemindex.StateTrash {
+				t.Errorf("ReconcileTrash retired the trash root: %+v", row)
+			}
+			if row, _, _ := y.Get(idInside); row.State != itemindex.StateLive {
+				t.Errorf("ReconcileTrash retired the row below the trash root: %+v", row)
+			}
+			if err := y.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Attributes stripped by a copy or a backup restore: the index notices and the
+// walk gives every item back the ID the index holds for it.
+func TestOpen_LostXattrsAreDetectedAndTheIDsRestored(t *testing.T) {
+	root := t.TempDir()
+	requireXattr(t, root)
+	write(t, filepath.Join(root, "docs", "a.txt"), "a")
+	x, _ := openIndex(t, root)
+	reconcile(t, x)
+	idDocs := idAt(t, x, filepath.Join(root, "docs"))
+	idA := idAt(t, x, filepath.Join(root, "docs", "a.txt"))
+	idRoot := x.RootID()
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".cache" {
+			return filepath.SkipDir
+		}
+		for _, name := range []string{itemindex.IDAttr, itemindex.VaultAttr} {
+			if err := unix.Lremovexattr(p, name); err != nil && !errors.Is(err, unix.ENODATA) {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	y, _ := openIndex(t, root)
+	if y.NeedsWalk() != "xattrs-lost" || y.Ready() {
+		t.Fatalf("lost attributes must ask for a walk: reason=%q ready=%v", y.NeedsWalk(), y.Ready())
+	}
+	reconcile(t, y)
+	if got := idAt(t, y, filepath.Join(root, "docs")); got != idDocs {
+		t.Errorf("docs got %s, want its old id %s", got, idDocs)
+	}
+	if got := idAt(t, y, filepath.Join(root, "docs", "a.txt")); got != idA {
+		t.Errorf("docs/a.txt got %s, want its old id %s", got, idA)
+	}
+	if y.RootID() != idRoot {
+		t.Errorf("the storage folder got %s, want its old id %s", y.RootID(), idRoot)
+	}
+	if n, _ := y.Count(itemindex.StateGone); n != 0 {
+		t.Errorf("%d rows were retired although nothing was deleted", n)
+	}
 }
 
 // An ID that was retired is never taken up again, not even from a stale copy.

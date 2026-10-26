@@ -494,23 +494,36 @@ func (s *Storage) uploadID(tmpPath, destFile string) string {
 }
 
 // recheckUploadID is called under the namespace lock just before the spool file
-// is renamed over destFile: when the file there has another ID than the one the
-// spool carries (it was renamed or replaced since uploadID looked), the spool
+// is renamed over destFile, and returns the ID the new file will have. An ID is
+// carried only from the file that is at the name NOW: when that file has another
+// ID than the one the spool carries (it was renamed or replaced since uploadID
+// looked) the spool takes that file's ID; when nothing is at the name any more
+// (the file was trashed, deleted or moved away) and the ID the spool carries
+// belongs to a row of the index, the spool gets a new ID. Either way the spool
 // is re-tagged and flushed again.
 func (s *Storage) recheckUploadID(tmpPath, destFile, id string) (string, error) {
-	if s.ix() == nil {
+	x := s.ix()
+	if x == nil {
 		return id, nil
 	}
+	want := id
 	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
-		if now := s.idBefore(destFile); now != "" && now != id {
-			s.idxTagAs(tmpPath, now)
-			if err := SyncFile(tmpPath); err != nil {
-				return id, err
-			}
-			return now, nil
+		if now := s.idBefore(destFile); now != "" {
+			want = now
+		}
+	} else if id != "" {
+		if _, found, err := x.Get(id); err != nil || found {
+			want = x.NewID()
 		}
 	}
-	return id, nil
+	if want == id {
+		return id, nil
+	}
+	s.idxTagAs(tmpPath, want)
+	if err := SyncFile(tmpPath); err != nil {
+		return id, err
+	}
+	return want, nil
 }
 
 // syncRenameDirs flushes the directories a rename touched.

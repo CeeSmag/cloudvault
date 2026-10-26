@@ -28,7 +28,7 @@ type WalkOptions struct {
 	Lock func() (unlock func())
 	// Trash lists the items of the trash folder. Without it the trash is not
 	// walked.
-	Trash func() []TrashEntry
+	Trash func() ([]TrashEntry, error)
 }
 
 // WalkResult says what a Reconcile did.
@@ -77,6 +77,9 @@ type walker struct {
 	known  map[string]inodeKey
 	res    WalkResult
 	failed error
+	// trashListed says the walk saw the whole trash: only then may it retire
+	// the trashed trees it did not meet.
+	trashListed bool
 }
 
 // Reconcile walks the storage folder and the trash and makes the index agree
@@ -106,8 +109,14 @@ func (x *Index) Reconcile(ctx context.Context, opts WalkOptions) (WalkResult, er
 	if err := w.walkTrash(); err != nil {
 		return w.res, err
 	}
+	sweep := `UPDATE items SET state = 2, gone_at = ?, trash_id = NULL WHERE state IN (0, 1, 3) AND (seen IS NULL OR seen <> ?)`
+	if !w.trashListed {
+		// The trash was not seen: the trashed trees (their roots and what is
+		// below them) are not on the list of what is gone.
+		sweep += ` AND id NOT IN (WITH RECURSIVE trashed(id) AS (SELECT id FROM items WHERE state = 1 UNION SELECT i.id FROM items i JOIN trashed t ON i.parent_id = t.id) SELECT id FROM trashed)`
+	}
 	x.wmu.Lock()
-	res, err := x.db.Exec(`UPDATE items SET state = 2, gone_at = ?, trash_id = NULL WHERE state IN (0, 1, 3) AND (seen IS NULL OR seen <> ?)`, time.Now().Unix(), w.gen)
+	res, err := x.db.Exec(sweep, time.Now().Unix(), w.gen)
 	x.wmu.Unlock()
 	if err != nil {
 		return w.res, fmt.Errorf("retiring the items that are gone: %w", err)
@@ -126,13 +135,18 @@ func (x *Index) Reconcile(ctx context.Context, opts WalkOptions) (WalkResult, er
 // trashed tree that is not there any more is retired, one that has no row gets
 // one. Unlike Reconcile it does not touch the rest of the index, so it is cheap
 // enough for every start (the dashboard can empty the trash while the server is
-// not running).
+// not running). Without a trash list (WalkOptions.Trash unset or failing) it
+// does nothing.
 func (x *Index) ReconcileTrash(ctx context.Context, opts WalkOptions) (WalkResult, error) {
 	start := time.Now()
 	w := x.newWalker(ctx, opts)
 	defer x.walkGen.Store(0)
 	if err := w.walkTrash(); err != nil {
 		return w.res, err
+	}
+	if !w.trashListed {
+		w.res.Elapsed = time.Since(start)
+		return w.res, nil
 	}
 	x.wmu.Lock()
 	rows, err := x.db.Query(`SELECT id FROM items WHERE state = 1 AND (seen IS NULL OR seen <> ?)`, w.gen)
@@ -189,7 +203,13 @@ func (w *walker) walkTrash() error {
 	if w.opts.Trash == nil {
 		return nil
 	}
-	for _, te := range w.opts.Trash() {
+	entries, err := w.opts.Trash()
+	if err != nil {
+		w.x.printf("Item index: the trash could not be listed (%v); its items are left as they are", err)
+		return nil
+	}
+	w.trashListed = true
+	for _, te := range entries {
 		if err := w.ctx.Err(); err != nil {
 			return err
 		}
@@ -242,7 +262,7 @@ func (w *walker) walkDir(dir *occ) error {
 	for start := 0; start < len(names); start += walkBatch {
 		end := min(start+walkBatch, len(names))
 		unlock := w.lock()
-		var items []Item
+		var batch []*occ
 		for _, name := range names[start:end] {
 			p := filepath.Join(dir.path, name)
 			fi, err := os.Lstat(p)
@@ -256,10 +276,16 @@ func (w *walker) walkDir(dir *occ) error {
 			w.seen[o.id] = o
 			dir.kids = append(dir.kids, o)
 			w.res.Items++
-			items = append(items, o.item())
+			batch = append(batch, o)
 			if o.isDir {
 				subdirs = append(subdirs, o)
 			}
+		}
+		// Built only now: identifying a later entry may have given an earlier
+		// one of this batch a new ID (reassign), which its item must carry.
+		items := make([]Item, len(batch))
+		for i, o := range batch {
+			items[i] = o.item()
 		}
 		err := w.x.PutAll(items)
 		unlock()
@@ -322,12 +348,43 @@ func (w *walker) identifyWithInfo(o *occ, fi os.FileInfo) string {
 		}
 		return cur
 	case errors.Is(err, ErrNoID):
+		if id, ok := w.restoreID(o); ok {
+			return id
+		}
 		return w.retag(o)
 	case errors.Is(err, ErrXattrUnsupported):
 		return w.indexOnlyID(o)
 	}
 	x.printf("Item index: could not read the id of %s: %v", o.path, err)
 	return w.indexOnlyID(o)
+}
+
+// restoreID gives an item that carries no ID the one the index holds for the
+// item at its place: the live row, not met yet, at the same parent and name
+// that is of the same kind (for the root of a trashed tree, the trash row of
+// the same trash item). It is how the IDs come back after the attributes were
+// lost (a copy to another file system, a restore from a backup that dropped
+// them). The ID is written to the item again.
+func (w *walker) restoreID(o *occ) (string, bool) {
+	var row Item
+	var ok bool
+	var err error
+	if o.state == StateTrash {
+		row, ok, err = w.x.TrashItem(o.trashID)
+	} else {
+		row, ok, err = w.x.Child(o.parentID, o.name)
+	}
+	if err != nil || !ok || row.IsDir != o.isDir || row.ID == w.x.rootID || w.seen[row.ID] != nil {
+		return "", false
+	}
+	if err := w.x.WriteID(o.path, row.ID); err != nil {
+		if !errors.Is(err, ErrXattrUnsupported) {
+			w.x.printf("Item index: could not give %s back its id: %v", o.path, err)
+		}
+		return "", false
+	}
+	w.res.Tagged++
+	return row.ID, true
 }
 
 // retag gives o a new ID and writes it to the item.
@@ -409,5 +466,8 @@ func (x *Index) reparent(parentID string, ids []string) error {
 			return fmt.Errorf("writing the item index: %w", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("writing the item index: %w", err)
+	}
+	return nil
 }

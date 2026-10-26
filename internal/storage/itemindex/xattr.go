@@ -60,7 +60,9 @@ func (x *Index) ReadID(path string) (string, error) {
 	return v, nil
 }
 
-// setAttr stores a value on the item at path. With create it fails with
+// setAttr stores a value on the item at path. Only ENOTSUP (and EPERM, which
+// symbolic links and special files give) mean "no attributes here"; a full
+// disk or an I/O error is a real error. With create it fails with
 // os.ErrExist when the attribute is already there, so that two processes
 // tagging the same item agree on the first value. An item the owner cannot
 // write (mode 0444) is made writable for the moment.
@@ -86,7 +88,7 @@ func (x *Index) setAttr(path, name, value string, create bool) error {
 		return nil
 	case errors.Is(err, unix.EEXIST):
 		return os.ErrExist
-	case errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EPERM), errors.Is(err, unix.ENOSPC):
+	case errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EPERM):
 		return ErrXattrUnsupported
 	}
 	return fmt.Errorf("setting %s of %s: %w", name, path, err)
@@ -104,25 +106,22 @@ func (x *Index) TagID(path string) (id string, fresh bool, err error) {
 	} else if !errors.Is(err, ErrNoID) {
 		return "", false, err
 	}
-	for range 4 {
-		id = x.newID()
-		switch err := x.setAttr(path, IDAttr, id, true); {
-		case err == nil:
-			return id, true, nil
-		case errors.Is(err, os.ErrExist):
-			if cur, rerr := x.ReadID(path); rerr == nil {
-				return cur, false, nil
-			}
-			// present but not shaped like an ID: replace it
-			if werr := x.WriteID(path, id); werr != nil {
-				return "", false, werr
-			}
-			return id, true, nil
-		default:
-			return "", false, err
+	id = x.newID()
+	switch err := x.setAttr(path, IDAttr, id, true); {
+	case err == nil:
+		return id, true, nil
+	case errors.Is(err, os.ErrExist):
+		if cur, rerr := x.ReadID(path); rerr == nil {
+			return cur, false, nil
 		}
+		// present but not shaped like an ID: replace it
+		if werr := x.WriteID(path, id); werr != nil {
+			return "", false, werr
+		}
+		return id, true, nil
+	default:
+		return "", false, err
 	}
-	return "", false, fmt.Errorf("tagging %s: no free id found", path)
 }
 
 // CopyID copies the ID of the item at src to the item at dst (a move that had

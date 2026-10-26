@@ -209,10 +209,10 @@ func (s *Storage) walkOptions() itemindex.WalkOptions {
 			s.nsMu.Lock()
 			return s.nsMu.Unlock
 		},
-		Trash: func() []itemindex.TrashEntry {
+		Trash: func() ([]itemindex.TrashEntry, error) {
 			items, err := s.ListTrash()
 			if err != nil {
-				return nil
+				return nil, fmt.Errorf("listing the trash: %w", err)
 			}
 			out := make([]itemindex.TrashEntry, 0, len(items))
 			for _, it := range items {
@@ -220,7 +220,7 @@ func (s *Storage) walkOptions() itemindex.WalkOptions {
 					out = append(out, itemindex.TrashEntry{TrashID: it.ID, Path: filepath.Join(s.trashDir, it.ID)})
 				}
 			}
-			return out
+			return out, nil
 		},
 	}
 }

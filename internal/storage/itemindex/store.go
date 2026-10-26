@@ -460,7 +460,10 @@ func (x *Index) SetChangedSeq(seq int64, ids ...string) error {
 			return fmt.Errorf("writing the item index: %w", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("writing the item index: %w", err)
+	}
+	return nil
 }
 
 // Count returns how many rows are in state st.

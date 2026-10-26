@@ -276,3 +276,25 @@ scenario ends with `requireIndexMatchesDisk` (same names in every folder, same I
 trash rows match the trash, no lost rows).
 
 Results: `gofmt`, `go vet`, `staticcheck` clean; `go test -race -short ./...` passes; `CGO_ENABLED=0` builds.
+
+### Review fixes (steps 1 and 2)
+
+An outside review found bugs in steps 1 and 2, each shown by a failing test first:
+
+- **Same-folder duplicate (`cp -a a.txt a-copy.txt`):** the walk's batch kept a copy of the earlier item with the
+  old ID, so it displaced the row of the new ID and the sweep retired it. The batch now builds its rows after the
+  whole batch is identified. The test helpers `pathOf` / `idAt` fail on a row that is not live.
+- **A walk that did not see the trash no longer retires it:** `WalkOptions.Trash` returns `([]TrashEntry, error)`;
+  without it, or on an error (the storage's lister used to return nil for a failed `ListTrash`), the sweep leaves
+  the trash roots and the rows below them alone and `ReconcileTrash` does nothing.
+- **Lost xattrs:** a vault ID in the database with none on a folder that accepts attributes sets the walk reason
+  `xattrs-lost`. In the walk an item without an ID first takes the ID of the live, unseen row at the same
+  parent and name of the same kind (a trash root: the trash row of the same trash item) and writes it back; a new
+  ID is minted only if there is none. The storage root gets its old ID back the same way. A new file made
+  outside the API at the name of a deleted one takes the deleted one's ID at the next walk.
+- **Upload / content save over a file trashed or deleted meanwhile:** the re-check under `nsMu`
+  (`recheckUploadID`, also used by `publishSaved`) carries an ID only from the file at the name now; if nothing is
+  there and the carried ID has a row, the new file gets a fresh ID (re-tagged and re-synced).
+- Smaller: `ENOSPC` on `setxattr` is a real error (only `ENOTSUP` / `EPERM` mean "no attributes"); `go mod tidy`
+  (`modernc.org/sqlite` is a direct dependency); `TagID` lost its one-pass loop; `reparent` and `SetChangedSeq`
+  wrap the `Commit` error with `%w`; the `Open` comment says an unclean database is kept and walked.

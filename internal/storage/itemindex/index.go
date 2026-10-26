@@ -69,7 +69,8 @@ type Index struct {
 	durable bool
 
 	// reason is why the disk has to be walked before the index can be trusted:
-	// "new", "damaged", "foreign", "unclean", "schema"; "" when it need not.
+	// "new", "damaged", "foreign", "unclean", "schema", "xattrs-lost"; "" when it
+	// need not.
 	reason string
 	ready  atomic.Bool
 
@@ -83,8 +84,9 @@ func (x *Index) printf(format string, args ...any) { x.logf(format, args...) }
 
 // Open opens (or creates) the index of the storage folder opts.Root. A missing,
 // damaged or foreign database (its vault ID differs from the one on the storage
-// folder) is replaced by an empty one, and so is one that was not closed
-// cleanly or has another schema; NeedsWalk then says so and the caller runs
+// folder) or one with another schema is replaced by an empty one. One that was
+// not closed cleanly is kept. In all these cases, and when the storage folder
+// lost its extended attributes, NeedsWalk says why and the caller runs
 // Reconcile before it trusts the rows.
 func Open(opts Options) (*Index, error) {
 	if opts.Root == "" {
@@ -336,6 +338,13 @@ func (x *Index) settleVault(diskVault string) error {
 	switch err := x.setAttr(x.root, VaultAttr, vault, false); {
 	case err == nil:
 		x.durable = true
+		if diskVault == "" && dbVault == vault && x.reason == "" {
+			// The database knows this storage folder, the folder has lost its
+			// marks: the items have lost theirs too. The walk gives them back
+			// the IDs the database holds.
+			x.reason = "xattrs-lost"
+			x.printf("Item index: the storage folder lost its extended attributes; the walk restores the item ids from the index")
+		}
 	case errors.Is(err, ErrXattrUnsupported):
 		x.durable = false
 		x.printf("Item index: this file system keeps no user extended attributes; item ids are kept in the index only and last as long as the index does")
@@ -348,13 +357,25 @@ func (x *Index) settleVault(diskVault string) error {
 // settleRoot gives the storage root its ID and its row.
 func (x *Index) settleRoot() error {
 	id := ""
+	saved, _ := x.getMeta("root_id")
 	if x.durable {
-		var err error
-		if id, _, err = x.TagID(x.root); err != nil {
-			return fmt.Errorf("tagging the storage folder: %w", err)
+		cur, err := x.ReadID(x.root)
+		switch {
+		case err == nil:
+			id = cur
+		case errors.Is(err, ErrNoID) && ValidID(saved):
+			// the mark was lost: the folder is the one the index knows
+			if err := x.WriteID(x.root, saved); err != nil {
+				return fmt.Errorf("tagging the storage folder: %w", err)
+			}
+			id = saved
+		default:
+			if id, _, err = x.TagID(x.root); err != nil {
+				return fmt.Errorf("tagging the storage folder: %w", err)
+			}
 		}
-	} else if v, ok := x.getMeta("root_id"); ok && ValidID(v) {
-		id = v
+	} else if ValidID(saved) {
+		id = saved
 	}
 	if id == "" {
 		id = x.newID()

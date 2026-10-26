@@ -1104,23 +1104,18 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 }
 
 // publishSaved renames the flushed temp file over fullPath under the namespace
-// lock and records the ID it carries. id is the ID put on the temp file; when
-// the file at fullPath has another ID by now (it was renamed or replaced since
-// it was read), the temp file is re-tagged first.
+// lock and records the ID it carries. id is the ID put on the temp file; it is
+// checked again (recheckUploadID) because the file at fullPath may have been
+// renamed, replaced, trashed or deleted since it was read, and the temp file is
+// re-tagged if the ID has to change.
 func (s *Storage) publishSaved(tmpPath, fullPath string, id *string) error {
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
-	if s.ix() != nil {
-		if old, err := os.Lstat(fullPath); err == nil && old.Mode().IsRegular() {
-			if now := s.idBefore(fullPath); now != *id {
-				*id = now
-				s.idxTagAs(tmpPath, now)
-				if err := SyncFile(tmpPath); err != nil {
-					return err
-				}
-			}
-		}
+	now, err := s.recheckUploadID(tmpPath, fullPath, *id)
+	if err != nil {
+		return err
 	}
+	*id = now
 	if err := s.rename(tmpPath, fullPath); err != nil {
 		return fmt.Errorf("failed to move file into place: %w", err)
 	}
