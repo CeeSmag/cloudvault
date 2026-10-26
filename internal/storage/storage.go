@@ -32,6 +32,11 @@ type Storage struct {
 	journal        atomic.Pointer[Journal] // see journal_record.go
 	lcache         listCache               // see listcache.go
 	listReads      atomic.Int64
+	snap           snapshots // see rescan.go
+	activeOps      atomic.Int32
+	// rescanAfterRead, set by tests only, runs between a rescan's read of a
+	// folder and its comparison with the snapshot.
+	rescanAfterRead func()
 }
 
 type Options struct {
@@ -265,6 +270,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	// What the cache may store has to be at least as old as this point: an
 	// invalidation after it means the folder changed while it was read.
 	cacheGen := s.lcache.generation()
+	snapGen := s.snap.generation()
 	_, seq := s.Journal().State()
 
 	dirInfo, err := os.Stat(fullPath)
@@ -318,6 +324,8 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Name < result[j].Name
 	})
+	// the whole folder is what the clients now know, whatever page they asked for
+	s.observeListing(cleanListPath(relPath), result, snapGen)
 
 	if cursor != "" {
 		filtered := make([]FileInfo, 0, len(result))

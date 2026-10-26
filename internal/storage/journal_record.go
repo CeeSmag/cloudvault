@@ -81,6 +81,7 @@ func (s *Storage) emit(ev ChangeEvent) {
 	// Cached listings go first: a reader that sees this event's seq must not
 	// still be told that its listing is unchanged.
 	s.invalidateForEvent(ev)
+	s.applySnapshots(ev) // so the rescan does not find this change again
 	s.Journal().Append(ev)
 }
 

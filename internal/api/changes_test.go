@@ -447,3 +447,35 @@ func TestChanges_NothingFromCacheTrashOrTempAreaOverTheAPI(t *testing.T) {
 		t.Fatalf("events = [%s], want none", summary(a.Events))
 	}
 }
+
+func TestChanges_AFileDroppedIntoAListedFolderReachesTheFeedAfterARescan(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	e.ok("POST", "/api/fs/mkdir", `{"path":"/docs"}`)
+	e.ok("POST", "/api/fs/new", `{"path":"/docs","name":"a.txt","type":"file"}`)
+	listing := e.do("GET", "/api/fs/list?path=/docs", "", nil) // a client looks at the folder
+	epoch, base := parseFeedPosition(t, listing)
+
+	if err := os.WriteFile(filepath.Join(e.root, "docs", "dropped.txt"), []byte("outside"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.feed(fmt.Sprintf("?since=%d&epoch=%s", base, epoch)); len(a.Events) != 0 {
+		t.Fatalf("the feed knew about it before any rescan: %s", summary(a.Events))
+	}
+	if res := e.store.RescanOnce(context.Background()); res.Events != 1 {
+		t.Fatalf("rescan result %+v", res)
+	}
+	a := e.feed(fmt.Sprintf("?since=%d&epoch=%s", base, epoch))
+	if summary(a.Events) != "add /docs/dropped.txt" || a.Events[0].Size != 7 || a.Events[0].ETag == "" {
+		t.Fatalf("events = %+v", a.Events)
+	}
+	// the listing the client holds is no longer current
+	if again := e.do("GET", "/api/fs/list?path=/docs", "", map[string]string{"If-None-Match": listing.Header().Get("ETag")}); again.Code != 200 {
+		t.Fatalf("stale ETag answered %d", again.Code)
+	}
+}
+
+func parseFeedPosition(t *testing.T, rec *httptest.ResponseRecorder) (string, int64) {
+	t.Helper()
+	epoch, seq := position(t, rec.Header())
+	return epoch, seq
+}

@@ -229,6 +229,9 @@ func runServer(cfg *config.Config) {
 	stopCleaners := make(chan struct{})
 	store.StartTrashCleanerWorker(stopCleaners)
 	store.StartUsageWorker(stopCleaners)
+	// Files added or removed outside the API reach the change feed through this
+	// periodic look at the folders clients listed recently (0 minutes: off).
+	store.StartRescanWorker(stopCleaners, time.Duration(cfg.RescanMinutes)*time.Minute)
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()

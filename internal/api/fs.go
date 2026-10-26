@@ -17,9 +17,26 @@ import (
 	"cloudvault/internal/storage"
 )
 
+// longFSRoutes are the /api/fs routes that stream, hash, transcode or wait:
+// they do not count as short requests the background rescan makes way for.
+var longFSRoutes = []string{"/upload", "/raw", "/download", "/archive", "/thumbnail", "/video", "/stream",
+	"/changes", "/abort-stream", "/cancel-stream", "/checksum"}
+
+func isShortFSRoute(subpath string) bool {
+	for _, p := range longFSRoutes {
+		if subpath == p || strings.HasPrefix(subpath, p+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	subpath := strings.TrimPrefix(r.URL.Path, "/api/fs")
 	isGetOrHead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if isShortFSRoute(subpath) {
+		defer s.storage.BeginOp()() // the rescan waits while short requests run
+	}
 
 	if subpath == "" || subpath == "/" {
 		if isGetOrHead {

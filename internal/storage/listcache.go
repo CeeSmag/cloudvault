@@ -224,6 +224,7 @@ func (s *Storage) CachedListETag(relPath string, includeItemCount bool, cursor s
 		s.lcache.drop(key, v) // changed behind our back, or gone
 		return "", "", 0, false
 	}
+	s.touchListed(key)
 	return e.etag, e.nextCursor, e.seq, true
 }
 

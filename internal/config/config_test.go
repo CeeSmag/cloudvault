@@ -190,3 +190,27 @@ func TestUploadWorkersInSavedConfigurations(t *testing.T) {
 		t.Errorf("expected upload_workers = 2, got %d", got)
 	}
 }
+
+func TestRescanMinutesDefaultsToFiveAndZeroSwitchesItOff(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := LoadConfig().RescanMinutes; got != 5 {
+		t.Fatalf("default rescan_minutes = %d, want 5", got)
+	}
+
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	// a file written before the setting existed keeps the default
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().RescanMinutes; got != DefaultRescanMinutes {
+		t.Fatalf("rescan_minutes of an older file = %d, want the default", got)
+	}
+	// an explicit 0 is "off", not "missing"
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","rescan_minutes":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().RescanMinutes; got != 0 {
+		t.Fatalf("rescan_minutes: 0 became %d", got)
+	}
+}

@@ -109,7 +109,14 @@ type Config struct {
 	UploadWorkers int `json:"upload_workers,omitempty"`
 	// UploadWorkersMode determines concurrency tuning: "auto" (default) or "manual".
 	UploadWorkersMode string `json:"upload_workers_mode,omitempty"`
+	// RescanMinutes is how often the server reads the folders clients listed in
+	// the last hour again, to put files added or removed outside the API into
+	// the change feed. 0 switches the rescan off.
+	RescanMinutes int `json:"rescan_minutes"`
 }
+
+// DefaultRescanMinutes is the default of Config.RescanMinutes.
+const DefaultRescanMinutes = 5
 
 const (
 	UploadWorkersModeAuto   = "auto"
@@ -220,6 +227,7 @@ func DefaultConfig() *Config {
 		IgnoreOSJunk:      true, // hide desktop junk (Thumbs.db, .DS_Store, ...) and drop it on upload
 		HardwareAccel:     HWAccelAuto,
 		UploadWorkers:     DefaultUploadWorkers(),
+		RescanMinutes:     DefaultRescanMinutes,
 	}
 }
 

@@ -701,7 +701,7 @@ At most 64 requests may be waiting at the same time; further ones are answered `
 `GET /api/fs/list` and `GET /api/fs/properties` carry `X-CloudVault-Epoch` and `X-CloudVault-Seq` (see 4.1). Take them from the response you cache; when you then apply the events after that `seq`, nothing is missed.
 
 #### What the journal does not see
-A change made by the API is recorded before the API answers. A file that someone adds or removes **directly in the storage folder** (not through the API) is found by a periodic rescan of the folders that were listed in the last hour (every 5 minutes by default, configurable by the owner, can be switched off), so such a change reaches the feed with a delay, and only for folders a client has listed. Do not rely on the feed alone for folders nobody lists.
+A change made by the API is recorded before the API answers. A file that someone adds, changes or removes **directly in the storage folder** (not through the API) is found by a periodic rescan: every 5 minutes (the owner's `rescan_minutes` setting; `0` switches it off) the server reads again the folders that a client listed within the last hour and compares them with what it showed (names, kinds, sizes and times). The differences become `add`, `change` and `remove` events, never twice for what the API already recorded. So such a change reaches the feed with a delay of up to the rescan interval, only for folders a client has listed (a folder nobody lists is not watched), and, when the file system is slow, in small batches. A subfolder whose own time changed shows up as a `change` of that folder. Do not rely on the feed alone for folders nobody lists, and list a folder again when you open it after a long time.
 
 ### 4.11. Idempotency Keys (`Idempotency-Key`)
 

@@ -277,6 +277,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
   "tailscale_auth_key": "",
   "tailscale_hostname": "cloudvault",
   "tailscale_https": true,
+  "rescan_minutes": 5,
   "debug": false
 }
 ```
@@ -294,6 +295,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
 | `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |
 | `tailscale_https` | Boolean | Whether to expose auto-managed HTTPS certificates on port 443. |
+| `rescan_minutes` | Integer | How often (default `5`) the server reads the folders that clients listed within the last hour again, to put files added, changed or removed directly in the storage folder (outside the API) into the change feed. `0` switches it off. The rescan works in small batches and waits while API requests run. |
 | `debug` | Boolean | Enables verbose diagnostic logging and telemetry. |
 
 ---
@@ -338,9 +340,10 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/fs/list?path=<DIR>` | Returns directory entries with metadata. Supports `?item_count=1` (opt-in child count), `?limit=N&cursor=str` (alphabetical pagination with `X-Next-Cursor`), and `ETag`/`If-None-Match` caching (304 Not Modified). Child directories carry `dir_etag` (`dir-etag`). |
+| `GET` | `/api/fs/changes?since=<seq>&epoch=<id>&wait=<s>` | Change feed (`changes-feed`): what changed after a sequence number, as `{epoch, seq, events, reset, more}`. Without `since` it only returns the current position; with `wait` (up to 30 s) it holds the request until something changes. `GET /api/fs/list` and `/api/fs/properties` send `X-CloudVault-Epoch` and `X-CloudVault-Seq`. The journal is kept in `<storage>/.cache/journal/changes.log`. |
 | `POST` | `/api/fs/upload` | Multipart file upload (file part named `files`) with client `mtimes` preservation and `conflict=overwrite\|rename\|skip`. Also supports chunked resumable uploads via `Upload-ID` and `Upload-Offset` with 24h idle expiry and double `If-Match` validation. Declare `Upload-Length` and `X-Checksum-Sha256` and the server refuses a short or damaged file (`422 size_mismatch` / `checksum_mismatch`) instead of publishing it. |
 | `GET` | `/api/fs/checksum?path=<FILE>` | SHA-256 of a stored file (`?refresh=1` re-reads it to detect silent damage). Downloads carry `X-Checksum-Sha256` / `Repr-Digest` when it is recorded. |
-| `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`) |
+| `POST` | `/api/fs/new` | Creates empty directory or file (`path`, `type`: "directory"\|"file", `content`). `new`, `mkdir`, `rename`, `copy`, `cut`, the trash routes and `permanent` accept an `Idempotency-Key` header (`idempotency-key`): repeating a request with the same key returns the first answer without doing it again. |
 | `POST` | `/api/fs/rename` | Renames file or directory (`src`, `dest`); honors `If-Match` |
 | `POST` | `/api/fs/copy` | Recursively duplicates file or folder tree with permissions and timestamps; honors `If-Match` |
 | `POST` | `/api/fs/cut` | Moves file or folder (`src`, `dest`); guards against overwrite (409 `destination_exists` unless `"overwrite": true`). Supports batch moves (`paths`) with per-item status; honors `If-Match`. |
