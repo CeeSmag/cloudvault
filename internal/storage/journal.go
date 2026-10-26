@@ -101,6 +101,8 @@ type Journal struct {
 	pending []byte        // encoded lines not yet written to the file
 	file    *journalFile  // nil: memory only
 	waiters atomic.Int32
+	down    chan struct{} // closed when the server starts to shut down
+	downMu  sync.Once
 }
 
 func newEpoch() string {
@@ -112,8 +114,18 @@ func newEpoch() string {
 // NewJournal returns an empty in-memory journal with a new epoch.
 func NewJournal(opts JournalOptions) *Journal {
 	opts = opts.withDefaults()
-	return &Journal{opts: opts, epoch: newEpoch(), changed: make(chan struct{})}
+	return &Journal{opts: opts, epoch: newEpoch(), changed: make(chan struct{}), down: make(chan struct{})}
 }
+
+// WakeWaiters tells every request waiting for news (and every one that starts
+// to wait later) to answer now. The server calls it when it starts to shut
+// down, so that a long-poll does not hold the shutdown for its whole wait; the
+// answer is the usual one (no events, the same epoch and seq) and the client
+// simply asks again. It changes nothing in the journal itself.
+func (j *Journal) WakeWaiters() { j.downMu.Do(func() { close(j.down) }) }
+
+// ShuttingDown is closed once WakeWaiters was called.
+func (j *Journal) ShuttingDown() <-chan struct{} { return j.down }
 
 // State returns the epoch and the latest sequence number.
 func (j *Journal) State() (epoch string, seq int64) {
@@ -206,6 +218,9 @@ func (j *Journal) AcquireWaiter() bool {
 	}
 	return true
 }
+
+// WaitersNow is how many requests are waiting for news right now.
+func (j *Journal) WaitersNow() int { return int(j.waiters.Load()) }
 
 // ReleaseWaiter gives back a place taken by AcquireWaiter.
 func (j *Journal) ReleaseWaiter() { j.waiters.Add(-1) }

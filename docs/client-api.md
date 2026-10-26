@@ -694,6 +694,7 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 - `epoch`: identifies this journal. It is created together with the journal file and **changes when the journal starts over** (file missing or damaged, or the server did not shut down cleanly). Sequence numbers only mean something inside one epoch.
 - `seq`: the latest sequence number. Remember it, or the `seq` of the last event you applied if the answer was cut short (`more`).
 - `events`: events with `seq` greater than `since`, oldest first, at most `limit`. Empty when you are up to date, when you bootstrap, and when `reset` is true.
+- A request with `wait` is answered early, with no events and the same `epoch` and `seq` as before, when the server starts to shut down (restart, update). Treat it like a timeout and ask again (after a short pause, or when the connection fails: the server is coming back). The epoch survives a clean restart, so you do not have to list again.
 - `more`: `true` when there are more events than `limit`; ask again with `since` = the last `seq` you got.
 - `reset`: `true` (with an empty `events`) when you cannot continue from what you have: `epoch` is given and differs, `since` is older than the oldest event the server still keeps (it keeps the latest 50,000), or `since` is greater than the latest `seq`. Throw away what depends on the journal, list again, and start over from `epoch`/`seq` of this answer (or from the headers of your new listing, 4.1).
 

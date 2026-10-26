@@ -320,6 +320,9 @@ func runServer(cfg *config.Config) {
 		<-sigChan
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
 		close(stopCleaners)
+		// Long-polls on /api/fs/changes would hold Shutdown for their whole wait:
+		// answer them first (no events, same epoch and seq; clients ask again).
+		store.WakeJournalWaiters()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(ctx); err != nil {

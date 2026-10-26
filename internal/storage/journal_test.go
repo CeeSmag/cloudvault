@@ -486,3 +486,38 @@ func TestStorage_OpenJournalPutsTheFileInsideHiddenCache(t *testing.T) {
 		t.Fatalf("events = %s", brief(evs))
 	}
 }
+
+func TestJournal_ACleanStopAfterWakingWaitersKeepsTheEpoch(t *testing.T) {
+	st, root := newTestStorage(t)
+	must(t, st.OpenJournal(storage.JournalOptions{}))
+	must(t, st.Mkdir(bg, "/a"))
+	epoch, seq := st.Journal().State()
+
+	// what the server does on SIGTERM: wake the waiters, then close the journal
+	select {
+	case <-st.Journal().ShuttingDown():
+		t.Fatal("shutting down before anyone asked")
+	default:
+	}
+	st.WakeJournalWaiters()
+	st.WakeJournalWaiters() // twice is fine
+	select {
+	case <-st.Journal().ShuttingDown():
+	default:
+		t.Fatal("WakeJournalWaiters did not signal")
+	}
+	must(t, st.CloseJournal())
+
+	st2, err := storage.New(storage.Options{RootDir: root, TrashDir: filepath.Join(root, ".trash")})
+	must(t, err)
+	must(t, st2.OpenJournal(storage.JournalOptions{}))
+	defer st2.CloseJournal()
+	if e2, s2 := st2.Journal().State(); e2 != epoch || s2 != seq {
+		t.Fatalf("after a clean stop and start: epoch %q seq %d, want %q %d", e2, s2, epoch, seq)
+	}
+	select {
+	case <-st2.Journal().ShuttingDown():
+		t.Fatal("the new journal starts out shutting down")
+	default:
+	}
+}

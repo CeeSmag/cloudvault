@@ -96,6 +96,7 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		timer := time.NewTimer(wait)
 		select {
 		case <-res.Wake:
+		case <-j.ShuttingDown(): // the server is stopping: answer now, the client asks again
 		case <-timer.C:
 		case <-r.Context().Done(): // the client went away: nobody is left to answer
 			timer.Stop()

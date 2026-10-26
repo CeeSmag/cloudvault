@@ -35,6 +35,10 @@ func (s *Storage) OpenJournal(opts JournalOptions) error {
 // JournalPath is the journal file of a persistent journal.
 func (s *Storage) JournalPath() string { return filepath.Join(s.rootDir, journalFileRel) }
 
+// WakeJournalWaiters makes the requests waiting on the change feed answer at
+// once (see Journal.WakeWaiters). Call it first when the server shuts down.
+func (s *Storage) WakeJournalWaiters() { s.Journal().WakeWaiters() }
+
 // CloseJournal writes what is queued and marks the journal file closed.
 func (s *Storage) CloseJournal() error { return s.Journal().Close() }
 
