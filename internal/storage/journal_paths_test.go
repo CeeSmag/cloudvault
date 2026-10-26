@@ -52,6 +52,8 @@ var unjournaled = map[string]string{
 	"internal/storage/durable.go:SyncFile":                         "opens the file only to fsync it, nothing changes",
 	"internal/storage/journal.go:Journal.OpenJournalFile":          "the journal's own file in .cache/journal",
 	"internal/storage/journal.go:rewriteJournal":                   "the journal's own file in .cache/journal",
+	"internal/api/idempotency_store.go:idemStore.open":             "the idempotency answers' own file in .cache/idempotency",
+	"internal/api/idempotency_store.go:writeIdemFile":              "the idempotency answers' own file in .cache/idempotency",
 	"internal/storage/durable.go:WriteFileAtomic":                  "the callers record",
 	"internal/storage/storage.go:New":                              "creates the root and the trash folder at startup",
 	"internal/storage/storage.go:Storage.CopyInternal":             "a move between file systems or the restore/trash fallback: the caller records the move",

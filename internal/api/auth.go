@@ -95,6 +95,9 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	if s.storage.GetIgnoreOSJunk() {
 		features = append(features, featureOSJunkFilter)
 	}
+	if s.idem.persistent() {
+		features = append(features, featureIdempotencyPersistent)
+	}
 
 	resp := map[string]any{
 		"app":           "cloudvault",

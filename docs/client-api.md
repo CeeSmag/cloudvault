@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent",
     "tree-listing", "batch-stat"
   ]
 }
@@ -78,6 +78,7 @@ Host: 192.0.2.10:8080
 | `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
 | `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
 | `idempotency-key` | `POST /api/fs/new`, `/mkdir`, `/rename`, `/copy`, `/cut`, the trash routes and `/api/fs/permanent` accept an `Idempotency-Key` header: a repeat of the same request returns the stored answer instead of doing it again. See 4.11. |
+| `idempotency-persistent` | The answers kept for `Idempotency-Key` live 24 hours (up to 20,000 answers / 64 MB of bodies) and survive a server restart, so a queued request can be replayed hours later. Announced only while the server could open its answer file; without it the server keeps them in memory and does not announce the flag. See 4.11. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -735,7 +736,9 @@ Content-Type: application/json
 | Same key, different request | `422` with `{"code": "idempotency_key_reuse"}`. Nothing is carried out. |
 | First request still running | The repeat waits for it and gets its answer (`Idempotent-Replayed: true`). If it is still running after 30 seconds the repeat answers `409` `in_progress` with `Retry-After: 1`. |
 | What is stored | Every answer below `500`, **including refusals** (`404`, `409`, `412`, ...): repeating a refused request with the same key gives the same refusal even if the cause is gone. Use a new key to try again. A `5xx` answer (or a crash) is **not** stored, so a repeat runs the request again. |
-| How long | 10 minutes after the request finished, at most 2,000 keys (the oldest finished one is dropped first). The store lives in memory: a server restart forgets it. Answers larger than 1 MiB are not stored. |
+| How long | Without `idempotency-persistent`: 10 minutes, at most 2,000 keys, in memory (older servers). With it: **24 hours** after the request finished, at most 20,000 answers and 64 MB of stored bodies (the oldest finished one is dropped first), **kept across restarts** in `<storage>/.cache/idempotency/answers.log` (mode 0600, hidden like the journal). Answers larger than 1 MiB are not stored. Requests still running are not saved: a restart in the middle of one forgets it, and the repeat runs it. |
+| Crash window | The file is fsynced in batches of at most 100 ms and when the server stops cleanly. If the machine loses power in the 100 ms after an answer, the answer is missing afterwards and the repeat runs the request again; it then fails the way any repeat does (`409 destination_exists`, `404 not_found`). Treat those as "probably done" when you replay a queue. |
+| Damaged file | A missing or damaged answer file starts empty (a warning is logged); nothing else is affected. |
 | Body size | A request body over 1 MiB on these routes answers `413` `request_too_large`. |
 
 The key is not tied to a user: the server has one master password, so any client holding a session shares the key space. Generate keys that cannot collide.

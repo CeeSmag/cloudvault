@@ -325,6 +325,9 @@ func runServer(cfg *config.Config) {
 		if err := httpServer.Shutdown(ctx); err != nil {
 			diag.LogWarn("SYSTEM", "Requests still running after 5s were cut off: %v", err)
 		}
+		if err := server.CloseIdempotency(); err != nil {
+			diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
+		}
 		if err := store.CloseJournal(); err != nil {
 			diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
 		}

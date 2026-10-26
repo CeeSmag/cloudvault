@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"cloudvault/internal/api"
+	"cloudvault/internal/auth"
+	"cloudvault/internal/config"
 	"cloudvault/internal/storage"
 )
 
@@ -229,4 +233,58 @@ func TestIdempotency_AFailedRunIsNotRememberedSoARepeatRunsAgain(t *testing.T) {
 	if runs.Load() != 2 {
 		t.Fatalf("ran %d times, want 2", runs.Load())
 	}
+}
+
+func TestIdempotency_ReplayWorksAfterAServerRestart(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	body := `{"path":"/","name":"once.txt","type":"file","content":"x"}`
+	first := e.do("POST", "/api/fs/new", body, withKey("queue-1"))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first: HTTP %d: %s", first.Code, first.Body.String())
+	}
+	if ping := pingFeaturesOf(t, e); !contains(ping, "idempotency-persistent") {
+		t.Fatalf("the persistent store is not announced: %v", ping)
+	}
+	if err := e.srv.CloseIdempotency(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new server process on the same storage folder.
+	cfg := config.DefaultConfig()
+	cfg.MasterPassword = "correct-master-password"
+	srv2, err := api.NewServer(api.ServerOptions{Storage: e.store, AuthManager: auth.NewManager(), Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv2.CloseIdempotency() })
+	h2 := srv2.Routes()
+	e2 := &feedEnv{t: t, srv: srv2, store: e.store, handler: h2, token: loginAndGetToken(t, h2, cfg.MasterPassword), root: e.root}
+
+	again := e2.do("POST", "/api/fs/new", body, withKey("queue-1"))
+	if again.Code != http.StatusOK || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("replay after restart: HTTP %d replayed=%q body %s, want %s", again.Code, again.Header().Get("Idempotent-Replayed"), again.Body.String(), first.Body.String())
+	}
+	if rec := e2.do("POST", "/api/fs/new", `{"path":"/","name":"other.txt","type":"file"}`, withKey("queue-1")); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("same key, other request after restart: HTTP %d, want 422", rec.Code)
+	}
+}
+
+func pingFeaturesOf(t *testing.T, e *feedEnv) []string {
+	t.Helper()
+	var res struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(e.do("GET", "/api/ping", "", nil).Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.Features
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

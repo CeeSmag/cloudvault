@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
-	"sync"
 	"time"
 )
 
@@ -17,8 +16,10 @@ import (
 const (
 	idemHeader     = "Idempotency-Key"
 	idemMaxKeyLen  = 128
-	idemTTL        = 10 * time.Minute
-	idemMaxEntries = 2000
+	idemTTL        = 24 * time.Hour
+	idemMaxEntries = 20000
+	// idemMaxBodyBytes bounds the answer bodies kept in the store (memory and file).
+	idemMaxBodyBytes = 64 << 20
 	// idemMaxBody bounds the request bodies of the routes it covers (small JSON).
 	idemMaxBody = 1 << 20
 	// idemMaxStored is the largest answer that is kept; a bigger one is sent but
@@ -27,119 +28,6 @@ const (
 	// idemWait is how long a repeat waits for the request still running.
 	idemWait = 30 * time.Second
 )
-
-// idemResponse is an answer kept for replay: status, the headers the handler
-// set (ETag, Content-Type, ...) and the body.
-type idemResponse struct {
-	status int
-	header http.Header
-	body   []byte
-}
-
-type idemEntry struct {
-	fingerprint string
-	created     time.Time
-	done        chan struct{} // closed when the request finished
-	resp        *idemResponse // nil while running, and after a failed run
-	expires     time.Time
-}
-
-type idemStore struct {
-	mu  sync.Mutex
-	m   map[string]*idemEntry
-	now func() time.Time // time.Now unless a test sets it
-}
-
-type idemState int
-
-const (
-	idemStarted  idemState = iota // the caller runs the request
-	idemRunning                   // another request with this key is running: wait on entry.done
-	idemReplay                    // entry.resp holds the answer
-	idemMismatch                  // the key was used for a different request
-	idemFull                      // too many requests in flight to remember one more
-)
-
-func (st *idemStore) clock() time.Time {
-	if st.now != nil {
-		return st.now()
-	}
-	return time.Now()
-}
-
-// begin looks the key up and, if it is new, registers it as running.
-func (st *idemStore) begin(key, fingerprint string) (*idemEntry, idemState) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	now := st.clock()
-	if st.m == nil {
-		st.m = make(map[string]*idemEntry)
-	}
-	if e, ok := st.m[key]; ok {
-		if e.resp != nil && now.After(e.expires) {
-			delete(st.m, key)
-		} else if e.fingerprint != fingerprint {
-			return e, idemMismatch
-		} else if e.resp != nil {
-			return e, idemReplay
-		} else {
-			return e, idemRunning
-		}
-	}
-	if len(st.m) >= idemMaxEntries && !st.makeRoomLocked(now) {
-		return nil, idemFull
-	}
-	e := &idemEntry{fingerprint: fingerprint, created: now, done: make(chan struct{})}
-	st.m[key] = e
-	return e, idemStarted
-}
-
-// makeRoomLocked drops expired answers, then the oldest finished one. It
-// reports false when every entry is still running.
-func (st *idemStore) makeRoomLocked(now time.Time) bool {
-	var oldestKey string
-	var oldest time.Time
-	for k, e := range st.m {
-		if e.resp == nil {
-			continue
-		}
-		if now.After(e.expires) {
-			delete(st.m, k)
-			continue
-		}
-		if oldestKey == "" || e.created.Before(oldest) {
-			oldestKey, oldest = k, e.created
-		}
-	}
-	if len(st.m) < idemMaxEntries {
-		return true
-	}
-	if oldestKey == "" {
-		return false
-	}
-	delete(st.m, oldestKey)
-	return true
-}
-
-// finish ends a started request: resp is kept for replay, or (nil) the key is
-// forgotten so a repeat runs the request again. Waiters are released either way.
-func (st *idemStore) finish(key string, e *idemEntry, resp *idemResponse) {
-	st.mu.Lock()
-	if resp != nil {
-		e.resp = resp
-		e.expires = st.clock().Add(idemTTL)
-	} else if st.m[key] == e {
-		delete(st.m, key)
-	}
-	st.mu.Unlock()
-	close(e.done)
-}
-
-func (st *idemStore) size() int {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return len(st.m)
-}
 
 // validIdemKey accepts visible ASCII (no space, no control characters), 1 to
 // 128 characters.
@@ -208,8 +96,9 @@ func writeReplay(w http.ResponseWriter, resp *idemResponse) {
 // idempotent makes next honour the Idempotency-Key header. Requests without
 // the header (and GET/HEAD) pass through untouched.
 //
-//   - first request with a key: runs, and its answer is kept for 10 minutes
-//     (not a 5xx answer: the work may not have happened, so a repeat runs it)
+//   - first request with a key: runs, and its answer is kept for 24 hours, also
+//     across a restart (not a 5xx answer: the work may not have happened, so a
+//     repeat runs it)
 //   - same key, same request: the stored answer is returned, nothing runs again;
 //     while the first is still running the repeat waits for it
 //   - same key, different request: 422 idempotency_key_reuse

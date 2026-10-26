@@ -70,6 +70,12 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		onUpdateConfig: opts.OnUpdateConfig,
 	}
 
+	// Answers of requests with an Idempotency-Key survive a restart. Without the
+	// file they are kept in memory only and the feature is not announced.
+	if err := s.OpenIdempotency(); err != nil {
+		diag.LogWarn("SYSTEM", "Idempotency answers are memory-only this run: %v", err)
+	}
+
 	return s, nil
 }
 

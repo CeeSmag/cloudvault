@@ -13,6 +13,11 @@ package api
 // featureOSJunkFilter is announced only while ignore_os_junk is enabled.
 const featureOSJunkFilter = "os-junk-filter"
 
+// featureIdempotencyPersistent is announced while the idempotency answers are
+// saved to disk (24 h, across restarts); without their file the server keeps
+// them in memory only and does not announce it.
+const featureIdempotencyPersistent = "idempotency-persistent"
+
 var advertisedFeatures = []string{
 	"resumable_uploads",
 	"video_streaming",
