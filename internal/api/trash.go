@@ -33,7 +33,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 				WriteError(w, r, http.StatusBadRequest, "Invalid request, id required")
 				return
 			}
-			res, err := s.storage.RestoreTrash(req.ID)
+			res, err := s.storage.RestoreTrash(r.Context(), req.ID)
 			if err != nil {
 				WriteFSError(w, r, err, "Failed to restore item from trash")
 				return
@@ -59,7 +59,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
 
 		if req.Permanent {
-			if err := s.storage.RemovePermanently(req.Path); err != nil {
+			if err := s.storage.RemovePermanently(r.Context(), req.Path); err != nil {
 				WriteFSError(w, r, err, "Failed to delete item")
 				return
 			}
@@ -67,7 +67,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		item, err := s.storage.MoveToTrash(req.Path, ifMatch)
+		item, err := s.storage.MoveToTrash(r.Context(), req.Path, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item to trash")
 			return

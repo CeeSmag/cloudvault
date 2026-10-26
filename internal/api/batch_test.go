@@ -297,3 +297,60 @@ func TestBatch_NeedsAuthentication(t *testing.T) {
 		t.Fatalf("HTTP %d, want 401", rec.Code)
 	}
 }
+
+func TestOrigin_FeedEventsNameTheKeyOfTheRequestThatCausedThem(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	_, base := e.store.Journal().State()
+	since := func() []storage.ChangeEvent {
+		return e.feed(fmt.Sprintf("?since=%d", base)).Events
+	}
+
+	e.ok("POST", "/api/fs/mkdir", `{"path":"/plain"}`) // no key: no origin
+	if rec := e.do("GET", fmt.Sprintf("/api/fs/changes?since=%d", base), "", nil); strings.Contains(rec.Body.String(), `"origin"`) {
+		t.Fatalf("an event without an origin must not carry the field: %s", rec.Body.String())
+	}
+
+	if rec := e.do("POST", "/api/fs/mkdir", `{"path":"/keyed"}`, withKey("single-1")); rec.Code != http.StatusOK {
+		t.Fatalf("HTTP %d", rec.Code)
+	}
+	e.newFile("/", "r.txt", "r")
+	e.do("POST", "/api/fs/rename", `{"src":"/r.txt","dest":"/r2.txt"}`, withKey("single-2"))
+	e.do("POST", "/api/fs/mkdir", `{"path":"/keyed"}`, withKey("single-1")) // replay: nothing new
+	evs := since()
+	got := map[string]string{}
+	for _, ev := range evs {
+		got[ev.Path] = ev.Origin
+	}
+	if got["/plain"] != "" || got["/keyed"] != "single-1" || got["/r2.txt"] != "single-2" || got["/r.txt"] != "" {
+		t.Fatalf("origins = %v (events %v)", got, eventLines(evs))
+	}
+	if len(evs) != 4 { // plain, keyed, r.txt (new file, no key), r2.txt (rename)
+		t.Fatalf("events = %v", eventLines(evs))
+	}
+}
+
+func TestOrigin_BatchOperationsUseTheirOwnKeyElseTheBatchKey(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	_, base := e.store.Journal().State()
+	ans, _ := e.batch(`{"ops":[
+	  {"id":"1","op":"mkdir","path":"/own","key":"op-key"},
+	  {"id":"2","op":"mkdir","path":"/inherited"}]}`, withKey("batch-key"))
+	if ans.Applied != 2 {
+		t.Fatalf("answer = %+v", ans)
+	}
+	got := map[string]string{}
+	for _, ev := range e.feed(fmt.Sprintf("?since=%d", base)).Events {
+		got[ev.Path] = ev.Origin
+	}
+	if got["/own"] != "op-key" || got["/inherited"] != "batch-key" {
+		t.Fatalf("origins = %v", got)
+	}
+
+	// without any key there is no origin
+	ans, _ = e.batch(`{"ops":[{"op":"mkdir","path":"/anon"}]}`, nil)
+	for _, ev := range e.feed(fmt.Sprintf("?since=%d", base)).Events {
+		if ev.Path == "/anon" && ev.Origin != "" {
+			t.Fatalf("origin = %q for a batch without keys", ev.Origin)
+		}
+	}
+}

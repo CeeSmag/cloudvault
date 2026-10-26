@@ -46,6 +46,8 @@ var pingFeatures = []string{
 	"trash-restore-info",
 	// POST /api/fs/batch: up to 500 mkdir/rename/cut/copy/trash operations in order, with per-operation keys
 	"batch-ops",
+	// feed events carry origin: the Idempotency-Key of the request that caused them
+	"event-origin",
 	// the answers of those requests are kept 24 h and survive a restart
 	"idempotency-persistent",
 	// GET /api/fs/tree (paged recursive listing) and POST /api/fs/stat (many paths at once)

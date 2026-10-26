@@ -50,6 +50,7 @@ var advertisedFeatures = []string{
 	"safe-replace",
 	"trash-restore-info",
 	"batch-ops",
+	"event-origin",
 	"tree-listing",
 	"batch-stat",
 }

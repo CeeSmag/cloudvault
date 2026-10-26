@@ -70,7 +70,7 @@ func TestCut_OverwriteMovesTheReplacedFileToTheTrash(t *testing.T) {
 	var etag, replaced string
 	evs := eventsAfter(t, st, func() {
 		var err error
-		etag, replaced, err = st.Cut("/a.txt", "/b.txt", true, "")
+		etag, replaced, err = st.Cut(bg, "/a.txt", "/b.txt", true, "")
 		must(t, err)
 	})
 	if replaced == "" || etag == "" {
@@ -114,7 +114,7 @@ func TestCut_OverwriteIntoFolderReplacesTheFileInside(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "a.txt"), "new")
 	writeText(t, filepath.Join(root, "dir", "a.txt"), "old")
-	_, replaced, err := st.Cut("/a.txt", "/dir", true, "")
+	_, replaced, err := st.Cut(bg, "/a.txt", "/dir", true, "")
 	must(t, err)
 	if replaced == "" || readText(t, filepath.Join(root, "dir", "a.txt")) != "new" || readText(t, filepath.Join(st.TrashDir(), replaced)) != "old" {
 		t.Fatalf("replaced %q", replaced)
@@ -126,7 +126,7 @@ func TestCut_OverwriteFalseRefusesAndChangesNothing(t *testing.T) {
 	writeText(t, filepath.Join(root, "a.txt"), "new")
 	writeText(t, filepath.Join(root, "b.txt"), "old")
 	evs := eventsAfter(t, st, func() {
-		_, replaced, err := st.Cut("/a.txt", "/b.txt", false, "")
+		_, replaced, err := st.Cut(bg, "/a.txt", "/b.txt", false, "")
 		if !errors.Is(err, storage.ErrDestinationExists) || replaced != "" {
 			t.Fatalf("err %v replaced %q, want destination_exists", err, replaced)
 		}
@@ -146,7 +146,7 @@ func TestCut_FailureOfTheSecondStepRestoresTheOldFile(t *testing.T) {
 			failRenameTo(st, filepath.Join(root, "b.txt"), errno)
 
 			evs := eventsAfter(t, st, func() {
-				_, replaced, err := st.Cut("/a.txt", "/b.txt", true, "")
+				_, replaced, err := st.Cut(bg, "/a.txt", "/b.txt", true, "")
 				if err == nil || replaced != "" {
 					t.Fatalf("err %v replaced %q, want the injected failure", err, replaced)
 				}
@@ -172,7 +172,7 @@ func TestCut_OverwriteReplacesAFolderAndRestoresItOnFailure(t *testing.T) {
 	writeText(t, filepath.Join(root, "dst", "src", "old.txt"), "older")
 
 	failRenameTo(st, filepath.Join(root, "dst", "src"), syscall.EACCES)
-	if _, _, err := st.Cut("/src", "/dst", true, ""); err == nil {
+	if _, _, err := st.Cut(bg, "/src", "/dst", true, ""); err == nil {
 		t.Fatal("the injected failure was not reported")
 	}
 	if readText(t, filepath.Join(root, "dst", "src", "old.txt")) != "older" || readText(t, filepath.Join(root, "src", "x.txt")) != "new" || len(trashItems(t, st)) != 0 {
@@ -183,7 +183,7 @@ func TestCut_OverwriteReplacesAFolderAndRestoresItOnFailure(t *testing.T) {
 	}
 
 	st.SetTestHooks(nil)
-	_, replaced, err := st.Cut("/src", "/dst", true, "")
+	_, replaced, err := st.Cut(bg, "/src", "/dst", true, "")
 	must(t, err)
 	if replaced == "" || readText(t, filepath.Join(root, "dst", "src", "x.txt")) != "new" ||
 		readText(t, filepath.Join(st.TrashDir(), replaced, "old.txt")) != "older" {
@@ -200,7 +200,7 @@ func TestCut_AcrossFileSystemsStillReplacesSafely(t *testing.T) {
 	writeText(t, filepath.Join(root, "b.txt"), "old")
 	failRenameTo(st, filepath.Join(root, "b.txt"), syscall.EXDEV) // moving onto b.txt needs a copy
 
-	_, replaced, err := st.Cut("/a.txt", "/b.txt", true, "")
+	_, replaced, err := st.Cut(bg, "/a.txt", "/b.txt", true, "")
 	must(t, err)
 	if readText(t, filepath.Join(root, "b.txt")) != "new" || replaced == "" || readText(t, filepath.Join(st.TrashDir(), replaced)) != "old" {
 		t.Fatal("copy fallback did not replace safely")
@@ -216,7 +216,7 @@ func TestCut_AcrossFileSystemsStillReplacesSafely(t *testing.T) {
 func TestCut_FolderIntoItselfIsRefusedBeforeAnythingMoves(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "d", "sub", "f.txt"), "x")
-	if _, _, err := st.Cut("/d", "/d/sub", true, ""); !errors.Is(err, storage.ErrCopyIntoSelf) {
+	if _, _, err := st.Cut(bg, "/d", "/d/sub", true, ""); !errors.Is(err, storage.ErrCopyIntoSelf) {
 		t.Fatalf("err = %v, want ErrCopyIntoSelf", err)
 	}
 	if readText(t, filepath.Join(root, "d", "sub", "f.txt")) != "x" || len(trashItems(t, st)) != 0 {
@@ -229,7 +229,7 @@ func TestCutMultiple_OverwriteTrashesEachReplacedItem(t *testing.T) {
 	writeText(t, filepath.Join(root, "a.txt"), "A")
 	writeText(t, filepath.Join(root, "b.txt"), "B")
 	writeText(t, filepath.Join(root, "dst", "a.txt"), "oldA")
-	moved, failed, replaced := st.CutMultiple([]string{"/a.txt", "/b.txt"}, "/dst", true)
+	moved, failed, replaced := st.CutMultiple(bg, []string{"/a.txt", "/b.txt"}, "/dst", true)
 	if len(moved) != 2 || len(failed) != 0 || len(replaced) != 1 || replaced["/a.txt"] == "" {
 		t.Fatalf("moved %v failed %v replaced %v", moved, failed, replaced)
 	}
@@ -239,7 +239,7 @@ func TestCutMultiple_OverwriteTrashesEachReplacedItem(t *testing.T) {
 
 	writeText(t, filepath.Join(root, "c.txt"), "C")
 	writeText(t, filepath.Join(root, "dst", "c.txt"), "oldC")
-	moved, failed, replaced = st.CutMultiple([]string{"/c.txt"}, "/dst", false)
+	moved, failed, replaced = st.CutMultiple(bg, []string{"/c.txt"}, "/dst", false)
 	if len(moved) != 0 || len(failed) != 1 || failed[0].Code != "destination_exists" || len(replaced) != 0 {
 		t.Fatalf("without overwrite: moved %v failed %v replaced %v", moved, failed, replaced)
 	}
@@ -252,16 +252,16 @@ func TestRename_NeverReplacesAnExistingItem(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "a.txt"), "A")
 	writeText(t, filepath.Join(root, "b.txt"), "B")
-	if _, err := st.Rename("/a.txt", "/b.txt", ""); !errors.Is(err, storage.ErrDestinationExists) {
+	if _, err := st.Rename(bg, "/a.txt", "/b.txt", ""); !errors.Is(err, storage.ErrDestinationExists) {
 		t.Fatalf("err = %v, want destination_exists", err)
 	}
 	if readText(t, filepath.Join(root, "a.txt")) != "A" || readText(t, filepath.Join(root, "b.txt")) != "B" {
 		t.Fatal("a refused rename changed something")
 	}
-	if _, err := st.Rename("/missing.txt", "/c.txt", ""); !os.IsNotExist(err) {
+	if _, err := st.Rename(bg, "/missing.txt", "/c.txt", ""); !os.IsNotExist(err) {
 		t.Fatalf("missing source: %v", err)
 	}
-	if _, err := st.Rename("/a.txt", "/c.txt", ""); err != nil {
+	if _, err := st.Rename(bg, "/a.txt", "/c.txt", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -274,7 +274,7 @@ func TestCopy_OverFileReplacesAtomicallyAndKeepsTheOldOneInTheTrash(t *testing.T
 	var replaced string
 	evs := eventsAfter(t, st, func() {
 		var err error
-		_, replaced, err = st.Copy("/a.txt", "/b.txt", "")
+		_, replaced, err = st.Copy(bg, "/a.txt", "/b.txt", "")
 		must(t, err)
 	})
 	if replaced == "" || readText(t, filepath.Join(root, "b.txt")) != "new" || readText(t, filepath.Join(root, "a.txt")) != "new" ||
@@ -285,7 +285,7 @@ func TestCopy_OverFileReplacesAtomicallyAndKeepsTheOldOneInTheTrash(t *testing.T
 	wantNoTempFiles(t, root)
 
 	// a plain copy to a new name replaces nothing
-	_, replaced, err := st.Copy("/a.txt", "/c.txt", "")
+	_, replaced, err := st.Copy(bg, "/a.txt", "/c.txt", "")
 	must(t, err)
 	if replaced != "" {
 		t.Fatalf("replaced = %q for a new name", replaced)
@@ -297,7 +297,7 @@ func TestCopy_FailureLeavesTheOldFileAndNoTempFile(t *testing.T) {
 	writeText(t, filepath.Join(root, "a.txt"), "new")
 	writeText(t, filepath.Join(root, "b.txt"), "old")
 	failRenameTo(st, filepath.Join(root, "b.txt"), syscall.EACCES)
-	if _, _, err := st.Copy("/a.txt", "/b.txt", ""); err == nil {
+	if _, _, err := st.Copy(bg, "/a.txt", "/b.txt", ""); err == nil {
 		t.Fatal("the injected failure was not reported")
 	}
 	if readText(t, filepath.Join(root, "b.txt")) != "old" || len(trashItems(t, st)) != 0 {
@@ -310,14 +310,14 @@ func TestCopy_OntoAFolderIsRefusedAndMergesNothing(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "src", "f.txt"), "from src")
 	writeText(t, filepath.Join(root, "parent", "src", "f.txt"), "precious")
-	if _, _, err := st.Copy("/src", "/parent", ""); !errors.Is(err, storage.ErrDestinationExists) {
+	if _, _, err := st.Copy(bg, "/src", "/parent", ""); !errors.Is(err, storage.ErrDestinationExists) {
 		t.Fatalf("err = %v, want destination_exists", err)
 	}
 	if readText(t, filepath.Join(root, "parent", "src", "f.txt")) != "precious" {
 		t.Fatal("a refused folder copy overwrote a file")
 	}
 
-	failed, replaced, err := st.CopyMultiple([]string{"/src"}, "/parent")
+	failed, replaced, err := st.CopyMultiple(bg, []string{"/src"}, "/parent")
 	must(t, err)
 	if len(failed) != 1 || failed[0].Code != "destination_exists" || len(replaced) != 0 {
 		t.Fatalf("CopyMultiple failed %v replaced %v", failed, replaced)
@@ -326,7 +326,7 @@ func TestCopy_OntoAFolderIsRefusedAndMergesNothing(t *testing.T) {
 	// a file over a folder of the same name is refused too
 	writeText(t, filepath.Join(root, "x"), "file")
 	writeText(t, filepath.Join(root, "p2", "x", "inner.txt"), "i")
-	if _, _, err := st.Copy("/x", "/p2", ""); !errors.Is(err, storage.ErrDestinationExists) {
+	if _, _, err := st.Copy(bg, "/x", "/p2", ""); !errors.Is(err, storage.ErrDestinationExists) {
 		t.Fatalf("file over folder: %v", err)
 	}
 }
@@ -336,7 +336,7 @@ func TestCopyMultiple_ReplacedFilesAreNamedByPath(t *testing.T) {
 	writeText(t, filepath.Join(root, "a.txt"), "A")
 	writeText(t, filepath.Join(root, "b.txt"), "B")
 	writeText(t, filepath.Join(root, "dst", "a.txt"), "oldA")
-	failed, replaced, err := st.CopyMultiple([]string{"/a.txt", "/b.txt"}, "/dst")
+	failed, replaced, err := st.CopyMultiple(bg, []string{"/a.txt", "/b.txt"}, "/dst")
 	must(t, err)
 	if len(failed) != 0 || len(replaced) != 1 || readText(t, filepath.Join(st.TrashDir(), replaced["/a.txt"])) != "oldA" ||
 		readText(t, filepath.Join(root, "dst", "a.txt")) != "A" || readText(t, filepath.Join(root, "dst", "b.txt")) != "B" {
@@ -346,7 +346,7 @@ func TestCopyMultiple_ReplacedFilesAreNamedByPath(t *testing.T) {
 
 func mustRestore(t *testing.T, st *storage.Storage, id string) storage.RestoreResult {
 	t.Helper()
-	res, err := st.RestoreTrash(id)
+	res, err := st.RestoreTrash(bg, id)
 	if err != nil {
 		t.Fatal(err)
 	}

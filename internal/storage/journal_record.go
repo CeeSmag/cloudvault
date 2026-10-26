@@ -86,9 +86,9 @@ func (s *Storage) emit(ev ChangeEvent) {
 }
 
 // record journals op for the item at full, with its metadata as it is now.
-func (s *Storage) record(op, full string) {
+func (s *Storage) record(origin, op, full string) {
 	info, _ := os.Stat(full) // gone again already: the event carries the path only
-	s.recordInfo(op, full, info)
+	s.recordInfo(origin, op, full, info)
 }
 
 // noteChurn tells the listing cache that an operation which did not complete
@@ -103,22 +103,24 @@ func (s *Storage) noteChurn(full string) {
 }
 
 // recordInfo is record for a caller that already has the item's metadata.
-func (s *Storage) recordInfo(op, full string, info os.FileInfo) {
+func (s *Storage) recordInfo(origin, op, full string, info os.FileInfo) {
 	if rel, ok := s.journalPath(full); ok {
-		s.emit(eventFor(op, rel, info))
+		ev := eventFor(op, rel, info)
+		ev.Origin = origin
+		s.emit(ev)
 	}
 }
 
 // recordRemoved journals that the item at full is gone; before is what it
 // looked like (nil if unknown).
-func (s *Storage) recordRemoved(full string, before os.FileInfo) {
-	s.recordInfo(OpRemove, full, before)
+func (s *Storage) recordRemoved(origin, full string, before os.FileInfo) {
+	s.recordInfo(origin, OpRemove, full, before)
 }
 
 // recordRename journals one rename event for the moved root, however many
 // items are below it. A move between a journaled and an unjournaled place
 // (into the trash folder) is a remove or an add for the journaled side.
-func (s *Storage) recordRename(from, to string) {
+func (s *Storage) recordRename(origin, from, to string) {
 	if filepath.Clean(from) == filepath.Clean(to) {
 		return
 	}
@@ -129,16 +131,21 @@ func (s *Storage) recordRename(from, to string) {
 	case fromOK && toOK:
 		ev := eventFor(OpRename, toRel, info)
 		ev.From = fromRel
+		ev.Origin = origin
 		s.emit(ev)
 	case fromOK:
-		s.emit(eventFor(OpRemove, fromRel, info))
+		ev := eventFor(OpRemove, fromRel, info)
+		ev.Origin = origin
+		s.emit(ev)
 	case toOK:
-		s.emit(eventFor(OpAdd, toRel, info))
+		ev := eventFor(OpAdd, toRel, info)
+		ev.Origin = origin
+		s.emit(ev)
 	}
 }
 
 // mkdirAll is os.MkdirAll that journals an add for every folder it creates.
-func (s *Storage) mkdirAll(full string, perm os.FileMode) error {
+func (s *Storage) mkdirAll(origin, full string, perm os.FileMode) error {
 	var missing []string
 	for p := filepath.Clean(full); ; p = filepath.Dir(p) {
 		if _, err := os.Stat(p); err == nil {
@@ -153,7 +160,7 @@ func (s *Storage) mkdirAll(full string, perm os.FileMode) error {
 	var created []string
 	for i := len(missing) - 1; i >= 0; i-- { // parents first
 		if _, statErr := os.Stat(missing[i]); statErr == nil {
-			s.record(OpAdd, missing[i])
+			s.record(origin, OpAdd, missing[i])
 			created = append(created, missing[i])
 		}
 	}
@@ -173,7 +180,7 @@ func (s *Storage) mkdirAll(full string, perm os.FileMode) error {
 // EnsureDir creates the folder at the absolute path full and its parents,
 // journaling the ones it creates. Uploads use it for their destination.
 func (s *Storage) EnsureDir(full string) error {
-	return s.mkdirAll(full, 0755)
+	return s.mkdirAll("", full, 0755)
 }
 
 // RecordUpload journals a finished upload: a change when it replaced a file
@@ -184,5 +191,5 @@ func (s *Storage) RecordUpload(destFile string, replaced bool) {
 	if replaced {
 		op = OpChange
 	}
-	s.record(op, destFile)
+	s.record("", op, destFile)
 }

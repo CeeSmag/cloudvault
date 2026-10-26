@@ -34,7 +34,7 @@ func TestStorage_BasicCRUD(t *testing.T) {
 	_ = tmp
 
 	// Mkdir
-	err := store.Mkdir("/documents")
+	err := store.Mkdir(bg, "/documents")
 	if err != nil {
 		t.Fatalf("Mkdir failed: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestStorage_BasicCRUD(t *testing.T) {
 
 	// CreateFile
 	content := []byte("hello world")
-	err = store.CreateFile("/documents/test.txt", content)
+	err = store.CreateFile(bg, "/documents/test.txt", content)
 	if err != nil {
 		t.Fatalf("CreateFile failed: %v", err)
 	}
@@ -129,10 +129,10 @@ func TestStorage_SafePathDotsInsideNames(t *testing.T) {
 func TestStorage_ListDirAndPaging(t *testing.T) {
 	store, _ := newTestStorage(t)
 
-	_ = store.Mkdir("/dir")
-	_ = store.CreateFile("/dir/a.txt", []byte("a"))
-	_ = store.CreateFile("/dir/b.txt", []byte("b"))
-	_ = store.CreateFile("/dir/c.txt", []byte("c"))
+	_ = store.Mkdir(bg, "/dir")
+	_ = store.CreateFile(bg, "/dir/a.txt", []byte("a"))
+	_ = store.CreateFile(bg, "/dir/b.txt", []byte("b"))
+	_ = store.CreateFile(bg, "/dir/c.txt", []byte("c"))
 
 	// List with item count
 	items, nextCursor, etag, err := store.ListDir("/dir", true, "", 2)
@@ -168,10 +168,10 @@ func TestStorage_ListDirAndPaging(t *testing.T) {
 func TestStorage_RenameCopyCut(t *testing.T) {
 	store, _ := newTestStorage(t)
 
-	_ = store.CreateFile("/original.txt", []byte("data"))
+	_ = store.CreateFile(bg, "/original.txt", []byte("data"))
 
 	// Rename
-	_, err := store.Rename("/original.txt", "/renamed.txt", "")
+	_, err := store.Rename(bg, "/original.txt", "/renamed.txt", "")
 	if err != nil {
 		t.Fatalf("Rename failed: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 	}
 
 	// Copy
-	_, _, err = store.Copy("/renamed.txt", "/copied.txt", "")
+	_, _, err = store.Copy(bg, "/renamed.txt", "/copied.txt", "")
 	if err != nil {
 		t.Fatalf("Copy failed: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 	}
 
 	// Cut
-	_, _, err = store.Cut("/copied.txt", "/moved.txt", false, "")
+	_, _, err = store.Cut(bg, "/copied.txt", "/moved.txt", false, "")
 	if err != nil {
 		t.Fatalf("Cut failed: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 	}
 
 	// Copy into self should fail
-	_ = store.Mkdir("/folder")
+	_ = store.Mkdir(bg, "/folder")
 	err = store.CopyInternal(filepath.Join(store.RootDir(), "folder"), filepath.Join(store.RootDir(), "folder", "sub"))
 	if err != storage.ErrCopyIntoSelf {
 		t.Fatalf("Expected ErrCopyIntoSelf, got: %v", err)
@@ -208,10 +208,10 @@ func TestStorage_RenameCopyCut(t *testing.T) {
 func TestStorage_TrashOperations(t *testing.T) {
 	store, _ := newTestStorage(t)
 
-	_ = store.CreateFile("/to_delete.txt", []byte("delete me"))
+	_ = store.CreateFile(bg, "/to_delete.txt", []byte("delete me"))
 
 	// Move to trash
-	item, err := store.MoveToTrash("/to_delete.txt", "")
+	item, err := store.MoveToTrash(bg, "/to_delete.txt", "")
 	if err != nil {
 		t.Fatalf("MoveToTrash failed: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestStorage_TrashOperations(t *testing.T) {
 	}
 
 	// Restore from trash
-	_, err = store.RestoreTrash(item.ID)
+	_, err = store.RestoreTrash(bg, item.ID)
 	if err != nil {
 		t.Fatalf("RestoreTrash failed: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestStorage_TrashOperations(t *testing.T) {
 	}
 
 	// Move to trash again and permanently delete
-	item2, err := store.MoveToTrash("/to_delete.txt", "")
+	item2, err := store.MoveToTrash(bg, "/to_delete.txt", "")
 	if err != nil {
 		t.Fatalf("MoveToTrash 2 failed: %v", err)
 	}
@@ -255,10 +255,10 @@ func TestStorage_TrashOperations(t *testing.T) {
 	}
 
 	// Empty trash
-	_ = store.CreateFile("/empty1.txt", []byte("1"))
-	_ = store.CreateFile("/empty2.txt", []byte("2"))
-	_, _ = store.MoveToTrash("/empty1.txt", "")
-	_, _ = store.MoveToTrash("/empty2.txt", "")
+	_ = store.CreateFile(bg, "/empty1.txt", []byte("1"))
+	_ = store.CreateFile(bg, "/empty2.txt", []byte("2"))
+	_, _ = store.MoveToTrash(bg, "/empty1.txt", "")
+	_, _ = store.MoveToTrash(bg, "/empty2.txt", "")
 	err = store.EmptyTrash()
 	if err != nil {
 		t.Fatalf("EmptyTrash failed: %v", err)
@@ -272,9 +272,9 @@ func TestStorage_TrashOperations(t *testing.T) {
 func TestStorage_StatsAndTotals(t *testing.T) {
 	store, _ := newTestStorage(t)
 
-	_ = store.Mkdir("/sub")
-	_ = store.CreateFile("/sub/f1.txt", []byte("12345"))
-	_ = store.CreateFile("/sub/f2.txt", []byte("1234567890"))
+	_ = store.Mkdir(bg, "/sub")
+	_ = store.CreateFile(bg, "/sub/f1.txt", []byte("12345"))
+	_ = store.CreateFile(bg, "/sub/f2.txt", []byte("1234567890"))
 
 	totalBytes, fileCount, dirCount := store.VaultTotals()
 	if totalBytes != 15 || fileCount != 2 || dirCount != 1 {
@@ -293,8 +293,8 @@ func TestStorage_StatsAndTotals(t *testing.T) {
 func TestStorage_ZipArchive(t *testing.T) {
 	store, _ := newTestStorage(t)
 
-	_ = store.CreateFile("/file1.txt", []byte("content 1"))
-	_ = store.CreateFile("/file2.txt", []byte("content 2"))
+	_ = store.CreateFile(bg, "/file1.txt", []byte("content 1"))
+	_ = store.CreateFile(bg, "/file2.txt", []byte("content 2"))
 
 	var buf bytes.Buffer
 	err := store.WriteZipArchive(&buf, []string{"/file1.txt", "/file2.txt"})
@@ -370,10 +370,10 @@ func TestStorage_ConflictResolution(t *testing.T) {
 // what that warning rests on.
 func TestStorage_DirETagDescribesOnlyTheFoldersOwnEntry(t *testing.T) {
 	store, root := newTestStorage(t)
-	must(t, store.Mkdir("/top"))
-	must(t, store.Mkdir("/top/sub"))
-	must(t, store.CreateFile("/top/sub/deep.txt", []byte("one")))
-	must(t, store.CreateFile("/top/file.txt", []byte("one")))
+	must(t, store.Mkdir(bg, "/top"))
+	must(t, store.Mkdir(bg, "/top/sub"))
+	must(t, store.CreateFile(bg, "/top/sub/deep.txt", []byte("one")))
+	must(t, store.CreateFile(bg, "/top/file.txt", []byte("one")))
 
 	age := func() {
 		old := time.Now().Add(-time.Hour)
@@ -406,7 +406,7 @@ func TestStorage_DirETagDescribesOnlyTheFoldersOwnEntry(t *testing.T) {
 	}
 
 	// an entry added to /top/sub moves that folder's tag, but not its parent's
-	must(t, store.CreateFile("/top/sub/another.txt", nil))
+	must(t, store.CreateFile(bg, "/top/sub/another.txt", nil))
 	if got := dirETag("/top/sub"); got == sub {
 		t.Fatal("dir_etag of /top/sub did not move when an entry was added to it")
 	}
@@ -415,7 +415,7 @@ func TestStorage_DirETagDescribesOnlyTheFoldersOwnEntry(t *testing.T) {
 	}
 
 	// an entry added directly in /top moves it
-	must(t, store.CreateFile("/top/direct.txt", nil))
+	must(t, store.CreateFile(bg, "/top/direct.txt", nil))
 	if got := dirETag("/top"); got == top {
 		t.Fatal("dir_etag of /top did not move when an entry was added to it")
 	}

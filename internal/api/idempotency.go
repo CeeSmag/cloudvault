@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"cloudvault/internal/storage"
 )
 
 // Idempotency-Key support (`idempotency-key` in /api/ping): a client that did
@@ -151,8 +153,10 @@ func (s *Server) idempotent(next http.HandlerFunc) http.HandlerFunc {
 				}
 			}
 
-			// idemStarted: run the request and keep its answer.
+			// idemStarted: run the request and keep its answer. The key is the
+			// origin of the journal events the request causes.
 			r.Body = io.NopCloser(bytes.NewReader(body))
+			r = r.WithContext(storage.WithOrigin(r.Context(), key))
 			cw := &captureWriter{header: make(http.Header)}
 			var kept *idemResponse
 			func() {

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -39,7 +40,7 @@ func (s *Storage) getTrashManifestPath(id string) string {
 }
 
 // MoveToTrash moves an item at relPath into the trash directory and writes its metadata manifest.
-func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error) {
+func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch string) (*TrashItem, error) {
 	srcPath, err := s.SafePath(relPath)
 	if err != nil {
 		return nil, err
@@ -81,7 +82,7 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 	if err != nil {
 		return nil, err
 	}
-	s.recordRemoved(srcPath, info)
+	s.recordRemoved(OriginFrom(ctx), srcPath, info)
 	if err := s.syncDirs(filepath.Dir(srcPath), s.trashDir); err != nil {
 		return nil, err
 	}
@@ -218,7 +219,7 @@ func validTrashID(id string) bool {
 // RestoreTrash restores an item from the trash back to its original location.
 // An unknown id is ErrNotFound. When the original name is taken the item comes
 // back under another name (name_restored_<time>.ext) and Renamed says so.
-func (s *Storage) RestoreTrash(id string) (RestoreResult, error) {
+func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, error) {
 	if !validTrashID(id) {
 		return RestoreResult{}, ErrNotFound
 	}
@@ -255,7 +256,8 @@ func (s *Storage) RestoreTrash(id string) (RestoreResult, error) {
 	}
 
 	parentDir := filepath.Dir(destPath)
-	if err := s.mkdirAll(parentDir, 0755); err != nil {
+	origin := OriginFrom(ctx)
+	if err := s.mkdirAll(origin, parentDir, 0755); err != nil {
 		return RestoreResult{}, fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
@@ -287,7 +289,7 @@ func (s *Storage) RestoreTrash(id string) (RestoreResult, error) {
 			return RestoreResult{}, fmt.Errorf("failed to restore file: %w", copyErr)
 		}
 	}
-	s.record(OpAdd, destPath)
+	s.record(origin, OpAdd, destPath)
 	res := RestoreResult{Path: s.ToRelPath(destPath), Renamed: renamed}
 
 	if err := os.Remove(manifestPath); err != nil {

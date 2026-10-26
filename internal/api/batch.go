@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"cloudvault/internal/storage"
 )
 
 // POST /api/fs/batch (`batch-ops`): many namespace operations in one request,
@@ -157,6 +159,9 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 			"key must be 1 to 128 visible ASCII characters")
 	}
 	body, _ := json.Marshal(payload)
+	if op.Key != "" {
+		ctx = storage.WithOrigin(ctx, op.Key) // else the batch's own key (from the context), if it has one
+	}
 	sub, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		return failedBatchResult(res, http.StatusBadRequest, "invalid_request", "Invalid operation")

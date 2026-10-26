@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,7 +171,7 @@ func TestMeasureVaultCountsFilesAndTrashSeparately(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"gone.bin", "also.bin"} {
-		if _, err := st.MoveToTrash(name, ""); err != nil {
+		if _, err := st.MoveToTrash(context.Background(), name, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +199,7 @@ func TestEmptyTrashWithoutAServiceDeletesOnlyTheTrash(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.MoveToTrash("gone.bin", ""); err != nil {
+	if _, err := st.MoveToTrash(context.Background(), "gone.bin", ""); err != nil {
 		t.Fatal(err)
 	}
 

@@ -93,24 +93,24 @@ func TestRescan_DoesNotReportWhatTheAPIAlreadyRecorded(t *testing.T) {
 	listed(t, st, "/", "/d", "/d/sub", "/other")
 
 	api := eventsAfter(t, st, func() {
-		must(t, st.CreateFile("/d/created.txt", []byte("c")))
+		must(t, st.CreateFile(bg, "/d/created.txt", []byte("c")))
 		_, err := st.WriteFile("/d/a.txt", []byte("rewritten"), "")
 		must(t, err)
-		_, err = st.Rename("/d/created.txt", "/d/renamed.txt", "")
+		_, err = st.Rename(bg, "/d/created.txt", "/d/renamed.txt", "")
 		must(t, err)
-		must(t, st.Mkdir("/d/newdir"))
-		must(t, st.CreateFile("/d/sub/deep.txt", []byte("deep")))
-		_, _, err = st.Copy("/d/sub", "/other", "")
+		must(t, st.Mkdir(bg, "/d/newdir"))
+		must(t, st.CreateFile(bg, "/d/sub/deep.txt", []byte("deep")))
+		_, _, err = st.Copy(bg, "/d/sub", "/other", "")
 		must(t, err)
-		_, _, err = st.Cut("/other/o.txt", "/d", false, "")
+		_, _, err = st.Cut(bg, "/other/o.txt", "/d", false, "")
 		must(t, err)
 		_, _, err = st.SetTimes("/d/a.txt", 0, 1_600_000_000_000, "")
 		must(t, err)
-		item, err := st.MoveToTrash("/d/renamed.txt", "")
+		item, err := st.MoveToTrash(bg, "/d/renamed.txt", "")
 		must(t, err)
 		mustRestore(t, st, item.ID)
-		must(t, st.RemovePermanently("/d/sub/s.txt"))
-		_, err = st.Rename("/d/newdir", "/d/moved-dir", "")
+		must(t, st.RemovePermanently(bg, "/d/sub/s.txt"))
+		_, err = st.Rename(bg, "/d/newdir", "/d/moved-dir", "")
 		must(t, err)
 	})
 	if len(api) < 10 {
@@ -171,17 +171,17 @@ func TestRescan_ReadsRacingWithAPIChangesNeverBreaksTheJournal(t *testing.T) {
 			defer writers.Done()
 			for i := 0; i < 60; i++ {
 				name := d + "/f" + string(rune('a'+w)) + "-" + string(rune('A'+i%26)) + string(rune('0'+i/26))
-				if err := st.CreateFile(name, []byte("x")); err != nil {
+				if err := st.CreateFile(bg, name, []byte("x")); err != nil {
 					t.Error(err)
 					return
 				}
 				if i%3 == 0 {
-					if _, err := st.Rename(name, name+".r", ""); err != nil {
+					if _, err := st.Rename(bg, name, name+".r", ""); err != nil {
 						t.Error(err)
 					}
 				}
 				if i%5 == 0 {
-					if err := st.RemovePermanently(d + "/seed.txt"); err != nil {
+					if err := st.RemovePermanently(bg, d+"/seed.txt"); err != nil {
 						t.Error(err)
 					}
 				}

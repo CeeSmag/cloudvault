@@ -51,6 +51,10 @@ type ChangeEvent struct {
 	Size    int64  `json:"size"`
 	MtimeMs int64  `json:"mtime_ms"`
 	ETag    string `json:"etag,omitempty"`
+	// Origin is the Idempotency-Key of the request that caused the change (a
+	// batch operation: its own key, else the batch's); empty for changes found
+	// by the rescan or made by uploads and saves.
+	Origin string `json:"origin,omitempty"`
 }
 
 // JournalOptions tunes the journal; zero values mean the defaults.

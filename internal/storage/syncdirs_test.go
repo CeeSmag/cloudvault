@@ -63,38 +63,38 @@ func TestDurability_EachOperationFlushesTheFoldersItTouched(t *testing.T) {
 	}
 
 	// a new folder is an entry of its parent; deeper new folders are entries of the new ones
-	step("mkdir /a", "/", func() { must(t, st.Mkdir("/a")) })
-	step("mkdir /a/b/c", "/a /a/b", func() { must(t, st.Mkdir("/a/b/c")) })
-	step("mkdir /a/d", "/a", func() { must(t, st.Mkdir("/a/d")) })
-	step("new file", "/a", func() { must(t, st.CreateFile("/a/f.txt", []byte("x"))) })
-	step("new file in new folder", "/ /n", func() { must(t, st.CreateFile("/n/g.txt", []byte("x"))) })
-	step("rename in one folder", "/a", func() { _, err := st.Rename("/a/f.txt", "/a/h.txt", ""); must(t, err) })
-	step("rename across folders", "/a /a/d", func() { _, err := st.Rename("/a/h.txt", "/a/d/h.txt", ""); must(t, err) })
-	step("cut into a folder", "/a/b /a/d", func() { _, _, err := st.Cut("/a/d/h.txt", "/a/b", false, ""); must(t, err) })
+	step("mkdir /a", "/", func() { must(t, st.Mkdir(bg, "/a")) })
+	step("mkdir /a/b/c", "/a /a/b", func() { must(t, st.Mkdir(bg, "/a/b/c")) })
+	step("mkdir /a/d", "/a", func() { must(t, st.Mkdir(bg, "/a/d")) })
+	step("new file", "/a", func() { must(t, st.CreateFile(bg, "/a/f.txt", []byte("x"))) })
+	step("new file in new folder", "/ /n", func() { must(t, st.CreateFile(bg, "/n/g.txt", []byte("x"))) })
+	step("rename in one folder", "/a", func() { _, err := st.Rename(bg, "/a/f.txt", "/a/h.txt", ""); must(t, err) })
+	step("rename across folders", "/a /a/d", func() { _, err := st.Rename(bg, "/a/h.txt", "/a/d/h.txt", ""); must(t, err) })
+	step("cut into a folder", "/a/b /a/d", func() { _, _, err := st.Cut(bg, "/a/d/h.txt", "/a/b", false, ""); must(t, err) })
 
 	writeText(t, filepath.Join(root, "a", "b", "other.txt"), "other")
 	writeText(t, filepath.Join(root, "new.txt"), "new")
 	step("cut with overwrite flushes the trash too", "/ "+trash+" /a/b", func() {
-		_, _, err := st.Cut("/new.txt", "/a/b/other.txt", true, "")
+		_, _, err := st.Cut(bg, "/new.txt", "/a/b/other.txt", true, "")
 		must(t, err)
 	})
-	step("copy a file", "/a/d", func() { _, _, err := st.Copy("/a/b/other.txt", "/a/d/copy.txt", ""); must(t, err) })
+	step("copy a file", "/a/d", func() { _, _, err := st.Copy(bg, "/a/b/other.txt", "/a/d/copy.txt", ""); must(t, err) })
 	step("copy over a file flushes the trash too", trash+" /a/d", func() {
-		_, _, err := st.Copy("/a/b/other.txt", "/a/d/copy.txt", "")
+		_, _, err := st.Copy(bg, "/a/b/other.txt", "/a/d/copy.txt", "")
 		must(t, err)
 	})
 
 	var id string
 	step("trash", trash+" /a/d", func() {
-		item, err := st.MoveToTrash("/a/d/copy.txt", "")
+		item, err := st.MoveToTrash(bg, "/a/d/copy.txt", "")
 		must(t, err)
 		id = item.ID
 	})
 	step("restore", trash+" /a/d", func() { mustRestore(t, st, id) })
-	step("delete", "/.cache/deleting /a/d", func() { must(t, st.RemovePermanently("/a/d/copy.txt")) })
-	step("empty a gone item", "", func() { _ = st.RemovePermanently("/never-existed") })
+	step("delete", "/.cache/deleting /a/d", func() { must(t, st.RemovePermanently(bg, "/a/d/copy.txt")) })
+	step("empty a gone item", "", func() { _ = st.RemovePermanently(bg, "/never-existed") })
 
-	item, err := st.MoveToTrash("/a/b/other.txt", "")
+	item, err := st.MoveToTrash(bg, "/a/b/other.txt", "")
 	must(t, err)
 	step("delete from the trash", trash, func() { must(t, st.DeletePermanentlyFromTrash(item.ID)) })
 }
@@ -103,7 +103,7 @@ func TestDurability_CopiedFoldersAreFlushedBeforeTheyAppear(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "src", "sub", "f.txt"), "x")
 	rec := recordSyncs(st)
-	_, _, err := st.Copy("/src", "/dst", "")
+	_, _, err := st.Copy(bg, "/src", "/dst", "")
 	must(t, err)
 	got := rec.take()
 	// the folders of the (hidden) tree, then the folder that holds the copy
@@ -123,13 +123,13 @@ func TestDurability_ASyncErrorIsReturnedAndTheChangeIsNotRolledBack(t *testing.T
 		name string
 		fn   func() error
 	}{
-		{"mkdir", func() error { return st.Mkdir("/d") }},
-		{"new", func() error { return st.CreateFile("/n.txt", []byte("x")) }},
-		{"rename", func() error { _, err := st.Rename("/a.txt", "/b.txt", ""); return err }},
-		{"cut", func() error { _, _, err := st.Cut("/b.txt", "/d", false, ""); return err }},
-		{"copy", func() error { _, _, err := st.Copy("/d/b.txt", "/c.txt", ""); return err }},
-		{"trash", func() error { _, err := st.MoveToTrash("/c.txt", ""); return err }},
-		{"delete", func() error { return st.RemovePermanently("/n.txt") }},
+		{"mkdir", func() error { return st.Mkdir(bg, "/d") }},
+		{"new", func() error { return st.CreateFile(bg, "/n.txt", []byte("x")) }},
+		{"rename", func() error { _, err := st.Rename(bg, "/a.txt", "/b.txt", ""); return err }},
+		{"cut", func() error { _, _, err := st.Cut(bg, "/b.txt", "/d", false, ""); return err }},
+		{"copy", func() error { _, _, err := st.Copy(bg, "/d/b.txt", "/c.txt", ""); return err }},
+		{"trash", func() error { _, err := st.MoveToTrash(bg, "/c.txt", ""); return err }},
+		{"delete", func() error { return st.RemovePermanently(bg, "/n.txt") }},
 	} {
 		name, fn := tc.name, tc.fn
 		evs := eventsAfter(t, st, func() {

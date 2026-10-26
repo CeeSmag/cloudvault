@@ -49,7 +49,7 @@ func TestNamespace_ConcurrentMkdirHasOneWinner(t *testing.T) {
 	st, _ := newTestStorage(t)
 	errs := make([]error, 32)
 	evs := eventsAfter(t, st, func() {
-		runTogether(len(errs), func(i int) { errs[i] = st.Mkdir("/same/dir") })
+		runTogether(len(errs), func(i int) { errs[i] = st.Mkdir(bg, "/same/dir") })
 	})
 	ok, exists, other := countErrs(errs, storage.ErrDestinationExists)
 	if ok != 1 || exists != len(errs)-1 || other != 0 {
@@ -62,7 +62,7 @@ func TestNamespace_ConcurrentMkdirHasOneWinner(t *testing.T) {
 func TestNamespace_ConcurrentCreateFileHasOneWinner(t *testing.T) {
 	st, root := newTestStorage(t)
 	errs := make([]error, 16)
-	runTogether(len(errs), func(i int) { errs[i] = st.CreateFile("/f.txt", []byte(fmt.Sprintf("writer %d", i))) })
+	runTogether(len(errs), func(i int) { errs[i] = st.CreateFile(bg, "/f.txt", []byte(fmt.Sprintf("writer %d", i))) })
 	ok, exists, other := countErrs(errs, storage.ErrDestinationExists)
 	if ok != 1 || exists != len(errs)-1 || other != 0 {
 		t.Fatalf("%d succeeded, %d destination_exists, %d other: %v", ok, exists, other, errs)
@@ -80,7 +80,7 @@ func TestNamespace_ConcurrentCutOntoOneDestinationHasOneWinner(t *testing.T) {
 	}
 	errs := make([]error, n)
 	runTogether(n, func(i int) {
-		_, _, errs[i] = st.Cut(fmt.Sprintf("/src%d.txt", i), "/dest.txt", false, "")
+		_, _, errs[i] = st.Cut(bg, fmt.Sprintf("/src%d.txt", i), "/dest.txt", false, "")
 	})
 	ok, exists, other := countErrs(errs, storage.ErrDestinationExists)
 	if ok != 1 || exists != n-1 || other != 0 {
@@ -112,7 +112,7 @@ func TestNamespace_CutsOverwritingEachOtherKeepEveryVersion(t *testing.T) {
 	ids := make([]string, n)
 	runTogether(n, func(i int) {
 		var err error
-		_, ids[i], err = st.Cut(fmt.Sprintf("/src%d.txt", i), "/dest.txt", true, "")
+		_, ids[i], err = st.Cut(bg, fmt.Sprintf("/src%d.txt", i), "/dest.txt", true, "")
 		if err != nil {
 			t.Errorf("cut %d: %v", i, err)
 		}
@@ -147,13 +147,13 @@ func TestNamespace_RenameRacingTrashEndsConsistent(t *testing.T) {
 		evs := eventsAfter(t, st, func() {
 			runTogether(2, func(i int) {
 				if i == 0 {
-					_, renameErr = st.Rename("/x.txt", "/y.txt", "")
+					_, renameErr = st.Rename(bg, "/x.txt", "/y.txt", "")
 				} else {
-					_, trashErr = st.MoveToTrash("/x.txt", "")
+					_, trashErr = st.MoveToTrash(bg, "/x.txt", "")
 				}
 			})
 		})
-		_, errNotFound := st.Rename("/gone", "/gone2", "")
+		_, errNotFound := st.Rename(bg, "/gone", "/gone2", "")
 		switch {
 		case renameErr == nil && trashErr != nil:
 			if !errors.Is(trashErr, storage.ErrNotFound) {
@@ -188,17 +188,17 @@ func TestNamespace_MixedOperationsRaceFree(t *testing.T) {
 		name := fmt.Sprintf("/f%d.txt", i%6)
 		switch i % 6 {
 		case 0:
-			_ = st.Mkdir(fmt.Sprintf("/d%d", i%4))
+			_ = st.Mkdir(bg, fmt.Sprintf("/d%d", i%4))
 		case 1:
-			_ = st.CreateFile(name, []byte("x"))
+			_ = st.CreateFile(bg, name, []byte("x"))
 		case 2:
-			_, _, _ = st.Copy("/seed.txt", name, "")
+			_, _, _ = st.Copy(bg, "/seed.txt", name, "")
 		case 3:
-			_, _, _ = st.Cut(name, fmt.Sprintf("/d%d", i%4), true, "")
+			_, _, _ = st.Cut(bg, name, fmt.Sprintf("/d%d", i%4), true, "")
 		case 4:
-			_, _ = st.MoveToTrash(name, "")
+			_, _ = st.MoveToTrash(bg, name, "")
 		case 5:
-			_ = st.RemovePermanently(name)
+			_ = st.RemovePermanently(bg, name)
 		}
 	})
 	// whatever happened, every journal event is for a path that makes sense and the tree is readable
@@ -211,7 +211,7 @@ func TestNamespace_MixedOperationsRaceFree(t *testing.T) {
 func TestRemovePermanently_ParksTheItemAndFinishesOutsideTheLock(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "big", "a", "b.txt"), "x")
-	evs := eventsAfter(t, st, func() { must(t, st.RemovePermanently("/big")) })
+	evs := eventsAfter(t, st, func() { must(t, st.RemovePermanently(bg, "/big")) })
 	wantEvents(t, evs, "remove /big")
 	if _, err := os.Stat(filepath.Join(root, "big")); !os.IsNotExist(err) {
 		t.Fatal("the folder is still there")
@@ -219,7 +219,7 @@ func TestRemovePermanently_ParksTheItemAndFinishesOutsideTheLock(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(root, ".cache", "deleting")); len(entries) != 0 {
 		t.Fatalf("parked items left: %v", entries)
 	}
-	if err := st.RemovePermanently("/big"); err != nil {
+	if err := st.RemovePermanently(bg, "/big"); err != nil {
 		t.Fatalf("deleting something that is gone: %v", err) // RemoveAll semantics, as before
 	}
 

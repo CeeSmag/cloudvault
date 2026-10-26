@@ -23,7 +23,7 @@ func TestTrash_ManifestFailureLeavesTheItemWhereItWas(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(st.TrashDir(), 0700) })
 
 	evs := eventsAfter(t, st, func() {
-		if _, err := st.MoveToTrash("/keep.txt", ""); err == nil {
+		if _, err := st.MoveToTrash(bg, "/keep.txt", ""); err == nil {
 			t.Fatal("the trash move was reported as done although no manifest could be written")
 		}
 	})
@@ -44,7 +44,7 @@ func TestTrash_FailedMoveRemovesTheManifest(t *testing.T) {
 		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EACCES}
 	}})
 	evs := eventsAfter(t, st, func() {
-		if _, err := st.MoveToTrash("/keep.txt", ""); err == nil {
+		if _, err := st.MoveToTrash(bg, "/keep.txt", ""); err == nil {
 			t.Fatal("expected the injected failure")
 		}
 	})
@@ -60,7 +60,7 @@ func TestTrash_FailedMoveRemovesTheManifest(t *testing.T) {
 func TestTrash_RestoreSaysWhereItWentAndWhetherItWasRenamed(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "docs", "a.txt"), "first")
-	item, err := st.MoveToTrash("/docs/a.txt", "")
+	item, err := st.MoveToTrash(bg, "/docs/a.txt", "")
 	must(t, err)
 	res := mustRestore(t, st, item.ID)
 	if res.Path != "/docs/a.txt" || res.Renamed {
@@ -71,10 +71,10 @@ func TestTrash_RestoreSaysWhereItWentAndWhetherItWasRenamed(t *testing.T) {
 	}
 
 	// the name is taken now: two items are restored beside it, in the same second
-	item1, err := st.MoveToTrash("/docs/a.txt", "")
+	item1, err := st.MoveToTrash(bg, "/docs/a.txt", "")
 	must(t, err)
 	writeText(t, filepath.Join(root, "docs", "a.txt"), "second")
-	item2, err := st.MoveToTrash("/docs/a.txt", "")
+	item2, err := st.MoveToTrash(bg, "/docs/a.txt", "")
 	must(t, err)
 	writeText(t, filepath.Join(root, "docs", "a.txt"), "occupant")
 	r1, r2 := mustRestore(t, st, item1.ID), mustRestore(t, st, item2.ID)
@@ -101,7 +101,7 @@ func TestTrash_UnknownOrMaliciousIDsAreNotFound(t *testing.T) {
 	writeText(t, filepath.Join(root, "victim.txt"), "must survive")
 	writeText(t, filepath.Join(root, "victim.txt.meta.json"), `{"id":"x","name":"victim.txt","original_path":"/stolen.txt"}`)
 	for _, id := range []string{"nope", "", "..", ".", "../victim.txt", "../victim.txt.meta.json", "a/b", `a\b`, "x.meta.json"} {
-		if _, err := st.RestoreTrash(id); !errors.Is(err, storage.ErrNotFound) {
+		if _, err := st.RestoreTrash(bg, id); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("RestoreTrash(%q) = %v, want not found", id, err)
 		}
 	}
@@ -121,13 +121,13 @@ func TestTrash_UnknownOrMaliciousIDsAreNotFound(t *testing.T) {
 func TestTrash_AManifestWithoutItsItemIsNotListedOrRestorable(t *testing.T) {
 	st, root := newTestStorage(t)
 	writeText(t, filepath.Join(root, "a.txt"), "x")
-	item, err := st.MoveToTrash("/a.txt", "")
+	item, err := st.MoveToTrash(bg, "/a.txt", "")
 	must(t, err)
 	must(t, os.RemoveAll(filepath.Join(st.TrashDir(), item.ID)))
 	if items := trashItems(t, st); len(items) != 0 {
 		t.Fatalf("listed %+v", items)
 	}
-	if _, err := st.RestoreTrash(item.ID); !errors.Is(err, storage.ErrNotFound) {
+	if _, err := st.RestoreTrash(bg, item.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("restore = %v, want not found", err)
 	}
 	if _, err := os.Stat(filepath.Join(st.TrashDir(), item.ID+".meta.json")); !os.IsNotExist(err) {

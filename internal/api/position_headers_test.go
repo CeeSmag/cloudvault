@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -77,7 +78,7 @@ func TestListingContainsEveryChangeUpToItsSeq(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := range files {
-			if err := e.store.CreateFile(fmt.Sprintf("/f%04d.txt", i), []byte("x")); err != nil {
+			if err := e.store.CreateFile(context.Background(), fmt.Sprintf("/f%04d.txt", i), []byte("x")); err != nil {
 				t.Error(err)
 				return
 			}

@@ -199,12 +199,12 @@ func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
 		strings.HasSuffix(targetRel, "/")
 
 	if isDir {
-		if err := s.storage.Mkdir(targetRel); err != nil {
+		if err := s.storage.Mkdir(r.Context(), targetRel); err != nil {
 			WriteFSError(w, r, err, "Failed to create directory")
 			return
 		}
 	} else {
-		if err := s.storage.CreateFile(targetRel, []byte(req.Content)); err != nil {
+		if err := s.storage.CreateFile(r.Context(), targetRel, []byte(req.Content)); err != nil {
 			s.writeFSError(w, r, err, "Failed to create file")
 			return
 		}
@@ -244,7 +244,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
-	newETag, err := s.storage.Rename(srcRel, destRel, ifMatch)
+	newETag, err := s.storage.Rename(r.Context(), srcRel, destRel, ifMatch)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to rename item")
 		return
@@ -283,7 +283,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Src != "" {
-		newETag, replacedID, err := s.storage.Copy(req.Src, req.Dest, ifMatch)
+		newETag, replacedID, err := s.storage.Copy(r.Context(), req.Src, req.Dest, ifMatch)
 		if err != nil {
 			s.writeFSError(w, r, err, "Failed to copy item")
 			return
@@ -298,7 +298,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	failed, replaced, err := s.storage.CopyMultiple(req.Paths, req.Dest)
+	failed, replaced, err := s.storage.CopyMultiple(r.Context(), req.Paths, req.Dest)
 	if err != nil {
 		s.writeFSError(w, r, err, "Failed to copy items")
 		return
@@ -341,7 +341,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Src != "" {
-		newETag, replacedID, err := s.storage.Cut(req.Src, req.Dest, req.Overwrite, ifMatch)
+		newETag, replacedID, err := s.storage.Cut(r.Context(), req.Src, req.Dest, req.Overwrite, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item")
 			return
@@ -360,7 +360,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	moved, failed, replaced := s.storage.CutMultiple(req.Paths, req.Dest, req.Overwrite)
+	moved, failed, replaced := s.storage.CutMultiple(r.Context(), req.Paths, req.Dest, req.Overwrite)
 	resp := map[string]any{
 		"success": len(failed) == 0,
 		"moved":   moved,
@@ -388,7 +388,7 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.storage.RemovePermanently(relPath); err != nil {
+	if err := s.storage.RemovePermanently(r.Context(), relPath); err != nil {
 		WriteFSError(w, r, err, "Failed to permanently delete item")
 		return
 	}

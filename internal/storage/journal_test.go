@@ -65,14 +65,14 @@ func must(t *testing.T, err error) {
 func TestJournal_EveryMutationRecordsTheRightEvent(t *testing.T) {
 	st, root := newTestStorage(t)
 
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.Mkdir("/docs")) }), "add /docs")
+	wantEvents(t, eventsAfter(t, st, func() { must(t, st.Mkdir(bg, "/docs")) }), "add /docs")
 	if ev := allEvents(t, st)[0]; !ev.IsDir || ev.ETag != "" {
 		t.Fatalf("folder event = %+v, want is_dir and no etag", ev)
 	}
 	// a folder made with its parents: one add per level, parents first
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.Mkdir("/a/b/c")) }), "add /a", "add /a/b", "add /a/b/c")
+	wantEvents(t, eventsAfter(t, st, func() { must(t, st.Mkdir(bg, "/a/b/c")) }), "add /a", "add /a/b", "add /a/b/c")
 
-	evs := eventsAfter(t, st, func() { must(t, st.CreateFile("/docs/one.txt", []byte("hello"))) })
+	evs := eventsAfter(t, st, func() { must(t, st.CreateFile(bg, "/docs/one.txt", []byte("hello"))) })
 	wantEvents(t, evs, "add /docs/one.txt")
 	info, err := os.Stat(filepath.Join(root, "docs", "one.txt"))
 	must(t, err)
@@ -80,7 +80,7 @@ func TestJournal_EveryMutationRecordsTheRightEvent(t *testing.T) {
 		t.Fatalf("event = %+v does not describe the file (%d bytes, mtime %d, etag %s)", evs[0], info.Size(), info.ModTime().UnixMilli(), storage.FileETag(info))
 	}
 	// parents made on the way are announced before the file
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.CreateFile("/new/deep/f.txt", nil)) }), "add /new", "add /new/deep", "add /new/deep/f.txt")
+	wantEvents(t, eventsAfter(t, st, func() { must(t, st.CreateFile(bg, "/new/deep/f.txt", nil)) }), "add /new", "add /new/deep", "add /new/deep/f.txt")
 
 	// saving: a change of an existing file, an add for a new one
 	wantEvents(t, eventsAfter(t, st, func() { _, err := st.WriteFile("/docs/one.txt", []byte("hello world"), ""); must(t, err) }), "change /docs/one.txt")
@@ -96,46 +96,46 @@ func TestJournal_EveryMutationRecordsTheRightEvent(t *testing.T) {
 	}
 
 	// a rename is one event, also for a folder with content
-	evs = eventsAfter(t, st, func() { _, err := st.Rename("/docs/one.txt", "/docs/two.txt", ""); must(t, err) })
+	evs = eventsAfter(t, st, func() { _, err := st.Rename(bg, "/docs/one.txt", "/docs/two.txt", ""); must(t, err) })
 	wantEvents(t, evs, "rename /docs/two.txt <- /docs/one.txt")
-	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Rename("/docs", "/papers", ""); must(t, err) }), "rename /papers <- /docs")
+	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Rename(bg, "/docs", "/papers", ""); must(t, err) }), "rename /papers <- /docs")
 
 	// copy: an add for the copied root only
-	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy("/papers/two.txt", "/papers/copy.txt", ""); must(t, err) }), "add /papers/copy.txt")
-	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy("/papers", "/mirror", ""); must(t, err) }), "add /mirror")
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy(bg, "/papers/two.txt", "/papers/copy.txt", ""); must(t, err) }), "add /papers/copy.txt")
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Copy(bg, "/papers", "/mirror", ""); must(t, err) }), "add /mirror")
 	wantEvents(t, eventsAfter(t, st, func() {
-		must(t, st.Mkdir("/dst"))
-		_, _, err := st.CopyMultiple([]string{"/papers/two.txt", "/papers/fresh.txt"}, "/dst")
+		must(t, st.Mkdir(bg, "/dst"))
+		_, _, err := st.CopyMultiple(bg, []string{"/papers/two.txt", "/papers/fresh.txt"}, "/dst")
 		must(t, err)
 	}),
 		"add /dst", "add /dst/two.txt", "add /dst/fresh.txt")
 
 	// cut: one rename event per moved root
-	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Cut("/papers/copy.txt", "/dst", false, ""); must(t, err) }), "rename /dst/copy.txt <- /papers/copy.txt")
-	must(t, st.Mkdir("/dst2"))
+	wantEvents(t, eventsAfter(t, st, func() { _, _, err := st.Cut(bg, "/papers/copy.txt", "/dst", false, ""); must(t, err) }), "rename /dst/copy.txt <- /papers/copy.txt")
+	must(t, st.Mkdir(bg, "/dst2"))
 	wantEvents(t, eventsAfter(t, st, func() {
-		moved, failed, _ := st.CutMultiple([]string{"/mirror", "/papers/fresh.txt"}, "/dst2", false)
+		moved, failed, _ := st.CutMultiple(bg, []string{"/mirror", "/papers/fresh.txt"}, "/dst2", false)
 		if len(moved) != 2 || len(failed) != 0 {
 			t.Fatalf("CutMultiple moved %v failed %v", moved, failed)
 		}
 	}), "rename /dst2/mirror <- /mirror", "rename /dst2/fresh.txt <- /papers/fresh.txt")
 	// the same place again moves nothing
-	wantEvents(t, eventsAfter(t, st, func() { _, _, _ = st.Cut("/dst/two.txt", "/dst", true, "") }))
+	wantEvents(t, eventsAfter(t, st, func() { _, _, _ = st.Cut(bg, "/dst/two.txt", "/dst", true, "") }))
 
 	// delete: a remove, with what the item looked like
-	evs = eventsAfter(t, st, func() { must(t, st.RemovePermanently("/dst/two.txt")) })
+	evs = eventsAfter(t, st, func() { must(t, st.RemovePermanently(bg, "/dst/two.txt")) })
 	wantEvents(t, evs, "remove /dst/two.txt")
 	if evs[0].Size != 11 {
 		t.Fatalf("remove event size = %d, want the size it had", evs[0].Size)
 	}
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.RemovePermanently("/dst/never-existed")) }))
+	wantEvents(t, eventsAfter(t, st, func() { must(t, st.RemovePermanently(bg, "/dst/never-existed")) }))
 
 	// trash: a remove; restoring is an add; emptying or purging is silent
 	var item *storage.TrashItem
-	wantEvents(t, eventsAfter(t, st, func() { var err error; item, err = st.MoveToTrash("/dst/copy.txt", ""); must(t, err) }), "remove /dst/copy.txt")
+	wantEvents(t, eventsAfter(t, st, func() { var err error; item, err = st.MoveToTrash(bg, "/dst/copy.txt", ""); must(t, err) }), "remove /dst/copy.txt")
 	wantEvents(t, eventsAfter(t, st, func() { mustRestore(t, st, item.ID) }), "add /dst/copy.txt")
 	wantEvents(t, eventsAfter(t, st, func() {
-		item, err := st.MoveToTrash("/dst/fresh.txt", "")
+		item, err := st.MoveToTrash(bg, "/dst/fresh.txt", "")
 		must(t, err)
 		_ = item
 	}), "remove /dst/fresh.txt")
@@ -183,25 +183,28 @@ func TestJournal_NeverRecordsTrashCacheTempOrJunk(t *testing.T) {
 			t.Errorf("%s recorded [%s], want nothing", name, brief(evs))
 		}
 	}
-	quiet("file under .cache", func() { must(t, st.CreateFile("/.cache/thumbs/x.jpg", []byte("x"))) })
-	quiet("folder under .trash", func() { must(t, st.Mkdir("/.trash/sub")) })
-	quiet("delete under .trash", func() { must(t, st.RemovePermanently("/.trash/sub")) })
-	quiet("upload temp name", func() { must(t, st.CreateFile("/"+storage.UploadTempPrefix+"abc", nil)) })
-	quiet("write temp name", func() { must(t, st.CreateFile("/.cv-write-123", nil)) })
+	quiet("file under .cache", func() { must(t, st.CreateFile(bg, "/.cache/thumbs/x.jpg", []byte("x"))) })
+	quiet("folder under .trash", func() { must(t, st.Mkdir(bg, "/.trash/sub")) })
+	quiet("delete under .trash", func() { must(t, st.RemovePermanently(bg, "/.trash/sub")) })
+	quiet("upload temp name", func() { must(t, st.CreateFile(bg, "/"+storage.UploadTempPrefix+"abc", nil)) })
+	quiet("write temp name", func() { must(t, st.CreateFile(bg, "/.cv-write-123", nil)) })
 	quiet("atomic save leaves no temp trail", func() {
 		_, err := st.WriteFile("/.cv-write-keep", []byte("z"), "")
 		must(t, err)
 	})
-	quiet("junk file (filter on)", func() { must(t, st.CreateFile("/Thumbs.db", nil)); must(t, st.CreateFile("/._x", nil)) })
+	quiet("junk file (filter on)", func() { must(t, st.CreateFile(bg, "/Thumbs.db", nil)); must(t, st.CreateFile(bg, "/._x", nil)) })
 
 	junk.SetIgnoreOSJunk(false)
-	wantEvents(t, eventsAfter(t, st, func() { must(t, st.CreateFile("/Thumbs.db.keep", nil)); must(t, st.CreateFile("/.DS_Store", nil)) }),
+	wantEvents(t, eventsAfter(t, st, func() {
+		must(t, st.CreateFile(bg, "/Thumbs.db.keep", nil))
+		must(t, st.CreateFile(bg, "/.DS_Store", nil))
+	}),
 		"add /Thumbs.db.keep", "add /.DS_Store")
 	junk.SetIgnoreOSJunk(true)
 
 	// a rename into the unjournaled trash folder is a remove for the clients
-	must(t, st.CreateFile("/going.txt", []byte("g")))
-	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Rename("/going.txt", "/.trash/going.txt", ""); must(t, err) }), "remove /going.txt")
+	must(t, st.CreateFile(bg, "/going.txt", []byte("g")))
+	wantEvents(t, eventsAfter(t, st, func() { _, err := st.Rename(bg, "/going.txt", "/.trash/going.txt", ""); must(t, err) }), "remove /going.txt")
 	_ = root
 }
 
@@ -215,7 +218,7 @@ func TestJournal_ConcurrentMutationsGetConsecutiveOrderedSeq(t *testing.T) {
 			defer wg.Done()
 			for i := range each {
 				name := fmt.Sprintf("/w%d-f%d.txt", w, i)
-				if err := st.CreateFile(name, []byte("x")); err != nil {
+				if err := st.CreateFile(bg, name, []byte("x")); err != nil {
 					t.Error(err)
 					return
 				}
@@ -461,7 +464,7 @@ func ptr[T any](v T) *T { return &v }
 func TestStorage_OpenJournalPutsTheFileInsideHiddenCache(t *testing.T) {
 	st, root := newTestStorage(t)
 	must(t, st.OpenJournal(storage.JournalOptions{FlushInterval: 5 * time.Millisecond}))
-	must(t, st.CreateFile("/a.txt", []byte("a")))
+	must(t, st.CreateFile(bg, "/a.txt", []byte("a")))
 	must(t, st.CloseJournal())
 
 	if want := filepath.Join(root, ".cache", "journal", "changes.log"); st.JournalPath() != want {

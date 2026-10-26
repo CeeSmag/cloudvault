@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin",
     "tree-listing", "batch-stat"
   ]
 }
@@ -82,6 +82,7 @@ Host: 192.0.2.10:8080
 | `safe-replace` | `POST /api/fs/cut` with `"overwrite": true` and `POST /api/fs/copy` onto an existing **file** never delete the old item: it goes to the trash first and the answer names it in `replaced_trash_id` (restore it with `POST /api/fs/trash/restore`). A failed move puts the old item back. `rename` never replaces anything. A copy onto an existing **folder** is `409 destination_exists` (no more silent merging). See 4.5. |
 | `trash-restore-info` | `POST /api/fs/trash/restore` answers `restored_path` and `renamed`; an unknown id is `404 not_found`. See 4.6. |
 | `batch-ops` | `POST /api/fs/batch` runs up to 500 `mkdir`, `rename`, `cut`, `copy` and `trash` operations in order and answers one result for each. See 4.13. |
+| `event-origin` | Change-feed events carry `origin`: the `Idempotency-Key` (or a batch operation's own `key`) of the request that caused the change, so a client recognises the echo of its own work exactly. See 4.10. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -705,6 +706,7 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 | `from` | Only for `rename`: the old path. |
 | `is_dir`, `size`, `mtime_ms` | What the item is now (for `remove`: what it was, or `0` if unknown). `mtime_ms` is in Unix milliseconds, like `modified_at` in listings. |
 | `etag` | Files only (not for `remove`): the same value as the listing's `etag`. |
+| `origin` | (`event-origin`) Only present when the change was caused by a request that carried an `Idempotency-Key`: that key. For a batch operation (4.13) it is the operation's own `key`, else the key of the batch request. Absent (never `""`) for changes found by the rescan, made by uploads, saves and touches, and by requests without a key. One request can cause several events (a `cut` that replaces a file gives a `remove` and a `rename`; a `mkdir` with new parents one `add` each): all carry its key. Use it to match the echo of your own queued operation instead of guessing from sizes and ETags; a replay of a stored answer causes no event. |
 
 | What happened | Event |
 |---|---|

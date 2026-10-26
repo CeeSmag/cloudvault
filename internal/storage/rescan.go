@@ -452,7 +452,7 @@ func (s *Storage) rescanEmit(op, rel string, e snapEntry, info os.FileInfo) {
 		return
 	}
 	if info != nil {
-		s.recordInfo(op, full, info)
+		s.recordInfo("", op, full, info)
 		return
 	}
 	ev := ChangeEvent{Op: op, Path: rel, IsDir: e.isDir, Size: e.size, MtimeMs: e.mtimeMs}

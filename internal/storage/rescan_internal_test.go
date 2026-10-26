@@ -42,10 +42,10 @@ func TestRescan_AnAPIChangeDuringTheReadIsLeftAlone(t *testing.T) {
 
 	st.rescanAfterRead = func() {
 		// the read above saw doomed.txt and not fresh.txt; now the API changes both
-		if err := st.CreateFile("/d/fresh.txt", []byte("f")); err != nil {
+		if err := st.CreateFile(bg, "/d/fresh.txt", []byte("f")); err != nil {
 			t.Error(err)
 		}
-		if err := st.RemovePermanently("/d/doomed.txt"); err != nil {
+		if err := st.RemovePermanently(bg, "/d/doomed.txt"); err != nil {
 			t.Error(err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestRescan_ARenamedFolderKeepsItsBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.Rename("/a", "/b", ""); err != nil {
+	if _, err := st.Rename(bg, "/a", "/b", ""); err != nil {
 		t.Fatal(err)
 	}
 	_, base := st.Journal().State()

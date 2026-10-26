@@ -88,12 +88,12 @@ func listCacheProperty(t *testing.T, seed int64) {
 	st := newInternalStorage(t)
 	rng := rand.New(rand.NewSource(seed))
 	for _, d := range []string{"/a", "/a/b", "/c", "/c/d/e"} {
-		if err := st.Mkdir(d); err != nil {
+		if err := st.Mkdir(bg, d); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, f := range []string{"/f0.txt", "/a/f1.txt", "/a/b/f2.txt", "/c/f3.txt"} {
-		if err := st.CreateFile(f, []byte("seed")); err != nil {
+		if err := st.CreateFile(bg, f, []byte("seed")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,10 +125,10 @@ func listCacheProperty(t *testing.T, seed int64) {
 		switch rng.Intn(11) {
 		case 0:
 			op = "create"
-			opErr = st.CreateFile(filepath.ToSlash(filepath.Join(pick(dirs), name+".txt")), []byte(name))
+			opErr = st.CreateFile(bg, filepath.ToSlash(filepath.Join(pick(dirs), name+".txt")), []byte(name))
 		case 1:
 			op = "mkdir"
-			opErr = st.Mkdir(filepath.ToSlash(filepath.Join(pick(dirs), name)))
+			opErr = st.Mkdir(bg, filepath.ToSlash(filepath.Join(pick(dirs), name)))
 		case 2:
 			op = "write"
 			if len(items) > 0 {
@@ -138,35 +138,35 @@ func listCacheProperty(t *testing.T, seed int64) {
 			op = "rename"
 			if len(items) > 0 {
 				src := pick(items)
-				_, opErr = st.Rename(src, filepath.ToSlash(filepath.Join(filepath.Dir(src), name)), "")
+				_, opErr = st.Rename(bg, src, filepath.ToSlash(filepath.Join(filepath.Dir(src), name)), "")
 			}
 		case 4:
 			op = "cut"
 			if len(items) > 0 {
-				_, _, opErr = st.Cut(pick(items), pick(dirs), false, "")
+				_, _, opErr = st.Cut(bg, pick(items), pick(dirs), false, "")
 			}
 		case 5:
 			op = "copy"
 			if len(items) > 0 {
-				_, _, opErr = st.Copy(pick(items), pick(dirs), "")
+				_, _, opErr = st.Copy(bg, pick(items), pick(dirs), "")
 			}
 		case 6:
 			op = "remove"
 			if len(items) > 0 {
-				opErr = st.RemovePermanently(pick(items))
+				opErr = st.RemovePermanently(bg, pick(items))
 			}
 		case 7:
 			op = "trash"
 			if len(items) > 0 {
 				var it *TrashItem
-				if it, opErr = st.MoveToTrash(pick(items), ""); opErr == nil {
+				if it, opErr = st.MoveToTrash(bg, pick(items), ""); opErr == nil {
 					lastTrash = it.ID
 				}
 			}
 		case 8:
 			op = "restore"
 			if lastTrash != "" {
-				_, opErr = st.RestoreTrash(lastTrash)
+				_, opErr = st.RestoreTrash(bg, lastTrash)
 				lastTrash = ""
 			}
 		case 9:
@@ -177,7 +177,7 @@ func listCacheProperty(t *testing.T, seed int64) {
 		case 10:
 			op = "cutmany"
 			if len(items) > 1 {
-				if _, failed, _ := st.CutMultiple([]string{pick(items), pick(items)}, pick(dirs), false); len(failed) > 0 {
+				if _, failed, _ := st.CutMultiple(bg, []string{pick(items), pick(items)}, pick(dirs), false); len(failed) > 0 {
 					opErr = fmt.Errorf("%d items failed", len(failed))
 				}
 			}
@@ -220,7 +220,7 @@ func TestListCache_EntriesExpireAfterTheTTL(t *testing.T) {
 	st := newInternalStorage(t)
 	now := time.Now()
 	st.lcache.now = func() time.Time { return now }
-	if err := st.Mkdir("/d"); err != nil {
+	if err := st.Mkdir(bg, "/d"); err != nil {
 		t.Fatal(err)
 	}
 	// the clock is the cache's, so make the folder look old to it too
@@ -246,7 +246,7 @@ func TestListCache_EntriesExpireAfterTheTTL(t *testing.T) {
 
 func TestListCache_YoungFoldersAreNotCached(t *testing.T) {
 	st := newInternalStorage(t)
-	if err := st.Mkdir("/fresh"); err != nil {
+	if err := st.Mkdir(bg, "/fresh"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := st.ListDir("/fresh", false, "", 0); err != nil {
