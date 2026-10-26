@@ -29,6 +29,8 @@ func (s *Storage) OpenJournal(opts JournalOptions) error {
 		return err
 	}
 	s.journal.Store(j)
+	_, seq := j.State()
+	s.dirSeq.reset(seq) // folder numbers older than this start are unknown
 	return nil
 }
 
@@ -86,7 +88,12 @@ func (s *Storage) emit(ev ChangeEvent) {
 	// still be told that its listing is unchanged.
 	s.invalidateForEvent(ev)
 	s.applySnapshots(ev) // so the rescan does not find this change again
-	s.Journal().Append(ev)
+	ev = s.Journal().Append(ev)
+	if ev.Op == OpRename && ev.From != "" {
+		s.dirSeq.note(ev.Seq, ev.Path, ev.From)
+	} else {
+		s.dirSeq.note(ev.Seq, ev.Path)
+	}
 }
 
 // record journals op for the item at full, with its metadata as it is now.

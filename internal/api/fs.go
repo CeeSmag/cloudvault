@@ -243,8 +243,12 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, ok := dirSeqContext(w, r)
+	if !ok {
+		return
+	}
 	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
-	newETag, err := s.storage.Rename(r.Context(), srcRel, destRel, ifMatch)
+	newETag, err := s.storage.Rename(ctx, srcRel, destRel, ifMatch)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to rename item")
 		return
@@ -340,8 +344,17 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Header.Get(headerIfDirSeq) != "" && (req.Src == "" || len(req.Paths) > 0) {
+		WriteError(w, r, http.StatusBadRequest, "If-Dir-Seq works on a single src move only")
+		return
+	}
+	ctx, ok := dirSeqContext(w, r)
+	if !ok {
+		return
+	}
+
 	if req.Src != "" {
-		newETag, replacedID, err := s.storage.Cut(r.Context(), req.Src, req.Dest, req.Overwrite, ifMatch)
+		newETag, replacedID, err := s.storage.Cut(ctx, req.Src, req.Dest, req.Overwrite, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item")
 			return
@@ -388,7 +401,11 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.storage.RemovePermanently(r.Context(), relPath); err != nil {
+	ctx, ok := dirSeqContext(w, r)
+	if !ok {
+		return
+	}
+	if err := s.storage.RemovePermanently(ctx, relPath); err != nil {
 		WriteFSError(w, r, err, "Failed to permanently delete item")
 		return
 	}
@@ -444,11 +461,13 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.stampJournalPosition(w) // before the item is read, see there
+	dirSeq := s.storage.DirSeq(relPath)
 	fi, err := s.storage.GetFileInfo(relPath, true)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to get properties")
 		return
 	}
+	fi.DirSeq = &dirSeq
 
 	// A file's SHA-256 is included when it is free to give: already recorded,
 	// or small enough to read right now. Bigger files use /api/fs/checksum.

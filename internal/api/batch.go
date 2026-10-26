@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"cloudvault/internal/storage"
@@ -29,6 +30,10 @@ type batchOp struct {
 	Permanent bool   `json:"permanent"`
 	IfMatch   string `json:"if_match"`
 	Key       string `json:"key"`
+	// IfDirSeq and IfDirEpoch are If-Dir-Seq and If-Dir-Epoch (`dir-seq`) for
+	// rename, cut and trash.
+	IfDirSeq   *int64 `json:"if_dir_seq"`
+	IfDirEpoch string `json:"if_dir_epoch"`
 }
 
 type batchRequest struct {
@@ -169,6 +174,12 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 	sub.Header.Set("Content-Type", "application/json")
 	if op.IfMatch != "" {
 		sub.Header.Set("If-Match", op.IfMatch)
+	}
+	if op.IfDirSeq != nil {
+		sub.Header.Set(headerIfDirSeq, strconv.FormatInt(*op.IfDirSeq, 10))
+		if op.IfDirEpoch != "" {
+			sub.Header.Set(headerIfDirEpoch, op.IfDirEpoch)
+		}
 	}
 
 	run := func() *captureWriter {

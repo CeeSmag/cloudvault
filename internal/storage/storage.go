@@ -39,6 +39,7 @@ type Storage struct {
 	journalOpts JournalOptions
 	journal     atomic.Pointer[Journal] // see journal_record.go
 	lcache      listCache               // see listcache.go
+	dirSeq      dirSeqs                 // see dirseq.go
 	listReads   atomic.Int64
 	snap        snapshots // see rescan.go
 	activeOps   atomic.Int32
@@ -453,6 +454,9 @@ func (s *Storage) Rename(ctx context.Context, srcRel, destRel, ifMatch string) (
 			return "", ErrETagMismatch
 		}
 	}
+	if err := s.checkDirSeq(ctx, srcPath); err != nil {
+		return "", err
+	}
 	// The kernel refuses to replace an existing destination, so a rename never
 	// overwrites anything, also when the destination appears at the same moment.
 	if err := s.renameNoReplace(srcPath, destPath); err != nil {
@@ -761,14 +765,15 @@ func (s *Storage) Cut(ctx context.Context, srcRel, destRel string, overwrite boo
 	if err != nil {
 		return "", "", err
 	}
-	return s.moveOne(OriginFrom(ctx), srcPath, destPath, false, overwrite, ifMatch)
+	return s.moveOne(ctx, srcPath, destPath, false, overwrite, ifMatch)
 }
 
 // moveOne is one Cut under the namespace lock: the checks (source exists,
 // If-Match, what the destination is) and the move happen with no other change
 // to the folder tree in between. With intoFolder the destination is always a
 // folder the item is moved into, otherwise only when it is an existing folder.
-func (s *Storage) moveOne(origin, srcPath, destPath string, intoFolder, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
+func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFolder, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
+	origin := OriginFrom(ctx)
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
 	if _, err := os.Stat(srcPath); err != nil {
@@ -784,6 +789,10 @@ func (s *Storage) moveOne(origin, srcPath, destPath string, intoFolder, overwrit
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
 			return "", "", ErrETagMismatch
 		}
+	}
+
+	if err := s.checkDirSeq(ctx, srcPath); err != nil {
+		return "", "", err
 	}
 
 	finalDest := destPath
@@ -843,7 +852,7 @@ func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel st
 			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
 			continue
 		}
-		_, replacedID, err := s.moveOne(OriginFrom(ctx), srcPath, destPath, true, overwrite, "")
+		_, replacedID, err := s.moveOne(ctx, srcPath, destPath, true, overwrite, "")
 		switch {
 		case err == nil:
 			if replacedID != "" {
@@ -887,6 +896,10 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 	origin := OriginFrom(ctx)
 
 	s.nsMu.Lock()
+	if err := s.checkDirSeq(ctx, fullPath); err != nil {
+		s.nsMu.Unlock()
+		return err
+	}
 	before, statErr := os.Lstat(fullPath)
 	if statErr == nil {
 		parked := filepath.Join(s.rootDir, deletingDirRel, randomHex(8))

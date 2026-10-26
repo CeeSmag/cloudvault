@@ -57,9 +57,13 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+		ctx, ok := dirSeqContext(w, r)
+		if !ok {
+			return
+		}
 
 		if req.Permanent {
-			if err := s.storage.RemovePermanently(r.Context(), req.Path); err != nil {
+			if err := s.storage.RemovePermanently(ctx, req.Path); err != nil {
 				WriteFSError(w, r, err, "Failed to delete item")
 				return
 			}
@@ -67,7 +71,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		item, err := s.storage.MoveToTrash(r.Context(), req.Path, ifMatch)
+		item, err := s.storage.MoveToTrash(ctx, req.Path, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item to trash")
 			return

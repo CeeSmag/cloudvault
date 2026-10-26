@@ -50,6 +50,9 @@ func validIdemKey(key string) bool {
 func idemFingerprint(r *http.Request, body []byte) string {
 	h := sha256.New()
 	h.Write([]byte(r.Method + "\n" + r.URL.Path + "?" + r.URL.RawQuery + "\n" + r.Header.Get("If-Match") + "\n"))
+	if v := r.Header.Get(headerIfDirSeq); v != "" { // only when sent, so older stored fingerprints stay valid
+		h.Write([]byte(v + "\n" + r.Header.Get(headerIfDirEpoch) + "\n"))
+	}
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin", "dir-seq",
     "tree-listing", "batch-stat"
   ]
 }
@@ -83,6 +83,7 @@ Host: 192.0.2.10:8080
 | `trash-restore-info` | `POST /api/fs/trash/restore` answers `restored_path` and `renamed`; an unknown id is `404 not_found`. See 4.6. |
 | `batch-ops` | `POST /api/fs/batch` runs up to 500 `mkdir`, `rename`, `cut`, `copy` and `trash` operations in order and answers one result for each. See 4.13. |
 | `event-origin` | Change-feed events carry `origin`: the `Idempotency-Key` (or a batch operation's own `key`) of the request that caused the change, so a client recognises the echo of its own work exactly. See 4.10. |
+| `dir-seq` | `GET /api/fs/properties` has `dir_seq` (the highest change-feed seq of any event at or below the item), and `trash`, `cut`, `rename` and `permanent` accept `If-Dir-Seq` (+ `If-Dir-Epoch`): `412 dir_changed` and nothing is done if something below the folder changed since. See 4.14. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -865,6 +866,30 @@ A failed operation has `ok: false`, its HTTP-equivalent `status` and `code`, and
 
 Authentication, the cross-site write check and the other rules are those of the other `POST /api/fs` routes. `GET` answers `405`.
 
+### 4.14. Folder Sequence for Preconditions (`dir-seq`)
+
+`dir_etag` (4.1) only covers a folder's own entries, so a queued delete or rename of a **folder** cannot tell with it whether someone added or changed files inside, deep or not. `dir_seq` can.
+
+`GET /api/fs/properties?path=/Projects` answers, besides the usual fields, **`"dir_seq": 1043`** (also for a file): the highest change-feed `seq` (4.10) of any event **at or below** that path, so an `add`, `change`, `remove` or `rename` of the folder itself or of anything inside it, at any depth, raises it, and changes elsewhere do not. Read together with the epoch in the `X-CloudVault-Epoch` header of the same answer (the number is read before the folder, like the journal position, so it can only be too low, never too high).
+
+Send both back with the operation:
+```http
+POST /api/fs/trash HTTP/1.1
+If-Dir-Seq: 1043
+If-Dir-Epoch: 9f2c0e5d7a3b4c1e8d6f5a4b3c2d1e0f
+Content-Type: application/json
+
+{"path": "/Projects"}
+```
+`POST /api/fs/trash` (also `permanent: true`), `POST /api/fs/cut` (single `src`), `POST /api/fs/rename` and `POST`/`DELETE /api/fs/permanent` accept the headers; batch operations (4.13) take `if_dir_seq` and `if_dir_epoch`. If the item's current `dir_seq` is **greater** than `If-Dir-Seq`, the server answers **`412 dir_changed` and does nothing**; otherwise the operation runs. The check and the operation happen in one step under the server's namespace lock. A malformed number is `400 invalid_request`; without the header nothing is checked.
+
+What makes a number "too old" (answered `dir_changed`, always on the safe side):
+- **A server restart**: the table lives in memory. After a start every folder reports at least the journal seq of that start, so a number you read before the restart fails (read it again; the number you read after the restart works). The journal epoch survives a clean restart (4.10).
+- **A full table**: it keeps 100,000 folders; when it is full the ones with the lowest numbers are dropped and every folder then reports at least the highest number dropped.
+- **Another epoch**: when the journal starts over (file missing or damaged, an unclean shutdown) its numbers restart at 1, so an old number could look current. **Always send `If-Dir-Epoch`** (the epoch you read the number in): a different epoch fails with `dir_changed`. Without it only the number is compared.
+
+Limits: it detects what the server's journal sees. Changes made directly on the disk behind the server's back reach the journal with the rescan (up to `rescan_minutes`, 4.10), and an upload or save that finishes in the same few milliseconds as the check is numbered just after it. It is a safety net for queued destructive operations, not a lock. On `412` the client lists the folder (or reads the change feed), shows the user what changed, and repeats the operation with a fresh number if they still want it.
+
 ---
 
 ## 5. WebDAV (removed)
@@ -910,6 +935,7 @@ All error responses return a standardized JSON structure:
 | `409` | `accept_mismatch` | `POST /api/fs/checksum?accept=1&sha256=…`: the file no longer hashes to the value to keep. Nothing was changed. |
 | `409` | `file_changed` | The file changed while it was being hashed. Try again. |
 | `409` | `upload_in_progress`| Another request is writing this `Upload-ID` and did not stop within 5 seconds of being cancelled (see `upload-takeover`). |
+| `412` | `dir_changed` | The item has events newer than the `If-Dir-Seq` you sent (a file was added or changed inside a folder, the server restarted, the journal epoch differs). Nothing was done. Read `dir_seq` again (4.14). |
 | `412` | `etag_mismatch` | Target file has changed since the client's `If-Match` tag was acquired. Refresh file metadata. |
 | `422` | `size_mismatch` | The uploaded size differs from the declared `Upload-Length`. The session was deleted; upload again from the start. |
 | `422` | `checksum_mismatch` | The uploaded data does not match the declared SHA-256. The session was deleted; upload again from the start. |

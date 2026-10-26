@@ -35,6 +35,9 @@ type FileInfo struct {
 	// Damaged is set (properties only) when the file's bytes were found not to
 	// match the checksum recorded for them; see GET /api/fs/checksum.
 	Damaged bool `json:"damaged,omitempty"`
+	// DirSeq is the highest journal seq of any event at or below the item
+	// (properties only, `dir-seq`); see Storage.DirSeq.
+	DirSeq *int64 `json:"dir_seq,omitempty"`
 }
 
 // FileETag produces a strong version tag for a file based on size and modtime.

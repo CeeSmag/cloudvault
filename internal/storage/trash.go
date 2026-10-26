@@ -74,6 +74,9 @@ func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch strin
 		}
 		return nil, err
 	}
+	if err := s.checkDirSeq(ctx, srcPath); err != nil {
+		return nil, err
+	}
 	if size < 0 {
 		size = treeBytes(srcPath, info)
 	}

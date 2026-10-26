@@ -68,6 +68,9 @@ func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg 
 		WriteErrorCode(w, r, http.StatusConflict, "Destination item already exists", "destination_exists")
 	case errors.Is(err, storage.ErrETagMismatch):
 		WriteETagMismatch(w, r)
+	case errors.Is(err, storage.ErrDirChanged):
+		WriteErrorCode(w, r, http.StatusPreconditionFailed,
+			"Something inside the folder changed since the sequence number you sent", "dir_changed")
 	case errors.Is(err, storage.ErrStorageFull):
 		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Storage is full: the storage limit is reached", "storage_full")
 	case errors.Is(err, storage.ErrReserveExhausted):

@@ -51,6 +51,7 @@ var advertisedFeatures = []string{
 	"trash-restore-info",
 	"batch-ops",
 	"event-origin",
+	"dir-seq",
 	"tree-listing",
 	"batch-stat",
 }

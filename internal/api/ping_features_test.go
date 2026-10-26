@@ -48,6 +48,8 @@ var pingFeatures = []string{
 	"batch-ops",
 	// feed events carry origin: the Idempotency-Key of the request that caused them
 	"event-origin",
+	// GET /api/fs/properties has dir_seq; trash, cut and rename accept If-Dir-Seq
+	"dir-seq",
 	// the answers of those requests are kept 24 h and survive a restart
 	"idempotency-persistent",
 	// GET /api/fs/tree (paged recursive listing) and POST /api/fs/stat (many paths at once)
