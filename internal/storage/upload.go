@@ -368,7 +368,12 @@ func clampUint64(v uint64) int64 {
 // The spool's bytes were counted while they arrived, so moving them changes
 // nothing in the storage folder's total; a file the upload replaces is taken
 // off it.
-func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) error {
+func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
+	defer func() {
+		if err != nil {
+			s.noteChurn(destFile) // a copy across file systems leaves its temp file here for a moment
+		}
+	}()
 	if err := SyncFile(tmpPath); err != nil {
 		return err
 	}
@@ -379,7 +384,7 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) error {
 	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
 		replaced = old.Size()
 	}
-	err := os.Rename(tmpPath, destFile)
+	err = os.Rename(tmpPath, destFile)
 	if err == nil {
 		s.usageRemoved(replaced)
 		return syncRenameDirs(tmpPath, destFile)

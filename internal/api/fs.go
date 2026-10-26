@@ -110,6 +110,20 @@ func (s *Server) handleListDir(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.stampJournalPosition(w) // before the directory is read, see there
+
+	// Nothing recorded since the listing was computed: answer without reading
+	// the directory at all.
+	if inm := r.Header.Get("If-None-Match"); inm != "" {
+		if tag, next, _, ok := s.storage.CachedListETag(targetRel, includeItemCount, cursor, limit); ok && storage.CheckNoneMatch(inm, tag) {
+			if next != "" {
+				w.Header().Set("X-Next-Cursor", next)
+			}
+			w.Header().Set("ETag", tag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+
 	result, nextCursor, listingETag, err := s.storage.ListDir(targetRel, includeItemCount, cursor, limit)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to read directory")

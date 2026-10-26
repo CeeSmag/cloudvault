@@ -30,6 +30,8 @@ type Storage struct {
 	use            usage
 	journalOpts    JournalOptions
 	journal        atomic.Pointer[Journal] // see journal_record.go
+	lcache         listCache               // see listcache.go
+	listReads      atomic.Int64
 }
 
 type Options struct {
@@ -260,6 +262,11 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		return nil, "", "", err
 	}
 
+	// What the cache may store has to be at least as old as this point: an
+	// invalidation after it means the folder changed while it was read.
+	cacheGen := s.lcache.generation()
+	_, seq := s.Journal().State()
+
 	dirInfo, err := os.Stat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -274,6 +281,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		return nil, "", "", fmt.Errorf("%w: path is not a directory", ErrInvalidPath)
 	}
 
+	s.listReads.Add(1)
 	entries, err := os.ReadDir(fullPath)
 	if err != nil {
 		return nil, "", "", err
@@ -333,6 +341,12 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	}
 	etag = fmt.Sprintf("\"%x\"", h.Sum(nil)[:16])
 
+	if now := s.lcache.clock(); now.Sub(dirInfo.ModTime()) >= listRacyWindow {
+		s.lcache.put(cleanListPath(relPath), listVariant{includeItemCount, cursor, limit}, listEntry{
+			etag: etag, nextCursor: nextCursor, seq: seq, at: now,
+			dirSize: dirInfo.Size(), dirMtimeNs: dirInfo.ModTime().UnixNano(),
+		}, cacheGen)
+	}
 	return result, nextCursor, etag, nil
 }
 
@@ -373,6 +387,7 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 		defer res.Release()
 	}
 	if err := os.WriteFile(destPath, content, 0644); err != nil {
+		s.noteChurn(destPath) // a partly written file may be left behind
 		return err
 	}
 	s.usageAdded(int64(len(content)))
@@ -432,6 +447,8 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag string, err err
 	if err := s.copyCounted(srcPath, finalDest); err != nil {
 		if _, statErr := os.Stat(finalDest); statErr == nil {
 			s.record(OpAdd, finalDest) // part of it may have been copied
+		} else {
+			s.noteChurn(finalDest)
 		}
 		return "", err
 	}
@@ -459,8 +476,15 @@ func (s *Storage) CopyMultiple(srcPaths []string, destRel string) error {
 		err = s.copyCounted(srcPath, finalDest)
 		if err == nil {
 			s.record(OpAdd, finalDest)
-		} else if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
-			return err
+		} else {
+			if _, statErr := os.Stat(finalDest); statErr == nil {
+				s.record(OpAdd, finalDest) // part of it may have been copied
+			} else {
+				s.noteChurn(finalDest)
+			}
+			if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
+				return err
+			}
 		}
 	}
 	return nil
@@ -616,6 +640,7 @@ func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (n
 
 	if err := os.Rename(srcPath, finalDest); err != nil {
 		if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
+			s.noteChurn(finalDest)
 			return "", copyErr
 		}
 		_ = os.RemoveAll(srcPath)
@@ -674,6 +699,7 @@ func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool)
 		}
 		if err := os.Rename(srcPath, finalDest); err != nil {
 			if copyErr := s.CopyInternal(srcPath, finalDest); copyErr != nil {
+				s.noteChurn(finalDest)
 				failed = append(failed, FailedCutItem{Path: p, Error: copyErr.Error(), Code: "move_failed"})
 				continue
 			}
@@ -697,6 +723,7 @@ func (s *Storage) RemovePermanently(relPath string) error {
 	defer s.UsageChanged()
 	before, statErr := os.Lstat(fullPath)
 	if err := os.RemoveAll(fullPath); err != nil {
+		s.noteChurn(fullPath) // some of it may be gone
 		return err
 	}
 	if statErr == nil {
@@ -792,6 +819,7 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		defer res.Release()
 	}
 	if err := WriteFileAtomic(fullPath, content, 0644); err != nil {
+		s.noteChurn(fullPath) // its temp file came and went in the folder
 		return "", err
 	}
 	s.usageAdded(int64(len(content)))

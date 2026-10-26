@@ -78,6 +78,9 @@ func eventFor(op, rel string, info os.FileInfo) ChangeEvent {
 // emit stores one event. It runs after the filesystem operation succeeded and
 // before the caller answers its client.
 func (s *Storage) emit(ev ChangeEvent) {
+	// Cached listings go first: a reader that sees this event's seq must not
+	// still be told that its listing is unchanged.
+	s.invalidateForEvent(ev)
 	s.Journal().Append(ev)
 }
 
@@ -85,6 +88,17 @@ func (s *Storage) emit(ev ChangeEvent) {
 func (s *Storage) record(op, full string) {
 	info, _ := os.Stat(full) // gone again already: the event carries the path only
 	s.recordInfo(op, full, info)
+}
+
+// noteChurn tells the listing cache that an operation which did not complete
+// may still have touched the folder around full (a temp file made and removed,
+// a partial copy): the folder's time changed without an event, and the listing
+// of its own folder and of its parent (which shows that time) cannot be trusted.
+func (s *Storage) noteChurn(full string) {
+	if rel, ok := s.journalPath(full); ok {
+		parent := parentDir(rel)
+		s.lcache.invalidate([]string{parent, parentDir(parent)}, nil)
+	}
 }
 
 // recordInfo is record for a caller that already has the item's metadata.

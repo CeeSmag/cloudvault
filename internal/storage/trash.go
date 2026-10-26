@@ -190,6 +190,7 @@ func (s *Storage) RestoreTrash(id string) error {
 
 	if err := os.Rename(srcPath, destPath); err != nil {
 		if copyErr := s.CopyInternal(srcPath, destPath); copyErr != nil {
+			s.noteChurn(destPath)
 			return fmt.Errorf("failed to restore file: %w", copyErr)
 		}
 		_ = os.RemoveAll(srcPath)

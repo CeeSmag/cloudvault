@@ -174,6 +174,8 @@ GET /api/fs/list?path=/Documents HTTP/1.1
 If-None-Match: "34-1700000000"
 ```
 
+A conditional request is cheap for the server: it remembers the ETag of each listing together with the journal position it was computed at, and answers `304` **without reading the folder** as long as no journal event can have changed that listing (a change in the folder, in a subfolder's own entries, a rename, an upload, ...). The ETag is the very value a full listing would give, for every combination of `limit`, `cursor` and `item_count` (each is remembered separately). Remembered answers expire after 3 minutes. A file that someone changes **directly on the server machine** (not through the API) invalidates it at once when it adds, removes or renames an entry of that folder (the cache checks the folder's own modification time); a change that leaves the folder's time alone (rewriting an existing file in place, or a change deeper down) is found by the periodic rescan (section 4.10) or when the answer expires. Use the change feed (4.10) rather than polling listings to learn about changes.
+
 #### Response Body (HTTP 200 OK)
 ```json
 [
