@@ -1,0 +1,198 @@
+# Plan: a permanent ID for every file and folder
+
+Written 2026-10-27. Nothing here is built. Rule for this plan: **the files on disk stay the truth; the ID
+travels with the file; the database is only an index that can always be rebuilt from the disk.**
+
+## Why
+
+Today every item is known only by its path. A path changes whenever the item or any folder above it is
+renamed or moved, so everything that refers to an item by path breaks or needs rewriting:
+
+- The client's offline queue says "rename `A/B/x` to `A/B/y`". If `A` was renamed on the server meanwhile,
+  the queued change fails or lands in the wrong place. With an ID it is "rename item 42 to `y`", which works
+  wherever item 42 now is.
+- A folder rename is one `rename` event, and the client has to rewrite every path below it (cache, open files,
+  upload journals, queued changes). With IDs only one row changes: the children point at the folder's ID,
+  not at its path.
+- The client's read cache is keyed by path + ETag, so a renamed file is downloaded again.
+- A rename made on the server machine itself (outside the API) is found by the rescan as a `remove` plus an
+  `add`: the client drops the item and its cache and sees a new one. With the ID on the file, the rescan can
+  report it as a rename.
+- A feed `reset` makes the client list everything again, because it cannot tell which of its items still
+  exist. With IDs and a record of what changed, the server can answer "what changed since N" from the index.
+
+## What pCloud does (checked in github.com/pCloud/pclsync, commit 31c17fa)
+
+- **Every folder and file has a numeric ID.** The client database mirrors them: `folder(id, parentfolderid,
+  name, …)` and `file(id, parentfolderid, name, size, hash, …)` (`pdatabase.h`). The root folder is ID 0
+  (`pfs.c`: `… FROM folder f … WHERE f.id=0`).
+- **A rename or move keeps the ID.** It arrives as one `modifyfolder` / `modifyfile` event carrying the same ID
+  with the new `parentfolderid` and `name`, applied as one row update (`pdiff.c`, `process_modifyfolder`:
+  `UPDATE folder SET parentfolderid=?, …, name=? WHERE id=?`). Nothing below the folder is touched.
+- **A change of content keeps the file's ID; only its `hash` changes** (`process_modifyfile` updates `size`,
+  `hash`). Item identity and content identity are separate.
+- **The read cache is keyed by content, not by name**: `pagecache(hash, pageid)` with a unique index on the
+  pair (`pdatabase.h`). A renamed or moved file keeps its cached pages.
+- **Commands address items by ID**: `renamefile` / `renamefolder` (`fileid` or `folderid`, `tofolderid`,
+  `toname`), `deletefile fileid`, `deletefolder folderid`, `createfolderifnotexists folderid name`
+  (`pfsupload.c`).
+- **Items the client made that the server does not have yet get a temporary negative ID**; changes inside them
+  wait on the change that creates them (`fstaskdepend`), and the real ID replaces the temporary one when the
+  server answers (`psync_fstask_folder_created`). That is the client side; this plan gives the server what it
+  needs for it.
+- **The change stream has one position (`diffid`)** that the client saves and resumes from.
+
+pCloud's server keeps its tree in a database, because its storage is not a folder anyone sees. CloudVault's
+storage is a real folder that can also be changed on the machine itself (the rescan exists for that), so this
+plan keeps the folder as the truth and adds IDs to it without moving the tree into a database.
+
+## The design in eight rules
+
+1. **Every item has an ID that never changes and is never reused.** It is an opaque string: 13 lowercase
+   base32 characters from 64 random bits (JSON numbers above 2^53 break the web UI, and random IDs need no
+   counter that a crash could roll back). Files and folders share one ID space. The storage root has an ID
+   too. Clients must treat IDs as opaque.
+2. **The ID is stored on the item itself**, in the extended attribute `user.cloudvault.id` (next to
+   `user.cloudvault.sha256`, which already works this way). An xattr belongs to the inode, so `rename(2)`
+   keeps it, including a `mv` on the server machine that the API never sees.
+3. **The ID is on disk before the item is visible under its final name.** An upload spool, a
+   `WriteFileAtomic` temp file and a copy's temp file get their ID before the rename that publishes them; a
+   new folder gets it right after `mkdir`, before the parent folder is fsynced and the answer is sent. A
+   crash in between leaves at worst an item with no ID, which gets one at the next start. The client never
+   saw it, so nothing breaks.
+4. **What keeps the ID and what gets a new one:**
+
+   | Operation | ID |
+   |---|---|
+   | rename, cut/move (also across file systems: `copyThenRemove` must carry the xattr) | kept |
+   | upload over an existing file, `content` save, `touch` | the old file's ID is **carried** to the new inode |
+   | copy | **new** IDs for the copy and everything inside it (the copy must not carry xattrs) |
+   | move/copy with `overwrite` | the replaced item goes to the trash **with its own ID**; the item now at the name has the ID of what was moved (move) or a new one (copy) |
+   | trash | kept (the item is in the trash) |
+   | restore | kept, also when restored under another name |
+   | delete permanently, purge, empty trash | the ID is retired, never handed out again |
+
+5. **The database is an index, never the truth.** `<root>/.cache/index/items.db`, SQLite through
+   `modernc.org/sqlite` (pure Go, so `CGO_ENABLED=0` builds keep working, including the Linux binary the
+   client's tests build). It lives in the storage folder, so the IDs move with the vault, and `.cache` is
+   already hidden from listings and the journal. WAL mode with `synchronous=NORMAL` is enough: anything it
+   loses in a crash is found again on disk. On btrfs, create the `index` folder with `chattr +C` (no
+   copy-on-write) to keep the database from fragmenting.
+6. **The index is checked against the disk at start.** It records the vault ID and whether the last
+   shutdown was clean. With a missing, damaged or foreign database (vault ID differs), or after an unclean
+   shutdown, the server walks the storage folder (one `lstat` and one `getxattr` per item), gives an ID to
+   every item that has none, and rebuilds or corrects the rows. Paths keep working during the walk; a
+   lookup by ID that the index cannot answer yet gets `503 index_rebuilding` with `Retry-After`.
+7. **Duplicates are settled the same way every time.** An ID found on two live inodes (`cp -a` on the
+   server, a restored backup) stays with the inode the index already knows; the other one gets a new ID and
+   a log line. Hard links share one inode and therefore one xattr: the second name gets an ID kept only in
+   the index (rare inside a vault; said in the docs).
+8. **A file system without user xattrs still works.** If `setxattr` fails with `ENOTSUP`, the server logs it
+   once, keeps IDs in the index only, and uses `(dev, inode)` to follow renames it did not make. IDs then
+   last as long as the database does, and `/api/ping` says so (rule in "API").
+
+## The index
+
+```sql
+CREATE TABLE meta  (key TEXT PRIMARY KEY, value TEXT);  -- schema, vault_id, clean_shutdown, journal epoch/seq applied
+CREATE TABLE items (
+  id          TEXT PRIMARY KEY,
+  parent_id   TEXT,                 -- NULL for the root
+  name        TEXT NOT NULL,        -- exactly as on disk (the server is case-sensitive)
+  is_dir      INTEGER NOT NULL,
+  size        INTEGER, mtime_ns INTEGER,
+  dev         INTEGER, ino INTEGER, -- hints: follow outside renames, rule 8
+  state       INTEGER NOT NULL,     -- 0 live, 1 in trash, 2 gone
+  trash_id    TEXT,                 -- state 1: the trash item holding it
+  changed_seq INTEGER,              -- journal seq of its last change
+  gone_at     INTEGER               -- state 2: kept 30 days, then removed
+);
+CREATE UNIQUE INDEX items_name  ON items(parent_id, name) WHERE state = 0;
+CREATE INDEX        items_inode ON items(dev, ino);
+CREATE INDEX        items_seq   ON items(changed_seq);
+```
+
+- The path of an ID is found by following `parent_id` up to the root. **No path is stored**, so a folder
+  rename updates one row, as in pCloud.
+- The rows are written under the namespace lock (`nsMu`), right after the disk change succeeds and before the
+  journal event is recorded, so an event never names an ID the index does not have.
+- A listing takes its IDs from the index (`WHERE parent_id = ? AND state = 0`, one query per folder), not
+  from a `getxattr` per entry; a name the index does not know is read from its xattr and added.
+
+## API (all additive; older clients see nothing new)
+
+- `/api/ping` gains `vault_id` and the features `item-ids` (IDs in answers and events), `item-ids-durable`
+  (xattrs work, rule 8), `ops-by-id`, and later `feed-catchup`.
+- Every item in an answer gains `id` and `parent_id`: `list`, `properties`, `tree`, `stat`, `search`, the
+  `mkdir` / `new` answers, `upload` (`"ids": {name: id}` next to `"etags"`), `rename` / `cut` / `copy`
+  (the moved or new item), the trash item (`item_id`), and `restore` (`restored_id`).
+- **Feed events gain `id` and `parent_id`**; a `rename` also gains `from_parent_id`. A rename of a folder
+  stays one event.
+- **Addressing by ID (`ops-by-id`)**: wherever a route takes `path`, it also takes `id`; wherever it takes a
+  destination, it also takes `dest_parent_id` + `name` (or `parent_id` + `name` for `mkdir`, `new`, `upload`).
+  The ID is turned into a path under the namespace lock, so it cannot race with a rename. An unknown ID is
+  `404 {"code":"not_found"}`; an ID in the trash is `404 {"code":"in_trash"}`. `batch` ops take the same
+  fields. `If-Match`, `If-Dir-Seq` and `Idempotency-Key` work as before.
+- `GET /api/fs/properties?id=` answers the item with its current `path`.
+
+## Build order (each step committed and tested alone)
+
+1. **The index package** (`internal/storage/itemindex`): open, schema, vault ID, ID generation, xattr
+   helpers, the start-up walk, damaged or foreign database rebuilt, duplicates (rule 7), the no-xattr
+   fallback. Tests: rebuild from a folder made outside the server; the database deleted, truncated or taken
+   from another vault; `cp -a` duplicates; a crash between `mkdir` and `setxattr`.
+2. **Every write path assigns, keeps or carries the ID** (rule 4): `Mkdir`, `mkdirAll`, `CreateFile`,
+   `WriteFile` / `WriteFileAtomic`, `MoveUploadIntoPlace` (both the rename and the cross-file-system copy),
+   resumed uploads, `Rename`, `Cut` / `moveOne` / `CutMultiple`, `moveReplacing` / `moveNew` /
+   `copyThenRemove`, `Copy` / `copyTree` / `CopyMultiple` / `commitCopy`, `MoveToTrash` / `putInTrash`,
+   `RestoreTrash`, `restoreReplaced`, `RemovePermanently` / `ReapDeleting`, `DeletePermanentlyFromTrash`,
+   `EmptyTrash`, `PurgeExpiredTrash`. Tests: an ID survives rename, move into another folder, folder rename
+   (the children's IDs too), overwrite upload, `content` save, `touch`, trash + restore; a copy has new IDs
+   all the way down; a retired ID is never answered again.
+3. **IDs in answers and events** (feature `item-ids`, `vault_id`): `FileInfo`, `TrashItem`, `ChangeEvent`,
+   the answers listed above. Update `docs/client-api.md`, `CHANGELOG.md`, and the Contract section of
+   `HANDOFF.md` **in both repos**.
+4. **The rescan uses IDs**: an item gone from one place whose ID (or inode, rule 8) shows up in another is a
+   `rename` event with the same ID; a file put in from outside gets an ID (`setxattr` changes the ctime, not
+   the mtime, so its ETag does not change). Tests: `mv` of a file and of a folder on the server machine gives
+   one `rename` each; `cp -a` gives an `add` with a new ID.
+5. **Addressing by ID** (feature `ops-by-id`), single routes and `batch`. Tests: a rename by ID after the
+   parent was renamed; a move by ID into a folder given by ID; races with a concurrent rename; IDs in the
+   trash.
+6. **Optional, later: catching up from the index** (feature `feed-catchup`). When `since` is older than the
+   50,000 events kept but the epoch is the same, answer from `items` (`changed_seq > since`, live and gone
+   rows) instead of `reset`. The client then fixes only what changed, by ID, instead of listing everything.
+
+Estimated size: about 900 lines of code (half of it the index package) and twice that in tests.
+
+## Risks, plainly
+
+| # | Risk | What limits it |
+|---|---|---|
+| 1 | **Two places hold the ID** (xattr and index). | The xattr wins; the index is rebuilt from the disk whenever it is in doubt (rule 6). |
+| 2 | **Tools that drop xattrs** (`rsync` without `-X`, copying the vault to another disk, some backups) give every item a new ID. | Clients see removes and adds, as today. If the index went too, the vault ID changes and clients start over cleanly. Documented in the README. |
+| 3 | **A slower write path**: one `setxattr` and one index row per change. | Both are sub-millisecond next to the fsyncs every change already does. Listings read IDs from the index, one query per folder. |
+| 4 | **The start-up walk after a crash** on a large vault. | Paths work during it (only lookups by ID wait). It is one `lstat` and one `getxattr` per item: seconds for 100,000 items on an SSD. Today's vault has 172. |
+| 5 | **A new dependency** (`modernc.org/sqlite`, a few MB in the binary). | Pure Go: no C compiler, cross-builds unchanged. |
+| 6 | **Hard links and file systems without xattrs** (rules 7, 8). | IDs kept in the index only; said in `/api/ping` and the docs. |
+
+## Left out on purpose
+
+- **Moving the tree into the database** (pCloud's server model): the folder on disk stays the truth, so the
+  vault keeps working and stays readable with the database deleted.
+- **Moving the journal or the idempotency store into SQLite**: both work and are tested; there is nothing to
+  gain now.
+- **Content hashes as cache keys**: the client can key its cache by `id` + ETag, which already survives
+  renames. A content hash (pCloud's `hash`) would also share cached pages between copies; add it only if
+  that is ever needed.
+- **File revisions** (pCloud's `filerevision`): an overwrite replaces the content, as today.
+
+## What the client does with it (its own plan, later)
+
+Key the folder cache, open files, upload journals, the offline queue and the read cache by ID; queue offline
+changes by ID; give items made offline a temporary local ID that the server's ID replaces once it answers
+(pCloud's negative IDs); and resume the feed with `feed-catchup` instead of listing everything again.
+
+## Status
+
+- Nothing built yet.
