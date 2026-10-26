@@ -224,6 +224,10 @@ To completely remove CloudVault and all associated components, select Option `[9
   - Copy and cut operations replicate original file permissions (`os.Chmod`) and timestamps.
   - Linux `syscall.Stat_t` extracts accurate `ctime`, `mtime`, and permission masks (`-rw-r--r-- (0644)`).
 
+### Permanent Item IDs
+- Every file and folder has a permanent, opaque ID (`item-ids`) that survives renames, moves, trash and restore and is never reused. It is stored on the item itself (extended attribute `user.cloudvault.id`) and indexed in `<storage>/.cache/index/items.db`, which can always be rebuilt from the folder. Listings, properties, search, tree, the answers of create/rename/move/copy/upload/trash/restore and the change feed carry `id` and `parent_id`.
+- Limits: an editor on the server machine that saves by renaming a new file over the old one gives the file a new ID; copies made with tools that drop extended attributes (`rsync` without `-X`, some backups) renew the IDs; on a file system without user extended attributes the IDs last as long as the index does (`/api/ping` then lacks `item-ids-durable`).
+
 ### Security & Authentication
 - **Single-Password Gate**: one master password; failed logins are rate limited per client.
 - **Signed Session Cookies**: `HttpOnly`, `SameSite=Lax` (`Secure` over HTTPS) cookies signed with HMAC-SHA256; the 32-byte key is stored with `0600` permissions.
@@ -331,7 +335,7 @@ cloudvault --password "your-password" --addr ":8080" --dir "~/VaultStorage"
 > For the complete API reference, parameter schemas, resumable upload protocols, concurrency rules, and client implementation guides, see the dedicated **[Client Application Developer Guide](docs/client-api.md)**.
 
 ### Authentication Endpoints
-- `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"features":[…]}`. Discovers server identity and negotiated capabilities (`dir-etag`, `list-paging`, `os-junk-filter`, `resume-if-match`, `cut-no-overwrite`, etc.).
+- `GET /api/ping` (no authentication): `{"app":"cloudvault","version":"…","commit":"…","auth_required":true,"vault_id":"…","features":[…]}` (`vault_id` with `item-ids`). Discovers server identity and negotiated capabilities (`dir-etag`, `list-paging`, `os-junk-filter`, `resume-if-match`, `cut-no-overwrite`, etc.).
 - `POST /api/login`: Authenticate with `{ "password": "..." }`, sets `cv_session` cookie and returns Bearer `token` with `expires_at`.
 - `POST /api/logout`: Clears session cookie.
 - `GET /api/session`: `200 {"authenticated":true,"expires_at":…}` with a valid session or Bearer token, `401` otherwise (lightweight check).

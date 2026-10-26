@@ -41,6 +41,7 @@ Host: 192.0.2.10:8080
   "version": "2026.10.19.3",
   "commit": "8468f2d",
   "auth_required": true,
+  "vault_id": "k3m5qz7a2vb4n",
   "features": [
     "resumable_uploads", "video_streaming", "trash_management", "extended_thumbnails",
     "directory_etags", "sha256_checksums",
@@ -50,10 +51,12 @@ Host: 192.0.2.10:8080
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
     "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin", "dir-seq",
-    "tree-listing", "batch-stat"
+    "tree-listing", "batch-stat",
+    "item-ids", "item-ids-durable"
   ]
 }
 ```
+`vault_id` and the two `item-ids` flags are present only while the server has its item index open (see 4.15). A client that sees a **different `vault_id`** than the one it stored for this server is talking to another storage folder (or to one whose index and marks were both lost): drop everything it keyed by item ID.
 
 #### Feature Flags Reference
 | Flag | Description |
@@ -86,6 +89,8 @@ Host: 192.0.2.10:8080
 | `dir-seq` | `GET /api/fs/properties` has `dir_seq` (the highest change-feed seq of any event at or below the item), and `trash`, `cut`, `rename` and `permanent` accept `If-Dir-Seq` (+ `If-Dir-Epoch`): `412 dir_changed` and nothing is done if something below the folder changed since. See 4.14. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
+| `item-ids` | (only while the item index is open) Every file and folder has a permanent, opaque `id`, and listings, properties, stat, search, tree, create/rename/cut/copy/upload answers and change-feed events carry it with the `parent_id`. `/api/ping` has `vault_id`. See 4.15. |
+| `item-ids-durable` | (only with `item-ids`, and only when the file system holds user extended attributes) The IDs are stored on the items themselves, so they survive the loss of the server's index. Without it they last as long as the index does. See 4.15. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
@@ -186,9 +191,12 @@ If-None-Match: "34-1700000000"
 A conditional request is cheap for the server: it remembers the ETag of each listing together with the journal position it was computed at, and answers `304` **without reading the folder** as long as no journal event can have changed that listing (a change in the folder, in a subfolder's own entries, a rename, an upload, ...). The ETag is the very value a full listing would give, for every combination of `limit`, `cursor` and `item_count` (each is remembered separately). Remembered answers expire after 3 minutes. A file that someone changes **directly on the server machine** (not through the API) invalidates it at once when it adds, removes or renames an entry of that folder (the cache checks the folder's own modification time); a change that leaves the folder's time alone (rewriting an existing file in place, or a change deeper down) is found by the periodic rescan (section 4.10) or when the answer expires. Use the change feed (4.10) rather than polling listings to learn about changes.
 
 #### Response Body (HTTP 200 OK)
+`id` and `parent_id` are present only with `item-ids` (4.15), and are left out for an item that has none (a symbolic link); `parent_id` is left out for the storage root.
 ```json
 [
   {
+    "id": "k3m5qz7a2vb4n",
+    "parent_id": "q7x2d5r9c4hwa",
     "name": "Projects",
     "path": "/Documents/Projects",
     "is_dir": true,
@@ -708,6 +716,8 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 | `from` | Only for `rename`: the old path. |
 | `is_dir`, `size`, `mtime_ms` | What the item is now (for `remove`: what it was, or `0` if unknown). `mtime_ms` is in Unix milliseconds, like `modified_at` in listings. |
 | `etag` | Files only (not for `remove`): the same value as the listing's `etag`. |
+| `id`, `parent_id` | (`item-ids`) The item's permanent ID and the ID of the folder it is in **after** the change; a `remove` carries the ID the item had (a trashed item keeps it, a deleted one never gets it again). Omitted for what has no ID (a symbolic link) and for changes the rescan finds (below). The index row is written before the event is recorded, so an event never names an ID the server does not know. |
+| `from_parent_id` | (`item-ids`) Only for `rename`: the ID of the folder the item came from (equal to `parent_id` for a rename in place). |
 | `origin` | (`event-origin`) Only present when the change was caused by a request that carried an `Idempotency-Key`: that key. For a batch operation (4.13) it is the operation's own `key`, else the key of the batch request. Absent (never `""`) for changes found by the rescan, made by uploads, saves and touches, and by requests without a key. One request can cause several events (a `cut` that replaces a file gives a `remove` and a `rename`; a `mkdir` with new parents one `add` each): all carry its key. Use it to match the echo of your own queued operation instead of guessing from sizes and ETags; a replay of a stored answer causes no event. |
 
 | What happened | Event |
@@ -737,6 +747,8 @@ At most 64 requests may be waiting at the same time; further ones are answered `
 `GET /api/fs/list` and `GET /api/fs/properties` carry `X-CloudVault-Epoch` and `X-CloudVault-Seq` (see 4.1). Take them from the response you cache; when you then apply the events after that `seq`, nothing is missed.
 
 #### What the journal does not see
+Events for these changes carry no `id`, `parent_id` or `from_parent_id` yet (a later version will report a `mv` made on the server as a `rename` with the item's ID).
+
 A change made by the API is recorded before the API answers. A file that someone adds, changes or removes **directly in the storage folder** (not through the API) is found by a periodic rescan: every 5 minutes (the owner's `rescan_minutes` setting; `0` switches it off) the server reads again the folders that a client listed within the last hour and compares them with what it showed (names, kinds, sizes and times). The differences become `add`, `change` and `remove` events, never twice for what the API already recorded. So such a change reaches the feed with a delay of up to the rescan interval, only for folders a client has listed (a folder nobody lists is not watched), and, when the file system is slow, in small batches. A subfolder whose own time changed shows up as a `change` of that folder. Do not rely on the feed alone for folders nobody lists, and list a folder again when you open it after a long time.
 
 ### 4.11. Idempotency Keys (`Idempotency-Key`)
@@ -889,6 +901,54 @@ What makes a number "too old" (answered `dir_changed`, always on the safe side):
 - **Another epoch**: when the journal starts over (file missing or damaged, an unclean shutdown) its numbers restart at 1, so an old number could look current. **Always send `If-Dir-Epoch`** (the epoch you read the number in): a different epoch fails with `dir_changed`. Without it only the number is compared.
 
 Limits: it detects what the server's journal sees. Changes made directly on the disk behind the server's back reach the journal with the rescan (up to `rescan_minutes`, 4.10), and an upload or save that finishes in the same few milliseconds as the check is numbered just after it. It is a safety net for queued destructive operations, not a lock. On `412` the client lists the folder (or reads the change feed), shows the user what changed, and repeats the operation with a fresh number if they still want it.
+
+---
+
+### 4.15. Permanent Item IDs (`item-ids`, `item-ids-durable`)
+
+Announced by `item-ids` (and `item-ids-durable`, below). A path changes whenever the item or any folder above it is renamed or moved; an ID does not. Use `id` instead of the path wherever you need to know that two answers are about **the same item**: cache keys, open files, upload journals, an offline queue.
+
+- An ID is an **opaque string** (today 13 lowercase letters and digits). Do not parse it, order it or assume a length. Files and folders share one ID space; the storage root has one too (`id` of `GET /api/fs/properties?path=/`).
+- An ID **never changes and is never handed out again**, not to a new item that takes the name of a deleted one. After a delete the ID is only remembered by the server (for 30 days) so that it cannot come back.
+- `/api/ping` has `vault_id`: the ID of the storage folder. If it differs from the one you stored, throw away everything keyed by item ID and list again.
+- IDs are **not yet accepted in requests**: every route still takes `path`. (`ops-by-id` and `feed-catchup` are not announced; do not send `id` fields.)
+
+#### Where IDs appear
+| Answer | Fields |
+|---|---|
+| `GET /api/fs/list`, `GET /api/fs/properties`, `POST /api/fs/stat` (`entry`), `GET /api/fs/search` | `id`, `parent_id` on every item |
+| `GET /api/fs/tree` | `id`, `parent_id` on every entry |
+| `POST /api/fs/new`, `/mkdir` | `id`, `parent_id` and `item` (the created item, as a listing shows it) next to `path` |
+| `POST /api/fs/rename`, `/cut`, `/copy` (single `src`) | `id`, `parent_id` of the item now at the destination: the same ID as before for `rename` and `cut`, a **new** one for `copy` |
+| `POST /api/fs/cut`, `/copy` with `paths` | `ids`: `{source path: id}` of the moved or new items (only for those that succeeded) |
+| `POST /api/fs/upload`, resumed uploads | `ids`: `{stored name: id}` next to `etags` (also when `uploaded` is empty), and `id` of the last file stored |
+| `POST /api/fs/trash` | `item.item_id`: the ID the item keeps in the trash. `GET /api/fs/trash` lists `item_id` for each trash item |
+| `POST /api/fs/trash/restore` | `restored_id`: the same ID the item had before it was trashed, also when it came back under another name |
+| `permanent` deletes | `id` that was retired |
+| `POST /api/fs/batch` results | `item_id` and `parent_id` of the item made, moved or trashed. (`id` stays your own operation id.) A `mkdir` result also has `item` |
+| change-feed events | `id`, `parent_id`, and `from_parent_id` for `rename` (4.10) |
+
+#### What keeps the ID
+| Operation | ID |
+|---|---|
+| rename, move (also across file systems) | kept |
+| upload over a file, `POST /api/fs/content`, touch | the file's ID is carried to the new content |
+| copy | **new** IDs for the copy and for everything inside it |
+| `cut`/`copy` with replacement | the replaced item goes to the trash **with its own ID**; the item at the name has the moved item's ID (`cut`) or a new one (`copy`) |
+| trash, restore | kept |
+| delete for good, purge, empty the trash | retired for ever |
+
+#### Caching
+The `ETag` of a listing covers every entry's `id` and `parent_id` as well as its name, kind, size and time, so a `304` is still exact: renaming an item in place changes the name (same `id`), a copy adds entries with new IDs. Listings answered while the server rebuilds its index after a crash (below) may be answered without or with IDs that are corrected afterwards; they are not remembered across the end of the rebuild.
+
+#### Known limits
+- **An editor on the server machine that saves by "write a new file and rename it over the old one"** gives the file a new ID: the new file has no mark. Through the API a save keeps the ID. The server hands the old ID to a file without one only when it can tell they are the same item.
+- **Hard links** share one inode and so one mark: the first name keeps the ID, every further name gets an ID that exists only in the server's index.
+- **File systems without user extended attributes** (`item-ids-durable` is absent): IDs live in the server's index only. They are followed through renames made outside the API by device and inode, and they are lost with the index (a new `vault_id` then tells you).
+- **Tools that drop extended attributes** (`rsync` without `-X`, a copy to another file system, some backups) give every item a new ID unless the index survives and the server can match the items by place; clients then see removes and adds, as without item IDs.
+- A **symbolic link or special file** has no ID.
+- After a crash, or when the index is missing or from another storage folder, the server **walks the storage folder** in the background (a `lstat` and a `getxattr` per item) and settles duplicates: an ID found on two items (a `cp -a` made on the server) stays with the one it was first given to, the other gets a new ID. Paths work during the walk.
+- Changes made outside the API reach the feed through the rescan **without IDs** until a later version reports them (4.10).
 
 ---
 
