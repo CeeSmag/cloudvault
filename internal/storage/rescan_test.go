@@ -87,6 +87,16 @@ func TestRescan_ASubfolderThatChangedShowsUpInItsParent(t *testing.T) {
 
 func TestRescan_DoesNotReportWhatTheAPIAlreadyRecorded(t *testing.T) {
 	st, root := newTestStorage(t)
+	rescanFindsNothingAfterTheAPIChanges(t, st, root)
+}
+
+func TestRescanIDs_DoesNotReportWhatTheAPIAlreadyRecorded(t *testing.T) {
+	st, root := newIDStorage(t)
+	rescanFindsNothingAfterTheAPIChanges(t, st, root)
+}
+
+func rescanFindsNothingAfterTheAPIChanges(t *testing.T, st *storage.Storage, root string) {
+	t.Helper()
 	write(t, root, "d/a.txt", "a")
 	write(t, root, "d/sub/s.txt", "s")
 	write(t, root, "other/o.txt", "o")

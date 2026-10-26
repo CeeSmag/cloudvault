@@ -287,7 +287,9 @@ type pendingScan struct {
 	op    string
 	name  string
 	entry snapEntry
-	info  os.FileInfo
+	// old is what the snapshot held (a change or a remove).
+	old  snapEntry
+	info os.FileInfo
 }
 
 // waitIdle lets running API requests finish before the rescan reads more.
@@ -309,6 +311,7 @@ func (s *Storage) waitIdle(ctx context.Context) bool {
 func (s *Storage) RescanOnce(ctx context.Context) RescanResult {
 	var res RescanResult
 	sn := &s.snap
+	rd := s.newRescanRound()
 
 	sn.mu.Lock()
 	cutoff := time.Now().Add(-rescanListedWithin)
@@ -336,7 +339,7 @@ func (s *Storage) RescanOnce(ctx context.Context) RescanResult {
 		if !s.waitIdle(ctx) {
 			return res
 		}
-		n, ok := s.rescanDir(ctx, dir)
+		n, ok := s.rescanDir(ctx, dir, rd)
 		if ok {
 			res.Dirs++
 			res.Events += n
@@ -347,12 +350,16 @@ func (s *Storage) RescanOnce(ctx context.Context) RescanResult {
 		case <-time.After(rescanPause):
 		}
 	}
+	// With IDs the removals were held back until every folder was read, so that
+	// a move between two folders is one rename whichever folder came first.
+	res.Events += s.rescanFlushRemoves(ctx, rd)
 	return res
 }
 
 // rescanDir compares one folder with its snapshot. ok is false when the folder
 // was skipped (not watched any more, or an API change overlapped the read).
-func (s *Storage) rescanDir(ctx context.Context, dir string) (events int, ok bool) {
+// With IDs (rd.x set) the removals are left in rd for the end of the round.
+func (s *Storage) rescanDir(ctx context.Context, dir string, rd *rescanRound) (events int, ok bool) {
 	sn := &s.snap
 	full, err := s.SafePath(dir)
 	if err != nil {
@@ -415,7 +422,7 @@ func (s *Storage) rescanDir(ctx context.Context, dir string) (events int, ok boo
 			case !had || old.gone:
 				found = append(found, pendingScan{op: OpAdd, name: name, entry: cur.entry, info: cur.info})
 			case old.isDir != cur.entry.isDir || old.size != cur.entry.size || old.mtimeMs != cur.entry.mtimeMs:
-				found = append(found, pendingScan{op: OpChange, name: name, entry: cur.entry, info: cur.info})
+				found = append(found, pendingScan{op: OpChange, name: name, entry: cur.entry, old: old, info: cur.info})
 			}
 		}
 		for name, old := range ds.entries {
@@ -427,32 +434,47 @@ func (s *Storage) rescanDir(ctx context.Context, dir string) (events int, ok boo
 				sn.total--
 				continue
 			}
-			found = append(found, pendingScan{op: OpRemove, name: name, entry: old})
+			found = append(found, pendingScan{op: OpRemove, name: name, entry: old, old: old})
 		}
 		ds.scannedAt = time.Now()
 	}
 	sn.mu.Unlock()
 
 	if dirGone {
+		if rd.x != nil {
+			rd.removes = append(rd.removes, rescanRemove{dir: dir, old: snapEntry{isDir: true}, dirGone: true})
+			return 0, true
+		}
 		// Only report it if the API did not: a removed folder has no snapshot left.
 		s.rescanEmit(OpRemove, dir, snapEntry{isDir: true}, nil)
 		return 1, true
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
-	for _, f := range found {
-		s.rescanEmit(f.op, path.Join(dir, f.name), f.entry, f.info)
+	if rd.x == nil {
+		for _, f := range found {
+			s.rescanEmit(f.op, path.Join(dir, f.name), f.entry, f.info)
+		}
+		return len(found), true
 	}
-	return len(found), true
+	for _, f := range found {
+		if f.op == OpRemove {
+			rd.removes = append(rd.removes, rescanRemove{dir: dir, name: f.name, old: f.old})
+			continue
+		}
+		events += s.rescanApplyID(rd, dir, f, genBefore)
+	}
+	return events, true
 }
 
-// rescanEmit records one difference found by the rescan.
+// rescanEmit records one difference found by the rescan, without IDs (the index
+// is off or still being rebuilt; rescan_ids.go does the work with IDs).
 func (s *Storage) rescanEmit(op, rel string, e snapEntry, info os.FileInfo) {
 	full := filepath.Join(s.rootDir, filepath.FromSlash(rel))
 	if _, ok := s.journalPath(full); !ok {
 		return
 	}
 	if info != nil {
-		s.recordRaw("", op, full, info) // IDs of outside changes: step 4 of ITEM_IDS_PLAN.md
+		s.recordRaw("", op, full, info)
 		return
 	}
 	ev := ChangeEvent{Op: op, Path: rel, IsDir: e.isDir, Size: e.size, MtimeMs: e.mtimeMs}

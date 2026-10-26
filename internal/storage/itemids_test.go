@@ -80,6 +80,18 @@ func pathFromIndex(t *testing.T, st *storage.Storage, id string) (path string, s
 // matching the trash, and no row left lost.
 func requireIndexMatchesDisk(t *testing.T, st *storage.Storage, root string) {
 	t.Helper()
+	checkIndexAgainstDisk(t, st, root, false)
+}
+
+// requireIndexMatchesDiskAfterRescan is the same for a storage that changes were
+// made to outside the API: the rescan loses the rows of what it found missing.
+func requireIndexMatchesDiskAfterRescan(t *testing.T, st *storage.Storage, root string) {
+	t.Helper()
+	checkIndexAgainstDisk(t, st, root, true)
+}
+
+func checkIndexAgainstDisk(t *testing.T, st *storage.Storage, root string, allowLost bool) {
+	t.Helper()
 	x := st.ItemIndex()
 	var compare func(rel, dirID string)
 	compare = func(rel, dirID string) {
@@ -157,7 +169,7 @@ func requireIndexMatchesDisk(t *testing.T, st *storage.Storage, root string) {
 			t.Errorf("the index holds the trash item %s, which is not in the trash", id)
 		}
 	}
-	if n, _ := x.Count(itemindex.StateLost); n != 0 {
+	if n, _ := x.Count(itemindex.StateLost); n != 0 && !allowLost {
 		t.Errorf("%d rows are lost: the API never loses a row", n)
 	}
 }

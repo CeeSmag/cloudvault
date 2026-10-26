@@ -125,7 +125,8 @@ func (s *Storage) recordInfo(origin, op, full string, info os.FileInfo) {
 	s.recordWith(origin, op, full, info, ref)
 }
 
-// recordRaw is recordInfo without IDs, for the changes the rescan finds.
+// recordRaw is recordInfo without IDs: the rescan's events for an item that has
+// none (a symbolic link) or when the index cannot be used.
 func (s *Storage) recordRaw(origin, op, full string, info os.FileInfo) {
 	s.recordWith(origin, op, full, info, ItemRef{})
 }

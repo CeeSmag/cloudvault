@@ -54,8 +54,8 @@ type ChangeEvent struct {
 	// ID and ParentID are the item's permanent ID and the ID of the folder it
 	// is in after the change (`item-ids`); FromParentID is the folder a rename
 	// came from. A remove carries the ID the item had. They are omitted while
-	// item IDs are off and for changes found by the rescan, which does not know
-	// the IDs yet.
+	// item IDs are off, for an item without an ID and while the index is rebuilt
+	// (the rescan then reports without IDs).
 	ID           string `json:"id,omitempty"`
 	ParentID     string `json:"parent_id,omitempty"`
 	FromParentID string `json:"from_parent_id,omitempty"`

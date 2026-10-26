@@ -54,11 +54,38 @@ func (s *Storage) refAt(x *itemindex.Index, full string) ItemRef {
 	if id == "" {
 		return ItemRef{}
 	}
+	id = s.settleCopy(x, full, id)
 	s.idxPlaceAs(full, id)
 	if row, found, err := x.Get(id); err == nil && found && row.State == itemindex.StateLive {
 		return ItemRef{ID: id, ParentID: row.ParentID}
 	}
 	return ItemRef{}
+}
+
+// settleCopy is rule 7 of the plan for an item met by a listing: if it carries
+// the ID of another inode that is still where the index has it (a `cp -a` made
+// on the server machine), the ID stays with that one and this item gets a new
+// ID. Otherwise id is returned: a stranger with an unknown ID, a move the
+// rescan has not seen yet, a second name of a hard link.
+func (s *Storage) settleCopy(x *itemindex.Index, full, id string) string {
+	row, found, err := x.Get(id)
+	if err != nil || !found || row.State != itemindex.StateLive {
+		return id
+	}
+	if row.Name == filepath.Base(full) && row.ParentID == s.itemID(x, filepath.Dir(full), false) {
+		return id
+	}
+	fi, err := os.Lstat(full)
+	if err != nil {
+		return id
+	}
+	if dev, ino := itemindex.StatIDs(fi); row.Dev == dev && row.Ino == ino {
+		return id
+	}
+	if _, there, _ := s.rowStillThere(x, row); there {
+		return s.idxTagFresh(full)
+	}
+	return id
 }
 
 // knownRef answers from the item's ID and the index, without writing: the item
@@ -82,7 +109,8 @@ func (s *Storage) knownRef(x *itemindex.Index, full string) (ItemRef, bool) {
 // eventRef is the IDs an event for the item at full carries: only what the
 // index already holds (events never write rows), so an event never names an ID
 // the index does not have. Empty for an item the index does not know, such as
-// one that appeared outside the API (the rescan's events carry no IDs yet).
+// one that appeared outside the API and was not met yet (the rescan gives such an
+// item its row before it records the event: rescan_ids.go).
 func (s *Storage) eventRef(full string) ItemRef {
 	x := s.ix()
 	if x == nil {
