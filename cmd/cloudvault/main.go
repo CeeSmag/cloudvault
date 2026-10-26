@@ -226,6 +226,16 @@ func runServer(cfg *config.Config) {
 		diag.LogWarn("SYSTEM", "Change journal is memory-only this run: %v", err)
 	}
 
+	// Every file and folder gets a permanent ID (ITEM_IDS_PLAN.md). Only this
+	// process opens the index; the dashboard's own Storage leaves IDs off. A
+	// damaged or foreign index is rebuilt in the background while the server
+	// already answers. If it cannot be opened the server runs without IDs.
+	if err := store.OpenIndex(storage.IndexOptions{
+		Logf: func(format string, args ...any) { diag.LogInfo("SYSTEM", format, args...) },
+	}); err != nil {
+		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
+	}
+
 	stopCleaners := make(chan struct{})
 	store.StartTrashCleanerWorker(stopCleaners)
 	store.StartUsageWorker(stopCleaners)
@@ -330,6 +340,11 @@ func runServer(cfg *config.Config) {
 		}
 		if err := server.CloseIdempotency(); err != nil {
 			diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
+		}
+		// After the last request is done, before the journal closes: the index
+		// is marked cleanly closed only if nothing wrote to it since.
+		if err := store.CloseIndex(); err != nil {
+			diag.LogWarn("SYSTEM", "Item index was not closed cleanly: %v", err)
 		}
 		if err := store.CloseJournal(); err != nil {
 			diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
