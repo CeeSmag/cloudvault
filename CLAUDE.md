@@ -69,6 +69,8 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 - Hardening: allowed methods per route, cross-site write rejection (403), CSP, no Server header, and generic JSON errors with a `request_id`. Responses must never reveal host details (absolute paths, OS info, raw errors); see `SECURITY.md`.
 - Storage & Trash (`internal/storage`): items are moved to `.trash/` with an `<id>.meta.json` manifest, and an hourly worker purges them after 30 days.
 
+**Change journal** (`internal/storage/journal*.go`, `listcache.go`, `rescan.go`): every change to the storage folder must call a `record*` helper from `journal_record.go` after the filesystem operation succeeded, or `TestJournal_EveryMutationPathRecordsOrIsListed` fails (a mutation that needs no event goes on its `unjournaled` list with a reason). The events feed `GET /api/fs/changes` (`internal/api/changes.go`), invalidate the listing-ETag cache and keep the rescan snapshots current; a failure path that may have left temp files calls `noteChurn`. The journal file is `<storage>/.cache/journal/changes.log`; a missing, damaged or uncleanly closed file starts a new epoch.
+
 **Terminal dashboard** (`internal/tui/bt_*.go`, Bubble Tea v2 + lipgloss v2 + bubbles v2) is what runs with no flags.
 
 **Install and self-repair** (`cmd/cloudvault/install.go`, `internal/tui/selfheal.go`, `internal/tui/uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
