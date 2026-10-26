@@ -69,11 +69,9 @@ func (u *ActiveUpload) ClearCancel() { u.SetCancel(nil) }
 // let go. It reports false when the holder cannot be cancelled or does not
 // stop within uploadHandoverWait.
 func (u *ActiveUpload) TakeOver() bool {
-	u.cancelMu.Lock()
-	fn := u.cancel
-	u.cancelMu.Unlock()
+	fn := u.waitForCancel()
 	if fn == nil {
-		return false
+		return atomic.LoadInt32(&u.InProgress) == 0
 	}
 	fn()
 	deadline := time.Now().Add(uploadHandoverWait)
@@ -84,6 +82,27 @@ func (u *ActiveUpload) TakeOver() bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return true
+}
+
+// uploadCancelGrace is how long TakeOver waits for a request that has just
+// started a session to register its cancel function: the session is visible
+// (and busy) a moment before the handler calls SetCancel.
+var uploadCancelGrace = 250 * time.Millisecond
+
+// waitForCancel returns the cancel function of the request holding the session.
+// It is nil when the session is free or its holder does not register one within
+// uploadCancelGrace.
+func (u *ActiveUpload) waitForCancel() func() {
+	deadline := time.Now().Add(uploadCancelGrace)
+	for {
+		u.cancelMu.Lock()
+		fn := u.cancel
+		u.cancelMu.Unlock()
+		if fn != nil || atomic.LoadInt32(&u.InProgress) == 0 || time.Now().After(deadline) {
+			return fn
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 // Acquire marks the session as being written. A session another request is

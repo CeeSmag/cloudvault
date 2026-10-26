@@ -75,6 +75,9 @@ func TestRescan_ReportsFoldersAddedAndRemovedOutsideTheAPI(t *testing.T) {
 func TestRescan_ASubfolderThatChangedShowsUpInItsParent(t *testing.T) {
 	st, root := newTestStorage(t)
 	write(t, root, "d/sub/one.txt", "1")
+	// a coarse file system clock could give the next write the same time
+	past := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(filepath.Join(root, "d", "sub"), past, past))
 	listed(t, st, "/", "/d") // /d/sub itself was never listed
 
 	write(t, root, "d/sub/two.txt", "2")
