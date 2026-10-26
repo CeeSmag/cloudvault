@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cloudvault/internal/storage"
 )
@@ -359,5 +360,63 @@ func TestStorage_ConflictResolution(t *testing.T) {
 	p, name, ok = storage.ResolveConflictFilename(tmp, "doc.txt", "overwrite")
 	if !ok || name != "doc.txt" || !strings.HasSuffix(p, "doc.txt") {
 		t.Fatalf("Expected overwrite to keep 'doc.txt', got name=%q path=%q", name, p)
+	}
+}
+
+// dir_etag is the tag of the folder's own entry (its time and size). It moves
+// when an entry is added, removed or renamed directly inside, and it does NOT
+// move when a file inside is rewritten in place or something changes deeper.
+// docs/client-api.md tells clients never to use it to skip a tree: this pins
+// what that warning rests on.
+func TestStorage_DirETagDescribesOnlyTheFoldersOwnEntry(t *testing.T) {
+	store, root := newTestStorage(t)
+	must(t, store.Mkdir("/top"))
+	must(t, store.Mkdir("/top/sub"))
+	must(t, store.CreateFile("/top/sub/deep.txt", []byte("one")))
+	must(t, store.CreateFile("/top/file.txt", []byte("one")))
+
+	age := func() {
+		old := time.Now().Add(-time.Hour)
+		for _, d := range []string{"top", "top/sub"} {
+			must(t, os.Chtimes(filepath.Join(root, d), old, old))
+		}
+	}
+	dirETag := func(rel string) string {
+		t.Helper()
+		fi, err := store.GetFileInfo(rel)
+		must(t, err)
+		if fi.DirETag == "" {
+			t.Fatalf("%s has no dir_etag", rel)
+		}
+		return fi.DirETag
+	}
+
+	age()
+	top, sub := dirETag("/top"), dirETag("/top/sub")
+
+	// a file inside rewritten in place: nothing moves
+	must(t, os.WriteFile(filepath.Join(root, "top", "file.txt"), []byte("rewritten in place, longer"), 0644))
+	// a file two levels down rewritten, and one inside the subfolder rewritten
+	must(t, os.WriteFile(filepath.Join(root, "top", "sub", "deep.txt"), []byte("rewritten too"), 0644))
+	if got := dirETag("/top"); got != top {
+		t.Fatalf("dir_etag of /top moved when files inside were rewritten: %s -> %s", top, got)
+	}
+	if got := dirETag("/top/sub"); got != sub {
+		t.Fatalf("dir_etag of /top/sub moved when a file inside was rewritten: %s -> %s", sub, got)
+	}
+
+	// an entry added to /top/sub moves that folder's tag, but not its parent's
+	must(t, store.CreateFile("/top/sub/another.txt", nil))
+	if got := dirETag("/top/sub"); got == sub {
+		t.Fatal("dir_etag of /top/sub did not move when an entry was added to it")
+	}
+	if got := dirETag("/top"); got != top {
+		t.Fatalf("dir_etag of /top moved for a change one level down: %s -> %s", top, got)
+	}
+
+	// an entry added directly in /top moves it
+	must(t, store.CreateFile("/top/direct.txt", nil))
+	if got := dirETag("/top"); got == top {
+		t.Fatal("dir_etag of /top did not move when an entry was added to it")
 	}
 }

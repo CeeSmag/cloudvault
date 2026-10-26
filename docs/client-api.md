@@ -64,7 +64,7 @@ Host: 192.0.2.10:8080
 | `upload-session-persistent` | Active chunked uploads persist across server restarts via sidecar metadata. |
 | `upload-session-idle-expiry`| Inactive upload sessions expire after 24 hours of idle time. |
 | `cut-no-overwrite` | `POST /api/fs/cut` protects against overwriting destinations unless `"overwrite": true` is set. |
-| `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`. |
+| `dir-etag` | Directory listings support strong `ETag` / `If-None-Match` caching, and child directories include `dir_etag`, a tag of **the folder's own entry only** (it does not cover what is inside; see the note in 4.1). |
 | `list-paging` | `GET /api/fs/list` supports alphabetical cursor pagination (`?limit=N&cursor=...`) returning `X-Next-Cursor`. |
 | `os-junk-filter` | Announced only while the server's `ignore_os_junk` setting is on (it is on by default; the owner can switch it in the dashboard). Desktop junk (`Thumbs.db`, `ehthumbs.db`, `.DS_Store`, `$RECYCLE.BIN`, `._*`, `.~lock.*`, ...) is hidden from listings and search, and an uploaded junk file is read and dropped: it is not stored and its name is listed in the answer's `skipped`. |
 | `upload-length` | Uploads accept `Upload-Length` (total size). A resumable upload only completes when that many bytes have arrived; shorter requests answer `202`. |
@@ -191,7 +191,7 @@ A conditional request is cheap for the server: it remembers the ETag of each lis
     "modified_at": 1700000000000,
     "permissions": "drwxr-xr-x (0755)",
     "etag": "\"0-1700000000000000000\"",
-    "dir_etag": "dir-1700000000-3",
+    "dir_etag": "\"dir-17979c1d1f8e3a40-4096\"",
     "item_count": 3
   },
   {
@@ -210,8 +210,14 @@ A conditional request is cheap for the server: it remembers the ETag of each lis
 ]
 ```
 
-> [!TIP]
-> **Subdirectory Invalidation (`dir_etag`)**: Directory items include a `dir_etag` field (e.g. `"dir-<mtime>-<count>"`). When scanning for changes, clients can compare `dir_etag` with local cache to determine whether a subtree has changed without recursing into it.
+> [!WARNING]
+> **`dir_etag` describes the folder's own entry, not its content. Do not use it to skip a tree.**
+> It is `"dir-<modification time of the folder in nanoseconds, hex>-<size of the folder entry in bytes>"`, quotes included, taken from the folder itself (`stat`). It therefore changes when an entry is **added, removed or renamed directly in that folder** (the file system updates the folder's time), and when the folder's time is set with `/api/fs/touch`. It does **not** change when
+> - a file inside is rewritten in place (an upload with the default `conflict=overwrite` truncates and refills the existing file; a save through `/api/fs/content` replaces it), or touched,
+> - anything changes in a subfolder (a file added two levels down only moves the time of the folder it was added to), or
+> - a file is changed on the machine with no entry added or removed.
+>
+> So an unchanged `dir_etag` proves nothing about the files below. To learn what changed use the change feed (4.10), or list the folder: the `ETag` of a listing (above) does cover the name, kind, size and time of every direct entry. (A folder's size is whatever the file system reports, for instance `4096` on ext4 and `0` on btrfs; do not read meaning into it.)
 
 ---
 
