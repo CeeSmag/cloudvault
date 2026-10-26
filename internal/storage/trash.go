@@ -82,6 +82,9 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 		return nil, err
 	}
 	s.recordRemoved(srcPath, info)
+	if err := s.syncDirs(filepath.Dir(srcPath), s.trashDir); err != nil {
+		return nil, err
+	}
 	return item, nil
 }
 
@@ -142,11 +145,7 @@ func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeByte
 	if keepSrc {
 		err = os.Link(srcPath, destPath)
 	} else if err = s.rename(srcPath, destPath); errors.Is(err, syscall.EXDEV) {
-		if err = s.CopyInternal(srcPath, destPath); err != nil {
-			_ = os.RemoveAll(destPath) // what the failed copy made
-		} else {
-			_ = os.RemoveAll(srcPath)
-		}
+		err = s.copyThenRemove(srcPath, destPath)
 	}
 	if err != nil {
 		_ = os.Remove(manifestPath)
@@ -238,17 +237,19 @@ func (s *Storage) RestoreTrash(id string) error {
 		destPath = fmt.Sprintf("%s_restored_%d%s", base, time.Now().Unix(), ext)
 	}
 
-	if err := os.Rename(srcPath, destPath); err != nil {
-		if copyErr := s.CopyInternal(srcPath, destPath); copyErr != nil {
+	if err := s.rename(srcPath, destPath); err != nil {
+		if !errors.Is(err, syscall.EXDEV) {
+			return fmt.Errorf("failed to restore file: %w", err)
+		}
+		if copyErr := s.copyThenRemove(srcPath, destPath); copyErr != nil {
 			s.noteChurn(destPath)
 			return fmt.Errorf("failed to restore file: %w", copyErr)
 		}
-		_ = os.RemoveAll(srcPath)
 	}
 	s.record(OpAdd, destPath)
 
 	_ = os.Remove(manifestPath)
-	return nil
+	return s.syncDirs(filepath.Dir(destPath), s.trashDir)
 }
 
 // DeletePermanentlyFromTrash deletes a single item and its manifest permanently from the trash.
@@ -262,7 +263,7 @@ func (s *Storage) DeletePermanentlyFromTrash(id string) error {
 	_ = os.RemoveAll(srcPath)
 	_ = os.Remove(manifestPath)
 	s.UsageChanged()
-	return nil
+	return s.syncDirs(s.trashDir)
 }
 
 // EmptyTrash permanently deletes everything in the trash directory.

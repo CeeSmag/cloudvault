@@ -150,10 +150,22 @@ func (s *Storage) mkdirAll(full string, perm os.FileMode) error {
 		}
 	}
 	err := os.MkdirAll(full, perm)
+	var created []string
 	for i := len(missing) - 1; i >= 0; i-- { // parents first
 		if _, statErr := os.Stat(missing[i]); statErr == nil {
 			s.record(OpAdd, missing[i])
+			created = append(created, missing[i])
 		}
+	}
+	if len(created) == 0 {
+		return err
+	}
+	// Each new folder is an entry of its parent, and the deeper ones are
+	// entries of the new folders: flush the parent of the first and every new
+	// folder (the last one only holds nothing yet).
+	syncErr := s.syncDirs(append([]string{filepath.Dir(created[0])}, created[:len(created)-1]...)...)
+	if err == nil {
+		err = syncErr
 	}
 	return err
 }

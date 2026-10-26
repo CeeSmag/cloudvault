@@ -14,16 +14,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// fsHooks replace file system calls whose failure is hard to cause for real.
-// They are nil outside tests (see export_test.go).
-type fsHooks struct {
-	rename func(oldpath, newpath string) error
+// TestHooks replace file system calls whose failure is hard to cause for real.
+// They are for tests only (SetTestHooks); nil fields mean the real call.
+type TestHooks struct {
+	// Rename replaces os.Rename for the moves of cut, copy and trash.
+	Rename func(oldpath, newpath string) error
+	// SyncDir replaces SyncDir (the fsync of a folder after a change in it).
+	SyncDir func(dir string) error
 }
+
+// SetTestHooks installs hooks (nil removes them). Call it before the storage is
+// used from several goroutines; it is safe to call at any time.
+func (s *Storage) SetTestHooks(h *TestHooks) { s.hooks.Store(h) }
 
 // rename is os.Rename, except in tests.
 func (s *Storage) rename(oldpath, newpath string) error {
-	if h := s.hooks.rename; h != nil {
-		return h(oldpath, newpath)
+	if h := s.hooks.Load(); h != nil && h.Rename != nil {
+		return h.Rename(oldpath, newpath)
 	}
 	return os.Rename(oldpath, newpath)
 }
@@ -34,11 +41,11 @@ func (s *Storage) rename(oldpath, newpath string) error {
 // and the rename is not overwritten. On a file system without the flag it falls
 // back to check-then-rename.
 func (s *Storage) renameNoReplace(oldpath, newpath string) error {
-	if h := s.hooks.rename; h != nil {
+	if h := s.hooks.Load(); h != nil && h.Rename != nil {
 		if _, err := os.Lstat(newpath); err == nil {
 			return ErrDestinationExists
 		}
-		return h(oldpath, newpath)
+		return h.Rename(oldpath, newpath)
 	}
 	err := unix.Renameat2(unix.AT_FDCWD, oldpath, unix.AT_FDCWD, newpath, unix.RENAME_NOREPLACE)
 	switch {
@@ -64,12 +71,10 @@ func (s *Storage) moveNew(srcPath, destPath string) error {
 	if err == nil || !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
-	if copyErr := s.CopyInternal(srcPath, destPath); copyErr != nil {
-		_ = os.RemoveAll(destPath) // only what the failed copy made: nothing was there before
+	if copyErr := s.copyThenRemove(srcPath, destPath); copyErr != nil {
 		s.noteChurn(destPath)
 		return copyErr
 	}
-	_ = os.RemoveAll(srcPath)
 	return nil
 }
 
@@ -120,6 +125,11 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (repl
 	rel := s.ToRelPath(cleanDest)
 	if old.Mode().IsRegular() && srcInfo.Mode().IsRegular() {
 		if item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true); linkErr == nil {
+			// The link must be on disk before the old name is replaced.
+			if err := s.syncDir(s.trashDir); err != nil {
+				s.discardTrashItem(item)
+				return nil, nil, err
+			}
 			if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
 				return item, old, nil
 			}
@@ -146,12 +156,10 @@ func (s *Storage) restoreReplaced(item *TrashItem, dest string) error {
 	defer s.trashMu.Unlock()
 	trashPath := filepath.Join(s.trashDir, item.ID)
 	if err := s.rename(trashPath, dest); err != nil {
-		if copyErr := s.CopyInternal(trashPath, dest); copyErr != nil {
-			_ = os.RemoveAll(dest)
+		if copyErr := s.copyThenRemove(trashPath, dest); copyErr != nil {
 			log.Printf("Warning: could not put %s back from the trash: %v", item.ID, copyErr)
 			return copyErr
 		}
-		_ = os.RemoveAll(trashPath)
 	}
 	_ = os.Remove(s.getTrashManifestPath(item.ID))
 	s.noteChurn(dest)

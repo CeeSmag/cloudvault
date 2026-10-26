@@ -53,12 +53,12 @@ var errInjected = errors.New("injected failure")
 
 // failRenameTo makes the rename that puts something at dest fail with err.
 func failRenameTo(st *storage.Storage, dest string, err error) {
-	st.SetRenameHook(func(oldpath, newpath string) error {
+	st.SetTestHooks(&storage.TestHooks{Rename: func(oldpath, newpath string) error {
 		if newpath == dest {
 			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err}
 		}
 		return os.Rename(oldpath, newpath)
-	})
+	}})
 }
 
 func TestCut_OverwriteMovesTheReplacedFileToTheTrash(t *testing.T) {
@@ -182,7 +182,7 @@ func TestCut_OverwriteReplacesAFolderAndRestoresItOnFailure(t *testing.T) {
 		t.Fatal("the failed move left parts of the source in the destination")
 	}
 
-	st.SetRenameHook(nil)
+	st.SetTestHooks(nil)
 	_, replaced, err := st.Cut("/src", "/dst", true, "")
 	must(t, err)
 	if replaced == "" || readText(t, filepath.Join(root, "dst", "src", "x.txt")) != "new" ||

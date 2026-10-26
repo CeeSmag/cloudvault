@@ -18,6 +18,7 @@ For the complete API and protocol specification, see [`docs/client-api.md`](docs
   - `POST /api/fs/upload` supports `conflict=overwrite|rename|skip` and repeated `mtimes` (Unix ms).
   - Resumable chunked uploads (`Upload-ID`, `Upload-Offset`) persist across server restarts via sidecars, expire after 24h idle time, and have a single writer: a newer request for the same `Upload-ID` cancels a stalled one (`upload-takeover`, below), and only a holder that does not stop within 5 s gives 409 `upload_in_progress`. Resumes enforce double `If-Match` validation.
   - `POST /api/fs/cut` defaults to overwrite protection (409 `destination_exists` unless `"overwrite": true`). With `overwrite` the old destination goes to the trash first and the answer has `replaced_trash_id` (`safe-replace`; batch form `replaced_trash_ids`); `copy` onto a file does the same, onto a folder is 409 (no merge); `rename` never replaces.
+  - A `200` on a namespace change means the folders it touched are fsynced. A `500` after a failed flush leaves the change in place (no rollback): check the feed/list before retrying.
   - Namespace changes (new, mkdir, rename, cut, copy, trash, restore, delete, upload commit) are serialized on the server: of several racing creates/moves onto one name exactly one succeeds, the rest get `409 destination_exists` or `404 not_found`.
   - `If-Match` concurrency validation is supported across `upload`, `cut`, `rename`, `copy`, `touch`, `trash`, and `content`.
   - Missing items return 404 `not_found`; permission errors return 403 `permission_denied`.

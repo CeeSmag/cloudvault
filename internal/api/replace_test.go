@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cloudvault/internal/storage"
@@ -72,4 +73,19 @@ func TestCopy_AnswerNamesTheReplacedTrashItemAndRefusesFolders(t *testing.T) {
 	if res["success"] != false || len(failed) != 1 {
 		t.Fatalf("multi copy answer = %v, want the folder in failed", res)
 	}
+}
+
+func TestSyncFailureAnswers500WithoutHostDetailsAndTheChangeStays(t *testing.T) {
+	e := newFeedEnv(t, storage.Options{})
+	e.store.SetTestHooks(&storage.TestHooks{SyncDir: func(dir string) error {
+		return &os.PathError{Op: "fsync", Path: dir, Err: os.ErrInvalid}
+	}})
+	rec := e.do("POST", "/api/fs/mkdir", `{"path":"/made"}`, nil)
+	expectCode(t, rec, http.StatusInternalServerError, "internal_error")
+	if body := rec.Body.String(); strings.Contains(body, e.root) || strings.Contains(body, "fsync") {
+		t.Fatalf("the error leaks host details: %s", body)
+	}
+	e.store.SetTestHooks(nil)
+	// the directory was made; the client finds that out from the journal or a listing
+	expectCode(t, e.do("POST", "/api/fs/mkdir", `{"path":"/made"}`, nil), http.StatusConflict, "destination_exists")
 }

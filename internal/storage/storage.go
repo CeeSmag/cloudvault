@@ -41,7 +41,7 @@ type Storage struct {
 	listReads   atomic.Int64
 	snap        snapshots // see rescan.go
 	activeOps   atomic.Int32
-	hooks       fsHooks // set by tests only, see replace.go
+	hooks       atomic.Pointer[TestHooks] // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
 	// folder and its comparison with the snapshot.
 	rescanAfterRead func()
@@ -431,7 +431,7 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 	s.usageAdded(int64(len(content)))
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
 	s.record(OpAdd, destPath)
-	return nil
+	return s.syncDirs(parent) // the file's data was flushed above
 }
 
 // Rename renames an item from srcRel to destRel, verifying If-Match if provided.
@@ -459,6 +459,9 @@ func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err e
 	s.recordRename(srcPath, destPath)
 	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
+	}
+	if err := s.syncDirs(filepath.Dir(srcPath), filepath.Dir(destPath)); err != nil {
+		return "", err
 	}
 	return newETag, nil
 }
@@ -528,6 +531,16 @@ func (s *Storage) copyOnto(srcPath, finalDest string) (replaced *TrashItem, err 
 		return nil, err
 	}
 
+	if srcInfo.IsDir() {
+		// File data was flushed as it was written; flush the folders of the tree
+		// before it becomes visible.
+		if err := s.syncTree(tmpPath); err != nil {
+			_ = os.RemoveAll(tmpPath)
+			s.UsageChanged()
+			return nil, err
+		}
+	}
+
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
 	replaced, _, err = s.commitCopy(tmpPath, finalDest, srcInfo)
@@ -538,6 +551,13 @@ func (s *Storage) copyOnto(srcPath, finalDest string) (replaced *TrashItem, err 
 		return nil, err
 	}
 	s.record(OpAdd, finalDest)
+	dirs := []string{filepath.Dir(finalDest)}
+	if replaced != nil {
+		dirs = append(dirs, s.trashDir)
+	}
+	if err := s.syncDirs(dirs...); err != nil {
+		return nil, err
+	}
 	return replaced, nil
 }
 
@@ -780,6 +800,13 @@ func (s *Storage) moveOne(srcPath, destPath string, intoFolder, overwrite bool, 
 	}
 	s.recordRename(srcPath, finalDest)
 
+	dirs := []string{filepath.Dir(srcPath), filepath.Dir(finalDest)}
+	if replaced != nil {
+		dirs = append(dirs, s.trashDir)
+	}
+	if err := s.syncDirs(dirs...); err != nil {
+		return "", "", err
+	}
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -862,11 +889,12 @@ func (s *Storage) RemovePermanently(relPath string) error {
 		parked := filepath.Join(s.rootDir, deletingDirRel, randomHex(8))
 		if os.MkdirAll(filepath.Dir(parked), 0700) == nil && s.rename(fullPath, parked) == nil {
 			s.recordRemoved(fullPath, before)
+			syncErr := s.syncDirs(filepath.Dir(fullPath), filepath.Dir(parked))
 			s.nsMu.Unlock()
 			if err := os.RemoveAll(parked); err != nil {
 				log.Printf("Warning: could not finish deleting %s (it is gone from the folder; the rest is removed at the next start): %v", relPath, err)
 			}
-			return nil
+			return syncErr
 		}
 	}
 	defer s.nsMu.Unlock()
@@ -876,6 +904,7 @@ func (s *Storage) RemovePermanently(relPath string) error {
 	}
 	if statErr == nil {
 		s.recordRemoved(fullPath, before)
+		return s.syncDirs(filepath.Dir(fullPath))
 	}
 	return nil
 }
