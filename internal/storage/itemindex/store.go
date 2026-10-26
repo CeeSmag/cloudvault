@@ -270,6 +270,25 @@ func (x *Index) ByInode(dev, ino uint64) ([]Item, error) {
 	return out, rows.Err()
 }
 
+// LostByInode returns the lost items last seen on the inode (dev, ino): the
+// ones a file system without attributes can still recognise when they turn up.
+func (x *Index) LostByInode(dev, ino uint64) ([]Item, error) {
+	rows, err := x.db.Query(`SELECT `+itemColumns+` FROM items WHERE dev = ? AND ino = ? AND state = 3`, int64(dev), int64(ino))
+	if err != nil {
+		return nil, fmt.Errorf("reading the item index: %w", err)
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, fmt.Errorf("reading the item index: %w", err)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // maxDepth stops the climb up the parents when the rows form a loop.
 const maxDepth = 4096
 
@@ -307,6 +326,22 @@ func (x *Index) Trash(id, trashID string) (bool, error) {
 	x.wmu.Lock()
 	defer x.wmu.Unlock()
 	res, err := x.db.Exec(`UPDATE items SET state = 1, trash_id = ?, seen = ? WHERE id = ? AND state IN (0, 3)`, trashID, x.walkGen.Load(), id)
+	if err != nil {
+		return false, fmt.Errorf("writing the item index: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Lose marks the live item id as lost: it was found missing and where it went
+// is not known (a move out of the folders that are watched, or a delete made
+// outside the API). Its ID is not retired: the row comes back when the ID
+// shows up again, and is removed after 30 days. What is below a lost folder
+// stays as it is. It reports whether a row was changed.
+func (x *Index) Lose(id string) (bool, error) {
+	x.wmu.Lock()
+	defer x.wmu.Unlock()
+	res, err := x.db.Exec(`UPDATE items SET state = 3, gone_at = ?, seen = NULL WHERE id = ? AND state = 0`, time.Now().Unix(), id)
 	if err != nil {
 		return false, fmt.Errorf("writing the item index: %w", err)
 	}
@@ -431,7 +466,9 @@ func (x *Index) TrashIDs() ([]string, error) {
 	return out, rows.Err()
 }
 
-// PurgeGone removes the retired and lost rows older than 30 days.
+// PurgeGone removes the retired and lost rows older than 30 days, and the live
+// rows that were left below a lost folder that is removed with them (nothing
+// can reach them any more; the next walk finds them again if they exist).
 func (x *Index) PurgeGone(now time.Time) (int, error) {
 	x.wmu.Lock()
 	defer x.wmu.Unlock()
@@ -439,8 +476,22 @@ func (x *Index) PurgeGone(now time.Time) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("writing the item index: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	total, _ := res.RowsAffected()
+	if total == 0 {
+		return 0, nil
+	}
+	for i := 0; i < maxDepth; i++ { // one level of orphans per pass
+		res, err := x.db.Exec(`DELETE FROM items WHERE state = 0 AND parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM items)`)
+		if err != nil {
+			return int(total), fmt.Errorf("writing the item index: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			break
+		}
+		total += n
+	}
+	return int(total), nil
 }
 
 // SetChangedSeq records the journal seq of the last change of each item.

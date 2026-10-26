@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -973,5 +974,65 @@ func TestStore_PutDisplacesTrashesAndRetires(t *testing.T) {
 	}
 	if it, _, _ := x.Get("fffffffffffff"); it.State != itemindex.StateLive {
 		t.Errorf("the new folder must not be touched")
+	}
+}
+
+// Lose keeps the ID: the row is found by its inode and comes back live; a lost
+// folder that is purged takes the rows that were left below it along.
+func TestStore_LoseKeepsTheIDAndPurgeTakesTheOrphans(t *testing.T) {
+	root := t.TempDir()
+	x, _ := openIndex(t, root, func(o *itemindex.Options) { o.DisableXattr = true })
+	reconcile(t, x)
+	r := x.RootID()
+	put := func(it itemindex.Item) {
+		t.Helper()
+		if _, err := x.Put(it); err != nil {
+			t.Fatalf("Put %s: %v", it.ID, err)
+		}
+	}
+	put(itemindex.Item{ID: "aaaaaaaaaaaaa", ParentID: r, Name: "docs", IsDir: true, Dev: 7, Ino: 100})
+	put(itemindex.Item{ID: "bbbbbbbbbbbbb", ParentID: "aaaaaaaaaaaaa", Name: "x.txt", Dev: 7, Ino: 101})
+
+	if ok, err := x.Lose("aaaaaaaaaaaaa"); err != nil || !ok {
+		t.Fatalf("Lose = %v, %v", ok, err)
+	}
+	if ok, _ := x.Lose("aaaaaaaaaaaaa"); ok {
+		t.Errorf("a lost row cannot be lost again")
+	}
+	if it, _, _ := x.Get("aaaaaaaaaaaaa"); it.State != itemindex.StateLost || it.GoneAt == 0 {
+		t.Fatalf("lost row = %+v", it)
+	}
+	if _, ok, _ := x.Child(r, "docs"); ok {
+		t.Errorf("a lost row is not a live child")
+	}
+	if rows, _ := x.ByInode(7, 100); len(rows) != 0 {
+		t.Errorf("ByInode must not answer a lost row: %+v", rows)
+	}
+	if rows, _ := x.LostByInode(7, 100); len(rows) != 1 || rows[0].ID != "aaaaaaaaaaaaa" {
+		t.Errorf("LostByInode = %+v", rows)
+	}
+	// it turns up again
+	put(itemindex.Item{ID: "aaaaaaaaaaaaa", ParentID: r, Name: "docs2", IsDir: true, Dev: 7, Ino: 100})
+	if it, _, _ := x.Get("aaaaaaaaaaaaa"); it.State != itemindex.StateLive || it.GoneAt != 0 {
+		t.Fatalf("revived row = %+v", it)
+	}
+
+	// lost for good: after 30 days the row and what is left below it go
+	if _, err := x.Lose("aaaaaaaaaaaaa"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.PurgeGone(time.Now()); err != nil || n != 0 {
+		t.Fatalf("PurgeGone now = %d, %v; a fresh lost row is kept", n, err)
+	}
+	if n, err := x.PurgeGone(time.Now().Add(31 * 24 * time.Hour)); err != nil || n != 2 {
+		t.Fatalf("PurgeGone later = %d, %v; want the folder and the file below it", n, err)
+	}
+	for _, id := range []string{"aaaaaaaaaaaaa", "bbbbbbbbbbbbb"} {
+		if _, ok, _ := x.Get(id); ok {
+			t.Errorf("%s is still in the index", id)
+		}
+	}
+	if _, ok, _ := x.Get(r); !ok {
+		t.Errorf("the root row must stay")
 	}
 }
