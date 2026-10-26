@@ -44,6 +44,8 @@ var pingFeatures = []string{
 	"safe-replace",
 	// POST /api/fs/trash/restore answers restored_path and renamed; unknown ids are 404
 	"trash-restore-info",
+	// POST /api/fs/batch: up to 500 mkdir/rename/cut/copy/trash operations in order, with per-operation keys
+	"batch-ops",
 	// the answers of those requests are kept 24 h and survive a restart
 	"idempotency-persistent",
 	// GET /api/fs/tree (paged recursive listing) and POST /api/fs/stat (many paths at once)

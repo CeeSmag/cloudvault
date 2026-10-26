@@ -49,6 +49,7 @@ var advertisedFeatures = []string{
 	"idempotency-key",
 	"safe-replace",
 	"trash-restore-info",
+	"batch-ops",
 	"tree-listing",
 	"batch-stat",
 }

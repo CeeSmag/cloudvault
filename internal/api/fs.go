@@ -20,7 +20,7 @@ import (
 // longFSRoutes are the /api/fs routes that stream, hash, transcode or wait:
 // they do not count as short requests the background rescan makes way for.
 var longFSRoutes = []string{"/upload", "/raw", "/download", "/archive", "/thumbnail", "/video", "/stream",
-	"/changes", "/abort-stream", "/cancel-stream", "/checksum"}
+	"/changes", "/abort-stream", "/cancel-stream", "/checksum", "/batch"}
 
 func isShortFSRoute(subpath string) bool {
 	for _, p := range longFSRoutes {
@@ -68,6 +68,8 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 	// have their own resume logic.
 	case (subpath == "/new" || subpath == "/mkdir") && r.Method == http.MethodPost:
 		s.idempotent(s.handleNewItem)(w, r)
+	case subpath == "/batch":
+		AllowMethods(s.idempotent(s.handleBatch), http.MethodPost)(w, r)
 	case subpath == "/rename" && r.Method == http.MethodPost:
 		s.idempotent(s.handleRename)(w, r)
 	case subpath == "/copy" && r.Method == http.MethodPost:

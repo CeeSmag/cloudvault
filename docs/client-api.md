@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info",
+    "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops",
     "tree-listing", "batch-stat"
   ]
 }
@@ -81,6 +81,7 @@ Host: 192.0.2.10:8080
 | `idempotency-persistent` | The answers kept for `Idempotency-Key` live 24 hours (up to 20,000 answers / 64 MB of bodies) and survive a server restart, so a queued request can be replayed hours later. Announced only while the server could open its answer file; without it the server keeps them in memory and does not announce the flag. See 4.11. |
 | `safe-replace` | `POST /api/fs/cut` with `"overwrite": true` and `POST /api/fs/copy` onto an existing **file** never delete the old item: it goes to the trash first and the answer names it in `replaced_trash_id` (restore it with `POST /api/fs/trash/restore`). A failed move puts the old item back. `rename` never replaces anything. A copy onto an existing **folder** is `409 destination_exists` (no more silent merging). See 4.5. |
 | `trash-restore-info` | `POST /api/fs/trash/restore` answers `restored_path` and `renamed`; an unknown id is `404 not_found`. See 4.6. |
+| `batch-ops` | `POST /api/fs/batch` runs up to 500 `mkdir`, `rename`, `cut`, `copy` and `trash` operations in order and answers one result for each. See 4.13. |
 | `tree-listing` | `GET /api/fs/tree` lists everything below a folder, depth first, in pages (`limit`, `X-Next-Cursor`). See 4.12. |
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
@@ -804,6 +805,63 @@ Content-Type: application/json
 ```
 One result per path, in request order. `entry` is the object a listing gives for that item (without `item_count`). A path that cannot be looked at has `exists: false` and `error`: `invalid_path` (it escapes the storage folder or is malformed) or `permission_denied`; a missing item is just `exists: false`. At most 200 paths (`400` `too_many_paths`); an empty or malformed body is `400` `invalid_request`. The answer carries `X-CloudVault-Epoch` and `X-CloudVault-Seq`, read before any path is looked at. It only reads, although it is a `POST` (the list does not fit in a URL).
 
+### 4.13. Batch Operations (`POST /api/fs/batch`, `batch-ops`)
+
+For a client that queues renames, deletes and new folders while the server is unreachable and replays them later: one request, many operations, one result for each.
+
+```http
+POST /api/fs/batch HTTP/1.1
+Authorization: Bearer <token>
+Idempotency-Key: 0b7e5c2e-5a38-4b8e-9d51-0f6a8c1d2e44
+Content-Type: application/json
+
+{
+  "stop_on_error": false,
+  "ops": [
+    {"id": "a1", "op": "mkdir",  "path": "/Photos/2026"},
+    {"id": "a2", "op": "rename", "src": "/Photos/img.jpg", "name": "beach.jpg", "if_match": "\"3f-18c\"", "key": "op-a2"},
+    {"id": "a3", "op": "cut",    "src": "/Inbox/a.pdf", "dest": "/Docs", "overwrite": true},
+    {"id": "a4", "op": "copy",   "src": "/Docs/a.pdf", "dest": "/Backup/a.pdf"},
+    {"id": "a5", "op": "trash",  "path": "/Old/scratch.txt", "permanent": false}
+  ]
+}
+```
+
+| Op | Fields | Same as |
+|---|---|---|
+| `mkdir` | `path` (and optionally `name`, joined to it) | `POST /api/fs/mkdir` |
+| `rename` | `src` (or `path`), and `dest` or `name` (the new name in the same folder), `if_match` | `POST /api/fs/rename` |
+| `cut` | `src` (or `path`), `dest`, `overwrite`, `if_match` | `POST /api/fs/cut` (single `src`) |
+| `copy` | `src` (or `path`), `dest`, `if_match` | `POST /api/fs/copy` (single `src`) |
+| `trash` | `path` (or `src`), `permanent`, `if_match` | `POST /api/fs/trash` |
+
+Every operation is carried out by the handler of its single-request counterpart with the same JSON and `If-Match` header, so the validations, the errors (`not_found`, `destination_exists`, `etag_mismatch`, `permission_denied`, `insufficient_storage`, ...), the durability (4.5) and the **journal events are exactly those of the single calls**. `id` is yours (echoed back, any string, optional). At most **500** operations (`400 too_many_ops`) and a body of at most 1 MiB (`413 request_too_large`); an empty list is `400 invalid_request`. Operations run **in order**; each takes the server's namespace lock on its own, so other clients can work in between (the batch is not atomic).
+
+**Answer** (`200` whenever the batch itself was understood, even if operations failed):
+```json
+{
+  "results": [
+    {"id": "a1", "ok": true,  "status": 200, "code": "", "replaced_trash_id": ""},
+    {"id": "a2", "ok": true,  "status": 200, "code": "", "etag": "\"4a-18d\"", "replaced_trash_id": ""},
+    {"id": "a3", "ok": true,  "status": 200, "code": "", "etag": "\"2a0-18d\"", "replaced_trash_id": "1700000000_525761f3_a.pdf"},
+    {"id": "a4", "ok": false, "status": 409, "code": "destination_exists", "error": "Destination item already exists", "replaced_trash_id": ""},
+    {"id": "a5", "ok": true,  "status": 200, "code": "", "item": {"id": "1700000100_9c1d02aa_scratch.txt", "original_path": "/Old/scratch.txt", "...": "..."}, "replaced_trash_id": ""}
+  ],
+  "applied": 4,
+  "stopped": false
+}
+```
+A failed operation has `ok: false`, its HTTP-equivalent `status` and `code`, and a generic `error` text. `etag` is the item's new ETag where the single route gives one. `item` (trash) is the trash item, `item.id` being the undo handle for `trash/restore`; `replaced_trash_id` names the item `cut`/`copy` replaced (`safe-replace`). `applied` counts the operations that succeeded.
+
+**`stop_on_error: true`**: the operations after the first failure are **not run**; their results are `{"id": "...", "ok": false, "skipped": true, "code": ""}` (no `status`) and `stopped` is `true`. Without it every operation runs.
+
+**Replaying** (4.11 applies):
+- The **whole request** honours `Idempotency-Key`: a repeat of the same body returns the stored answer with `Idempotent-Replayed: true` and runs nothing; the same key with another body is `422 idempotency_key_reuse`. A batch always runs to the end, also when the client has disconnected, so the answer stored for the key is the complete one.
+- Each operation may carry its own **`key`**. It is the same store and the same rule as a single request with that `Idempotency-Key` and that JSON: a stored answer comes back as the operation's result with `"replayed": true` and nothing runs again (also a stored refusal); the same key with another operation is `422 idempotency_key_reuse` in the result; an invalid key is `400 invalid_idempotency_key`. So a batch that was cut off half way can be **sent again whole**, and only the operations that were missing run. A key given on an operation also works as the `Idempotency-Key` of the equivalent single request, and the other way round.
+- Answers are kept for 24 hours and across restarts (`idempotency-persistent`).
+
+Authentication, the cross-site write check and the other rules are those of the other `POST /api/fs` routes. `GET` answers `405`.
+
 ---
 
 ## 5. WebDAV (removed)
@@ -839,6 +897,7 @@ All error responses return a standardized JSON structure:
 | `403` | `permission_denied`| Server filesystem permissions prevented reading or writing. |
 | `404` | `not_found` | File or folder does not exist at the specified path. |
 | `400` | `invalid_idempotency_key` | The `Idempotency-Key` header is empty, longer than 128 characters, or not visible ASCII. |
+| `400` | `too_many_ops` | A batch (4.13) holds more than 500 operations. Nothing ran. |
 | `413` | `request_too_large` | The body of a request that carries an `Idempotency-Key` is over 1 MiB. |
 | `422` | `idempotency_key_reuse` | This `Idempotency-Key` was already used for a different request. Use a new key. Nothing was carried out. |
 | `409` | `in_progress` | The first request with this `Idempotency-Key` is still running after 30 seconds. Repeat it later. |
