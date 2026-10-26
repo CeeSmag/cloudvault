@@ -38,12 +38,16 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 				WriteFSError(w, r, err, "Failed to restore item from trash")
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			resp := map[string]any{
 				"success":       true,
 				"message":       "Restored successfully",
 				"restored_path": res.Path,
 				"renamed":       res.Renamed,
-			})
+			}
+			if res.ItemID != "" {
+				resp["restored_id"] = res.ItemID
+			}
+			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
 
@@ -63,11 +67,14 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.Permanent {
+			id := s.storage.ItemIDAt(req.Path) // the ID it had, which is retired now
 			if err := s.storage.RemovePermanently(ctx, req.Path); err != nil {
 				WriteFSError(w, r, err, "Failed to delete item")
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "permanent": true})
+			resp := map[string]any{"success": true, "permanent": true}
+			addItemIDs(resp, storage.ItemRef{ID: id})
+			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
 

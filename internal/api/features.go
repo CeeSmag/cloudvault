@@ -18,6 +18,16 @@ const featureOSJunkFilter = "os-junk-filter"
 // them in memory only and does not announce it.
 const featureIdempotencyPersistent = "idempotency-persistent"
 
+// featureItemIDs is announced while the item index is open: every file and
+// folder has a permanent id, and answers and feed events carry it.
+// featureItemIDsDurable is announced when the ids are kept on the items
+// themselves (the file system holds user extended attributes), so they survive
+// the loss of the index; without it they last as long as the index does.
+const (
+	featureItemIDs        = "item-ids"
+	featureItemIDsDurable = "item-ids-durable"
+)
+
 var advertisedFeatures = []string{
 	"resumable_uploads",
 	"video_streaming",

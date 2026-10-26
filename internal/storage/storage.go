@@ -409,6 +409,7 @@ func (s *Storage) Mkdir(ctx context.Context, relPath string) error {
 		return err
 	}
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
+	s.noteResult(ctx, destPath)
 	return nil
 }
 
@@ -457,6 +458,7 @@ func (s *Storage) CreateFile(ctx context.Context, relPath string, content []byte
 	s.usageAdded(int64(len(content)))
 	s.idxPlaceAs(destPath, id)
 	s.record(origin, OpAdd, destPath)
+	s.noteResult(ctx, destPath)
 	return s.syncDirs(parent) // the file's data was flushed above
 }
 
@@ -488,6 +490,7 @@ func (s *Storage) Rename(ctx context.Context, srcRel, destRel, ifMatch string) (
 	}
 	s.idxPlaceAs(destPath, id) // the ID is kept
 	s.recordRename(OriginFrom(ctx), srcPath, destPath)
+	s.noteResult(ctx, destPath)
 	if info, err := os.Stat(destPath); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -528,6 +531,7 @@ func (s *Storage) Copy(ctx context.Context, srcRel, destRel, ifMatch string) (ne
 	if err != nil {
 		return "", "", err
 	}
+	s.noteResult(ctx, finalDest)
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -660,6 +664,8 @@ func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel s
 		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
 		item, err := s.copyOnto(OriginFrom(ctx), srcPath, finalDest) // records the copy
 		if err == nil {
+			s.noteResult(ctx, finalDest)
+			noteResultFor(ctx, p)
 			if item != nil {
 				replaced[p] = item.ID
 			}
@@ -869,6 +875,7 @@ func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFol
 		replacedTrashID = replaced.ID
 	}
 	s.recordRename(origin, srcPath, finalDest)
+	s.noteResult(ctx, finalDest)
 
 	dirs := []string{filepath.Dir(srcPath), filepath.Dir(finalDest)}
 	if replaced != nil {
@@ -914,6 +921,7 @@ func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel st
 		_, replacedID, err := s.moveOne(ctx, srcPath, destPath, true, overwrite, "")
 		switch {
 		case err == nil:
+			noteResultFor(ctx, p)
 			if replacedID != "" {
 				replaced[p] = replacedID
 			}

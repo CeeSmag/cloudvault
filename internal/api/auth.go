@@ -99,6 +99,15 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		features = append(features, featureIdempotencyPersistent)
 	}
 
+	var vaultID string
+	if x := s.storage.ItemIndex(); x != nil {
+		vaultID = x.VaultID()
+		features = append(features, featureItemIDs)
+		if x.Durable() {
+			features = append(features, featureItemIDsDurable)
+		}
+	}
+
 	resp := map[string]any{
 		"app":           "cloudvault",
 		"status":        "ok",
@@ -108,6 +117,9 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	}
 	if config.Commit != "" {
 		resp["commit"] = config.Commit
+	}
+	if vaultID != "" {
+		resp["vault_id"] = vaultID
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }

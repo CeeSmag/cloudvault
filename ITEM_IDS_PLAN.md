@@ -301,3 +301,35 @@ An outside review found bugs in steps 1 and 2, each shown by a failing test firs
 - **Restore by name only when every mark was lost:** in any other walk `restoreID` also requires the row's
   dev/ino to equal the item's inode (a new file at the name of a file moved away outside the API must not take its
   ID), and it records the row's old inode in `known` before the row is rewritten.
+
+### Step 3: IDs in answers and events (done)
+
+`vault_id` and the features `item-ids` / `item-ids-durable` in `/api/ping`; `id` + `parent_id` on every item the API
+answers; `id`, `parent_id`, `from_parent_id` on feed events; `docs/client-api.md` 4.15, `CHANGELOG.md`, `README.md`
+and `HANDOFF.md` (the Contract text for the VaultDrive repo is in `~/.cache/oversee/contract-step3.md`).
+`runServer` opens the index after the journal and closes it after the HTTP server stopped and before the journal
+closes; the dashboard's `Storage` still leaves IDs off.
+
+What the code made different from the plan text:
+
+- **Batch results use `item_id` / `parent_id`, not `id`**: `id` of a batch result is already the client's own
+  operation id. `mkdir` results also carry `item`.
+- **The operation reports where the item ended up** (`storage.WithOpResult`): a `cut`/`copy` onto a folder lands
+  inside it, which the handler cannot know afterwards. Multi forms answer `ids: {source path: id}`. Permanent
+  deletes answer the `id` they retired (read with `ItemIDAt` before the delete, never giving one).
+- **Listings**: one `Children` query per folder; a row is trusted only if kind and inode (dev, ino) still match the
+  entry, else the entry is looked at on its own (so an editor's rename-over is a new ID, not a stale one). An
+  unknown item gets its ID and row under `nsMu` on first sight. `tree` and `search` use the same code. Symbolic
+  links have no ID.
+- **The listing ETag includes `id:parent_id` per entry** (only for entries that have an ID, so the formula with IDs
+  off is unchanged). The cached ETag needs nothing else: every ID change comes with an event or a folder-time
+  change. The list cache is dropped when a rebuild walk ends, because listings made during it may differ.
+- **Events read the index, never write it** (`eventRef`): an event for an item the index does not know carries no
+  IDs instead of creating a row. A `remove` takes the ID read before the removal (`refOf`); the replaced item of
+  an overwrite uses its trash item's `ItemID`. Rescan events use `recordRaw` and carry no IDs (step 4).
+  `recordRemoved` became `recordRemovedRef`; the journal-paths test lists the new recorders.
+- **Debounced `syncfs`** (`itemids_sync.go`): the first ID given to an existing item starts a 2 s timer, one
+  `syncfs` on the storage folder's file system covers all of them; the end of a rebuild walk and `CloseIndex` flush
+  at once. The call is a package variable so tests count it.
+- **Not built, as asked**: `ops-by-id`, `feed-catchup`, IDs for rescan events, the `503 index_rebuilding` answer
+  (nothing looks up by ID yet; paths work during the walk and listings give IDs lazily).

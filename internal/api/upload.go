@@ -207,8 +207,11 @@ func (s *Server) dropUpload(u *storage.ActiveUpload) {
 
 // respondSkippedOnly answers an upload whose files were all dropped (desktop
 // junk, or a conflict=skip collision): a success with nothing stored.
-func respondSkippedOnly(w http.ResponseWriter, uploadID string, skipped []string) {
+func (s *Server) respondSkippedOnly(w http.ResponseWriter, uploadID string, skipped []string) {
 	resp := map[string]any{"success": true, "uploaded": []string{}, "skipped": skipped, "etags": map[string]string{}}
+	if s.storage.ItemIndex() != nil {
+		resp["ids"] = map[string]string{}
+	}
 	if uploadID != "" {
 		resp["upload_id"] = uploadID
 		resp["complete"] = true
@@ -453,7 +456,7 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	// The filter may have been switched on after the session started.
 	if junk.IsOSJunk(active.Filename) {
 		s.dropUpload(active)
-		respondSkippedOnly(w, uploadID, []string{active.Filename})
+		s.respondSkippedOnly(w, uploadID, []string{active.Filename})
 		return
 	}
 
@@ -623,6 +626,12 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		etags[destFilename] = tag
 	}
 	resp["etags"] = etags
+	if ref := s.storage.ItemRefAt(s.storage.ToRelPath(destFile)); ref.ID != "" {
+		resp["id"] = ref.ID
+		resp["ids"] = map[string]string{destFilename: ref.ID}
+	} else if s.storage.ItemIndex() != nil {
+		resp["ids"] = map[string]string{}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -698,7 +707,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(u.spooled) == 0 {
 		if len(u.skipped) > 0 {
-			respondSkippedOnly(w, uploadID, u.skipped)
+			s.respondSkippedOnly(w, uploadID, u.skipped)
 			return
 		}
 		WriteError(w, r, http.StatusBadRequest, "No file uploaded")
@@ -1053,6 +1062,8 @@ type uploadResult struct {
 	uploaded         []string
 	checksums        map[string]string
 	etags            map[string]string // name -> ETag of every stored file
+	ids              map[string]string // name -> item ID of every stored file (item IDs on)
+	lastID           string
 	lastDestFile     string
 	lastDestFilename string
 	lastWritten      int64
@@ -1064,7 +1075,7 @@ type uploadResult struct {
 // checksum record.
 func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult, bool) {
 	mtimes := u.form["mtimes"]
-	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}, etags: map[string]string{}}
+	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}, etags: map[string]string{}, ids: map[string]string{}}
 
 	for i, sp := range u.spooled {
 		if u.ifMatch != "" {
@@ -1106,6 +1117,11 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 		if info, err := os.Stat(destFile); err == nil {
 			res.etags[destFilename] = storage.FileETag(info)
 		}
+		res.lastID = ""
+		if ref := u.s.storage.ItemRefAt(u.s.storage.ToRelPath(destFile)); ref.ID != "" {
+			res.ids[destFilename] = ref.ID
+			res.lastID = ref.ID
+		}
 		res.lastDestFile = destFile
 		res.lastDestFilename = destFilename
 		res.lastWritten = sp.bytes
@@ -1124,6 +1140,12 @@ func (u *multipartUpload) respond(res *uploadResult) {
 		"filename":  res.lastDestFilename,
 		"directory": u.targetDir,
 		"etags":     res.etags,
+	}
+	if u.s.storage.ItemIndex() != nil {
+		resp["ids"] = res.ids
+		if res.lastID != "" {
+			resp["id"] = res.lastID
+		}
 	}
 	if res.lastSum != "" {
 		resp["sha256"] = res.lastSum

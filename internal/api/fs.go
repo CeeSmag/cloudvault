@@ -167,6 +167,31 @@ func (s *Server) handleListDir(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+// addItemIDs adds the id and parent_id of an item to an answer (nothing while
+// item IDs are off or the item has none).
+func addItemIDs(resp map[string]any, ref storage.ItemRef) {
+	if ref.ID == "" {
+		return
+	}
+	resp["id"] = ref.ID
+	if ref.ParentID != "" {
+		resp["parent_id"] = ref.ParentID
+	}
+}
+
+// itemIDMap turns the per-source-path refs of a multi-item operation into
+// {path: id}; nil (and so omitted) while item IDs are off.
+func itemIDMap(items map[string]storage.ItemRef) map[string]string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(items))
+	for p, ref := range items {
+		out[p] = ref.ID
+	}
+	return out
+}
+
 func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path    string `json:"path"`
@@ -198,23 +223,31 @@ func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
 		req.Type == "directory" || req.Type == "folder" || req.Type == "dir" ||
 		strings.HasSuffix(targetRel, "/")
 
+	ctx, result := storage.WithOpResult(r.Context())
 	if isDir {
-		if err := s.storage.Mkdir(r.Context(), targetRel); err != nil {
+		if err := s.storage.Mkdir(ctx, targetRel); err != nil {
 			WriteFSError(w, r, err, "Failed to create directory")
 			return
 		}
 	} else {
-		if err := s.storage.CreateFile(r.Context(), targetRel, []byte(req.Content)); err != nil {
+		if err := s.storage.CreateFile(ctx, targetRel, []byte(req.Content)); err != nil {
 			s.writeFSError(w, r, err, "Failed to create file")
 			return
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"success": true,
 		"path":    targetRel,
-	})
+	}
+	if result.ID != "" {
+		addItemIDs(resp, result.ItemRef)
+		if fi, err := s.storage.GetFileInfo(targetRel); err == nil { // the created item
+			resp["item"] = fi
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +281,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	ctx, result := storage.WithOpResult(ctx)
 	newETag, err := s.storage.Rename(ctx, srcRel, destRel, ifMatch)
 	if err != nil {
 		WriteFSError(w, r, err, "Failed to rename item")
@@ -255,6 +289,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{"success": true, "new_path": destRel}
+	addItemIDs(resp, result.ItemRef)
 	if newETag != "" {
 		w.Header().Set("ETag", newETag)
 		resp["etag"] = newETag
@@ -286,13 +321,15 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, result := storage.WithOpResult(r.Context())
 	if req.Src != "" {
-		newETag, replacedID, err := s.storage.Copy(r.Context(), req.Src, req.Dest, ifMatch)
+		newETag, replacedID, err := s.storage.Copy(ctx, req.Src, req.Dest, ifMatch)
 		if err != nil {
 			s.writeFSError(w, r, err, "Failed to copy item")
 			return
 		}
 		resp := map[string]any{"success": true, "replaced_trash_id": replacedID}
+		addItemIDs(resp, result.ItemRef)
 		if newETag != "" {
 			w.Header().Set("ETag", newETag)
 			resp["etag"] = newETag
@@ -302,13 +339,16 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	failed, replaced, err := s.storage.CopyMultiple(r.Context(), req.Paths, req.Dest)
+	failed, replaced, err := s.storage.CopyMultiple(ctx, req.Paths, req.Dest)
 	if err != nil {
 		s.writeFSError(w, r, err, "Failed to copy items")
 		return
 	}
 
 	resp := map[string]any{"success": len(failed) == 0, "failed": failed}
+	if ids := itemIDMap(result.Items); ids != nil {
+		resp["ids"] = ids // the new item's id by source path
+	}
 	if len(replaced) > 0 {
 		resp["replaced_trash_ids"] = replaced
 	}
@@ -353,6 +393,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, result := storage.WithOpResult(ctx)
 	if req.Src != "" {
 		newETag, replacedID, err := s.storage.Cut(ctx, req.Src, req.Dest, req.Overwrite, ifMatch)
 		if err != nil {
@@ -364,6 +405,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 			"moved":             []string{req.Src},
 			"replaced_trash_id": replacedID,
 		}
+		addItemIDs(resp, result.ItemRef)
 		if newETag != "" {
 			w.Header().Set("ETag", newETag)
 			resp["etag"] = newETag
@@ -373,11 +415,14 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	moved, failed, replaced := s.storage.CutMultiple(r.Context(), req.Paths, req.Dest, req.Overwrite)
+	moved, failed, replaced := s.storage.CutMultiple(ctx, req.Paths, req.Dest, req.Overwrite)
 	resp := map[string]any{
 		"success": len(failed) == 0,
 		"moved":   moved,
 		"failed":  failed,
+	}
+	if ids := itemIDMap(result.Items); ids != nil {
+		resp["ids"] = ids // the moved item's id by source path
 	}
 	if len(replaced) > 0 {
 		resp["replaced_trash_ids"] = replaced
@@ -405,16 +450,19 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	id := s.storage.ItemIDAt(relPath) // the ID it had, which is retired now
 	if err := s.storage.RemovePermanently(ctx, relPath); err != nil {
 		WriteFSError(w, r, err, "Failed to permanently delete item")
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"success":   true,
 		"permanent": true,
-	})
+	}
+	addItemIDs(resp, storage.ItemRef{ID: id})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleSetTimes(w http.ResponseWriter, r *http.Request) {

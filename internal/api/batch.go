@@ -42,12 +42,17 @@ type batchRequest struct {
 }
 
 type batchResult struct {
-	ID              string `json:"id"`
-	OK              bool   `json:"ok"`
-	Status          int    `json:"status,omitempty"`
-	Code            string `json:"code"`
-	Error           string `json:"error,omitempty"`
-	ETag            string `json:"etag,omitempty"`
+	ID     string `json:"id"`
+	OK     bool   `json:"ok"`
+	Status int    `json:"status,omitempty"`
+	Code   string `json:"code"`
+	Error  string `json:"error,omitempty"`
+	ETag   string `json:"etag,omitempty"`
+	// ItemID and ParentID are the permanent id of the item the operation made,
+	// moved or removed and the id of the folder it is in (`item-ids`). They are
+	// not called id: that field returns the client's own id for the operation.
+	ItemID          string `json:"item_id,omitempty"`
+	ParentID        string `json:"parent_id,omitempty"`
 	Item            any    `json:"item,omitempty"`
 	ReplacedTrashID string `json:"replaced_trash_id"`
 	Replayed        bool   `json:"replayed,omitempty"`
@@ -286,6 +291,11 @@ func batchResultOf(res batchResult, resp *idemResponse) batchResult {
 		res.ETag, _ = m["etag"].(string)
 	}
 	res.Item = m["item"]
+	res.ItemID, _ = m["id"].(string)
+	res.ParentID, _ = m["parent_id"].(string)
+	if item, ok := m["item"].(map[string]any); ok && res.ItemID == "" {
+		res.ItemID, _ = item["item_id"].(string) // a trashed item keeps its id
+	}
 	res.ReplacedTrashID, _ = m["replaced_trash_id"].(string)
 	return res
 }
