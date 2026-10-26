@@ -12,12 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"cloudvault/internal/api"
 	"cloudvault/internal/storage"
 )
 
 // feedEnv is a test server with its storage, for the change feed tests.
 type feedEnv struct {
 	t       *testing.T
+	srv     *api.Server
 	store   *storage.Storage
 	handler http.Handler
 	token   string
@@ -26,8 +28,8 @@ type feedEnv struct {
 
 func newFeedEnv(t *testing.T, opts storage.Options) *feedEnv {
 	t.Helper()
-	_, store, handler, pass, root := setupTestServerWith(t, opts)
-	return &feedEnv{t: t, store: store, handler: handler, token: loginAndGetToken(t, handler, pass), root: root}
+	srv, store, handler, pass, root := setupTestServerWith(t, opts)
+	return &feedEnv{t: t, srv: srv, store: store, handler: handler, token: loginAndGetToken(t, handler, pass), root: root}
 }
 
 func (e *feedEnv) do(method, target string, body string, headers map[string]string) *httptest.ResponseRecorder {

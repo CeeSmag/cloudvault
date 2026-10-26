@@ -43,18 +43,20 @@ func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleUploadStatus(w, r)
 	case (subpath == "/upload" || subpath == "/upload/resume") && r.Method == http.MethodPost:
 		s.handleUpload(w, r)
+	// These routes honour Idempotency-Key (idempotency.go); uploads do not, they
+	// have their own resume logic.
 	case (subpath == "/new" || subpath == "/mkdir") && r.Method == http.MethodPost:
-		s.handleNewItem(w, r)
+		s.idempotent(s.handleNewItem)(w, r)
 	case subpath == "/rename" && r.Method == http.MethodPost:
-		s.handleRename(w, r)
+		s.idempotent(s.handleRename)(w, r)
 	case subpath == "/copy" && r.Method == http.MethodPost:
-		s.handleCopy(w, r)
+		s.idempotent(s.handleCopy)(w, r)
 	case subpath == "/cut" && r.Method == http.MethodPost:
-		s.handleCut(w, r)
+		s.idempotent(s.handleCut)(w, r)
 	case strings.HasPrefix(subpath, "/trash"):
-		AllowMethods(s.handleTrashAPI, http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)(w, r)
+		AllowMethods(s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)(w, r)
 	case (subpath == "/permanent" || subpath == "/delete"):
-		AllowMethods(s.handlePermanentDelete, http.MethodPost, http.MethodDelete)(w, r)
+		AllowMethods(s.idempotent(s.handlePermanentDelete), http.MethodPost, http.MethodDelete)(w, r)
 	case (subpath == "/abort-stream" || subpath == "/cancel-stream" || subpath == "/stream/abort"):
 		AllowMethods(s.handleAbortStream, http.MethodPost, http.MethodDelete)(w, r)
 	case (subpath == "/download" || subpath == "/archive") && isGetOrHead:

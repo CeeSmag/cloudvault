@@ -49,7 +49,7 @@ Host: 192.0.2.10:8080
     "dir-etag", "list-paging",
     "upload-length", "upload-checksum", "download-digest", "checksum-endpoint",
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
-    "storage-limit", "changes-feed"
+    "storage-limit", "changes-feed", "idempotency-key"
   ]
 }
 ```
@@ -76,6 +76,7 @@ Host: 192.0.2.10:8080
 | `damage-detection` | A refresh that finds bytes different from the recorded checksum (same size and time) keeps the record and marks the file damaged. `GET /api/fs/checksum` answers `changed`, `damaged`, `previous_sha256`; `GET /api/fs/properties` has `damaged`; `/api/fs/raw` and `/files/*` send `X-CloudVault-Damaged: 1`; `POST /api/fs/checksum?refresh=1&accept=1` adopts the bytes on disk. See 4.9. |
 | `upload-takeover` | A new request for an `Upload-ID` that a stalled request still holds cancels the stalled one instead of answering `409 upload_in_progress` (see 4.4). |
 | `storage-limit` | The owner may cap what the storage folder holds. `GET /api/fs/stats` has `storage_mode`, `storage_limit_bytes` and `storage_used_bytes`, and `upload_available_bytes` is the room left under both the cap and the disk. A write that does not fit answers `507 storage_full` (the cap) or `507 insufficient_storage` (the disk). |
+| `idempotency-key` | `POST /api/fs/new`, `/mkdir`, `/rename`, `/copy`, `/cut`, the trash routes and `/api/fs/permanent` accept an `Idempotency-Key` header: a repeat of the same request returns the stored answer instead of doing it again. See 4.11. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
@@ -700,6 +701,34 @@ At most 64 requests may be waiting at the same time; further ones are answered `
 #### What the journal does not see
 A change made by the API is recorded before the API answers. A file that someone adds or removes **directly in the storage folder** (not through the API) is found by a periodic rescan of the folders that were listed in the last hour (every 5 minutes by default, configurable by the owner, can be switched off), so such a change reaches the feed with a delay, and only for folders a client has listed. Do not rely on the feed alone for folders nobody lists.
 
+### 4.11. Idempotency Keys (`Idempotency-Key`)
+
+Announced by the `idempotency-key` flag. A client that sent a create, rename, copy, move or delete and never saw the answer (the connection dropped) cannot tell whether it happened. Send the request with a unique `Idempotency-Key` header, and repeat it with the **same key and the same request** when in doubt: the server then returns the answer it gave the first time and does nothing again.
+
+```http
+POST /api/fs/rename HTTP/1.1
+Authorization: Bearer <token>
+Idempotency-Key: 6f1c0e0e-8c0e-4f43-9a58-1f3d6d2d6b9a
+Content-Type: application/json
+
+{"src": "/Documents/a.txt", "dest": "/Documents/b.txt"}
+```
+
+**Covered routes**: `POST /api/fs/new`, `/api/fs/mkdir`, `/api/fs/rename`, `/api/fs/copy`, `/api/fs/cut`, `POST /api/fs/trash` and `/api/fs/trash/restore`, `DELETE /api/fs/trash`, `POST`/`DELETE /api/fs/permanent` (and `/api/fs/delete`). **Not covered**: uploads (they have their own resume logic) and every `GET`/`HEAD`; a header on those is ignored.
+
+| Rule | Behaviour |
+|---|---|
+| Key | 1 to 128 visible ASCII characters (`0x21`-`0x7E`: no space, no control characters, no non-ASCII), else `400` `invalid_idempotency_key`. Use a random UUID per operation. |
+| Same key, same request | The stored status, body and headers (`ETag`, `Content-Type`, ...) are returned with the extra header `Idempotent-Replayed: true`. Nothing is carried out again and nothing is added to the change journal. |
+| "Same request" | Same method, path and query, `If-Match` header and body bytes. |
+| Same key, different request | `422` with `{"code": "idempotency_key_reuse"}`. Nothing is carried out. |
+| First request still running | The repeat waits for it and gets its answer (`Idempotent-Replayed: true`). If it is still running after 30 seconds the repeat answers `409` `in_progress` with `Retry-After: 1`. |
+| What is stored | Every answer below `500`, **including refusals** (`404`, `409`, `412`, ...): repeating a refused request with the same key gives the same refusal even if the cause is gone. Use a new key to try again. A `5xx` answer (or a crash) is **not** stored, so a repeat runs the request again. |
+| How long | 10 minutes after the request finished, at most 2,000 keys (the oldest finished one is dropped first). The store lives in memory: a server restart forgets it. Answers larger than 1 MiB are not stored. |
+| Body size | A request body over 1 MiB on these routes answers `413` `request_too_large`. |
+
+The key is not tied to a user: the server has one master password, so any client holding a session shares the key space. Generate keys that cannot collide.
+
 ---
 
 ## 5. WebDAV (removed)
@@ -734,6 +763,10 @@ All error responses return a standardized JSON structure:
 | `401` | `token_expired` | Session token has expired. Renew session via `POST /api/login`. |
 | `403` | `permission_denied`| Server filesystem permissions prevented reading or writing. |
 | `404` | `not_found` | File or folder does not exist at the specified path. |
+| `400` | `invalid_idempotency_key` | The `Idempotency-Key` header is empty, longer than 128 characters, or not visible ASCII. |
+| `413` | `request_too_large` | The body of a request that carries an `Idempotency-Key` is over 1 MiB. |
+| `422` | `idempotency_key_reuse` | This `Idempotency-Key` was already used for a different request. Use a new key. Nothing was carried out. |
+| `409` | `in_progress` | The first request with this `Idempotency-Key` is still running after 30 seconds. Repeat it later. |
 | `409` | `destination_exists`| Move or rename target already exists. Prompt user to overwrite or rename. |
 | `409` | `offset_mismatch` | `Upload-Offset` is not the number of bytes the server holds. Query the status and continue from its offset. |
 | `409` | `declared_mismatch` | `Upload-Length` or the checksum contradicts the one declared when the session started. |

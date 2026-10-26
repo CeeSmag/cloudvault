@@ -41,6 +41,9 @@ type Server struct {
 	onReset        func() error
 	onUpdateConfig func(func(*config.Config)) error
 	tsLogin        loginState
+	idem           idemStore
+	// idemBeforeRun, set by tests only, runs just before an idempotent request.
+	idemBeforeRun func()
 }
 
 // NewServer initializes a new Server instance.

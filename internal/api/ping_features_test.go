@@ -38,6 +38,8 @@ var pingFeatures = []string{
 	"storage-limit",
 	// GET /api/fs/changes: what changed after a sequence number, long-pollable
 	"changes-feed",
+	// Idempotency-Key on create, rename, copy, move, trash and delete
+	"idempotency-key",
 }
 
 // conditionalFeatures are documented flags that are announced only while the

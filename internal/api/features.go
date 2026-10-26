@@ -41,4 +41,5 @@ var advertisedFeatures = []string{
 	"upload-takeover",
 	"storage-limit",
 	"changes-feed",
+	"idempotency-key",
 }
