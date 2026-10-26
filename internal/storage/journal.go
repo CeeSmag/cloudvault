@@ -51,6 +51,14 @@ type ChangeEvent struct {
 	Size    int64  `json:"size"`
 	MtimeMs int64  `json:"mtime_ms"`
 	ETag    string `json:"etag,omitempty"`
+	// ID and ParentID are the item's permanent ID and the ID of the folder it
+	// is in after the change (`item-ids`); FromParentID is the folder a rename
+	// came from. A remove carries the ID the item had. They are omitted while
+	// item IDs are off and for changes found by the rescan, which does not know
+	// the IDs yet.
+	ID           string `json:"id,omitempty"`
+	ParentID     string `json:"parent_id,omitempty"`
+	FromParentID string `json:"from_parent_id,omitempty"`
 	// Origin is the Idempotency-Key of the request that caused the change (a
 	// batch operation: its own key, else the batch's); empty for changes found
 	// by the rescan or made by uploads and saves.

@@ -113,19 +113,36 @@ func (s *Storage) noteChurn(full string) {
 	}
 }
 
-// recordInfo is record for a caller that already has the item's metadata.
+// recordInfo is record for a caller that already has the item's metadata. The
+// event carries the item's IDs as the index holds them now, so the row must be
+// written before this is called. (A remove names the ID the item had: use
+// recordRemovedRef.)
 func (s *Storage) recordInfo(origin, op, full string, info os.FileInfo) {
+	var ref ItemRef
+	if op != OpRemove {
+		ref = s.eventRef(full)
+	}
+	s.recordWith(origin, op, full, info, ref)
+}
+
+// recordRaw is recordInfo without IDs, for the changes the rescan finds.
+func (s *Storage) recordRaw(origin, op, full string, info os.FileInfo) {
+	s.recordWith(origin, op, full, info, ItemRef{})
+}
+
+func (s *Storage) recordWith(origin, op, full string, info os.FileInfo, ref ItemRef) {
 	if rel, ok := s.journalPath(full); ok {
 		ev := eventFor(op, rel, info)
 		ev.Origin = origin
+		ev.ID, ev.ParentID = ref.ID, ref.ParentID
 		s.emit(ev)
 	}
 }
 
-// recordRemoved journals that the item at full is gone; before is what it
-// looked like (nil if unknown).
-func (s *Storage) recordRemoved(origin, full string, before os.FileInfo) {
-	s.recordInfo(origin, OpRemove, full, before)
+// recordRemovedRef is recordRemoved for an item whose IDs were read before it
+// was removed (refBefore): the event names the ID the item had.
+func (s *Storage) recordRemovedRef(origin, full string, before os.FileInfo, ref ItemRef) {
+	s.recordWith(origin, OpRemove, full, before, ref)
 }
 
 // recordRename journals one rename event for the moved root, however many
@@ -143,6 +160,12 @@ func (s *Storage) recordRename(origin, from, to string) {
 		ev := eventFor(OpRename, toRel, info)
 		ev.From = fromRel
 		ev.Origin = origin
+		ref := s.eventRef(to)
+		ev.ID, ev.ParentID = ref.ID, ref.ParentID
+		if ref.ID != "" {
+			// the folder it left is still there, with the row it always had
+			ev.FromParentID = s.eventRef(filepath.Dir(from)).ID
+		}
 		s.emit(ev)
 	case fromOK:
 		ev := eventFor(OpRemove, fromRel, info)
@@ -151,6 +174,8 @@ func (s *Storage) recordRename(origin, from, to string) {
 	case toOK:
 		ev := eventFor(OpAdd, toRel, info)
 		ev.Origin = origin
+		ref := s.eventRef(to)
+		ev.ID, ev.ParentID = ref.ID, ref.ParentID
 		s.emit(ev)
 	}
 }

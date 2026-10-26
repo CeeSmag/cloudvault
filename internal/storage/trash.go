@@ -85,12 +85,13 @@ func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch strin
 	}
 
 	id := s.idBefore(srcPath)
+	ref := s.refOf(id, srcPath, true)
 	item, err := s.putInTrash(srcPath, relPath, info, size, false, id)
 	if err != nil {
 		return nil, err
 	}
 	s.idxTrashed(id, item.ID, info.Name(), info.IsDir()) // the ID is kept
-	s.recordRemoved(OriginFrom(ctx), srcPath, info)
+	s.recordRemovedRef(OriginFrom(ctx), srcPath, info, ref)
 	if err := s.syncDirs(filepath.Dir(srcPath), s.trashDir); err != nil {
 		return nil, err
 	}

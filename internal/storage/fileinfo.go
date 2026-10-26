@@ -13,6 +13,11 @@ import (
 
 // FileInfo represents the metadata of a file or directory item.
 type FileInfo struct {
+	// ID is the item's permanent ID and ParentID the ID of the folder holding
+	// it (`item-ids`); both are omitted while item IDs are off, for an item
+	// that has none (a symbolic link) and, for ParentID, for the storage root.
+	ID          string `json:"id,omitempty"`
+	ParentID    string `json:"parent_id,omitempty"`
 	Name        string `json:"name"`
 	Path        string `json:"path"`
 	IsDir       bool   `json:"is_dir"`

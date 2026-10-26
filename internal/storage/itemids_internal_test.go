@@ -1,9 +1,12 @@
 package storage
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -192,5 +195,74 @@ func TestOpenIndex_UnreadableTrashRetiresNothing(t *testing.T) {
 	_ = s.WaitIndex()
 	if got, _, _ := s.ix().Get(row.ID); got.State != itemindex.StateTrash {
 		t.Fatalf("the trashed folder's row is %+v after a walk that could not list the trash", got)
+	}
+}
+
+// IDs given to items that already exist are flushed together by one syncfs.
+func TestIDSync_LazyIDsAreFlushedTogether(t *testing.T) {
+	s, root := newIDStorageInternal(t)
+	var mu sync.Mutex
+	calls := 0
+	old := syncFilesystem
+	syncFilesystem = func(dir string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		return nil
+	}
+	t.Cleanup(func() { syncFilesystem = old })
+	s.idsync.delay = time.Second
+
+	for i := range 40 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("legacy-%02d.txt", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, err := s.ListDir("/", false, "", 0); err != nil { // gives all of them an ID
+		t.Fatal(err)
+	}
+	get := func() int { mu.Lock(); defer mu.Unlock(); return calls }
+	if get() != 0 {
+		t.Fatalf("syncfs ran %d times before the delay", get())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for get() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if get() != 1 {
+		t.Fatalf("40 lazily given ids caused %d syncfs calls, want 1", get())
+	}
+
+	// nothing pending: nothing to flush, also at close
+	if err := s.CloseIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if get() != 1 {
+		t.Errorf("CloseIndex flushed with nothing pending: %d calls", get())
+	}
+}
+
+func TestIDSync_CloseFlushesWhatIsPending(t *testing.T) {
+	s, root := newIDStorageInternal(t)
+	calls := 0
+	old := syncFilesystem
+	syncFilesystem = func(dir string) error { calls++; return nil }
+	t.Cleanup(func() { syncFilesystem = old })
+	s.idsync.delay = time.Hour
+	if err := os.WriteFile(filepath.Join(root, "legacy.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if id := s.ItemIDAt("/legacy.txt"); id != "" {
+		t.Fatalf("ItemIDAt gives no ids, got %s", id)
+	}
+	if ref := s.ItemRefAt("/legacy.txt"); ref.ID == "" {
+		t.Fatal("no id for a legacy item")
+	}
+	if err := s.CloseIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("CloseIndex ran syncfs %d times, want 1", calls)
 	}
 }

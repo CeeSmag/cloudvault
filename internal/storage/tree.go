@@ -12,12 +12,15 @@ import (
 
 // TreeEntry is one item of a recursive listing.
 type TreeEntry struct {
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	IsDir   bool   `json:"is_dir"`
-	Size    int64  `json:"size"`
-	MtimeMs int64  `json:"mtime_ms"`
-	ETag    string `json:"etag,omitempty"`
+	// ID and ParentID are as in FileInfo (`item-ids`).
+	ID       string `json:"id,omitempty"`
+	ParentID string `json:"parent_id,omitempty"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	IsDir    bool   `json:"is_dir"`
+	Size     int64  `json:"size"`
+	MtimeMs  int64  `json:"mtime_ms"`
+	ETag     string `json:"etag,omitempty"`
 }
 
 // maxTreeDepth stops a pathological tree from exhausting the stack.
@@ -77,6 +80,7 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 		if err != nil {
 			return false
 		}
+		ids := s.newDirIDs(dirFull)
 		for _, e := range entries {
 			name := e.Name()
 			if dirFull == s.rootDir && (name == ".trash" || name == ".cache") || isTempName(name) || junk.IsOSJunk(name) {
@@ -105,6 +109,7 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 				if !fi.IsDir() {
 					te.ETag = FileETag(fi)
 				}
+				te.ID, te.ParentID = ids.of(name, fi, isSymlink(e))
 				items = append(items, te)
 				if len(items) >= want {
 					return true

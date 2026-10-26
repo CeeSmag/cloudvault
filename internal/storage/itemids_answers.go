@@ -1,0 +1,184 @@
+package storage
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"cloudvault/internal/storage/itemindex"
+)
+
+// ItemRef is what an answer or an event says about where an item is in the
+// ID tree: its ID and the ID of the folder holding it. Both are empty while
+// item IDs are off, for an item that has none (a symbolic link) and for what
+// is never tracked (the trash, .cache, temp files, OS junk); the storage root
+// has no ParentID.
+type ItemRef struct {
+	ID       string
+	ParentID string
+}
+
+// ItemRefAt returns the IDs of the item at relPath, giving it an ID and a row
+// when the index does not know it yet. It never fails: an item that cannot be
+// given an ID is answered without one.
+func (s *Storage) ItemRefAt(relPath string) ItemRef {
+	x := s.ix()
+	if x == nil {
+		return ItemRef{}
+	}
+	full, err := s.SafePath(relPath)
+	if err != nil {
+		return ItemRef{}
+	}
+	return s.refAt(x, full)
+}
+
+// refAt is ItemRefAt for an absolute path. The common case (the index knows
+// the item, and agrees with the disk about its name and parent) is read-only;
+// otherwise the item is looked at under the namespace lock, so that the row it
+// writes cannot interleave with a rename.
+func (s *Storage) refAt(x *itemindex.Index, full string) ItemRef {
+	full = filepath.Clean(full)
+	if full == s.rootDir {
+		return ItemRef{ID: x.RootID()}
+	}
+	if !s.tracked(full) {
+		return ItemRef{}
+	}
+	if ref, ok := s.knownRef(x, full); ok {
+		return ref
+	}
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	id := s.itemID(x, full, true)
+	if id == "" {
+		return ItemRef{}
+	}
+	s.idxPlaceAs(full, id)
+	if row, found, err := x.Get(id); err == nil && found && row.State == itemindex.StateLive {
+		return ItemRef{ID: id, ParentID: row.ParentID}
+	}
+	return ItemRef{}
+}
+
+// knownRef answers from the item's ID and the index, without writing: the item
+// must carry an ID whose live row has the item's name and sits in the folder
+// the disk says holds it.
+func (s *Storage) knownRef(x *itemindex.Index, full string) (ItemRef, bool) {
+	id := s.itemID(x, full, false)
+	if id == "" {
+		return ItemRef{}, false
+	}
+	row, found, err := x.Get(id)
+	if err != nil || !found || row.State != itemindex.StateLive || row.Name != filepath.Base(full) {
+		return ItemRef{}, false
+	}
+	if row.ParentID != s.itemID(x, filepath.Dir(full), false) {
+		return ItemRef{}, false
+	}
+	return ItemRef{ID: id, ParentID: row.ParentID}, true
+}
+
+// eventRef is the IDs an event for the item at full carries: only what the
+// index already holds (events never write rows), so an event never names an ID
+// the index does not have. Empty for an item the index does not know, such as
+// one that appeared outside the API (the rescan's events carry no IDs yet).
+func (s *Storage) eventRef(full string) ItemRef {
+	x := s.ix()
+	if x == nil {
+		return ItemRef{}
+	}
+	full = filepath.Clean(full)
+	id := s.itemID(x, full, false)
+	if id == "" {
+		return ItemRef{}
+	}
+	row, found, err := x.Get(id)
+	if err != nil || !found || row.State != itemindex.StateLive {
+		return ItemRef{}
+	}
+	return ItemRef{ID: id, ParentID: row.ParentID}
+}
+
+// refOf pairs the ID an item has (read before a change takes it away: a remove
+// event names it) with the ID of the folder holding the item at full. With
+// create the folder is given an ID and a row if it has none; the caller holds
+// nsMu then.
+func (s *Storage) refOf(id, full string, create bool) ItemRef {
+	x := s.ix()
+	if x == nil || id == "" {
+		return ItemRef{}
+	}
+	return ItemRef{ID: id, ParentID: s.parentIDOf(x, full, create)}
+}
+
+// parentIDOf is the ID of the folder holding full.
+func (s *Storage) parentIDOf(x *itemindex.Index, full string, create bool) string {
+	dir := filepath.Dir(filepath.Clean(full))
+	if create {
+		return s.dirRow(x, dir)
+	}
+	return s.itemID(x, dir, false)
+}
+
+// dirIDs hands out the IDs of the entries of one folder for a listing: the
+// folder's rows are read with one query, and an entry whose row agrees with
+// the disk (same kind and inode) costs nothing more. An entry the index does
+// not know, or no longer agrees with, is looked at on its own (refAt), which
+// also gives it its row. It is nil while item IDs are off.
+type dirIDs struct {
+	s       *Storage
+	x       *itemindex.Index
+	dirFull string
+	loaded  bool
+	id      string
+	rows    map[string]itemindex.Item
+}
+
+func (s *Storage) newDirIDs(dirFull string) *dirIDs {
+	x := s.ix()
+	if x == nil {
+		return nil
+	}
+	return &dirIDs{s: s, x: x, dirFull: filepath.Clean(dirFull)}
+}
+
+func (d *dirIDs) load() {
+	d.loaded = true
+	d.id = d.s.refAt(d.x, d.dirFull).ID
+	if d.id == "" {
+		return
+	}
+	kids, err := d.x.Children(d.id)
+	if err != nil {
+		return
+	}
+	d.rows = make(map[string]itemindex.Item, len(kids))
+	for _, k := range kids {
+		d.rows[k.Name] = k
+	}
+}
+
+// of returns the IDs of the entry called name, whose metadata is st (isLink:
+// the entry is a symbolic link, which has no ID).
+func (d *dirIDs) of(name string, st os.FileInfo, isLink bool) (id, parentID string) {
+	if d == nil || isLink {
+		return "", ""
+	}
+	if !d.loaded {
+		d.load()
+	}
+	if d.id == "" {
+		return "", ""
+	}
+	if row, ok := d.rows[name]; ok && row.IsDir == st.IsDir() {
+		if dev, ino := itemindex.StatIDs(st); row.Dev == dev && row.Ino == ino {
+			return row.ID, d.id
+		}
+	}
+	ref := d.s.refAt(d.x, filepath.Join(d.dirFull, name))
+	return ref.ID, ref.ParentID
+}
+
+// isSymlink reports whether a directory entry is a symbolic link.
+func isSymlink(e fs.DirEntry) bool { return e.Type()&fs.ModeSymlink != 0 }

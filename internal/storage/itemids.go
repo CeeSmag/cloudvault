@@ -143,6 +143,10 @@ func (s *Storage) OpenIndex(opts IndexOptions) error {
 			x.Degrade()
 			logf("Item IDs: the walk of the storage folder failed: %v", err)
 		case reason != "" && err == nil:
+			s.flushIDSync() // the walk tagged items that already existed
+			// Listings answered during the rebuild may lack IDs or carry ones the
+			// walk then changed: nothing cached may vouch for them.
+			s.lcache.invalidate(nil, []string{"/"})
 			logf("Item IDs: index rebuilt in %s: %d items, %d tagged, %d duplicate ids, %d gone", res.Elapsed.Round(time.Millisecond), res.Items, res.Tagged, res.Duplicates, res.Retired)
 		}
 	}
@@ -178,6 +182,7 @@ func (s *Storage) CloseIndex() error {
 		cancel()
 	}
 	s.idxState.walking.Wait()
+	s.flushIDSync()
 	x := s.idx.Swap(nil)
 	if x == nil {
 		return nil
@@ -253,7 +258,10 @@ func (s *Storage) itemID(x *itemindex.Index, full string, create bool) string {
 			if !create {
 				return ""
 			}
-			if id, _, err := x.TagID(full); err == nil {
+			if id, fresh, err := x.TagID(full); err == nil {
+				if fresh {
+					s.scheduleIDSync()
+				}
 				return id
 			} else if !errors.Is(err, itemindex.ErrXattrUnsupported) {
 				s.indexLog(x, "could not tag "+s.ToRelPath(full), err)
@@ -426,7 +434,10 @@ func (s *Storage) trashEntryID(trashID, path, manifestID string) string {
 		return ""
 	}
 	if x.Durable() {
-		if id, _, err := x.TagID(path); err == nil {
+		if id, fresh, err := x.TagID(path); err == nil {
+			if fresh {
+				s.scheduleIDSync()
+			}
 			return id
 		}
 	}

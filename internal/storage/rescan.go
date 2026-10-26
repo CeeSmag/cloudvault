@@ -452,7 +452,7 @@ func (s *Storage) rescanEmit(op, rel string, e snapEntry, info os.FileInfo) {
 		return
 	}
 	if info != nil {
-		s.recordInfo("", op, full, info)
+		s.recordRaw("", op, full, info) // IDs of outside changes: step 4 of ITEM_IDS_PLAN.md
 		return
 	}
 	ev := ChangeEvent{Op: op, Path: rel, IsDir: e.isDir, Size: e.size, MtimeMs: e.mtimeMs}

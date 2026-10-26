@@ -45,6 +45,7 @@ type Storage struct {
 	snap        snapshots                       // see rescan.go
 	idx         atomic.Pointer[itemindex.Index] // item IDs, see itemids.go; nil = off
 	idxState    indexState
+	idsync      idSyncer // see itemids_sync.go
 	activeOps   atomic.Int32
 	hooks       atomic.Pointer[TestHooks] // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
@@ -197,20 +198,35 @@ func (s *Storage) GetFileInfo(relPath string, includeItemCount ...bool) (FileInf
 	if len(includeItemCount) > 0 {
 		withCount = includeItemCount[0]
 	}
-	return s.GetFileInfoFromFull(fullPath, relPath, withCount)
+	fi, err := s.GetFileInfoFromFull(fullPath, relPath, withCount)
+	if err != nil {
+		return fi, err
+	}
+	if x := s.ix(); x != nil {
+		ref := s.refAt(x, fullPath)
+		fi.ID, fi.ParentID = ref.ID, ref.ParentID
+	}
+	return fi, nil
 }
 
 // GetFileInfoFromFull fetches metadata for an item given both its absolute and relative paths.
 func (s *Storage) GetFileInfoFromFull(fullPath, relPath string, includeItemCount bool) (FileInfo, error) {
+	fi, _, err := s.fileInfoFull(fullPath, relPath, includeItemCount)
+	return fi, err
+}
+
+// fileInfoFull is GetFileInfoFromFull that also returns the os.FileInfo it
+// read, for the callers that need the inode as well. The result has no IDs.
+func (s *Storage) fileInfoFull(fullPath, relPath string, includeItemCount bool) (FileInfo, os.FileInfo, error) {
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return FileInfo{}, ErrNotFound
+			return FileInfo{}, nil, ErrNotFound
 		}
 		if os.IsPermission(err) {
-			return FileInfo{}, ErrPermission
+			return FileInfo{}, nil, ErrPermission
 		}
-		return FileInfo{}, err
+		return FileInfo{}, nil, err
 	}
 
 	createdAt := GetFileBirthtime(fullPath, info)
@@ -270,7 +286,7 @@ func (s *Storage) GetFileInfoFromFull(fullPath, relPath string, includeItemCount
 		ItemCount:   itemCount,
 		ETag:        etag,
 		DirETag:     dirETag,
-	}, nil
+	}, info, nil
 }
 
 // ListDir lists items inside relPath, with optional item counts, cursor pagination, and strong ETag calculation.
@@ -306,6 +322,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		return nil, "", "", err
 	}
 
+	ids := s.newDirIDs(fullPath) // one query for the whole folder, nil while IDs are off
 	cleanRoot := filepath.Clean(s.rootDir)
 	for _, entry := range entries {
 		if fullPath == cleanRoot && (entry.Name() == ".trash" || entry.Name() == ".cache") {
@@ -324,8 +341,9 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 			childRelPath = "/" + childRelPath
 		}
 
-		fi, err := s.GetFileInfoFromFull(childFullPath, childRelPath, includeItemCount)
+		fi, st, err := s.fileInfoFull(childFullPath, childRelPath, includeItemCount)
 		if err == nil {
+			fi.ID, fi.ParentID = ids.of(entry.Name(), st, isSymlink(entry))
 			result = append(result, fi)
 		}
 	}
@@ -359,6 +377,11 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	fmt.Fprintf(h, "dir:%d:%d\n", dirInfo.Size(), dirInfo.ModTime().UnixNano())
 	for _, item := range result {
 		fmt.Fprintf(h, "%s:%t:%d:%d\n", item.Name, item.IsDir, item.SizeBytes, item.ModifiedAt)
+		if item.ID != "" {
+			// an item's ID and folder are part of what the listing says, so a
+			// listing that differs only in them must not be answered 304
+			fmt.Fprintf(h, "id:%s:%s\n", item.ID, item.ParentID)
+		}
 	}
 	etag = fmt.Sprintf("\"%x\"", h.Sum(nil)[:16])
 
@@ -841,7 +864,8 @@ func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFol
 		return "", "", err
 	}
 	if replaced != nil {
-		s.recordRemoved(origin, finalDest, old)
+		// the replaced item is in the trash with its own ID
+		s.recordRemovedRef(origin, finalDest, old, s.refOf(replaced.ItemID, finalDest, false))
 		replacedTrashID = replaced.ID
 	}
 	s.recordRename(origin, srcPath, finalDest)
@@ -937,14 +961,16 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 	}
 	before, statErr := os.Lstat(fullPath)
 	id := ""
+	var ref ItemRef
 	if statErr == nil {
 		id = s.idLookup(fullPath)
+		ref = s.refOf(id, fullPath, false)
 	}
 	if statErr == nil {
 		parked := filepath.Join(s.rootDir, deletingDirRel, randomHex(8))
 		if os.MkdirAll(filepath.Dir(parked), 0700) == nil && s.rename(fullPath, parked) == nil {
 			s.idxRetire(id) // for good: this ID is never handed out again
-			s.recordRemoved(origin, fullPath, before)
+			s.recordRemovedRef(origin, fullPath, before, ref)
 			syncErr := s.syncDirs(filepath.Dir(fullPath), filepath.Dir(parked))
 			s.nsMu.Unlock()
 			if err := os.RemoveAll(parked); err != nil {
@@ -960,7 +986,7 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 	}
 	if statErr == nil {
 		s.idxRetire(id)
-		s.recordRemoved(origin, fullPath, before)
+		s.recordRemovedRef(origin, fullPath, before, ref)
 		return s.syncDirs(filepath.Dir(fullPath))
 	}
 	return nil

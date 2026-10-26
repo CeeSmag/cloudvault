@@ -24,7 +24,7 @@ var mutatingCalls = map[string]bool{
 // recorders are the journal helpers (journal_record.go). A function that
 // changes the storage folder must call one of them.
 var recorders = map[string]bool{
-	"record": true, "recordInfo": true, "recordRemoved": true, "recordRename": true,
+	"record": true, "recordInfo": true, "recordRemovedRef": true, "recordRaw": true, "recordRename": true,
 	"mkdirAll": true, "EnsureDir": true, "RecordUpload": true, "emit": true,
 }
 
