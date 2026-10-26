@@ -49,6 +49,14 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 		return nil, ErrDeleteRoot
 	}
 
+	// The size of a big folder is measured before the namespace lock is taken.
+	var size int64 = -1
+	if info, err := os.Stat(srcPath); err == nil {
+		size = treeBytes(srcPath, info)
+	}
+
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
 			return nil, ErrETagMismatch
@@ -65,8 +73,11 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 		}
 		return nil, err
 	}
+	if size < 0 {
+		size = treeBytes(srcPath, info)
+	}
 
-	item, err := s.putInTrash(srcPath, relPath, info, false)
+	item, err := s.putInTrash(srcPath, relPath, info, size, false)
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +85,25 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 	return item, nil
 }
 
-// putInTrash puts the item at srcPath (info is what Stat said about it) into
-// the trash under a new id and returns its manifest. relPath is the path the
-// item had, kept in the manifest for restoring.
+// treeBytes is the size the trash manifest records: the item's own size plus
+// the files below it when it is a folder.
+func treeBytes(path string, info os.FileInfo) int64 {
+	size := info.Size()
+	if info.IsDir() {
+		_ = filepath.Walk(path, func(_ string, fi os.FileInfo, err error) error {
+			if err == nil && !fi.IsDir() {
+				size += fi.Size()
+			}
+			return nil
+		})
+	}
+	return size
+}
+
+// putInTrash puts the item at srcPath (info is what Stat said about it,
+// sizeBytes its size as treeBytes measures it) into the trash under a new id
+// and returns its manifest. relPath is the path the item had, kept in the
+// manifest for restoring. The callers hold the namespace lock.
 //
 // The manifest is written first (temp file, rename, fsync): an item is never in
 // the trash without one, and if it cannot be written nothing moves. Then the
@@ -84,17 +111,7 @@ func (s *Storage) MoveToTrash(relPath string, ifMatch string) (*TrashItem, error
 // when that fails, the manifest is removed again.
 //
 // putInTrash records no journal event; callers record the removal.
-func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, keepSrc bool) (*TrashItem, error) {
-	var sizeBytes int64 = info.Size()
-	if info.IsDir() {
-		_ = filepath.Walk(srcPath, func(_ string, fi os.FileInfo, err error) error {
-			if err == nil && !fi.IsDir() {
-				sizeBytes += fi.Size()
-			}
-			return nil
-		})
-	}
-
+func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeBytes int64, keepSrc bool) (*TrashItem, error) {
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
@@ -184,6 +201,8 @@ func (s *Storage) ListTrash() ([]TrashItem, error) {
 
 // RestoreTrash restores an item from the trash back to its original location.
 func (s *Storage) RestoreTrash(id string) error {
+	s.nsMu.Lock() // before trashMu, the order everywhere
+	defer s.nsMu.Unlock()
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
@@ -318,6 +337,7 @@ func (s *Storage) PurgeExpiredTrash() int {
 
 // StartTrashCleanerWorker runs initial purge and schedules hourly background cleanup.
 func (s *Storage) StartTrashCleanerWorker(stopCh <-chan struct{}) {
+	s.ReapDeleting()
 	purged := s.PurgeExpiredTrash()
 	if purged > 0 {
 		log.Printf("[Trash Cleaner] Initial startup check purged %d expired item(s)", purged)

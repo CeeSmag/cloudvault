@@ -399,6 +399,11 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	if err := os.Chmod(tmpPath, 0644); err != nil {
 		return fmt.Errorf("failed to set upload mode: %w", err)
 	}
+	// The rename is the commit: it happens under the namespace lock, so it cannot
+	// interleave with a move, trash or create of the same name. The copy across
+	// file systems below streams data and runs without the lock until its own
+	// final rename.
+	s.nsMu.Lock()
 	var replaced int64
 	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
 		replaced = old.Size()
@@ -406,8 +411,10 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	err = os.Rename(tmpPath, destFile)
 	if err == nil {
 		s.usageRemoved(replaced)
+		s.nsMu.Unlock()
 		return syncRenameDirs(tmpPath, destFile)
 	}
+	s.nsMu.Unlock()
 	if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
@@ -442,7 +449,9 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 		copyErr = os.Chmod(tmpCopy, 0644)
 	}
 	if copyErr == nil {
+		s.nsMu.Lock()
 		copyErr = os.Rename(tmpCopy, destFile)
+		s.nsMu.Unlock()
 	}
 	if copyErr != nil {
 		_ = os.Remove(tmpCopy)

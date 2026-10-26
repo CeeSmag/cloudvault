@@ -62,6 +62,8 @@ var unjournaled = map[string]string{
 	"internal/storage/replace.go:Storage.restoreReplaced":          "puts back what moveReplacing took away: the caller only reports the error",
 	"internal/storage/trash.go:Storage.putInTrash":                 "the callers (MoveToTrash, Cut, Copy) record the removal",
 	"internal/storage/trash.go:Storage.discardTrashItem":           "removes a trash link inside .trash, which is never journaled",
+	"internal/storage/storage.go:Storage.ReapDeleting":             "finishes deletions already parked in .cache/deleting, which is never journaled",
+	"internal/storage/storage.go:Storage.commitCopy":               "copyOnto records the copy after the commit",
 	"internal/storage/storage.go:Storage.copyOnto":                 "Copy and CopyMultiple record the copy",
 	"internal/storage/durable.go:WriteFileAtomic":                  "the callers record",
 	"internal/storage/storage.go:New":                              "creates the root and the trash folder at startup",

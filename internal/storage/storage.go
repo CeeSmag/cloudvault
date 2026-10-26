@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"os"
 	"path/filepath"
@@ -27,14 +28,20 @@ type Storage struct {
 	diskReserveMB  int64
 	trashTTLDays   int
 	trashMu        sync.Mutex
-	use            usage
-	journalOpts    JournalOptions
-	journal        atomic.Pointer[Journal] // see journal_record.go
-	lcache         listCache               // see listcache.go
-	listReads      atomic.Int64
-	snap           snapshots // see rescan.go
-	activeOps      atomic.Int32
-	hooks          fsHooks // set by tests only, see replace.go
+	// nsMu serialises every change to the folder tree that checks something
+	// and then acts on it (create, rename, move, copy commit, trash, restore,
+	// delete, upload commit). It is held for the check and the act only, never
+	// while data is streamed or a tree is copied or deleted (see replace.go and
+	// Storage.RemovePermanently); reads never take it. Lock order: nsMu, then trashMu.
+	nsMu        sync.Mutex
+	use         usage
+	journalOpts JournalOptions
+	journal     atomic.Pointer[Journal] // see journal_record.go
+	lcache      listCache               // see listcache.go
+	listReads   atomic.Int64
+	snap        snapshots // see rescan.go
+	activeOps   atomic.Int32
+	hooks       fsHooks // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
 	// folder and its comparison with the snapshot.
 	rescanAfterRead func()
@@ -365,6 +372,8 @@ func (s *Storage) Mkdir(relPath string) error {
 	if err != nil {
 		return err
 	}
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
 	if _, err := os.Stat(destPath); err == nil {
 		return ErrDestinationExists
 	}
@@ -376,12 +385,17 @@ func (s *Storage) Mkdir(relPath string) error {
 }
 
 // CreateFile creates a new file at relPath with the given initial content.
+// The file is created exclusively: an existing item is ErrDestinationExists
+// even if it appeared a moment ago. The content is in memory and small, so the
+// namespace lock is held while it is written.
 func (s *Storage) CreateFile(relPath string, content []byte) error {
 	destPath, err := s.SafePath(relPath)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(destPath); err == nil {
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	if _, err := os.Lstat(destPath); err == nil {
 		return ErrDestinationExists
 	}
 	parent := filepath.Dir(destPath)
@@ -395,9 +409,24 @@ func (s *Storage) CreateFile(relPath string, content []byte) error {
 		}
 		defer res.Release()
 	}
-	if err := os.WriteFile(destPath, content, 0644); err != nil {
-		s.noteChurn(destPath) // a partly written file may be left behind
+	f, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return ErrDestinationExists
+		}
 		return err
+	}
+	_, werr := f.Write(content)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(destPath)
+		s.noteChurn(destPath) // a partly written file may have been visible
+		return werr
 	}
 	s.usageAdded(int64(len(content)))
 	SetFileCreatedAttr(destPath, time.Now().UnixMilli())
@@ -411,14 +440,16 @@ func (s *Storage) Rename(srcRel, destRel, ifMatch string) (newETag string, err e
 	if err != nil {
 		return "", err
 	}
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return "", err
+	}
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
 			return "", ErrETagMismatch
 		}
-	}
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return "", err
 	}
 	// The kernel refuses to replace an existing destination, so a rename never
 	// overwrites anything, also when the destination appears at the same moment.
@@ -459,11 +490,10 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag, replacedTrashI
 	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
-	replaced, err := s.copyOnto(srcPath, finalDest)
+	replaced, err := s.copyOnto(srcPath, finalDest) // records the copy
 	if err != nil {
 		return "", "", err
 	}
-	s.record(OpAdd, finalDest)
 	if info, err := os.Stat(finalDest); err == nil && !info.IsDir() {
 		newETag = FileETag(info)
 	}
@@ -475,53 +505,78 @@ func (s *Storage) Copy(srcRel, destRel, ifMatch string) (newETag, replacedTrashI
 
 // copyOnto copies srcPath to finalDest (see Copy for what an existing
 // destination does) and returns the trash item of the file it replaced.
+//
+// The data is copied to a hidden temp name next to the destination without
+// holding the namespace lock (a big copy must not block every other change),
+// and then published with one rename under the lock, so the copy appears whole
+// or not at all. The destination is checked before the copy starts, so that a
+// refused copy does not first spend minutes copying, and again at the commit.
 func (s *Storage) copyOnto(srcPath, finalDest string) (replaced *TrashItem, err error) {
-	old, statErr := os.Lstat(finalDest)
-	if statErr != nil {
-		if !errors.Is(statErr, fs.ErrNotExist) {
-			return nil, statErr
-		}
-		if err := s.copyCounted(srcPath, finalDest); err != nil {
-			if _, statErr := os.Stat(finalDest); statErr == nil {
-				s.record(OpAdd, finalDest) // part of it may have been copied
-			} else {
-				s.noteChurn(finalDest)
-			}
-			return nil, err
-		}
-		return nil, nil
-	}
-
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		return nil, err
 	}
-	if filepath.Clean(srcPath) == filepath.Clean(finalDest) {
-		return nil, ErrCopyIntoSelf
-	}
-	if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
-		return nil, ErrDestinationExists
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(finalDest), writeTempPrefix+"copy-*")
-	if err != nil {
+	if err := s.prepareCopy(srcPath, finalDest, srcInfo); err != nil {
 		return nil, err
 	}
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	_ = os.Remove(tmpPath) // copyTree creates it with the source's mode
+
+	tmpPath := filepath.Join(filepath.Dir(finalDest), writeTempPrefix+"copy-"+randomHex(8))
 	if err := s.copyCounted(srcPath, tmpPath); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = os.RemoveAll(tmpPath) // what the failed copy made
+		s.UsageChanged()
 		s.noteChurn(tmpPath)
 		return nil, err
 	}
-	replaced, _, err = s.moveReplacing(tmpPath, finalDest, true)
+
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	replaced, _, err = s.commitCopy(tmpPath, finalDest, srcInfo)
 	if err != nil {
-		_ = os.Remove(tmpPath)
+		_ = os.RemoveAll(tmpPath)
+		s.UsageChanged()
 		s.noteChurn(tmpPath)
 		return nil, err
 	}
-	s.UsageChanged()
+	s.record(OpAdd, finalDest)
 	return replaced, nil
+}
+
+// prepareCopy refuses a copy that cannot succeed before any data is copied,
+// and makes the missing folders above a copied folder (journaled).
+func (s *Storage) prepareCopy(srcPath, finalDest string, srcInfo os.FileInfo) error {
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	if old, err := os.Lstat(finalDest); err == nil {
+		if filepath.Clean(srcPath) == filepath.Clean(finalDest) {
+			return ErrCopyIntoSelf
+		}
+		if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
+			return ErrDestinationExists
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if srcInfo.IsDir() {
+		return s.mkdirAll(filepath.Dir(finalDest), 0755)
+	}
+	return nil // a file copy into a missing folder fails when the temp file is made
+}
+
+// commitCopy publishes the finished copy at tmpPath as finalDest. The caller
+// holds nsMu. A file over a file replaces it (the old one goes to the trash);
+// anything else already at finalDest is ErrDestinationExists.
+func (s *Storage) commitCopy(tmpPath, finalDest string, srcInfo os.FileInfo) (*TrashItem, os.FileInfo, error) {
+	old, err := os.Lstat(finalDest)
+	switch {
+	case err == nil:
+		if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
+			return nil, nil, ErrDestinationExists
+		}
+		return s.moveReplacing(tmpPath, finalDest, true)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil, s.renameNoReplace(tmpPath, finalDest)
+	}
+	return nil, nil, err
 }
 
 // CopyMultiple copies multiple relative paths into destRel. Items that
@@ -544,9 +599,8 @@ func (s *Storage) CopyMultiple(srcPaths []string, destRel string) (failed []Fail
 			continue
 		}
 		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		item, err := s.copyOnto(srcPath, finalDest)
+		item, err := s.copyOnto(srcPath, finalDest) // records the copy
 		if err == nil {
-			s.record(OpAdd, finalDest)
 			if item != nil {
 				replaced[p] = item.ID
 			}
@@ -681,6 +735,20 @@ func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (n
 	if err != nil {
 		return "", "", err
 	}
+	destPath, err := s.SafePath(destRel)
+	if err != nil {
+		return "", "", err
+	}
+	return s.moveOne(srcPath, destPath, false, overwrite, ifMatch)
+}
+
+// moveOne is one Cut under the namespace lock: the checks (source exists,
+// If-Match, what the destination is) and the move happen with no other change
+// to the folder tree in between. With intoFolder the destination is always a
+// folder the item is moved into, otherwise only when it is an existing folder.
+func (s *Storage) moveOne(srcPath, destPath string, intoFolder, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
 	if _, err := os.Stat(srcPath); err != nil {
 		if os.IsNotExist(err) {
 			return "", "", ErrNotFound
@@ -695,13 +763,11 @@ func (s *Storage) Cut(srcRel, destRel string, overwrite bool, ifMatch string) (n
 			return "", "", ErrETagMismatch
 		}
 	}
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return "", "", err
-	}
 
 	finalDest := destPath
-	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
+	if intoFolder {
+		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
+	} else if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
 		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
 	}
 	replaced, old, err := s.moveReplacing(srcPath, finalDest, overwrite)
@@ -726,8 +792,9 @@ type FailedCutItem struct {
 	Code  string `json:"code"`
 }
 
-// CutMultiple moves multiple items into destRel. replaced maps the path of
-// each moved item to the trash id of the destination it replaced (overwrite).
+// CutMultiple moves multiple items into the folder destRel. replaced maps the
+// path of each moved item to the trash id of the destination it replaced
+// (overwrite). Each item is moved under the namespace lock on its own.
 func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem, replaced map[string]string) {
 	destPath, err := s.SafePath(destRel)
 	if err != nil {
@@ -747,35 +814,38 @@ func (s *Storage) CutMultiple(srcPaths []string, destRel string, overwrite bool)
 			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
 			continue
 		}
-		if _, err := os.Stat(srcPath); err != nil {
-			code := "not_found"
-			if errors.Is(err, os.ErrPermission) {
-				code = "permission_denied"
+		_, replacedID, err := s.moveOne(srcPath, destPath, true, overwrite, "")
+		switch {
+		case err == nil:
+			if replacedID != "" {
+				replaced[p] = replacedID
 			}
-			failed = append(failed, FailedCutItem{Path: p, Error: "Source item not found", Code: code})
-			continue
+			moved = append(moved, p)
+		case errors.Is(err, ErrNotFound):
+			failed = append(failed, FailedCutItem{Path: p, Error: "Source item not found", Code: "not_found"})
+		case errors.Is(err, ErrPermission):
+			failed = append(failed, FailedCutItem{Path: p, Error: "Permission denied", Code: "permission_denied"})
+		case errors.Is(err, ErrDestinationExists):
+			failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
+		default:
+			failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be moved", Code: "move_failed"})
 		}
-		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		item, old, err := s.moveReplacing(srcPath, finalDest, overwrite)
-		if err != nil {
-			if errors.Is(err, ErrDestinationExists) {
-				failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
-			} else {
-				failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be moved", Code: "move_failed"})
-			}
-			continue
-		}
-		if item != nil {
-			s.recordRemoved(finalDest, old)
-			replaced[p] = item.ID
-		}
-		s.recordRename(srcPath, finalDest)
-		moved = append(moved, p)
 	}
 	return moved, failed, replaced
 }
 
+// deletingDirRel is where RemovePermanently parks an item while its files are
+// deleted. It is below .cache, which is hidden and never journaled; whatever is
+// left there after a crash is deleted at the next start (ReapDeleting).
+var deletingDirRel = filepath.Join(".cache", "deleting")
+
 // RemovePermanently deletes an item outright without sending it to .trash.
+//
+// Under the namespace lock the item is renamed into .cache/deleting (one fast
+// step, after which it is gone from the folder tree and the event is
+// recorded); its files are deleted after the lock is released, so deleting a
+// huge folder does not block other changes. If the rename is not possible the
+// item is deleted in place under the lock.
 func (s *Storage) RemovePermanently(relPath string) error {
 	fullPath, err := s.SafePath(relPath)
 	if err != nil {
@@ -785,7 +855,21 @@ func (s *Storage) RemovePermanently(relPath string) error {
 		return ErrDeleteRoot
 	}
 	defer s.UsageChanged()
+
+	s.nsMu.Lock()
 	before, statErr := os.Lstat(fullPath)
+	if statErr == nil {
+		parked := filepath.Join(s.rootDir, deletingDirRel, randomHex(8))
+		if os.MkdirAll(filepath.Dir(parked), 0700) == nil && s.rename(fullPath, parked) == nil {
+			s.recordRemoved(fullPath, before)
+			s.nsMu.Unlock()
+			if err := os.RemoveAll(parked); err != nil {
+				log.Printf("Warning: could not finish deleting %s (it is gone from the folder; the rest is removed at the next start): %v", relPath, err)
+			}
+			return nil
+		}
+	}
+	defer s.nsMu.Unlock()
 	if err := os.RemoveAll(fullPath); err != nil {
 		s.noteChurn(fullPath) // some of it may be gone
 		return err
@@ -794,6 +878,20 @@ func (s *Storage) RemovePermanently(relPath string) error {
 		s.recordRemoved(fullPath, before)
 	}
 	return nil
+}
+
+// ReapDeleting finishes the deletions that RemovePermanently left behind when
+// the process stopped in the middle of them.
+func (s *Storage) ReapDeleting() {
+	dir := filepath.Join(s.rootDir, deletingDirRel)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+	s.UsageChanged()
 }
 
 // SetTimes sets the access and modification times of an item.

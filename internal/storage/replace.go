@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -117,7 +119,7 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (repl
 
 	rel := s.ToRelPath(cleanDest)
 	if old.Mode().IsRegular() && srcInfo.Mode().IsRegular() {
-		if item, linkErr := s.putInTrash(cleanDest, rel, old, true); linkErr == nil {
+		if item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true); linkErr == nil {
 			if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
 				return item, old, nil
 			}
@@ -125,7 +127,7 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool) (repl
 		}
 	}
 
-	item, err := s.putInTrash(cleanDest, rel, old, false)
+	item, err := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -154,4 +156,11 @@ func (s *Storage) restoreReplaced(item *TrashItem, dest string) error {
 	_ = os.Remove(s.getTrashManifestPath(item.ID))
 	s.noteChurn(dest)
 	return nil
+}
+
+// randomHex returns 2n random hex characters, for temp names.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
