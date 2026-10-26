@@ -67,13 +67,13 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.Permanent {
-			id := s.storage.ItemIDAt(req.Path) // the ID it had, which is retired now
+			ctx, result := storage.WithOpResult(ctx)
 			if err := s.storage.RemovePermanently(ctx, req.Path); err != nil {
 				WriteFSError(w, r, err, "Failed to delete item")
 				return
 			}
 			resp := map[string]any{"success": true, "permanent": true}
-			addItemIDs(resp, storage.ItemRef{ID: id})
+			addItemIDs(resp, storage.ItemRef{ID: result.ID}) // the ID the delete retired
 			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}

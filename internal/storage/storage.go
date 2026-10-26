@@ -581,7 +581,8 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
-	replaced, _, err = s.commitCopy(tmpPath, finalDest, srcInfo, rootID)
+	var old os.FileInfo
+	replaced, old, err = s.commitCopy(tmpPath, finalDest, srcInfo, rootID)
 	if err != nil {
 		_ = os.RemoveAll(tmpPath)
 		s.UsageChanged()
@@ -589,6 +590,11 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 		return nil, err
 	}
 	s.idxPutTree(below)
+	if replaced != nil {
+		// the file it replaced is in the trash with its own ID: the feed says
+		// so before it says the new file is there
+		s.recordRemovedRef(origin, finalDest, old, s.refOf(replaced.ItemID, finalDest, false))
+	}
 	s.record(origin, OpAdd, finalDest)
 	dirs := []string{filepath.Dir(finalDest)}
 	if replaced != nil {
@@ -979,6 +985,7 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 		if os.MkdirAll(filepath.Dir(parked), 0700) == nil && s.rename(fullPath, parked) == nil {
 			s.idxRetire(id) // for good: this ID is never handed out again
 			s.recordRemovedRef(origin, fullPath, before, ref)
+			noteRef(ctx, ref)
 			syncErr := s.syncDirs(filepath.Dir(fullPath), filepath.Dir(parked))
 			s.nsMu.Unlock()
 			if err := os.RemoveAll(parked); err != nil {
@@ -995,6 +1002,7 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 	if statErr == nil {
 		s.idxRetire(id)
 		s.recordRemovedRef(origin, fullPath, before, ref)
+		noteRef(ctx, ref)
 		return s.syncDirs(filepath.Dir(fullPath))
 	}
 	return nil

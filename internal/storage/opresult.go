@@ -37,3 +37,11 @@ func noteResultFor(ctx context.Context, src string) {
 		res.Items[src] = res.ItemRef
 	}
 }
+
+// noteRef records ref as the result (the item an operation retired, for
+// instance), as the operation itself saw it.
+func noteRef(ctx context.Context, ref ItemRef) {
+	if res, _ := ctx.Value(opResultKey{}).(*OpResult); res != nil {
+		res.ItemRef = ref
+	}
+}

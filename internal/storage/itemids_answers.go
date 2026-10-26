@@ -182,3 +182,18 @@ func (d *dirIDs) of(name string, st os.FileInfo, isLink bool) (id, parentID stri
 
 // isSymlink reports whether a directory entry is a symbolic link.
 func isSymlink(e fs.DirEntry) bool { return e.Type()&fs.ModeSymlink != 0 }
+
+// placedRef is the ref of the item the operation just placed at full with the
+// ID id, for the answer of that operation. The caller holds nsMu and has
+// written the row. The ID is the one the operation used; the parent comes from
+// the row. "" when IDs are off or the item has none.
+func (s *Storage) placedRef(full, id string) ItemRef {
+	x := s.ix()
+	if x == nil || id == "" {
+		return ItemRef{}
+	}
+	if row, found, err := x.Get(id); err == nil && found && row.State == itemindex.StateLive {
+		return ItemRef{ID: id, ParentID: row.ParentID}
+	}
+	return ItemRef{ID: id}
+}

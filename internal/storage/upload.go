@@ -391,7 +391,16 @@ func clampUint64(v uint64) int64 {
 // The new file carries the item ID of the file it replaces, else a new one. The
 // ID is put on the spool file before it is flushed, so it is on disk before the
 // file is visible under its name.
-func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
+func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) error {
+	_, err := s.PlaceUpload(tmpPath, destFile)
+	return err
+}
+
+// PlaceUpload is MoveUploadIntoPlace that also reports the IDs of the file it
+// placed (empty while item IDs are off): the ID the operation itself put on the
+// file, read under the namespace lock right after the row was written, so an
+// answer built from it cannot name another item that took the name since.
+func (s *Storage) PlaceUpload(tmpPath, destFile string) (ref ItemRef, err error) {
 	defer func() {
 		if err != nil {
 			s.noteChurn(destFile) // a copy across file systems leaves its temp file here for a moment
@@ -399,10 +408,10 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	}()
 	id := s.uploadID(tmpPath, destFile)
 	if err := SyncFile(tmpPath); err != nil {
-		return err
+		return ItemRef{}, err
 	}
 	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return fmt.Errorf("failed to set upload mode: %w", err)
+		return ItemRef{}, fmt.Errorf("failed to set upload mode: %w", err)
 	}
 	// The rename is the commit: it happens under the namespace lock, so it cannot
 	// interleave with a move, trash or create of the same name. The copy across
@@ -415,36 +424,37 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 	}
 	if id, err = s.recheckUploadID(tmpPath, destFile, id); err != nil {
 		s.nsMu.Unlock()
-		return err
+		return ItemRef{}, err
 	}
 	err = s.rename(tmpPath, destFile)
 	if err == nil {
 		s.usageRemoved(replaced)
 		s.idxPlaceAs(destFile, id)
+		ref = s.placedRef(destFile, id)
 		s.nsMu.Unlock()
-		return syncRenameDirs(tmpPath, destFile)
+		return ref, syncRenameDirs(tmpPath, destFile)
 	}
 	s.nsMu.Unlock()
 	if !errors.Is(err, syscall.EXDEV) {
-		return err
+		return ItemRef{}, err
 	}
 
 	src, err := os.Open(tmpPath)
 	if err != nil {
-		return err
+		return ItemRef{}, err
 	}
 	defer src.Close()
 	// Across file systems the upload is copied, so for a moment it is on the
 	// disk twice; the copy must fit above the reserve.
 	if fi, err := src.Stat(); err == nil {
 		if left, err := s.diskLeft(); err != nil || fi.Size() > left-s.pendingBytes() {
-			return ErrReserveExhausted
+			return ItemRef{}, ErrReserveExhausted
 		}
 	}
 
 	out, err := os.CreateTemp(filepath.Dir(destFile), UploadTempPrefix+"*")
 	if err != nil {
-		return err
+		return ItemRef{}, err
 	}
 	tmpCopy := out.Name()
 	s.idxTagAs(tmpCopy, id)
@@ -464,17 +474,18 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) (err error) {
 		if id, copyErr = s.recheckUploadID(tmpCopy, destFile, id); copyErr == nil {
 			if copyErr = s.rename(tmpCopy, destFile); copyErr == nil {
 				s.idxPlaceAs(destFile, id)
+				ref = s.placedRef(destFile, id)
 			}
 		}
 		s.nsMu.Unlock()
 	}
 	if copyErr != nil {
 		_ = os.Remove(tmpCopy)
-		return copyErr
+		return ItemRef{}, copyErr
 	}
 	_ = os.Remove(tmpPath)
 	s.usageRemoved(replaced)
-	return SyncDir(filepath.Dir(destFile))
+	return ref, SyncDir(filepath.Dir(destFile))
 }
 
 // uploadID puts the item ID the upload will have on its spool file and returns

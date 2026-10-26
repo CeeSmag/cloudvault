@@ -594,7 +594,8 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 
 	_, statErr := os.Lstat(destFile)
 	replaced := statErr == nil
-	if err := s.storage.MoveUploadIntoPlace(active.TmpPath, destFile); err != nil {
+	placed, err := s.storage.PlaceUpload(active.TmpPath, destFile)
+	if err != nil {
 		s.dropUpload(active)
 		s.failUpload(w, r, err)
 		return
@@ -626,9 +627,9 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		etags[destFilename] = tag
 	}
 	resp["etags"] = etags
-	if ref := s.storage.ItemRefAt(s.storage.ToRelPath(destFile)); ref.ID != "" {
-		resp["id"] = ref.ID
-		resp["ids"] = map[string]string{destFilename: ref.ID}
+	if placed.ID != "" { // the ID the operation put on the file, not a second look
+		resp["id"] = placed.ID
+		resp["ids"] = map[string]string{destFilename: placed.ID}
 	} else if s.storage.ItemIndex() != nil {
 		resp["ids"] = map[string]string{}
 	}
@@ -1095,7 +1096,8 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 
 		_, statErr := os.Lstat(destFile)
 		replaced := statErr == nil
-		if err := u.s.storage.MoveUploadIntoPlace(sp.tmpPath, destFile); err != nil {
+		placed, err := u.s.storage.PlaceUpload(sp.tmpPath, destFile)
+		if err != nil {
 			u.cleanup()
 			u.s.failUpload(u.w, u.r, err)
 			return nil, false
@@ -1118,9 +1120,9 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 			res.etags[destFilename] = storage.FileETag(info)
 		}
 		res.lastID = ""
-		if ref := u.s.storage.ItemRefAt(u.s.storage.ToRelPath(destFile)); ref.ID != "" {
-			res.ids[destFilename] = ref.ID
-			res.lastID = ref.ID
+		if placed.ID != "" {
+			res.ids[destFilename] = placed.ID
+			res.lastID = placed.ID
 		}
 		res.lastDestFile = destFile
 		res.lastDestFilename = destFilename

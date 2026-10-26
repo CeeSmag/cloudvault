@@ -450,7 +450,7 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := s.storage.ItemIDAt(relPath) // the ID it had, which is retired now
+	ctx, result := storage.WithOpResult(ctx)
 	if err := s.storage.RemovePermanently(ctx, relPath); err != nil {
 		WriteFSError(w, r, err, "Failed to permanently delete item")
 		return
@@ -460,7 +460,7 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 		"success":   true,
 		"permanent": true,
 	}
-	addItemIDs(resp, storage.ItemRef{ID: id})
+	addItemIDs(resp, storage.ItemRef{ID: result.ID}) // the ID the delete retired
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }

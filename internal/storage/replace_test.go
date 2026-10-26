@@ -281,7 +281,7 @@ func TestCopy_OverFileReplacesAtomicallyAndKeepsTheOldOneInTheTrash(t *testing.T
 		readText(t, filepath.Join(st.TrashDir(), replaced)) != "old" {
 		t.Fatalf("replaced = %q", replaced)
 	}
-	wantEvents(t, evs, "add /b.txt")
+	wantEvents(t, evs, "remove /b.txt", "add /b.txt") // the replaced file is removed first
 	wantNoTempFiles(t, root)
 
 	// a plain copy to a new name replaces nothing

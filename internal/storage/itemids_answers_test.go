@@ -338,3 +338,89 @@ func TestItemIDs_AnswersAreUnchangedWithoutTheIndex(t *testing.T) {
 		t.Errorf("GetFileInfo: %+v", fi)
 	}
 }
+
+// A copy onto a file puts the old file in the trash with its own ID: the feed
+// says so with a remove before the add.
+func TestItemIDs_CopyOverAFileRecordsTheReplacedID(t *testing.T) {
+	st, _ := newIDStorage(t)
+	must(t, st.Mkdir(bg, "/d"))
+	must(t, st.CreateFile(bg, "/src.txt", []byte("s")))
+	must(t, st.CreateFile(bg, "/d/dst.txt", []byte("old")))
+	must(t, st.CreateFile(bg, "/d/dst2.txt", []byte("old2")))
+	idD, idOld, idOld2 := idOf(t, st, "/d"), idOf(t, st, "/d/dst.txt"), idOf(t, st, "/d/dst2.txt")
+
+	evs := eventsAfter(t, st, func() {
+		if _, _, err := st.Copy(bg, "/src.txt", "/d/dst.txt", ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(evs) != 2 || evs[0].Op != storage.OpRemove || evs[1].Op != storage.OpAdd {
+		t.Fatalf("copy over a file: %s", brief(evs))
+	}
+	if evs[0].ID != idOld || evs[0].ParentID != idD || evs[0].Path != "/d/dst.txt" {
+		t.Errorf("remove event: %+v (want id %s parent %s)", evs[0], idOld, idD)
+	}
+	if newID := idOf(t, st, "/d/dst.txt"); evs[1].ID != newID || newID == idOld {
+		t.Errorf("add event: %+v, file has %s, old %s", evs[1], newID, idOld)
+	}
+
+	// the same through CopyMultiple
+	must(t, st.CreateFile(bg, "/dst2.txt", []byte("s2")))
+	evs = eventsAfter(t, st, func() {
+		if _, _, err := st.CopyMultiple(bg, []string{"/dst2.txt"}, "/d"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(evs) != 2 || evs[0].Op != storage.OpRemove || evs[0].ID != idOld2 || evs[1].Op != storage.OpAdd {
+		t.Errorf("CopyMultiple over a file: %s %+v", brief(evs), evs)
+	}
+}
+
+// The ID an upload answers is the one the operation placed.
+func TestItemIDs_PlaceUploadReportsTheIDItPlaced(t *testing.T) {
+	st, root := newIDStorage(t)
+	must(t, st.CreateFile(bg, "/f.txt", []byte("v1")))
+	idF := idOf(t, st, "/f.txt")
+
+	spool := filepath.Join(root, ".cache", "uploads", "s1")
+	writeText(t, spool, "v2")
+	ref, err := st.PlaceUpload(spool, filepath.Join(root, "f.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.ID != idF || ref.ParentID != st.RootID() {
+		t.Errorf("over a file: %+v, want %s in the root", ref, idF)
+	}
+
+	spool2 := filepath.Join(root, ".cache", "uploads", "s2")
+	writeText(t, spool2, "new")
+	ref, err = st.PlaceUpload(spool2, filepath.Join(root, "n.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.ID == "" || ref.ID != idOf(t, st, "/n.txt") || ref.ParentID != st.RootID() {
+		t.Errorf("new file: %+v", ref)
+	}
+}
+
+// RemovePermanently reports the ID it retired, with the folder it was in.
+func TestItemIDs_RemovePermanentlyReportsTheRetiredID(t *testing.T) {
+	st, _ := newIDStorage(t)
+	must(t, st.Mkdir(bg, "/d"))
+	must(t, st.CreateFile(bg, "/d/x.txt", []byte("x")))
+	id, idD := idOf(t, st, "/d/x.txt"), idOf(t, st, "/d")
+	ctx, res := storage.WithOpResult(bg)
+	must(t, st.RemovePermanently(ctx, "/d/x.txt"))
+	if res.ID != id || res.ParentID != idD {
+		t.Errorf("result %+v, want %s in %s", res.ItemRef, id, idD)
+	}
+	if row, ok, _ := st.ItemIndex().Get(id); !ok || row.State != itemindex.StateGone {
+		t.Errorf("the reported id is not retired: %+v", row)
+	}
+	// and for a missing item: nothing is reported
+	ctx, res = storage.WithOpResult(bg)
+	_ = st.RemovePermanently(ctx, "/d/none.txt")
+	if res.ID != "" {
+		t.Errorf("result for nothing: %+v", res.ItemRef)
+	}
+}

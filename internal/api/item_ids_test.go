@@ -401,3 +401,92 @@ func TestItemIDsAPI_OffChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// Copy onto a file (single, paths and batch) leaves a remove of the replaced ID
+// before the add in the feed.
+func TestItemIDsAPI_CopyOverAFileRecordsTheReplacedID(t *testing.T) {
+	e := newIDEnv(t)
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"src.txt","type":"file","content":"s"}`)
+	for _, n := range []string{"one", "two", "three"} {
+		e.ok("POST", "/api/fs/new", `{"path":"/","name":"`+n+`.txt","type":"file","content":"old"}`)
+	}
+	oldOne, oldTwo, oldThree := e.idOfPath("/one.txt"), e.idOfPath("/two.txt"), e.idOfPath("/three.txt")
+	root := e.store.RootID()
+
+	check := func(label, call string, wantOld string) {
+		t.Helper()
+		_, before := e.store.Journal().State()
+		call2 := strings.SplitN(call, " ", 3)
+		e.ok(call2[0], call2[1], call2[2])
+		feed := parseFeed(t, e.ok("GET", fmt.Sprintf("/api/fs/changes?since=%d", before), ""))
+		if len(feed.Events) != 2 || feed.Events[0].Op != "remove" || feed.Events[1].Op != "add" {
+			t.Fatalf("%s: events %+v", label, feed.Events)
+		}
+		if ev := feed.Events[0]; ev.ID != wantOld || ev.ParentID != root {
+			t.Errorf("%s: remove event %+v, want id %s", label, ev, wantOld)
+		}
+		if ev := feed.Events[1]; ev.ID == "" || ev.ID == wantOld {
+			t.Errorf("%s: add event %+v", label, ev)
+		}
+	}
+	check("copy", `POST /api/fs/copy {"src":"/src.txt","dest":"/one.txt"}`, oldOne)
+	e.ok("POST", "/api/fs/mkdir", `{"path":"/sub"}`)
+	e.ok("POST", "/api/fs/new", `{"path":"/sub","name":"src.txt","type":"file","content":"s"}`)
+	e.ok("POST", "/api/fs/cut", `{"src":"/two.txt","dest":"/sub/two.txt"}`)
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"two.txt","type":"file","content":"s"}`)
+	subRoot := e.idOfPath("/sub")
+	_, before := e.store.Journal().State()
+	e.ok("POST", "/api/fs/copy", `{"paths":["/two.txt"],"dest":"/sub"}`)
+	feed := parseFeed(t, e.ok("GET", fmt.Sprintf("/api/fs/changes?since=%d", before), ""))
+	if len(feed.Events) != 2 || feed.Events[0].Op != "remove" || feed.Events[0].ID != oldTwo || feed.Events[0].ParentID != subRoot {
+		t.Errorf("copy with paths: %+v", feed.Events)
+	}
+	check("batch copy", `POST /api/fs/batch {"ops":[{"id":"c1","op":"copy","src":"/src.txt","dest":"/three.txt"}]}`, oldThree)
+}
+
+// The ID in an upload answer is the one the operation put on the file.
+func TestItemIDsAPI_UploadAnswerIsTheIDOnTheFile(t *testing.T) {
+	e := newIDEnv(t)
+	c := &integrityClient{t: t, handler: e.handler, token: e.token, root: e.root}
+	for i, content := range []string{"first", "second, over it"} {
+		res := decode(t, c.upload([][2]string{{"path", "/"}, {"conflict", "overwrite"}}, "u.txt", []byte(content), nil))
+		onDisk, err := e.store.ItemIndex().ReadID(filepath.Join(e.root, "u.txt"))
+		if err != nil || str(res, "id") != onDisk {
+			t.Errorf("upload %d: answer %v, file carries %q (%v)", i, res["id"], onDisk, err)
+		}
+		if ids, _ := res["ids"].(map[string]any); str(ids, "u.txt") != onDisk {
+			t.Errorf("upload %d: ids %v", i, res["ids"])
+		}
+	}
+	// resumable single-request completion
+	rec := c.upload([][2]string{{"path", "/"}, {"upload_id", "abc12345"}, {"conflict", "overwrite"}}, "r.txt", []byte("resumable"), map[string]string{"Upload-ID": "abc12345", "Upload-Length": "9"})
+	if rec.Code == http.StatusOK {
+		res := decode(t, rec)
+		onDisk, _ := e.store.ItemIndex().ReadID(filepath.Join(e.root, "r.txt"))
+		if str(res, "id") != onDisk {
+			t.Errorf("resumable: answer %v, file %q", res["id"], onDisk)
+		}
+	}
+}
+
+// A permanent delete answers the ID it retired.
+func TestItemIDsAPI_PermanentDeleteAnswersTheRetiredID(t *testing.T) {
+	e := newIDEnv(t)
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"a.txt","type":"file","content":"a"}`)
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"b.txt","type":"file","content":"b"}`)
+	a, b := e.idOfPath("/a.txt"), e.idOfPath("/b.txt")
+	da := e.json(e.ok("POST", "/api/fs/permanent", `{"path":"/a.txt"}`))
+	db := e.json(e.ok("POST", "/api/fs/trash", `{"path":"/b.txt","permanent":true}`))
+	for id, ans := range map[string]map[string]any{a: da, b: db} {
+		if str(ans, "id") != id {
+			t.Errorf("answer %v, want id %s", ans, id)
+		}
+		if row, ok, _ := e.store.ItemIndex().Get(id); !ok || row.State != 2 {
+			t.Errorf("%s is not retired: %+v", id, row)
+		}
+	}
+	// nothing there: the answer is as it was, without an id
+	if res := e.json(e.ok("POST", "/api/fs/permanent", `{"path":"/gone.txt"}`)); res["id"] != nil {
+		t.Errorf("deleting nothing: %v", res)
+	}
+}

@@ -333,3 +333,7 @@ What the code made different from the plan text:
   at once. The call is a package variable so tests count it.
 - **Not built, as asked**: `ops-by-id`, `feed-catchup`, IDs for rescan events, the `503 index_rebuilding` answer
   (nothing looks up by ID yet; paths work during the walk and listings give IDs lazily).
+- **Review fixes to step 3**: a copy onto a file records a `remove` (the replaced item's ID and folder) before the
+  `add`, in `Copy`, `CopyMultiple` and so the batch op. Upload answers use `PlaceUpload` (returns the ref the
+  operation placed, read under `nsMu`; `MoveUploadIntoPlace` wraps it) and permanent-delete answers use the ref
+  `RemovePermanently` retired (through `OpResult`), instead of a second look at the path.

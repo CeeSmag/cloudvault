@@ -726,6 +726,7 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 | Upload over an existing file, save, touch | `change` |
 | Delete; move to the trash | `remove` |
 | Rename; move (cut) | **one** `rename` for the moved root; a folder rename is a single event, so **invalidate by prefix** (everything under `from` is now under `path`) |
+| Copy onto an existing file (`safe-replace`) | a `remove` of the replaced file at that path (with the ID it had, `item-ids`) **then** an `add` for the new file |
 | Restore from the trash | `add` at the restored path (which may differ from the original if that name was taken) |
 | A folder created on the way (an upload into a new folder) | `add` for each folder created, parents first |
 
@@ -934,9 +935,11 @@ Announced by `item-ids` (and `item-ids-durable`, below). A path changes whenever
 | rename, move (also across file systems) | kept |
 | upload over a file, `POST /api/fs/content`, touch | the file's ID is carried to the new content |
 | copy | **new** IDs for the copy and for everything inside it |
-| `cut`/`copy` with replacement | the replaced item goes to the trash **with its own ID**; the item at the name has the moved item's ID (`cut`) or a new one (`copy`) |
+| `cut`/`copy` with replacement | the replaced item goes to the trash **with its own ID**; the item at the name has the moved item's ID (`cut`) or a new one (`copy`). The feed says so: a `remove` naming the replaced item's ID (and its folder), then the `rename` (`cut`) or `add` (`copy`) |
 | trash, restore | kept |
 | delete for good, purge, empty the trash | retired for ever |
+
+The IDs in an answer are the ones the operation itself used, read under the server's lock when it placed or retired the item, not looked up again afterwards: an upload answers the ID it put on the stored file, a permanent delete the ID it retired.
 
 #### Caching
 The `ETag` of a listing covers every entry's `id` and `parent_id` as well as its name, kind, size and time, so a `304` is still exact: renaming an item in place changes the name (same `id`), a copy adds entries with new IDs. Listings answered while the server rebuilds its index after a crash (below) may be answered without or with IDs that are corrected afterwards; they are not remembered across the end of the rebuild.
