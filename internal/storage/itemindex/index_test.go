@@ -579,23 +579,7 @@ func TestOpen_LostXattrsAreDetectedAndTheIDsRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == ".cache" {
-			return filepath.SkipDir
-		}
-		for _, name := range []string{itemindex.IDAttr, itemindex.VaultAttr} {
-			if err := unix.Lremovexattr(p, name); err != nil && !errors.Is(err, unix.ENODATA) {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stripXattrs(t, root)
 
 	y, _ := openIndex(t, root)
 	if y.NeedsWalk() != "xattrs-lost" || y.Ready() {
@@ -613,6 +597,112 @@ func TestOpen_LostXattrsAreDetectedAndTheIDsRestored(t *testing.T) {
 	}
 	if n, _ := y.Count(itemindex.StateGone); n != 0 {
 		t.Errorf("%d rows were retired although nothing was deleted", n)
+	}
+}
+
+// A file moved away outside the API and a new one made at its old name, with no
+// attribute loss: the new file must not take the old ID by its name.
+func TestReconcile_NewFileAtAMovedFilesNameDoesNotTakeItsID(t *testing.T) {
+	root := t.TempDir()
+	requireXattr(t, root)
+	write(t, filepath.Join(root, "a.txt"), "original")
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	x, _ := openIndex(t, root)
+	reconcile(t, x)
+	idA := idAt(t, x, filepath.Join(root, "a.txt"))
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Rename(filepath.Join(root, "a.txt"), filepath.Join(root, "sub", "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "a.txt"), "new")
+
+	y, _ := reopenUnclean(t, root)
+	if y.NeedsWalk() != "unclean" {
+		t.Fatalf("reason = %q", y.NeedsWalk())
+	}
+	reconcile(t, y)
+	if got := idAt(t, y, filepath.Join(root, "sub", "a.txt")); got != idA {
+		t.Errorf("the moved file lost its id: %s, want %s", got, idA)
+	}
+	idNew := idAt(t, y, filepath.Join(root, "a.txt"))
+	if idNew == idA {
+		t.Errorf("the new file took the id of the moved one")
+	}
+	if got := pathOf(t, y, idA); got != "/sub/a.txt" {
+		t.Errorf("the index puts the original at %s", got)
+	}
+	if got := pathOf(t, y, idNew); got != "/a.txt" {
+		t.Errorf("the index puts the new file at %s", got)
+	}
+}
+
+// When every mark is lost the inodes cannot be compared: items get their old
+// ID by parent and name, and a file that was moved too gets a new one.
+func TestOpen_LostXattrsAndAMovedFile(t *testing.T) {
+	root := t.TempDir()
+	requireXattr(t, root)
+	write(t, filepath.Join(root, "a.txt"), "a")
+	write(t, filepath.Join(root, "docs", "b.txt"), "b")
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	x, _ := openIndex(t, root)
+	reconcile(t, x)
+	idA := idAt(t, x, filepath.Join(root, "a.txt"))
+	idDocs := idAt(t, x, filepath.Join(root, "docs"))
+	idB := idAt(t, x, filepath.Join(root, "docs", "b.txt"))
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stripXattrs(t, root)
+	if err := os.Rename(filepath.Join(root, "a.txt"), filepath.Join(root, "sub", "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	y, _ := openIndex(t, root)
+	if y.NeedsWalk() != "xattrs-lost" {
+		t.Fatalf("reason = %q", y.NeedsWalk())
+	}
+	reconcile(t, y)
+	if got := idAt(t, y, filepath.Join(root, "docs")); got != idDocs {
+		t.Errorf("docs got %s, want %s", got, idDocs)
+	}
+	if got := idAt(t, y, filepath.Join(root, "docs", "b.txt")); got != idB {
+		t.Errorf("docs/b.txt got %s, want %s", got, idB)
+	}
+	if got := idAt(t, y, filepath.Join(root, "sub", "a.txt")); got == idA {
+		t.Errorf("a moved file cannot be known by name, yet it got the old id")
+	}
+	if row, _, _ := y.Get(idA); row.State != itemindex.StateGone {
+		t.Errorf("the old row of a.txt = %+v, want retired", row)
+	}
+}
+
+// stripXattrs removes the id and vault attributes from every item below root
+// except .cache.
+func stripXattrs(t *testing.T, root string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".cache" {
+			return filepath.SkipDir
+		}
+		for _, name := range []string{itemindex.IDAttr, itemindex.VaultAttr} {
+			if err := unix.Lremovexattr(p, name); err != nil && !errors.Is(err, unix.ENODATA) {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

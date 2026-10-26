@@ -298,3 +298,6 @@ An outside review found bugs in steps 1 and 2, each shown by a failing test firs
 - Smaller: `ENOSPC` on `setxattr` is a real error (only `ENOTSUP` / `EPERM` mean "no attributes"); `go mod tidy`
   (`modernc.org/sqlite` is a direct dependency); `TagID` lost its one-pass loop; `reparent` and `SetChangedSeq`
   wrap the `Commit` error with `%w`; the `Open` comment says an unclean database is kept and walked.
+- **Restore by name only when every mark was lost:** in any other walk `restoreID` also requires the row's
+  dev/ino to equal the item's inode (a new file at the name of a file moved away outside the API must not take its
+  ID), and it records the row's old inode in `known` before the row is rewritten.

@@ -72,7 +72,10 @@ type Index struct {
 	// "new", "damaged", "foreign", "unclean", "schema", "xattrs-lost"; "" when it
 	// need not.
 	reason string
-	ready  atomic.Bool
+	// xattrsLost: the storage folder had lost its marks, so the items have too
+	// (set whatever the reason is).
+	xattrsLost bool
+	ready      atomic.Bool
 
 	wmu      sync.Mutex // one writer at a time
 	walkGen  atomic.Int64
@@ -338,11 +341,14 @@ func (x *Index) settleVault(diskVault string) error {
 	switch err := x.setAttr(x.root, VaultAttr, vault, false); {
 	case err == nil:
 		x.durable = true
-		if diskVault == "" && dbVault == vault && x.reason == "" {
+		if diskVault == "" && dbVault == vault {
 			// The database knows this storage folder, the folder has lost its
 			// marks: the items have lost theirs too. The walk gives them back
 			// the IDs the database holds.
-			x.reason = "xattrs-lost"
+			x.xattrsLost = true
+			if x.reason == "" {
+				x.reason = "xattrs-lost"
+			}
 			x.printf("Item index: the storage folder lost its extended attributes; the walk restores the item ids from the index")
 		}
 	case errors.Is(err, ErrXattrUnsupported):

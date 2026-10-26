@@ -365,6 +365,11 @@ func (w *walker) identifyWithInfo(o *occ, fi os.FileInfo) string {
 // the same trash item). It is how the IDs come back after the attributes were
 // lost (a copy to another file system, a restore from a backup that dropped
 // them). The ID is written to the item again.
+//
+// Only when every mark was lost (xattrsLost) is the name enough: the inodes
+// cannot be compared then. In any other walk the item must also be the inode
+// the row was last seen on, because a file moved away outside the API leaves
+// its name to a new file, and the moved one still carries the ID.
 func (w *walker) restoreID(o *occ) (string, bool) {
 	var row Item
 	var ok bool
@@ -377,11 +382,20 @@ func (w *walker) restoreID(o *occ) (string, bool) {
 	if err != nil || !ok || row.IsDir != o.isDir || row.ID == w.x.rootID || w.seen[row.ID] != nil {
 		return "", false
 	}
+	known := inodeKey{row.Dev, row.Ino}
+	if !w.x.xattrsLost && known != (inodeKey{o.dev, o.ino}) {
+		return "", false
+	}
 	if err := w.x.WriteID(o.path, row.ID); err != nil {
 		if !errors.Is(err, ErrXattrUnsupported) {
 			w.x.printf("Item index: could not give %s back its id: %v", o.path, err)
 		}
 		return "", false
+	}
+	// Remember the inode before the batch rewrites the row: an item met later
+	// that carries this ID in its attribute and is that inode is the owner.
+	if _, had := w.known[row.ID]; !had {
+		w.known[row.ID] = known
 	}
 	w.res.Tagged++
 	return row.ID, true
