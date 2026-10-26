@@ -299,7 +299,7 @@ All configuration is stored dynamically in `/home/[user]/.config/couldvault-conf
 | `tailscale_auth_key` | String | Optional pre-authorized Tailscale key (login normally uses the QR code / link in `[6]` → `[2]`). |
 | `tailscale_hostname` | String | Device name in your tailnet: `cloudvault` or `cloudvault-<suffix>` (the prefix is enforced). |
 | `tailscale_https` | Boolean | Whether to expose auto-managed HTTPS certificates on port 443. |
-| `rescan_minutes` | Integer | How often (default `5`) the server reads the folders that clients listed within the last hour again, to put files added, changed or removed directly in the storage folder (outside the API) into the change feed. `0` switches it off. The rescan works in small batches and waits while API requests run. |
+| `rescan_minutes` | Integer | How often (default `5`) the server reads the folders that clients listed within the last hour again, to put files added, changed or removed directly in the storage folder (outside the API) into the change feed. `0` switches it off. The rescan works in small batches and waits while API requests run. With item IDs a `mv` made on the server is reported as one `rename` of the same item, and new files and folders get their ID. |
 | `debug` | Boolean | Enables verbose diagnostic logging and telemetry. |
 
 ---

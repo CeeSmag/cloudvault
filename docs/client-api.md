@@ -716,7 +716,7 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 | `from` | Only for `rename`: the old path. |
 | `is_dir`, `size`, `mtime_ms` | What the item is now (for `remove`: what it was, or `0` if unknown). `mtime_ms` is in Unix milliseconds, like `modified_at` in listings. |
 | `etag` | Files only (not for `remove`): the same value as the listing's `etag`. |
-| `id`, `parent_id` | (`item-ids`) The item's permanent ID and the ID of the folder it is in **after** the change; a `remove` carries the ID the item had (a trashed item keeps it, a deleted one never gets it again). Omitted for what has no ID (a symbolic link) and for changes the rescan finds (below). The index row is written before the event is recorded, so an event never names an ID the server does not know. |
+| `id`, `parent_id` | (`item-ids`) The item's permanent ID and the ID of the folder it is in **after** the change; a `remove` carries the ID the item had (a trashed item keeps it, a deleted one never gets it again). Omitted for what has no ID (a symbolic link) and while the server rebuilds its index after a crash (the rescan then reports without IDs, below). The index row is written before the event is recorded, so an event never names an ID the server does not know. |
 | `from_parent_id` | (`item-ids`) Only for `rename`: the ID of the folder the item came from (equal to `parent_id` for a rename in place). |
 | `origin` | (`event-origin`) Only present when the change was caused by a request that carried an `Idempotency-Key`: that key. For a batch operation (4.13) it is the operation's own `key`, else the key of the batch request. Absent (never `""`) for changes found by the rescan, made by uploads, saves and touches, and by requests without a key. One request can cause several events (a `cut` that replaces a file gives a `remove` and a `rename`; a `mkdir` with new parents one `add` each): all carry its key. Use it to match the echo of your own queued operation instead of guessing from sizes and ETags; a replay of a stored answer causes no event. |
 
@@ -748,9 +748,17 @@ At most 64 requests may be waiting at the same time; further ones are answered `
 `GET /api/fs/list` and `GET /api/fs/properties` carry `X-CloudVault-Epoch` and `X-CloudVault-Seq` (see 4.1). Take them from the response you cache; when you then apply the events after that `seq`, nothing is missed.
 
 #### What the journal does not see
-Events for these changes carry no `id`, `parent_id` or `from_parent_id` yet (a later version will report a `mv` made on the server as a `rename` with the item's ID).
+A change made by the API is recorded before the API answers. A file that someone adds, changes or removes **directly in the storage folder** (not through the API) is found by a periodic rescan: every 5 minutes (the owner's `rescan_minutes` setting; `0` switches it off) the server reads again the folders that a client listed within the last hour and compares them with what it showed (names, kinds, sizes and times). The differences become `add`, `change` and `remove` events, never twice for what the API already recorded. With `item-ids` they carry IDs, and a move is reported as a move:
 
-A change made by the API is recorded before the API answers. A file that someone adds, changes or removes **directly in the storage folder** (not through the API) is found by a periodic rescan: every 5 minutes (the owner's `rescan_minutes` setting; `0` switches it off) the server reads again the folders that a client listed within the last hour and compares them with what it showed (names, kinds, sizes and times). The differences become `add`, `change` and `remove` events, never twice for what the API already recorded. So such a change reaches the feed with a delay of up to the rescan interval, only for folders a client has listed (a folder nobody lists is not watched), and, when the file system is slow, in small batches. A subfolder whose own time changed shows up as a `change` of that folder. Do not rely on the feed alone for folders nobody lists, and list a folder again when you open it after a long time.
+- **A `mv` made on the server is ONE `rename` event** with the item's `id`, its new `parent_id` and the `from_parent_id` it left, also when the item went to another watched folder (`from` may be a folder nobody watches). A moved folder is one event, not one per child; the IDs of everything below it are unchanged.
+- **An item that is missing** is a `remove` with its ID. The ID is not retired: if the same item (same mark, or, without `item-ids-durable`, the same inode) shows up later in a watched folder, it is an `add` with the same `id` (the `remove` was already sent), so an ID-keyed client may keep what it has for it for a while. Only a delete through the API, emptying or purging the trash, and the walk after a crash retire IDs.
+- **A new file or folder** gets an `id` and `parent_id` in its `add`. Giving the ID changes the file's ctime, not its mtime, so its ETag stays as the event says.
+- **A copy made with `cp -a`** carries the original's mark; the original keeps its ID and the copy is an `add` with a NEW `id`.
+- **A file replaced by rename-over** (an editor's save) is a `remove` of the old `id` and then an `add` with a new one, in this order.
+- The removes of a round are recorded after its adds and changes, so a remove can come later in the feed than the add of the next file; treat events as "refresh this path" as always.
+- While the server rebuilds its index (the walk after a crash, `item-ids` present but lookups not yet possible) the rescan reports without IDs, as before, and the walk then settles them.
+
+Everything else about the rescan is unchanged: So such a change reaches the feed with a delay of up to the rescan interval, only for folders a client has listed (a folder nobody lists is not watched), and, when the file system is slow, in small batches. A subfolder whose own time changed shows up as a `change` of that folder. Do not rely on the feed alone for folders nobody lists, and list a folder again when you open it after a long time.
 
 ### 4.11. Idempotency Keys (`Idempotency-Key`)
 
@@ -951,7 +959,7 @@ The `ETag` of a listing covers every entry's `id` and `parent_id` as well as its
 - **Tools that drop extended attributes** (`rsync` without `-X`, a copy to another file system, some backups) give every item a new ID unless the index survives and the server can match the items by place; clients then see removes and adds, as without item IDs.
 - A **symbolic link or special file** has no ID.
 - After a crash, or when the index is missing or from another storage folder, the server **walks the storage folder** in the background (a `lstat` and a `getxattr` per item) and settles duplicates: an ID found on two items (a `cp -a` made on the server) stays with the one it was first given to, the other gets a new ID. Paths work during the walk.
-- Changes made outside the API reach the feed through the rescan **without IDs** until a later version reports them (4.10).
+- Changes made outside the API reach the feed through the rescan, with IDs (4.10). A tool that moves an item *and* drops its mark (a copy to another file system, `rsync` without `-X`) is a `remove` and an `add` with a new ID; so is a rename-over, and, on a file system without attributes, a move across file systems.
 
 ---
 

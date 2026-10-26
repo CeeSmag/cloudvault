@@ -337,3 +337,45 @@ What the code made different from the plan text:
   `add`, in `Copy`, `CopyMultiple` and so the batch op. Upload answers use `PlaceUpload` (returns the ref the
   operation placed, read under `nsMu`; `MoveUploadIntoPlace` wraps it) and permanent-delete answers use the ref
   `RemovePermanently` retired (through `OpResult`), instead of a second look at the path.
+
+### Step 4: the rescan uses IDs (done)
+
+`internal/storage/rescan_ids.go` (new) and `rescan.go`. With the index ready, `RescanOnce` works in a round: every
+watched folder is read and compared as before, adds and changes are recorded at once (each item under `nsMu`, row
+written first, then the event), and the **removes are held back until the last folder was read** and recorded at the
+end of the round. A remove is skipped then if an add of the round already paired with it (the rename event updated its
+snapshot entry), if the API dealt with it, or if the item is back. Without a ready index (off, or a walk running) the
+old code path runs unchanged, events without IDs.
+
+What it reports (all shown by tests in `rescan_ids_test.go`): one `rename` (same `id`, `parent_id`,
+`from_parent_id`) for a move inside a folder, between two watched folders in either read order, under another
+name, from a folder nobody watches, of a folder (children's IDs untouched, the folder's snapshots follow through the
+existing `applySnapshots` rename handling), and without xattrs by inode; a `remove` with the ID for a missing item,
+its row `Lost`; an `add` with the same ID when a lost item shows up in a watched folder; an `add` with a new ID and
+a row for a new file or folder (ETag unchanged by the tag); a `cp -a` copy as `add` with a NEW ID; a rename-over as
+`remove` (old ID) then `add` (new ID); `mv b a` over `a` as `remove` of `a`'s ID then `rename` of `b`.
+
+What the code made different from, or added to, the plan text:
+
+- **Who keeps an ID when a mark is found at a new place** (`placeByID`): unknown ID, adopted; retired or trash ID or
+  another kind, a new ID; lost row, comes back (an `add`); live row at this place, same item; live row elsewhere:
+  if its old place is gone (checked on disk through the row's parent chain) it is a move, if the old place still
+  holds the item it is a duplicate and the one **already known by the index keeps the ID** (same inode = a hard
+  link: the new name gets an index-only ID without touching the shared mark; other inode = `cp -a`: the new item is
+  tagged anew). A row whose old place cannot be worked out (a folder above it is lost) comes back as an `add`.
+  Without marks (`placeByInode`) the inode finds the row, lost rows included (`Index.LostByInode`). An inode
+  number alone never decides in a file system that has marks: an item without a mark is new.
+- **Missing items are lost, not retired** (`Index.Lose`, state 3): the plan's "retire on remove" is only for the API,
+  the trash purge and the full walk. `PurgeGone` now also deletes the live rows left below a lost folder it removes
+  after 30 days (nothing can reach them; the next walk finds the items again).
+- **The remove of a replaced name** is recorded from the row at that name (`Child`); the new occupant's `Put`
+  displaces it to `Lost`, so the event names an ID the index still holds.
+- **Order in the feed**: removes come at the end of a round (a remove used to be recorded in name order within its
+  folder). Needed so that a move between two folders is one event whichever folder is read first.
+- **Listings follow rule 7 too** (`settleCopy` in `itemids_answers.go`): a step-3 gap found on the way. A listing
+  of a folder made with `cp -a` took the originals' IDs because `refAt` trusted the mark; an item whose mark is
+  the ID of another inode that is still at its place now gets a new ID there as well.
+- **Not done / left out**: no `add` event when a *listing* (not the rescan) brings a lost row back (the listing
+  itself shows the item, and the folder is watched from then on, so the rescan has nothing to add); hard links made
+  outside get an index-only ID in the rescan, but a later listing of that name still reads the shared mark (step-3
+  behaviour, unchanged); no catching up from the index (step 6); no `ops-by-id` (step 5).
