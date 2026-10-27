@@ -102,7 +102,7 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	var vaultID string
 	if x := s.storage.ItemIndex(); x != nil {
 		vaultID = x.VaultID()
-		features = append(features, featureItemIDs)
+		features = append(features, featureItemIDs, featureOpsByID)
 		if x.Durable() {
 			features = append(features, featureItemIDsDurable)
 		}

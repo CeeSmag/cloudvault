@@ -59,11 +59,16 @@ func WriteErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, cod
 }
 
 func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {
+	if writeIDError(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, storage.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err):
 		WriteErrorCode(w, r, http.StatusNotFound, defaultMsg, "not_found")
 	case errors.Is(err, storage.ErrPermission) || errors.Is(err, fs.ErrPermission) || os.IsPermission(err):
 		WriteErrorCode(w, r, http.StatusForbidden, "Permission denied", "permission_denied")
+	case errors.Is(err, storage.ErrInvalidPath):
+		WriteErrorCode(w, r, http.StatusBadRequest, "Invalid path or name", "invalid_path")
 	case errors.Is(err, storage.ErrDestinationExists):
 		WriteErrorCode(w, r, http.StatusConflict, "Destination item already exists", "destination_exists")
 	case errors.Is(err, storage.ErrETagMismatch):

@@ -58,7 +58,7 @@ var pingFeatures = []string{
 
 // conditionalFeatures are documented flags that are announced only while the
 // setting behind them is on, so they are not in the default list.
-var conditionalFeatures = []string{"os-junk-filter", "item-ids", "item-ids-durable"}
+var conditionalFeatures = []string{"os-junk-filter", "item-ids", "item-ids-durable", "ops-by-id"}
 
 func pingResponse(t *testing.T, c *integrityClient) map[string]any {
 	t.Helper()

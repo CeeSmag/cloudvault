@@ -52,13 +52,20 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var req struct {
-			Path      string `json:"path"`
+			Path string `json:"path"`
+			// ID is the permanent id of the item to trash (`ops-by-id`), not the
+			// id of a trash item (restore takes that one).
+			ID        string `json:"id"`
 			Permanent bool   `json:"permanent"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path == "" && req.ID == "") {
 			WriteError(w, r, http.StatusBadRequest, "Invalid request, path required")
 			return
 		}
+		if pathAndID(w, r, req.Path != "", req.ID) || !s.checkIDs(w, r, req.ID) {
+			return
+		}
+		target := srcArg(req.Path, req.ID)
 
 		ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
 		ctx, ok := dirSeqContext(w, r)
@@ -68,7 +75,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 
 		if req.Permanent {
 			ctx, result := storage.WithOpResult(ctx)
-			if err := s.storage.RemovePermanently(ctx, req.Path); err != nil {
+			if err := s.storage.RemovePermanently(ctx, target); err != nil {
 				WriteFSError(w, r, err, "Failed to delete item")
 				return
 			}
@@ -78,7 +85,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		item, err := s.storage.MoveToTrash(ctx, req.Path, ifMatch)
+		item, err := s.storage.MoveToTrash(ctx, target, ifMatch)
 		if err != nil {
 			WriteFSError(w, r, err, "Failed to move item to trash")
 			return

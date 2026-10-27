@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -475,8 +476,23 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 	if reqMatch := strings.TrimSpace(r.Header.Get("If-Match")); reqMatch != "" {
 		active.IfMatch = reqMatch
 	}
+	target := active.Target()
 	if active.IfMatch != "" && active.DestDir != "" && active.Filename != "" {
 		if _, ok := storage.MatchETag(active.IfMatch, filepath.Join(active.DestDir, active.Filename)); !ok {
+			s.dropUpload(active)
+			WriteETagMismatch(w, r)
+			return
+		}
+	}
+	if active.IfMatch != "" && target.IsSet() {
+		// the target is found again now; if it cannot be, the session is kept
+		// (the target may come back) and the chunk is not taken
+		full, err := s.storage.UploadTargetPath(target, active.Filename)
+		if err != nil {
+			s.failResumedPlacement(w, r, active, err)
+			return
+		}
+		if _, ok := storage.MatchETag(active.IfMatch, full); !ok {
 			s.dropUpload(active)
 			WriteETagMismatch(w, r)
 			return
@@ -569,36 +585,66 @@ func (s *Server) handleResumeUpload(w http.ResponseWriter, r *http.Request, uplo
 		return
 	}
 
-	if err := s.storage.EnsureDir(active.DestDir); err != nil {
-		s.dropUpload(active)
-		WriteError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
-		return
-	}
-
-	// Check 2 of 2: If-Match again, right before the file becomes visible.
-	if active.IfMatch != "" {
-		if _, ok := storage.MatchETag(active.IfMatch, filepath.Join(active.DestDir, active.Filename)); !ok {
+	var (
+		destFile, destFilename string
+		replaced               bool
+		placed                 storage.ItemRef
+	)
+	if target.IsSet() {
+		// Named by id: the folder or file is found again now, so a folder renamed
+		// during the upload still gets it. The If-Match (check 2 of 2) and the
+		// conflict mode are applied in the same critical section as the rename.
+		put, err := s.storage.PlaceUploadByTarget(active.TmpPath, target, active.Filename, active.Conflict, active.IfMatch)
+		switch {
+		case err == nil && put.Skipped:
 			s.dropUpload(active)
-			WriteETagMismatch(w, r)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "skipped": true})
+			return
+		case err != nil:
+			s.failResumedPlacement(w, r, active, err)
 			return
 		}
-	}
+		if destFile, err = s.storage.SafePath(put.Path); err != nil {
+			s.dropUpload(active)
+			s.failUpload(w, r, err)
+			return
+		}
+		destFilename, replaced, placed = put.Name, put.Replaced, put.ItemRef
+	} else {
+		if err := s.storage.EnsureDir(active.DestDir); err != nil {
+			s.dropUpload(active)
+			WriteError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
+			return
+		}
 
-	destFile, destFilename, ok := storage.ResolveConflictFilename(active.DestDir, active.Filename, active.Conflict)
-	if !ok {
-		s.dropUpload(active)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "skipped": true})
-		return
-	}
+		// Check 2 of 2: If-Match again, right before the file becomes visible.
+		if active.IfMatch != "" {
+			if _, ok := storage.MatchETag(active.IfMatch, filepath.Join(active.DestDir, active.Filename)); !ok {
+				s.dropUpload(active)
+				WriteETagMismatch(w, r)
+				return
+			}
+		}
 
-	_, statErr := os.Lstat(destFile)
-	replaced := statErr == nil
-	placed, err := s.storage.PlaceUpload(active.TmpPath, destFile)
-	if err != nil {
-		s.dropUpload(active)
-		s.failUpload(w, r, err)
-		return
+		var ok bool
+		destFile, destFilename, ok = storage.ResolveConflictFilename(active.DestDir, active.Filename, active.Conflict)
+		if !ok {
+			s.dropUpload(active)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "skipped": true})
+			return
+		}
+
+		_, statErr := os.Lstat(destFile)
+		replaced = statErr == nil
+		var err error
+		placed, err = s.storage.PlaceUpload(active.TmpPath, destFile)
+		if err != nil {
+			s.dropUpload(active)
+			s.failUpload(w, r, err)
+			return
+		}
 	}
 
 	s.storage.RemoveActiveUpload(uploadID)
@@ -700,6 +746,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		skipped:      []string{},
 		conflictMode: "overwrite",
 		form:         make(map[string][]string),
+		target:       uploadTargetFrom(r.URL.Query().Get("parent_id"), r.URL.Query().Get("id"), r.URL.Query().Get("name")),
 	}
 	defer u.release()
 
@@ -783,6 +830,7 @@ type multipartUpload struct {
 	// skipped names the files that were accepted but not stored.
 	skipped      []string
 	targetDir    string
+	target       storage.UploadTarget // the folder or file named by id (`ops-by-id`), else empty
 	conflictMode string
 	ifMatch      string
 	form         map[string][]string
@@ -854,6 +902,12 @@ func (u *multipartUpload) readField(part *multipart.Part) bool {
 	switch name {
 	case "dir", "path":
 		u.targetDir = val
+	case "parent_id":
+		u.target.ParentID = strings.TrimSpace(val)
+	case "id":
+		u.target.ID = strings.TrimSpace(val)
+	case "name":
+		u.target.Name = strings.TrimSpace(val)
 	case "conflict":
 		u.conflictMode = val
 	case "if_match", "If-Match":
@@ -870,6 +924,12 @@ func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
 		u.cleanup()
 		WriteError(u.w, u.r, http.StatusBadRequest, "Invalid file name in upload")
 		return false
+	}
+	if u.target.IsSet() && !u.checkTarget(cleanFilename) {
+		return false
+	}
+	if u.target.Name != "" {
+		cleanFilename = u.target.Name // the file is stored under the name the request gave
 	}
 
 	// Desktop junk (Thumbs.db, .DS_Store, ...) is read and dropped when the
@@ -934,7 +994,7 @@ func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
 // beginSession registers the resumable session for the file part that is
 // about to be spooled.
 func (u *multipartUpload) beginSession(tmpFile *os.File, sp *spooledUpload) bool {
-	started, code, msg := u.s.startSession(u.r, u.uploadID, sp.tmpPath, sp.filename, u.targetDir, u.conflictMode, u.ifMatch, u.form, u.declSize, u.declSHA)
+	started, code, msg := u.s.startSession(u.r, u.uploadID, sp.tmpPath, sp.filename, u.targetDir, u.target, u.conflictMode, u.ifMatch, u.form, u.declSize, u.declSHA)
 	if started == nil {
 		_ = tmpFile.Close()
 		u.cleanup()
@@ -1032,19 +1092,23 @@ func (u *multipartUpload) verify() ([]string, bool) {
 // destination resolves and creates the folder the files go to, and settles
 // which If-Match applies (a form field, else the header; single file only).
 func (u *multipartUpload) destination() (string, bool) {
-	if u.targetDir == "" {
-		u.targetDir = "/"
-	}
-	destDirFullPath, err := u.s.storage.SafePath(u.targetDir)
-	if err != nil {
-		u.cleanup()
-		WriteError(u.w, u.r, http.StatusBadRequest, "Invalid upload destination directory")
-		return "", false
-	}
-	if err := u.s.storage.EnsureDir(destDirFullPath); err != nil {
-		u.cleanup()
-		WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to create destination directory")
-		return "", false
+	var destDirFullPath string
+	if !u.target.IsSet() { // a target named by id is found when the file is placed
+		if u.targetDir == "" {
+			u.targetDir = "/"
+		}
+		var err error
+		destDirFullPath, err = u.s.storage.SafePath(u.targetDir)
+		if err != nil {
+			u.cleanup()
+			WriteError(u.w, u.r, http.StatusBadRequest, "Invalid upload destination directory")
+			return "", false
+		}
+		if err := u.s.storage.EnsureDir(destDirFullPath); err != nil {
+			u.cleanup()
+			WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to create destination directory")
+			return "", false
+		}
 	}
 
 	if u.ifMatch == "" {
@@ -1079,28 +1143,58 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}, etags: map[string]string{}, ids: map[string]string{}}
 
 	for i, sp := range u.spooled {
-		if u.ifMatch != "" {
-			if _, ok := storage.MatchETag(u.ifMatch, filepath.Join(destDir, sp.filename)); !ok {
-				u.cleanup()
-				WriteErrorCode(u.w, u.r, http.StatusPreconditionFailed, "ETag mismatch", "etag_mismatch")
+		var (
+			destFile, destFilename string
+			replaced               bool
+			placed                 storage.ItemRef
+		)
+		if u.target.IsSet() {
+			// Named by id: the target is found, checked and filled in one critical
+			// section (If-Match and the conflict mode included).
+			put, err := u.s.storage.PlaceUploadByTarget(sp.tmpPath, u.target, sp.filename, u.conflictMode, u.ifMatch)
+			switch {
+			case err == nil && put.Skipped:
+				u.s.storage.RemoveSpool(sp.tmpPath)
+				u.skipped = append(u.skipped, sp.filename) // conflict=skip
+				continue
+			case err != nil:
+				u.failPlacement(err)
 				return nil, false
 			}
-		}
+			if destFile, err = u.s.storage.SafePath(put.Path); err != nil {
+				u.cleanup()
+				u.s.failUpload(u.w, u.r, err)
+				return nil, false
+			}
+			destFilename, placed = put.Name, put.ItemRef
+			u.targetDir = path.Dir(put.Path)
+			replaced = put.Replaced
+		} else {
+			if u.ifMatch != "" {
+				if _, ok := storage.MatchETag(u.ifMatch, filepath.Join(destDir, sp.filename)); !ok {
+					u.cleanup()
+					WriteErrorCode(u.w, u.r, http.StatusPreconditionFailed, "ETag mismatch", "etag_mismatch")
+					return nil, false
+				}
+			}
 
-		destFile, destFilename, ok := storage.ResolveConflictFilename(destDir, sp.filename, u.conflictMode)
-		if !ok {
-			u.s.storage.RemoveSpool(sp.tmpPath)
-			u.skipped = append(u.skipped, sp.filename) // conflict=skip
-			continue
-		}
+			var ok bool
+			destFile, destFilename, ok = storage.ResolveConflictFilename(destDir, sp.filename, u.conflictMode)
+			if !ok {
+				u.s.storage.RemoveSpool(sp.tmpPath)
+				u.skipped = append(u.skipped, sp.filename) // conflict=skip
+				continue
+			}
 
-		_, statErr := os.Lstat(destFile)
-		replaced := statErr == nil
-		placed, err := u.s.storage.PlaceUpload(sp.tmpPath, destFile)
-		if err != nil {
-			u.cleanup()
-			u.s.failUpload(u.w, u.r, err)
-			return nil, false
+			_, statErr := os.Lstat(destFile)
+			replaced = statErr == nil
+			var err error
+			placed, err = u.s.storage.PlaceUpload(sp.tmpPath, destFile)
+			if err != nil {
+				u.cleanup()
+				u.s.failUpload(u.w, u.r, err)
+				return nil, false
+			}
 		}
 
 		storage.SetFileCreatedAttr(destFile, time.Now().UnixMilli())
@@ -1174,18 +1268,23 @@ func (u *multipartUpload) respond(res *uploadResult) {
 // startSession registers the resumable session for the file part that is
 // about to be received. On failure it returns a nil session with the error
 // code and message to answer with.
-func (s *Server) startSession(r *http.Request, uploadID, tmpPath, filename, targetDir, conflictMode, ifMatch string,
+func (s *Server) startSession(r *http.Request, uploadID, tmpPath, filename, targetDir string, target storage.UploadTarget, conflictMode, ifMatch string,
 	form map[string][]string, declSize int64, declSHA string) (*storage.ActiveUpload, string, string) {
 	q := r.URL.Query()
 	if targetDir == "" {
 		targetDir = q.Get("path")
 	}
-	if targetDir == "" {
-		return nil, "destination_required", "Destination path required for resumable upload"
-	}
-	destDir, err := s.storage.SafePath(targetDir)
-	if err != nil {
-		return nil, "invalid_path", "Invalid destination path"
+	// A target named by id is kept in the session as it is and found again when
+	// the file is placed (a folder renamed meanwhile still gets the file).
+	var destDir string
+	if !target.IsSet() {
+		if targetDir == "" {
+			return nil, "destination_required", "Destination path required for resumable upload"
+		}
+		var err error
+		if destDir, err = s.storage.SafePath(targetDir); err != nil {
+			return nil, "invalid_path", "Invalid destination path"
+		}
 	}
 	if conflictMode == "" {
 		conflictMode = q.Get("conflict")
@@ -1214,6 +1313,9 @@ func (s *Server) startSession(r *http.Request, uploadID, tmpPath, filename, targ
 		TmpPath:        tmpPath,
 		DestDir:        destDir,
 		Filename:       filename,
+		ParentID:       target.ParentID,
+		FileID:         target.ID,
+		TargetName:     target.Name,
 		CreatedAt:      now,
 		LastActivity:   now,
 		IfMatch:        ifMatch,
@@ -1241,4 +1343,89 @@ func (s *Server) keepInterruptedUpload(u *storage.ActiveUpload, tmpPath string) 
 		_ = s.storage.CheckpointUpload(u, fi.Size())
 		diag.LogWarn("UPLOAD", "Network interrupted for resumable upload %s (saved %d bytes)", u.UploadID, fi.Size())
 	}
+}
+
+// uploadTargetFrom builds the upload target of the parameters a request gave.
+func uploadTargetFrom(parentID, id, name string) storage.UploadTarget {
+	return storage.UploadTarget{ParentID: strings.TrimSpace(parentID), ID: strings.TrimSpace(id), Name: strings.TrimSpace(name)}
+}
+
+// checkTarget validates an upload target named by id before the file is
+// received: not combined with a path, a single file, a folder (or file) that can
+// be found right now. It answers the request and reports false when not.
+func (u *multipartUpload) checkTarget(filename string) bool {
+	t := u.target
+	fail := func(status int, msg, code string) bool {
+		u.cleanup()
+		WriteErrorCode(u.w, u.r, status, msg, code)
+		return false
+	}
+	if u.targetDir != "" || u.r.URL.Query().Get("path") != "" || (t.ParentID != "" && t.ID != "") {
+		return fail(http.StatusBadRequest, "Give the target either by path or by id, not both", codePathAndID)
+	}
+	if !storage.ValidItemID(t.ParentID) && t.ParentID != "" || !storage.ValidItemID(t.ID) && t.ID != "" {
+		return fail(http.StatusBadRequest, "Invalid item id", codeInvalidID)
+	}
+	if !u.s.itemsOn() {
+		return fail(http.StatusBadRequest, "This server does not keep item ids", "ids_unsupported")
+	}
+	if t.ID != "" && t.Name != "" {
+		return fail(http.StatusBadRequest, "name goes with parent_id; an upload by id keeps the file's name", "invalid_request")
+	}
+	if t.Name != "" && !storage.ValidItemName(t.Name) {
+		return fail(http.StatusBadRequest, "A single, valid file name is required", "invalid_name")
+	}
+	if len(u.spooled) > 0 && (t.ID != "" || t.Name != "") {
+		return fail(http.StatusBadRequest, "id and name work on a single file", "invalid_request")
+	}
+	if err := u.s.storage.CheckUploadTarget(t, filename); err != nil {
+		u.cleanup()
+		WriteFSError(u.w, u.r, err, "Upload destination not found")
+		return false
+	}
+	return true
+}
+
+// retryablePlacement reports whether an upload that could not be placed should
+// keep its data: the target may be found again shortly.
+func retryablePlacement(err error) bool {
+	return errors.Is(err, storage.ErrIDStale) || errors.Is(err, storage.ErrIndexRebuilding)
+}
+
+// failPlacement answers an upload (the first request) whose target named by id
+// could not be resolved or filled. A resumable session whose target is only
+// stale for the moment is kept.
+func (u *multipartUpload) failPlacement(err error) {
+	if u.sess == nil || !retryablePlacement(err) {
+		u.cleanup()
+	}
+	if errors.Is(err, storage.ErrETagMismatch) {
+		WriteETagMismatch(u.w, u.r)
+		return
+	}
+	if _, _, ok := storage.IDErrorCode(err); ok || errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrNotAFile) || errors.Is(err, storage.ErrInvalidPath) {
+		WriteFSError(u.w, u.r, err, "Upload destination not found")
+		return
+	}
+	u.s.failUpload(u.w, u.r, err)
+}
+
+// failResumedPlacement answers a resumed upload whose target named by id could
+// not be found or filled at the end. The session and the data are kept while the
+// target may come back (the index and the disk disagree for the moment, or the
+// index is being rebuilt); otherwise (the target is gone, in the trash, no longer
+// a folder, If-Match did not match) they are dropped.
+func (s *Server) failResumedPlacement(w http.ResponseWriter, r *http.Request, active *storage.ActiveUpload, err error) {
+	if !retryablePlacement(err) {
+		s.dropUpload(active)
+	}
+	if errors.Is(err, storage.ErrETagMismatch) {
+		WriteETagMismatch(w, r)
+		return
+	}
+	if _, _, ok := storage.IDErrorCode(err); ok || errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrNotAFile) || errors.Is(err, storage.ErrInvalidPath) {
+		WriteFSError(w, r, err, "Upload destination not found")
+		return
+	}
+	s.failUpload(w, r, err)
 }

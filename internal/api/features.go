@@ -23,7 +23,12 @@ const featureIdempotencyPersistent = "idempotency-persistent"
 // featureItemIDsDurable is announced when the ids are kept on the items
 // themselves (the file system holds user extended attributes), so they survive
 // the loss of the index; without it they last as long as the index does.
+//
+// featureOpsByID is announced with it: every route that takes a path also takes
+// the item's id (`id`, `dest_parent_id`, `parent_id`, `ids`), resolved under the
+// namespace lock.
 const (
+	featureOpsByID        = "ops-by-id"
 	featureItemIDs        = "item-ids"
 	featureItemIDsDurable = "item-ids-durable"
 )

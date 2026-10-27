@@ -86,7 +86,10 @@ func TestItemIDsAPI_PingAnnouncesThemOnlyWhenTheyWork(t *testing.T) {
 	if !slices.Contains(got, "item-ids") || !slices.Contains(got, "item-ids-durable") {
 		t.Errorf("features = %v", got)
 	}
-	if slices.Contains(got, "ops-by-id") || slices.Contains(got, "feed-catchup") {
+	if !slices.Contains(got, "ops-by-id") {
+		t.Errorf("ops-by-id is not announced with the index: %v", got)
+	}
+	if slices.Contains(got, "feed-catchup") {
 		t.Errorf("a feature that is not built yet is announced: %v", got)
 	}
 }

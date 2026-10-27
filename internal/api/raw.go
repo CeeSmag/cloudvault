@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -76,18 +77,51 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		relPath = unesc
 	}
 
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-
-	info, err := os.Stat(fullPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	var (
+		fullPath string
+		file     *os.File
+	)
+	if id := queryID(r); id != "" {
+		// Named by id (`ops-by-id`): the path is found and the file opened under
+		// the namespace lock, so a rename cannot slip in between.
+		if pathAndID(w, r, r.URL.Query().Get("path") != "" || (relPath != "" && relPath != "/"), id) || !s.checkIDs(w, r, id) {
 			return
 		}
+		err := s.storage.WithItem(id, func(_, full string) error {
+			f, err := os.Open(full)
+			if err != nil {
+				return err
+			}
+			fullPath, file = full, f
+			return nil
+		})
+		if err != nil {
+			if isNotFound(err) && !errors.Is(err, storage.ErrNotFound) {
+				// the disk lost the file while the lookup was running: the row is stale
+				err = storage.ErrIDStale
+			}
+			WriteFSError(w, r, err, "File not found")
+			return
+		}
+	} else {
+		var err error
+		if fullPath, err = s.storage.SafePath(relPath); err != nil {
+			WriteError(w, r, http.StatusBadRequest, "Invalid path")
+			return
+		}
+		if file, err = os.Open(fullPath); err != nil {
+			if os.IsNotExist(err) {
+				WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+				return
+			}
+			WriteError(w, r, http.StatusInternalServerError, "Failed to open file")
+			return
+		}
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to read file")
 		return
 	}
@@ -95,13 +129,6 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Cannot download directory directly")
 		return
 	}
-
-	file, err := os.Open(fullPath)
-	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to open file")
-		return
-	}
-	defer file.Close()
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

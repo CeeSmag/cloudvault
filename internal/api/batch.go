@@ -30,6 +30,13 @@ type batchOp struct {
 	Permanent bool   `json:"permanent"`
 	IfMatch   string `json:"if_match"`
 	Key       string `json:"key"`
+	// ItemID, ParentID, DestParentID and Name address items by their permanent
+	// id (`ops-by-id`): the item, the folder a new item is made in, and the
+	// folder a moved or copied item goes into. (id stays the client's own id
+	// for the operation.)
+	ItemID       string `json:"item_id"`
+	ParentID     string `json:"parent_id"`
+	DestParentID string `json:"dest_parent_id"`
 	// IfDirSeq and IfDirEpoch are If-Dir-Seq and If-Dir-Epoch (`dir-seq`) for
 	// rename, cut and trash.
 	IfDirSeq   *int64 `json:"if_dir_seq"`
@@ -133,22 +140,39 @@ func batchTarget(op batchOp) (handler string, path string, payload map[string]an
 	case "mkdir":
 		set("path", op.Path)
 		set("name", op.Name)
+		set("parent_id", op.ParentID)
 		return "new", "/api/fs/mkdir", payload, true
 	case "rename":
+		set("id", op.ItemID)
 		set("src", first(op.Src, op.Path))
 		set("dest", op.Dest)
-		set("new_name", op.Name)
+		if op.ItemID != "" {
+			set("name", op.Name) // by id the name is the new name
+		} else {
+			set("new_name", op.Name)
+		}
 		return "rename", "/api/fs/rename", payload, true
 	case "cut":
+		set("id", op.ItemID)
 		set("src", first(op.Src, op.Path))
 		set("dest", op.Dest)
+		set("dest_parent_id", op.DestParentID)
+		if op.DestParentID != "" {
+			set("name", op.Name) // the name inside that folder
+		}
 		payload["overwrite"] = op.Overwrite
 		return "cut", "/api/fs/cut", payload, true
 	case "copy":
+		set("id", op.ItemID)
 		set("src", first(op.Src, op.Path))
 		set("dest", op.Dest)
+		set("dest_parent_id", op.DestParentID)
+		if op.DestParentID != "" {
+			set("name", op.Name) // the name inside that folder
+		}
 		return "copy", "/api/fs/copy", payload, true
 	case "trash":
+		set("id", op.ItemID)
 		set("path", first(op.Path, op.Src))
 		payload["permanent"] = op.Permanent
 		return "trash", "/api/fs/trash", payload, true
