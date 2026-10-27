@@ -21,6 +21,9 @@ type TestHooks struct {
 	Rename func(oldpath, newpath string) error
 	// SyncDir replaces SyncDir (the fsync of a folder after a change in it).
 	SyncDir func(dir string) error
+	// IndexWalkLock runs before the item index walk takes the namespace lock
+	// for a batch (a test holds the walk here to keep the index not ready).
+	IndexWalkLock func()
 }
 
 // SetTestHooks installs hooks (nil removes them). Call it before the storage is

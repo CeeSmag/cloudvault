@@ -27,10 +27,18 @@ var (
 
 // ActiveUpload tracks an ongoing or interrupted upload spool session.
 type ActiveUpload struct {
-	UploadID     string    `json:"upload_id"`
-	TmpPath      string    `json:"tmp_path"`
-	DestDir      string    `json:"dest_dir"`
-	Filename     string    `json:"filename"`
+	UploadID string `json:"upload_id"`
+	TmpPath  string `json:"tmp_path"`
+	DestDir  string `json:"dest_dir"`
+	Filename string `json:"filename"`
+	// ParentID, FileID and TargetName are the target of a session that was
+	// started with item IDs (`ops-by-id`): the folder to put the file in, or an
+	// existing file to overwrite, and the name inside the folder. They are kept in
+	// the sidecar and resolved again when the file is published, so a folder
+	// renamed during the upload still gets the file. DestDir is empty then.
+	ParentID     string    `json:"parent_id,omitempty"`
+	FileID       string    `json:"file_id,omitempty"`
+	TargetName   string    `json:"target_name,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	LastActivity time.Time `json:"last_activity"`
 	BytesRcvd    int64     `json:"bytes_rcvd"`
@@ -46,6 +54,12 @@ type ActiveUpload struct {
 	// cancel stops the request that holds the session (see SetCancel).
 	cancelMu sync.Mutex
 	cancel   func()
+}
+
+// Target is the target of a session started with item IDs (see ParentID);
+// the zero value for a session that names a path.
+func (u *ActiveUpload) Target() UploadTarget {
+	return UploadTarget{ParentID: u.ParentID, ID: u.FileID, Name: u.TargetName}
 }
 
 // uploadHandoverWait is how long a new request for a busy session waits for
@@ -401,30 +415,48 @@ func (s *Storage) MoveUploadIntoPlace(tmpPath, destFile string) error {
 // file, read under the namespace lock right after the row was written, so an
 // answer built from it cannot name another item that took the name since.
 func (s *Storage) PlaceUpload(tmpPath, destFile string) (ref ItemRef, err error) {
+	ref, _, err = s.placeUpload(tmpPath, destFile, nil)
+	return ref, err
+}
+
+// placeUpload is PlaceUpload. When pick is not nil it runs under the namespace
+// lock and says where the file goes (an upload that named its target by ID);
+// destFile is then only a guess, used to carry the ID of the file being
+// replaced onto the spool before the lock is taken. It returns the final path.
+func (s *Storage) placeUpload(tmpPath, destFile string, pick func() (string, error)) (ref ItemRef, final string, err error) {
 	defer func() {
-		if err != nil {
+		if err != nil && destFile != "" {
 			s.noteChurn(destFile) // a copy across file systems leaves its temp file here for a moment
 		}
 	}()
 	id := s.uploadID(tmpPath, destFile)
 	if err := SyncFile(tmpPath); err != nil {
-		return ItemRef{}, err
+		return ItemRef{}, "", err
 	}
 	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return ItemRef{}, fmt.Errorf("failed to set upload mode: %w", err)
+		return ItemRef{}, "", fmt.Errorf("failed to set upload mode: %w", err)
 	}
 	// The rename is the commit: it happens under the namespace lock, so it cannot
 	// interleave with a move, trash or create of the same name. The copy across
 	// file systems below streams data and runs without the lock until its own
 	// final rename.
 	s.nsMu.Lock()
+	if pick != nil {
+		picked, perr := pick()
+		if perr != nil {
+			s.nsMu.Unlock()
+			destFile = ""
+			return ItemRef{}, "", perr
+		}
+		destFile = picked
+	}
 	var replaced int64
 	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
 		replaced = old.Size()
 	}
 	if id, err = s.recheckUploadID(tmpPath, destFile, id); err != nil {
 		s.nsMu.Unlock()
-		return ItemRef{}, err
+		return ItemRef{}, "", err
 	}
 	err = s.rename(tmpPath, destFile)
 	if err == nil {
@@ -432,29 +464,29 @@ func (s *Storage) PlaceUpload(tmpPath, destFile string) (ref ItemRef, err error)
 		s.idxPlaceAs(destFile, id)
 		ref = s.placedRef(destFile, id)
 		s.nsMu.Unlock()
-		return ref, syncRenameDirs(tmpPath, destFile)
+		return ref, destFile, syncRenameDirs(tmpPath, destFile)
 	}
 	s.nsMu.Unlock()
 	if !errors.Is(err, syscall.EXDEV) {
-		return ItemRef{}, err
+		return ItemRef{}, "", err
 	}
 
 	src, err := os.Open(tmpPath)
 	if err != nil {
-		return ItemRef{}, err
+		return ItemRef{}, "", err
 	}
 	defer src.Close()
 	// Across file systems the upload is copied, so for a moment it is on the
 	// disk twice; the copy must fit above the reserve.
 	if fi, err := src.Stat(); err == nil {
 		if left, err := s.diskLeft(); err != nil || fi.Size() > left-s.pendingBytes() {
-			return ItemRef{}, ErrReserveExhausted
+			return ItemRef{}, "", ErrReserveExhausted
 		}
 	}
 
 	out, err := os.CreateTemp(filepath.Dir(destFile), UploadTempPrefix+"*")
 	if err != nil {
-		return ItemRef{}, err
+		return ItemRef{}, "", err
 	}
 	tmpCopy := out.Name()
 	s.idxTagAs(tmpCopy, id)
@@ -481,11 +513,11 @@ func (s *Storage) PlaceUpload(tmpPath, destFile string) (ref ItemRef, err error)
 	}
 	if copyErr != nil {
 		_ = os.Remove(tmpCopy)
-		return ItemRef{}, copyErr
+		return ItemRef{}, "", copyErr
 	}
 	_ = os.Remove(tmpPath)
 	s.usageRemoved(replaced)
-	return ref, SyncDir(filepath.Dir(destFile))
+	return ref, destFile, SyncDir(filepath.Dir(destFile))
 }
 
 // uploadID puts the item ID the upload will have on its spool file and returns
@@ -546,4 +578,126 @@ func syncRenameDirs(from, to string) error {
 		return SyncDir(filepath.Dir(from))
 	}
 	return nil
+}
+
+// UploadTarget names where an upload goes by item ID (`ops-by-id`): the folder
+// (ParentID) and the file name in it (Name, else the uploaded file's name), or
+// an existing file to overwrite (ID).
+type UploadTarget struct {
+	ParentID string
+	ID       string
+	Name     string
+}
+
+// IsSet reports whether the target names anything.
+func (t UploadTarget) IsSet() bool { return t.ParentID != "" || t.ID != "" }
+
+// PlacedUpload is what PlaceUploadByTarget stored.
+type PlacedUpload struct {
+	ItemRef
+	// Path is the file's path in the storage folder, Name its final name.
+	Path string
+	Name string
+	// Replaced: the upload replaced a file that was at the name.
+	Replaced bool
+	// Skipped: conflict=skip and the name was taken; nothing was stored and the
+	// spool file is still there.
+	Skipped bool
+}
+
+// errUploadSkipped is conflict=skip found the name taken.
+var errUploadSkipped = errors.New("upload skipped")
+
+// PlaceUploadByTarget publishes a finished spool file at a target named by item
+// ID. The folder (or file) is found, the If-Match and the conflict mode are
+// applied and the file is renamed into place in one critical section under the
+// namespace lock, so a folder renamed a moment ago cannot make the path stale.
+// An ID that cannot be resolved (not_found, in_trash, id_stale, ...) fails the
+// call with that error and leaves the spool file where it is.
+func (s *Storage) PlaceUploadByTarget(tmpPath string, t UploadTarget, filename, conflict, ifMatch string) (PlacedUpload, error) {
+	var name string
+	var replaced bool
+	pick := func() (string, error) {
+		dir, n, err := s.uploadTargetLocked(t, filename)
+		if err != nil {
+			return "", err
+		}
+		if ifMatch != "" {
+			if _, ok := MatchETag(ifMatch, filepath.Join(dir, n)); !ok {
+				return "", ErrETagMismatch
+			}
+		}
+		dest, final, ok := ResolveConflictFilename(dir, n, conflict)
+		if !ok {
+			return "", errUploadSkipped
+		}
+		name = final
+		_, statErr := os.Lstat(dest)
+		replaced = statErr == nil
+		return dest, nil
+	}
+	// the path as it is now, only to carry the ID of the file being replaced
+	var guess string
+	if dir, n, err := s.uploadTargetOutsideLock(t, filename); err == nil {
+		guess = filepath.Join(dir, n)
+	}
+	ref, final, err := s.placeUpload(tmpPath, guess, pick)
+	if errors.Is(err, errUploadSkipped) {
+		return PlacedUpload{Skipped: true}, nil
+	}
+	if err != nil {
+		return PlacedUpload{}, err
+	}
+	return PlacedUpload{ItemRef: ref, Path: s.ToRelPath(final), Name: name, Replaced: replaced}, nil
+}
+
+// uploadTargetLocked resolves an upload target to a folder and a file name.
+// The caller holds nsMu.
+func (s *Storage) uploadTargetLocked(t UploadTarget, filename string) (dir, name string, err error) {
+	if t.ID != "" {
+		full, err := s.resolveLocked(ItemRefPath(t.ID))
+		if err != nil {
+			return "", "", err
+		}
+		if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
+			return "", "", ErrNotAFile
+		}
+		return filepath.Dir(full), filepath.Base(full), nil
+	}
+	dir, err = s.resolveLocked(ItemRefDest(t.ParentID, ""))
+	if err != nil {
+		return "", "", err
+	}
+	name = t.Name
+	if name == "" {
+		name = filename
+	}
+	if !ValidItemName(name) {
+		return "", "", ErrInvalidPath
+	}
+	return dir, name, nil
+}
+
+func (s *Storage) uploadTargetOutsideLock(t UploadTarget, filename string) (dir, name string, err error) {
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	return s.uploadTargetLocked(t, filename)
+}
+
+// CheckUploadTarget reports whether the target can be resolved right now (the
+// folder or file exists, is not in the trash, and the index agrees with the
+// disk), so that an upload can be refused before its data is received.
+func (s *Storage) CheckUploadTarget(t UploadTarget, filename string) error {
+	_, _, err := s.uploadTargetOutsideLock(t, filename)
+	return err
+}
+
+// UploadTargetPath returns the path the target has right now, for the If-Match
+// check that precedes the data of a resumed upload.
+func (s *Storage) UploadTargetPath(t UploadTarget, filename string) (full string, err error) {
+	dir, n, err := s.uploadTargetOutsideLock(t, filename)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, n), nil
 }

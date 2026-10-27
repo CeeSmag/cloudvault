@@ -10,6 +10,9 @@ import "context"
 type OpResult struct {
 	// ItemRef is that of the last item the operation placed.
 	ItemRef
+	// Path is where that item is, relative to the storage folder (the
+	// operation resolved it, which a request that named an ID cannot know).
+	Path string
 	// Items holds the same by source path for the operations that take many
 	// (CutMultiple, CopyMultiple).
 	Items map[string]ItemRef
@@ -28,6 +31,7 @@ func WithOpResult(ctx context.Context) (context.Context, *OpResult) {
 func (s *Storage) noteResult(ctx context.Context, full string) {
 	if res, _ := ctx.Value(opResultKey{}).(*OpResult); res != nil {
 		res.ItemRef = s.eventRef(full)
+		res.Path = s.ToRelPath(full)
 	}
 }
 

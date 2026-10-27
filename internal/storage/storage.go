@@ -396,12 +396,12 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 
 // Mkdir creates a directory at relPath (and any necessary parent directories).
 func (s *Storage) Mkdir(ctx context.Context, relPath string) error {
-	destPath, err := s.SafePath(relPath)
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	destPath, err := s.resolveLocked(relPath) // an ID reference is resolved here, under the lock
 	if err != nil {
 		return err
 	}
-	s.nsMu.Lock()
-	defer s.nsMu.Unlock()
 	if _, err := os.Stat(destPath); err == nil {
 		return ErrDestinationExists
 	}
@@ -420,12 +420,12 @@ func (s *Storage) Mkdir(ctx context.Context, relPath string) error {
 // file, which gets the file's ID, and published with one no-replace rename, so
 // the file is never visible without its content or its ID.
 func (s *Storage) CreateFile(ctx context.Context, relPath string, content []byte) error {
-	destPath, err := s.SafePath(relPath)
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+	destPath, err := s.resolveLocked(relPath)
 	if err != nil {
 		return err
 	}
-	s.nsMu.Lock()
-	defer s.nsMu.Unlock()
 	if _, err := os.Lstat(destPath); err == nil {
 		return ErrDestinationExists
 	}
@@ -464,16 +464,16 @@ func (s *Storage) CreateFile(ctx context.Context, relPath string, content []byte
 
 // Rename renames an item from srcRel to destRel, verifying If-Match if provided.
 func (s *Storage) Rename(ctx context.Context, srcRel, destRel, ifMatch string) (newETag string, err error) {
-	srcPath, err := s.SafePath(srcRel)
-	if err != nil {
-		return "", err
-	}
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return "", err
-	}
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
+	srcPath, err := s.resolveLocked(srcRel)
+	if err != nil {
+		return "", err
+	}
+	destPath, err := s.resolveLocked(destRel)
+	if err != nil {
+		return "", err
+	}
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
 			return "", ErrETagMismatch
@@ -509,25 +509,26 @@ func (s *Storage) Rename(ctx context.Context, srcRel, destRel, ifMatch string) (
 // folder, answers ErrDestinationExists and nothing changes: merging a folder
 // into another would overwrite the files inside without a trash item each.
 func (s *Storage) Copy(ctx context.Context, srcRel, destRel, ifMatch string) (newETag, replacedTrashID string, err error) {
-	srcPath, err := s.SafePath(srcRel)
-	if err != nil {
-		return "", "", err
-	}
-	if ifMatch != "" {
-		if _, ok := MatchETag(ifMatch, srcPath); !ok {
-			return "", "", ErrETagMismatch
+	plan := func() (srcPath, finalDest string, err error) {
+		if srcPath, err = s.resolveLocked(srcRel); err != nil {
+			return "", "", err
 		}
+		if ifMatch != "" {
+			if _, ok := MatchETag(ifMatch, srcPath); !ok {
+				return "", "", ErrETagMismatch
+			}
+		}
+		destPath, err := s.resolveLocked(destRel)
+		if err != nil {
+			return "", "", err
+		}
+		finalDest = destPath
+		if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
+			finalDest = filepath.Join(destPath, filepath.Base(srcPath))
+		}
+		return srcPath, finalDest, nil
 	}
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return "", "", err
-	}
-
-	finalDest := destPath
-	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
-		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
-	}
-	replaced, err := s.copyOnto(OriginFrom(ctx), srcPath, finalDest) // records the copy
+	replaced, finalDest, err := s.copyOnto(OriginFrom(ctx), plan) // records the copy
 	if err != nil {
 		return "", "", err
 	}
@@ -541,21 +542,27 @@ func (s *Storage) Copy(ctx context.Context, srcRel, destRel, ifMatch string) (ne
 	return newETag, replacedTrashID, nil
 }
 
-// copyOnto copies srcPath to finalDest (see Copy for what an existing
-// destination does) and returns the trash item of the file it replaced.
+// copyPlan works out, under the namespace lock, what a copy copies and where it
+// goes: the source path and the final path of the copy. The paths are found in
+// the same critical section as the checks that follow, so an item addressed by
+// its ID cannot have moved in between.
+type copyPlan func() (srcPath, finalDest string, err error)
+
+// copyOnto copies the source of plan to its destination (see Copy for what an
+// existing destination does) and returns the trash item of the file it replaced
+// and the final path of the copy.
 //
 // The data is copied to a hidden temp name next to the destination without
 // holding the namespace lock (a big copy must not block every other change),
 // and then published with one rename under the lock, so the copy appears whole
 // or not at all. The destination is checked before the copy starts, so that a
 // refused copy does not first spend minutes copying, and again at the commit.
-func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashItem, err error) {
-	srcInfo, err := os.Stat(srcPath)
+// The paths are fixed when the copy starts: a folder renamed while a big copy
+// runs makes it fail at the commit rather than land somewhere else.
+func (s *Storage) copyOnto(origin string, plan copyPlan) (replaced *TrashItem, finalDest string, err error) {
+	srcPath, finalDest, srcInfo, err := s.prepareCopy(origin, plan)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.prepareCopy(origin, srcPath, finalDest, srcInfo); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	tmpPath := filepath.Join(filepath.Dir(finalDest), writeTempPrefix+"copy-"+randomHex(8))
@@ -563,7 +570,7 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 		_ = os.RemoveAll(tmpPath) // what the failed copy made
 		s.UsageChanged()
 		s.noteChurn(tmpPath)
-		return nil, err
+		return nil, "", err
 	}
 
 	if srcInfo.IsDir() {
@@ -572,7 +579,7 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 		if err := s.syncTree(tmpPath); err != nil {
 			_ = os.RemoveAll(tmpPath)
 			s.UsageChanged()
-			return nil, err
+			return nil, "", err
 		}
 	}
 	// The copy has IDs of its own all the way down (copyTree gave them to every
@@ -587,7 +594,7 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 		_ = os.RemoveAll(tmpPath)
 		s.UsageChanged()
 		s.noteChurn(tmpPath)
-		return nil, err
+		return nil, "", err
 	}
 	s.idxPutTree(below)
 	if replaced != nil {
@@ -601,30 +608,39 @@ func (s *Storage) copyOnto(origin, srcPath, finalDest string) (replaced *TrashIt
 		dirs = append(dirs, s.trashDir)
 	}
 	if err := s.syncDirs(dirs...); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return replaced, nil
+	return replaced, finalDest, nil
 }
 
-// prepareCopy refuses a copy that cannot succeed before any data is copied,
-// and makes the missing folders above a copied folder (journaled).
-func (s *Storage) prepareCopy(origin, srcPath, finalDest string, srcInfo os.FileInfo) error {
+// prepareCopy runs the plan and refuses a copy that cannot succeed before any
+// data is copied, and makes the missing folders above a copied folder
+// (journaled).
+func (s *Storage) prepareCopy(origin string, plan copyPlan) (srcPath, finalDest string, srcInfo os.FileInfo, err error) {
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
+	if srcPath, finalDest, err = plan(); err != nil {
+		return "", "", nil, err
+	}
+	if srcInfo, err = os.Stat(srcPath); err != nil {
+		return "", "", nil, err
+	}
 	if old, err := os.Lstat(finalDest); err == nil {
 		if filepath.Clean(srcPath) == filepath.Clean(finalDest) {
-			return ErrCopyIntoSelf
+			return "", "", nil, ErrCopyIntoSelf
 		}
 		if !old.Mode().IsRegular() || !srcInfo.Mode().IsRegular() {
-			return ErrDestinationExists
+			return "", "", nil, ErrDestinationExists
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return "", "", nil, err
 	}
 	if srcInfo.IsDir() {
-		return s.mkdirAll(origin, filepath.Dir(finalDest), 0755)
+		if err := s.mkdirAll(origin, filepath.Dir(finalDest), 0755); err != nil {
+			return "", "", nil, err
+		}
 	}
-	return nil // a file copy into a missing folder fails when the temp file is made
+	return srcPath, finalDest, srcInfo, nil // a file copy into a missing folder fails when the temp file is made
 }
 
 // commitCopy publishes the finished copy at tmpPath as finalDest. The caller
@@ -655,20 +671,32 @@ func (s *Storage) commitCopy(tmpPath, finalDest string, srcInfo os.FileInfo, roo
 // is named in replaced by its path), except when there is no room: then it
 // stops and says so (ErrStorageFull or ErrReserveExhausted).
 func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel string) (failed []FailedCutItem, replaced map[string]string, err error) {
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return nil, nil, err
+	if !IsItemRef(destRel) {
+		if _, err := s.SafePath(destRel); err != nil {
+			return nil, nil, err
+		}
 	}
 	failed = []FailedCutItem{}
 	replaced = map[string]string{}
 	for _, p := range srcPaths {
-		srcPath, err := s.SafePath(p)
-		if err != nil {
-			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
-			continue
+		if !IsItemRef(p) {
+			if _, err := s.SafePath(p); err != nil {
+				failed = append(failed, failedItem(p, "Invalid source path", "invalid_path"))
+				continue
+			}
 		}
-		finalDest := filepath.Join(destPath, filepath.Base(srcPath))
-		item, err := s.copyOnto(OriginFrom(ctx), srcPath, finalDest) // records the copy
+		plan := func() (string, string, error) {
+			srcPath, err := s.resolveLocked(p)
+			if err != nil {
+				return "", "", err
+			}
+			destPath, err := s.resolveLocked(destRel)
+			if err != nil {
+				return "", "", err
+			}
+			return srcPath, filepath.Join(destPath, filepath.Base(srcPath)), nil
+		}
+		item, finalDest, err := s.copyOnto(OriginFrom(ctx), plan) // records the copy
 		if err == nil {
 			s.noteResult(ctx, finalDest)
 			noteResultFor(ctx, p)
@@ -681,10 +709,17 @@ func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel s
 			return failed, replaced, err
 		}
 		code := "copy_failed"
-		if errors.Is(err, ErrDestinationExists) {
+		switch {
+		case errors.Is(err, ErrDestinationExists):
 			code = "destination_exists"
+		case errors.Is(err, ErrNotFound) && IsItemRef(p):
+			code = "not_found"
+		default:
+			if c, _, ok := IDErrorCode(err); ok {
+				code = c
+			}
 		}
-		failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be copied", Code: code})
+		failed = append(failed, failedItem(p, "Item could not be copied", code))
 	}
 	return failed, replaced, nil
 }
@@ -827,25 +862,25 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 // ErrDestinationExists unless overwrite is set; then it is moved to the trash
 // first (see moveReplacing) and replacedTrashID names that trash item.
 func (s *Storage) Cut(ctx context.Context, srcRel, destRel string, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
-	srcPath, err := s.SafePath(srcRel)
-	if err != nil {
-		return "", "", err
-	}
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		return "", "", err
-	}
-	return s.moveOne(ctx, srcPath, destPath, false, overwrite, ifMatch)
+	return s.moveOne(ctx, srcRel, destRel, false, overwrite, ifMatch)
 }
 
 // moveOne is one Cut under the namespace lock: the checks (source exists,
 // If-Match, what the destination is) and the move happen with no other change
 // to the folder tree in between. With intoFolder the destination is always a
 // folder the item is moved into, otherwise only when it is an existing folder.
-func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFolder, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
+func (s *Storage) moveOne(ctx context.Context, srcRel, destRel string, intoFolder, overwrite bool, ifMatch string) (newETag, replacedTrashID string, err error) {
 	origin := OriginFrom(ctx)
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
+	srcPath, err := s.resolveLocked(srcRel)
+	if err != nil {
+		return "", "", err
+	}
+	destPath, err := s.resolveLocked(destRel)
+	if err != nil {
+		return "", "", err
+	}
 	if _, err := os.Stat(srcPath); err != nil {
 		if os.IsNotExist(err) {
 			return "", "", ErrNotFound
@@ -897,21 +932,33 @@ func (s *Storage) moveOne(ctx context.Context, srcPath, destPath string, intoFol
 }
 
 type FailedCutItem struct {
-	Path  string `json:"path"`
+	Path string `json:"path,omitempty"`
+	// ID names the item when the request named it by its ID (`ops-by-id`).
+	ID    string `json:"id,omitempty"`
 	Error string `json:"error"`
 	Code  string `json:"code"`
+}
+
+// failedItem is a FailedCutItem for the item the request called p: a path, or
+// an ID reference (reported by its ID, never as the internal reference).
+func failedItem(p, msg, code string) FailedCutItem {
+	if kind, id, _, ok := parseItemRef(p); ok && kind == refItem {
+		return FailedCutItem{ID: id, Error: msg, Code: code}
+	}
+	return FailedCutItem{Path: p, Error: msg, Code: code}
 }
 
 // CutMultiple moves multiple items into the folder destRel. replaced maps the
 // path of each moved item to the trash id of the destination it replaced
 // (overwrite). Each item is moved under the namespace lock on its own.
 func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem, replaced map[string]string) {
-	destPath, err := s.SafePath(destRel)
-	if err != nil {
-		for _, p := range srcPaths {
-			failed = append(failed, FailedCutItem{Path: p, Error: err.Error(), Code: "invalid_path"})
+	if !IsItemRef(destRel) {
+		if _, err := s.SafePath(destRel); err != nil {
+			for _, p := range srcPaths {
+				failed = append(failed, failedItem(p, err.Error(), "invalid_path"))
+			}
+			return nil, failed, nil
 		}
-		return nil, failed, nil
 	}
 
 	moved = []string{}
@@ -919,12 +966,13 @@ func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel st
 	replaced = map[string]string{}
 
 	for _, p := range srcPaths {
-		srcPath, err := s.SafePath(p)
-		if err != nil {
-			failed = append(failed, FailedCutItem{Path: p, Error: "Invalid source path", Code: "invalid_path"})
-			continue
+		if !IsItemRef(p) {
+			if _, err := s.SafePath(p); err != nil {
+				failed = append(failed, failedItem(p, "Invalid source path", "invalid_path"))
+				continue
+			}
 		}
-		_, replacedID, err := s.moveOne(ctx, srcPath, destPath, true, overwrite, "")
+		_, replacedID, err := s.moveOne(ctx, p, destRel, true, overwrite, "")
 		switch {
 		case err == nil:
 			noteResultFor(ctx, p)
@@ -933,13 +981,17 @@ func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel st
 			}
 			moved = append(moved, p)
 		case errors.Is(err, ErrNotFound):
-			failed = append(failed, FailedCutItem{Path: p, Error: "Source item not found", Code: "not_found"})
+			failed = append(failed, failedItem(p, "Source item not found", "not_found"))
 		case errors.Is(err, ErrPermission):
-			failed = append(failed, FailedCutItem{Path: p, Error: "Permission denied", Code: "permission_denied"})
+			failed = append(failed, failedItem(p, "Permission denied", "permission_denied"))
 		case errors.Is(err, ErrDestinationExists):
-			failed = append(failed, FailedCutItem{Path: p, Error: "Destination item already exists", Code: "destination_exists"})
+			failed = append(failed, failedItem(p, "Destination item already exists", "destination_exists"))
 		default:
-			failed = append(failed, FailedCutItem{Path: p, Error: "Item could not be moved", Code: "move_failed"})
+			if code, msg, ok := IDErrorCode(err); ok {
+				failed = append(failed, failedItem(p, msg, code))
+				continue
+			}
+			failed = append(failed, failedItem(p, "Item could not be moved", "move_failed"))
 		}
 	}
 	return moved, failed, replaced
@@ -958,17 +1010,22 @@ var deletingDirRel = filepath.Join(".cache", "deleting")
 // huge folder does not block other changes. If the rename is not possible the
 // item is deleted in place under the lock.
 func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
-	fullPath, err := s.SafePath(relPath)
-	if err != nil {
-		return err
-	}
-	if filepath.Clean(fullPath) == filepath.Clean(s.rootDir) {
-		return ErrDeleteRoot
-	}
 	defer s.UsageChanged()
 	origin := OriginFrom(ctx)
 
 	s.nsMu.Lock()
+	fullPath, err := s.resolveLocked(relPath) // an ID reference is resolved under the lock
+	if err != nil {
+		s.nsMu.Unlock()
+		return err
+	}
+	if filepath.Clean(fullPath) == filepath.Clean(s.rootDir) {
+		s.nsMu.Unlock()
+		return ErrDeleteRoot
+	}
+	if IsItemRef(relPath) {
+		relPath = s.ToRelPath(fullPath)
+	}
 	if err := s.checkDirSeq(ctx, fullPath); err != nil {
 		s.nsMu.Unlock()
 		return err
@@ -1024,7 +1081,12 @@ func (s *Storage) ReapDeleting() {
 
 // SetTimes sets the access and modification times of an item.
 func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch string) (modTimeMs int64, newETag string, err error) {
-	fullPath, err := s.SafePath(relPath)
+	if IsItemRef(relPath) {
+		// the item is found and touched in one critical section
+		s.nsMu.Lock()
+		defer s.nsMu.Unlock()
+	}
+	fullPath, err := s.resolveLocked(relPath)
 	if err != nil {
 		return 0, "", err
 	}
@@ -1083,7 +1145,7 @@ func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 // WriteFile atomically writes content to relPath using a temporary file and rename.
 // The new inode carries the ID of the file it replaces.
 func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (newETag string, err error) {
-	fullPath, err := s.SafePath(relPath)
+	fullPath, err := s.resolveOutsideLock(relPath)
 	if err != nil {
 		return "", err
 	}
@@ -1096,6 +1158,9 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 	existed := false
 	if info, err := os.Lstat(fullPath); err == nil {
 		existed = true
+		if info.IsDir() {
+			return "", ErrNotAFile
+		}
 		if info.Mode().IsRegular() {
 			before = info.Size()
 		}
@@ -1127,7 +1192,23 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		s.noteChurn(fullPath) // its temp file came and went in the folder
 		return "", err
 	}
-	if err := s.publishSaved(tmpPath, fullPath, &id); err != nil {
+	var stillThere []func() error
+	if IsItemRef(relPath) {
+		// The data was written without the lock. If the item was renamed or moved
+		// meanwhile its temp file is in the wrong folder: say so instead of
+		// publishing it at the old path.
+		stillThere = append(stillThere, func() error {
+			now, err := s.resolveLocked(relPath)
+			if err != nil {
+				return err
+			}
+			if now != fullPath {
+				return ErrIDStale
+			}
+			return nil
+		})
+	}
+	if err := s.publishSaved(tmpPath, fullPath, &id, stillThere...); err != nil {
 		_ = os.Remove(tmpPath)
 		s.noteChurn(fullPath)
 		return "", err
@@ -1150,9 +1231,14 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 // checked again (recheckUploadID) because the file at fullPath may have been
 // renamed, replaced, trashed or deleted since it was read, and the temp file is
 // re-tagged if the ID has to change.
-func (s *Storage) publishSaved(tmpPath, fullPath string, id *string) error {
+func (s *Storage) publishSaved(tmpPath, fullPath string, id *string, verify ...func() error) error {
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
+	for _, check := range verify {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	now, err := s.recheckUploadID(tmpPath, fullPath, *id)
 	if err != nil {
 		return err

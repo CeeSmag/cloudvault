@@ -211,6 +211,9 @@ func (s *Storage) walkOptions() itemindex.WalkOptions {
 			return filepath.Clean(dir) == s.rootDir && (name == ".trash" || name == ".cache")
 		},
 		Lock: func() func() {
+			if h := s.hooks.Load(); h != nil && h.IndexWalkLock != nil {
+				h.IndexWalkLock()
+			}
 			s.nsMu.Lock()
 			return s.nsMu.Unlock
 		},

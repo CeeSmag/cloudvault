@@ -38,6 +38,7 @@ var unjournaled = map[string]string{
 	"internal/storage/upload.go:Storage.DeleteUploadMeta":          "sidecar in .cache/uploads",
 	"internal/storage/upload.go:Storage.reconcileSpool":            "spool file in .cache/uploads",
 	"internal/storage/upload.go:Storage.PlaceUpload":               "the caller records after it set the final time and checksum (RecordUpload)",
+	"internal/storage/upload.go:Storage.placeUpload":               "PlaceUpload and PlaceUploadByTarget: the caller records after it set the final time and checksum (RecordUpload)",
 	"internal/storage/quota.go:Storage.RemoveSpool":                "spool file in .cache/uploads",
 	"internal/api/upload.go:Server.handleResumeUpload":             "appends to the spool file in .cache/uploads; the publish records (RecordUpload)",
 	"internal/api/upload.go:multipartUpload.receiveFile":           "writes the spool file in .cache/uploads; publish records (RecordUpload)",

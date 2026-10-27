@@ -44,23 +44,37 @@ func (s *Storage) getTrashManifestPath(id string) string {
 
 // MoveToTrash moves an item at relPath into the trash directory and writes its metadata manifest.
 func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch string) (*TrashItem, error) {
-	srcPath, err := s.SafePath(relPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if filepath.Clean(srcPath) == filepath.Clean(s.rootDir) {
-		return nil, ErrDeleteRoot
-	}
-
 	// The size of a big folder is measured before the namespace lock is taken.
+	// For an item named by its ID the path is only a guess for that measurement
+	// (the real one is found under the lock, and the size measured again if the
+	// guess was wrong).
 	var size int64 = -1
-	if info, err := os.Stat(srcPath); err == nil {
-		size = treeBytes(srcPath, info)
+	guess := relPath
+	if IsItemRef(relPath) {
+		guess, _ = s.ResolveItemRef(relPath)
+	}
+	var measured string
+	if guessPath, err := s.SafePath(guess); err == nil && guess != "" {
+		if info, err := os.Stat(guessPath); err == nil {
+			size, measured = treeBytes(guessPath, info), guessPath
+		}
 	}
 
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
+	srcPath, err := s.resolveLocked(relPath)
+	if err != nil {
+		return nil, err
+	}
+	if IsItemRef(relPath) {
+		relPath = s.ToRelPath(srcPath) // the path it has now, for the manifest
+	}
+	if filepath.Clean(srcPath) == filepath.Clean(s.rootDir) {
+		return nil, ErrDeleteRoot
+	}
+	if measured != srcPath {
+		size = -1
+	}
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, srcPath); !ok {
 			return nil, ErrETagMismatch
