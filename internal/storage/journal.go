@@ -182,6 +182,11 @@ type ReadResult struct {
 	// this journal's, or its position is older than the oldest event kept or
 	// ahead of the latest one. Events is empty then.
 	Reset bool
+	// Stale is a Reset whose only reason is that the caller's position is older
+	// than the oldest event kept: its epoch is this journal's and its position is
+	// not ahead of the latest event. (An answer built from something other than
+	// the ring may catch such a caller up.)
+	Stale bool
 	// Wake is closed when an event is appended after this read.
 	Wake <-chan struct{}
 }
@@ -200,6 +205,7 @@ func (j *Journal) Read(since *int64, epoch string, limit int) ReadResult {
 	oldest := j.seq - int64(len(j.ring)) + 1
 	if (epoch != "" && epoch != j.epoch) || *since > j.seq || *since < 0 || *since+1 < oldest {
 		res.Reset = true
+		res.Stale = epoch != "" && epoch == j.epoch && *since >= 0 && *since <= j.seq && *since+1 < oldest
 		return res
 	}
 	n := j.seq - *since

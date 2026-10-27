@@ -31,6 +31,7 @@ func (s *Storage) OpenJournal(opts JournalOptions) error {
 	s.journal.Store(j)
 	_, seq := j.State()
 	s.dirSeq.reset(seq) // folder numbers older than this start are unknown
+	s.catchupJournalReplaced()
 	return nil
 }
 
@@ -97,6 +98,7 @@ func (s *Storage) emitEvent(ev ChangeEvent, touch bool) {
 	s.invalidateForEvent(ev)
 	s.applySnapshots(ev, touch) // so the rescan does not find this change again
 	ev = s.Journal().Append(ev)
+	s.noteCatchup(ev) // the item's row remembers this seq (feed-catchup)
 	if ev.Op == OpRename && ev.From != "" {
 		s.dirSeq.note(ev.Seq, ev.Path, ev.From)
 	} else {

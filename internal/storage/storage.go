@@ -45,7 +45,8 @@ type Storage struct {
 	snap        snapshots                       // see rescan.go
 	idx         atomic.Pointer[itemindex.Index] // item IDs, see itemids.go; nil = off
 	idxState    indexState
-	idsync      idSyncer // see itemids_sync.go
+	idsync      idSyncer     // see itemids_sync.go
+	catch       catchupState // see itemids_catchup.go
 	activeOps   atomic.Int32
 	hooks       atomic.Pointer[TestHooks] // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a

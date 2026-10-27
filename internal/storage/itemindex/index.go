@@ -439,6 +439,15 @@ func (x *Index) Close() error {
 // disk. Callers log the error themselves.
 func (x *Index) Degrade() { x.degraded.Store(true) }
 
+// Meta reads a value of the meta table ("" if there is none).
+func (x *Index) Meta(key string) string {
+	v, _ := x.getMeta(key)
+	return v
+}
+
+// SetMeta writes a value of the meta table.
+func (x *Index) SetMeta(key, value string) error { return x.setMeta(key, value) }
+
 func (x *Index) getMeta(key string) (string, bool) {
 	var v string
 	if err := x.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v); err != nil {

@@ -118,6 +118,7 @@ func (s *Storage) OpenIndex(opts IndexOptions) error {
 	s.idxState.mu.Lock()
 	s.idxState.cancel, s.idxState.closed, s.idxState.logf, s.idxState.walkErr = cancel, false, logf, nil
 	s.idxState.mu.Unlock()
+	s.catchupOpen(x)
 	s.idx.Store(x)
 	if !x.Durable() {
 		logf("Item IDs: kept in the index only (this file system has no user extended attributes)")
@@ -144,6 +145,10 @@ func (s *Storage) OpenIndex(opts IndexOptions) error {
 			logf("Item IDs: the walk of the storage folder failed: %v", err)
 		case reason != "" && err == nil:
 			s.flushIDSync() // the walk tagged items that already existed
+			// The walk changed rows without events: no catch-up for a position
+			// from before it.
+			_, seq := s.Journal().State()
+			s.raiseCatchupFloor(x, seq)
 			// Listings answered during the rebuild may lack IDs or carry ones the
 			// walk then changed: nothing cached may vouch for them.
 			s.lcache.invalidate(nil, []string{"/"})
@@ -183,10 +188,14 @@ func (s *Storage) CloseIndex() error {
 	}
 	s.idxState.walking.Wait()
 	s.flushIDSync()
+	// Where the journal is as the index stops listening; read before the index
+	// is detached, so an event after it makes the next start raise the floor.
+	_, seq := s.Journal().State()
 	x := s.idx.Swap(nil)
 	if x == nil {
 		return nil
 	}
+	s.catchupClose(x, seq)
 	return x.Close()
 }
 
@@ -488,15 +497,7 @@ func (s *Storage) idxRetireAllTrash() {
 }
 
 // purgeRetiredIDs forgets the IDs retired more than 30 days ago.
-func (s *Storage) purgeRetiredIDs() {
-	x := s.ix()
-	if x == nil {
-		return
-	}
-	if _, err := x.PurgeGone(time.Now()); err != nil {
-		s.indexLog(x, "could not forget old retired ids", err)
-	}
-}
+func (s *Storage) purgeRetiredIDs() { s.purgeRetiredIDsAt(time.Now()) }
 
 // idxReadTree reads the IDs of the item at root and of everything below it (a
 // copy that is about to be published, whose files copyTree tagged as it made

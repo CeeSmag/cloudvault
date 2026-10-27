@@ -470,20 +470,38 @@ func (x *Index) TrashIDs() ([]string, error) {
 // rows that were left below a lost folder that is removed with them (nothing
 // can reach them any more; the next walk finds them again if they exist).
 func (x *Index) PurgeGone(now time.Time) (int, error) {
+	n, _, err := x.PurgeGoneSeq(now)
+	return n, err
+}
+
+// PurgeGoneSeq is PurgeGone that also returns the highest changed_seq of the
+// rows it deleted: a change feed catch-up cannot name those rows any more, so
+// it cannot answer for clients older than that.
+func (x *Index) PurgeGoneSeq(now time.Time) (n int, maxSeq int64, err error) {
 	x.wmu.Lock()
 	defer x.wmu.Unlock()
-	res, err := x.db.Exec(`DELETE FROM items WHERE state IN (2, 3) AND gone_at < ?`, now.Add(-goneKeep).Unix())
+	cutoff := now.Add(-goneKeep).Unix()
+	var top sql.NullInt64
+	if err := x.db.QueryRow(`SELECT MAX(changed_seq) FROM items WHERE state IN (2, 3) AND gone_at < ?`, cutoff).Scan(&top); err != nil {
+		return 0, 0, fmt.Errorf("reading the item index: %w", err)
+	}
+	res, err := x.db.Exec(`DELETE FROM items WHERE state IN (2, 3) AND gone_at < ?`, cutoff)
 	if err != nil {
-		return 0, fmt.Errorf("writing the item index: %w", err)
+		return 0, 0, fmt.Errorf("writing the item index: %w", err)
 	}
 	total, _ := res.RowsAffected()
 	if total == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
+	const orphans = `FROM items WHERE state = 0 AND parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM items)`
 	for i := 0; i < maxDepth; i++ { // one level of orphans per pass
-		res, err := x.db.Exec(`DELETE FROM items WHERE state = 0 AND parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM items)`)
+		var seq sql.NullInt64
+		if err := x.db.QueryRow(`SELECT MAX(changed_seq) ` + orphans).Scan(&seq); err == nil && seq.Int64 > top.Int64 {
+			top = seq
+		}
+		res, err := x.db.Exec(`DELETE ` + orphans)
 		if err != nil {
-			return int(total), fmt.Errorf("writing the item index: %w", err)
+			return int(total), top.Int64, fmt.Errorf("writing the item index: %w", err)
 		}
 		n, _ := res.RowsAffected()
 		if n == 0 {
@@ -491,7 +509,71 @@ func (x *Index) PurgeGone(now time.Time) (int, error) {
 		}
 		total += n
 	}
-	return int(total), nil
+	return int(total), top.Int64, nil
+}
+
+// ChangedSince returns the rows whose last change has a journal seq above
+// since, in the order of (changed_seq, id). With more than limit rows it
+// returns at most limit and never splits the rows of one changed_seq across
+// the cut (a group bigger than limit is returned whole); more says rows are
+// left.
+func (x *Index) ChangedSince(since int64, limit int) (rows []Item, more bool, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	q, err := x.db.Query(`SELECT `+itemColumns+` FROM items WHERE changed_seq > ? ORDER BY changed_seq, id LIMIT ?`, since, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("reading the item index: %w", err)
+	}
+	defer q.Close()
+	for q.Next() {
+		it, err := scanItem(q)
+		if err != nil {
+			return nil, false, fmt.Errorf("reading the item index: %w", err)
+		}
+		rows = append(rows, it)
+	}
+	if err := q.Err(); err != nil {
+		return nil, false, fmt.Errorf("reading the item index: %w", err)
+	}
+	if len(rows) <= limit {
+		return rows, false, nil
+	}
+	boundary := rows[limit].ChangedSeq
+	rows = rows[:limit]
+	cut := len(rows)
+	for cut > 0 && rows[cut-1].ChangedSeq == boundary {
+		cut--
+	}
+	if cut > 0 {
+		return rows[:cut], true, nil
+	}
+	// one group fills the page: return all of it
+	whole, err := x.db.Query(`SELECT `+itemColumns+` FROM items WHERE changed_seq = ? ORDER BY id`, boundary)
+	if err != nil {
+		return nil, false, fmt.Errorf("reading the item index: %w", err)
+	}
+	defer whole.Close()
+	rows = rows[:0]
+	for whole.Next() {
+		it, err := scanItem(whole)
+		if err != nil {
+			return nil, false, fmt.Errorf("reading the item index: %w", err)
+		}
+		rows = append(rows, it)
+	}
+	return rows, true, whole.Err()
+}
+
+// ClearChangedSeq forgets every row's changed_seq: the numbers belong to a
+// journal epoch that is over.
+func (x *Index) ClearChangedSeq() error {
+	x.wmu.Lock()
+	defer x.wmu.Unlock()
+	if _, err := x.db.Exec(`UPDATE items SET changed_seq = NULL WHERE changed_seq IS NOT NULL`); err != nil {
+		return fmt.Errorf("writing the item index: %w", err)
+	}
+	return nil
 }
 
 // SetChangedSeq records the journal seq of the last change of each item.
@@ -501,6 +583,12 @@ func (x *Index) SetChangedSeq(seq int64, ids ...string) error {
 	}
 	x.wmu.Lock()
 	defer x.wmu.Unlock()
+	if len(ids) == 1 { // the common case, one event: no transaction
+		if _, err := x.db.Exec(`UPDATE items SET changed_seq = ? WHERE id = ?`, seq, ids[0]); err != nil {
+			return fmt.Errorf("writing the item index: %w", err)
+		}
+		return nil
+	}
 	tx, err := x.db.Begin()
 	if err != nil {
 		return fmt.Errorf("writing the item index: %w", err)
