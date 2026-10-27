@@ -226,6 +226,7 @@ To completely remove CloudVault and all associated components, select Option `[9
 
 ### Permanent Item IDs
 - Every file and folder has a permanent, opaque ID (`item-ids`) that survives renames, moves, trash and restore and is never reused. It is stored on the item itself (extended attribute `user.cloudvault.id`) and indexed in `<storage>/.cache/index/items.db`, which can always be rebuilt from the folder. Listings, properties, search, tree, the answers of create/rename/move/copy/upload/trash/restore and the change feed carry `id` and `parent_id`.
+- Requests can name an item by ID too (`ops-by-id`): `id`, `dest_parent_id`, `parent_id` and `ids` instead of paths, resolved by the server under its namespace lock, so a change queued offline ("rename item X") lands wherever X is now, also after a folder above it was renamed. If the index and the disk disagree (a change made on the server that the rescan has not seen yet) the answer is `409 id_stale` and nothing changes. See `docs/client-api.md` 4.16.
 - Limits: an editor on the server machine that saves by renaming a new file over the old one gives the file a new ID; copies made with tools that drop extended attributes (`rsync` without `-X`, some backups) renew the IDs; on a file system without user extended attributes the IDs last as long as the index does (`/api/ping` then lacks `item-ids-durable`).
 
 ### Security & Authentication

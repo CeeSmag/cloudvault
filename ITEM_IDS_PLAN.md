@@ -384,3 +384,44 @@ What the code made different from, or added to, the plan text:
 - **Not done / left out**: hard links made
   outside get an index-only ID in the rescan, but a later listing of that name still reads the shared mark and moves the
   row to it without an event (step-3 behaviour, unchanged: the one case the rule above does not cover); no catching up from the index (step 6); no `ops-by-id` (step 5).
+
+### Step 5: addressing by ID (done)
+
+Feature `ops-by-id`, announced with `item-ids`. `internal/storage/itemrefs.go` (new), `internal/api/itemrefs.go` (new), the
+handlers in `fs.go`, `trash.go`, `tree.go`, `raw.go`, `batch.go`, `upload.go`, `docs/client-api.md` 4.16, the Contract text for the
+VaultDrive repo in `~/.cache/oversee/contract-step5.md`.
+
+How it is built: a handler turns `id` into an **ID reference** (`storage.ItemRefPath(id)`, `ItemRefDest(parent, name)`,
+`ItemRefSibling(id, name)`), a string that starts with a NUL byte, in the place where the operation takes a path. The operations
+(`Mkdir`, `CreateFile`, `Rename`, `Cut`, `moveOne`, `Copy`, `MoveToTrash`, `RemovePermanently`, `SetTimes`, `WriteFile`, the upload
+placement) call `resolveLocked` **after** they took `nsMu`, so the lookup and the change are one critical section. `SafePath` refuses
+a NUL, so an operation that forgot to resolve fails closed. `resolveLocked` follows the index (`Chain`), then checks the disk: the
+item carries the ID (xattr) or, without xattrs, is on the row's inode; else `ErrIDStale`.
+
+What differs from, or is added to, the plan text:
+
+- **Codes** are the ones asked for plus `invalid_id`, `path_and_id`, `not_a_directory` (a `dest_parent_id`/`parent_id` that is a file),
+  `not_a_file` (a `content`/upload `id` that is a folder) and `invalid_name`. A lost row (state 3) is `id_stale`; a retired row is
+  `not_found`; a chain through the trash is `in_trash`. `WriteFSError` now maps `ErrInvalidPath` to `400 invalid_path` (it was
+  a 500) and a content save of a folder to `400 not_a_file`.
+- **`rename` takes `id` + `name` only** (`dest_parent_id` with a rename is `400`); `cut`/`copy` take `dest_parent_id` with an optional
+  `name`. Without `name` the item goes into the folder, with it the destination behaves like the path `dest/name`.
+- **`trash` takes the permanent item ID; `trash/restore` and `DELETE /api/fs/trash` still take the trash item's id.** Same field name,
+  two meanings, kept so no old request changes.
+- **Multi forms** answer per item: `failed` entries have `id` instead of `path`, `moved` lists the IDs, `ids` and `replaced_trash_ids`
+  are keyed by the source ID. Single `cut`/`copy`/`rename`/`new` answers also carry the item's current `path` (`OpResult.Path`).
+- **Reads** (`list`, `properties`, `stat`, `tree`, `search`, `checksum`, `content`, `download`) resolve under `nsMu` for the lookup only
+  (`ResolveItemPath`); `raw` opens the file inside the lock (`WithItem`).
+- **Copy** resolves source and destination in its first critical section (`prepareCopy` runs a `copyPlan`), and keeps those paths for
+  its long unlocked data phase: a folder renamed meanwhile makes the commit fail, it never lands somewhere else. **Content save**
+  resolves at the start and checks again under the lock before publishing (`409 id_stale` if the item moved while the data was
+  written). `SetTimes` takes `nsMu` for a reference.
+- **Uploads**: `Storage.PlaceUploadByTarget` resolves the folder or file, applies `If-Match` and the conflict mode and renames in one
+  critical section (`placeUpload` got a `pick` hook for it). The session sidecar holds `parent_id`, `file_id`, `target_name` (and
+  an empty `dest_dir`); `handleResumeUpload` resolves again at the last chunk. A target that is gone (`not_found`, `in_trash`) drops
+  the session; `id_stale` / `index_rebuilding` keep it and its data (an empty chunk at the full offset finishes it later).
+- **The idempotency fingerprint needed no change**: it already hashes the query and the whole body, so the new fields are covered
+  (tested: a replay by ID returns the stored answer, the same key with another ID or name is `422`).
+- **Test hook** `TestHooks.IndexWalkLock` holds the rebuild walk so a test can keep the index not ready.
+- **Left out**: thumbnails, video, HLS and the upload status / abort routes (they have IDs of their own); `feed-catchup` (step 6).
+  A hard link's second name (index-only ID, shared mark) is `id_stale` on durable file systems, as the known limits already say.

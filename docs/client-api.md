@@ -52,11 +52,11 @@ Host: 192.0.2.10:8080
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
     "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin", "dir-seq",
     "tree-listing", "batch-stat",
-    "item-ids", "item-ids-durable"
+    "item-ids", "item-ids-durable", "ops-by-id"
   ]
 }
 ```
-`vault_id` and the two `item-ids` flags are present only while the server has its item index open (see 4.15). A client that sees a **different `vault_id`** than the one it stored for this server is talking to another storage folder (or to one whose index and marks were both lost): drop everything it keyed by item ID.
+`vault_id` and the flags `item-ids`, `item-ids-durable` and `ops-by-id` are present only while the server has its item index open (see 4.15 and 4.16). A client that sees a **different `vault_id`** than the one it stored for this server is talking to another storage folder (or to one whose index and marks were both lost): drop everything it keyed by item ID.
 
 #### Feature Flags Reference
 | Flag | Description |
@@ -91,6 +91,7 @@ Host: 192.0.2.10:8080
 | `batch-stat` | `POST /api/fs/stat` returns the metadata of up to 200 paths in one request. See 4.12. |
 | `item-ids` | (only while the item index is open) Every file and folder has a permanent, opaque `id`, and listings, properties, stat, search, tree, create/rename/cut/copy/upload answers and change-feed events carry it with the `parent_id`. `/api/ping` has `vault_id`. See 4.15. |
 | `item-ids-durable` | (only with `item-ids`, and only when the file system holds user extended attributes) The IDs are stored on the items themselves, so they survive the loss of the server's index. Without it they last as long as the index does. See 4.15. |
+| `ops-by-id` | (only while the item index is open) Every route that takes a `path` also takes the item's `id`; destinations take `dest_parent_id` + `name`, creations `parent_id` + `name`. The ID is turned into a path under the server's namespace lock, so a queued change lands wherever the item is now. See 4.16. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
@@ -921,7 +922,7 @@ Announced by `item-ids` (and `item-ids-durable`, below). A path changes whenever
 - An ID is an **opaque string** (today 13 lowercase letters and digits). Do not parse it, order it or assume a length. Files and folders share one ID space; the storage root has one too (`id` of `GET /api/fs/properties?path=/`).
 - An ID **never changes and is never handed out again**, not to a new item that takes the name of a deleted one. After a delete the ID is only remembered by the server (for 30 days) so that it cannot come back.
 - `/api/ping` has `vault_id`: the ID of the storage folder. If it differs from the one you stored, throw away everything keyed by item ID and list again.
-- IDs are **not yet accepted in requests**: every route still takes `path`. (`ops-by-id` and `feed-catchup` are not announced; do not send `id` fields.)
+- IDs are accepted in requests: see 4.16 (`ops-by-id`). (`feed-catchup` is not announced.)
 
 #### Where IDs appear
 | Answer | Fields |
@@ -962,6 +963,58 @@ The `ETag` of a listing covers every entry's `id` and `parent_id` as well as its
 - After a crash, or when the index is missing or from another storage folder, the server **walks the storage folder** in the background (a `lstat` and a `getxattr` per item) and settles duplicates: an ID found on two items (a `cp -a` made on the server) stays with the one it was first given to, the other gets a new ID. Paths work during the walk.
 - Changes made outside the API reach the feed through the rescan, with IDs (4.10). A tool that moves an item *and* drops its mark (a copy to another file system, `rsync` without `-X`) is a `remove` and an `add` with a new ID; so is a rename-over, and, on a file system without attributes, a move across file systems.
 
+### 4.16. Addressing Items by ID (`ops-by-id`)
+
+Announced by `ops-by-id` (only while `item-ids` is). A client that queued "rename item X" while it was offline can send exactly that: the server finds X wherever it is now, also when a folder above it was renamed or moved meanwhile (pCloud's `renamefile fileid / tofolderid / toname`). Without the flag, send paths as before; do not send the fields below.
+
+#### The rules
+- **Wherever a route takes `path`, it also takes `id`.** Sending both is `400 path_and_id`. The same holds for a destination: `dest_parent_id` (+ `name`) instead of `dest`, and `parent_id` (+ `name`) instead of `path` + `name` when something is created. An ID that is not shaped like one (13 lowercase letters and digits) is `400 invalid_id`; with `item-ids` off every ID is `400 ids_unsupported`.
+- **The ID is turned into a path inside the same critical section as the change**, under the namespace lock that serialises every namespace change. A rename of a folder above the item cannot slip in between, so the server never acts on a path that was already stale. (A read takes the lock for the lookup only.) A copy, which copies its data for a long time without the lock, resolves its IDs when it starts; a folder renamed during a big copy makes the commit fail instead of landing somewhere else.
+- **The server never acts on a guess.** It follows the item's parents in its index, then checks the disk: the item at that path must carry the ID (extended attribute) or, without `item-ids-durable`, be on the inode the index recorded. If not, the answer is `409 id_stale` and nothing was changed.
+- `If-Match`, `If-Dir-Seq` + `If-Dir-Epoch` and `Idempotency-Key` work exactly as with paths. The idempotency fingerprint covers the body and the query, so a repeat of the same request by ID returns the stored answer; the same key with another `id` is `422 idempotency_key_reuse`.
+
+#### Errors
+| Status | `code` | Meaning & what to do |
+|---|---|---|
+| `404` | `not_found` | No item has this ID, or it was deleted for good (its ID is retired). Drop it from your queue. |
+| `404` | `in_trash` | The item (or a folder above it) is in the trash. Restore it (`POST /api/fs/trash/restore` with the trash `id`) or drop the change. |
+| `409` | `id_stale` + `Retry-After: 5` | The index and the disk disagree about where the item is (a change made on the server machine that the periodic rescan has not seen yet, or a row that was lost). Nothing was changed. Retry later, or use the path. |
+| `503` | `index_rebuilding` + `Retry-After` | The server is rebuilding its index after a crash. Paths work meanwhile; retry the request by ID later. |
+| `400` | `ids_unsupported` | Item IDs are off on this server. |
+| `400` | `invalid_id` | The string is not shaped like an ID. |
+| `400` | `path_and_id` | The request named an item both by path and by ID. |
+| `400` | `not_a_directory` | A `dest_parent_id`/`parent_id` is a file. (`not_a_file`: an ID that must be a file, for `content` or an upload over a file, is a folder.) |
+| `400` | `invalid_name` | `name` is not a single file name (empty, `.`, `..`, or it contains `/`, `\` or NUL). |
+
+Never retry `id_stale` in a tight loop; wait at least `Retry-After`. Everything else about an error is as for a path (`403`, `409 destination_exists`, `412 etag_mismatch`, `412 dir_changed`, ...). Errors never contain a path of the server.
+
+#### Routes
+| Route | By ID |
+|---|---|
+| `GET /api/fs/list`, `/api/fs/properties`, `/api/fs/tree`, `/api/fs/search` (start folder) | `?id=`. `properties` answers the item with its current `path` (and `id`, `parent_id`, `dir_seq`). `list`, `tree`, `search` take a folder; the root's ID is the ID of `path=/`. |
+| `POST /api/fs/stat` | `{"ids": [...]}` instead of `paths` (max 200; not both). Each result has `id` and the current `path`; `exists:false` for an unknown or retired ID, plus `error` (`in_trash`, `id_stale`, `index_rebuilding`) when the item cannot be looked at. |
+| `GET /api/fs/raw?id=`, `GET /files/?id=`, `GET /api/fs/download?id=` (or `ids=a,b` / repeated `ids=` for an archive) | The file is opened inside the lookup's critical section, so a rename cannot slip in. Range, `ETag` and digest headers as for a path. |
+| `GET /api/fs/checksum?id=`, `GET /api/fs/content?id=` | `checksum` answers the current `path`. |
+| `POST /api/fs/content {"id","content"}`, `POST /api/fs/touch {"id","mtime_ms"}` | The file keeps its ID. A save whose item is renamed or moved while the data is written answers `409 id_stale` (nothing is published at the old path); send it again. |
+| `POST /api/fs/rename {"id","name"}` | `name` is the new name inside the folder the item is in **now**. Only `name`: to move the item to another folder use `cut`. Answers `new_path`, `id`, `parent_id`. |
+| `POST /api/fs/cut`, `POST /api/fs/copy` | Source: `id` (one) or `ids` (many) instead of `src` / `paths`. Destination: `dest_parent_id` instead of `dest`: the item goes **into** that folder. With `name` (one item only) the item gets that name there (`dest_parent_id/name`, which behaves as the path `dest` does: an existing folder of that name receives it, an existing file is `409 destination_exists` unless `overwrite`). The single form answers `id`, `parent_id` and the item's current `path`. The multi forms answer `moved` (the IDs moved), `failed` (`{"id","code","error"}` per item; `code` can be `not_found`, `in_trash`, `id_stale`, ...), `ids` (`{source id: id of the item now}`; for `copy` the new IDs) and `replaced_trash_ids` keyed by source ID. `If-Match` and `If-Dir-Seq` work on the single form only, as before. |
+| `POST /api/fs/trash {"id"}` (also `"permanent":true`), `POST` or `DELETE /api/fs/permanent` with `id` in the body or `?id=` | Here `id` is the **permanent item ID**. `POST /api/fs/trash/restore {"id"}` and `DELETE /api/fs/trash?id=` still take the **trash item's** `id` (the string `POST /api/fs/trash` answered in `item.id`). |
+| `POST /api/fs/new`, `/api/fs/mkdir {"parent_id","name"}` | Makes `name` inside the folder `parent_id`, which must exist (no folders are created on the way). Answers `path` (where it is now), `id`, `parent_id`, `item`. |
+| `POST /api/fs/upload`, `/api/fs/upload/resume` | Form fields (or query parameters) `parent_id` [+ `name`] instead of `path`/`dir`, or `id` to overwrite that file. See below. |
+
+Not covered: thumbnails, video streaming and HLS, `trash` listing, `upload/status` and `abort` (those take an upload or trash ID of their own). Use `GET /api/fs/properties?id=` to get the path for them.
+
+#### Uploads
+`parent_id` names the folder the file goes into; `name` (optional, one file) is the file's name there, else the name of the uploaded part. `id` names an **existing file to overwrite**, wherever it is now (its name is kept, `name` is refused, one file only); it keeps its ID like any upload over a file. `conflict` and `If-Match` work as for a path. The folder or file is found, checked and filled in one critical section when the file is placed.
+
+A **resumable upload** started this way keeps its target in the session: the sidecar holds `parent_id`/`id` and `name`, not a path, and resolves it **again when the last byte has arrived**. A folder renamed or moved between the chunks still gets the file; the answer's `filename` and the feed event say where it landed. If the target went away meanwhile, the final request fails with the same codes as above: `404 not_found` or `404 in_trash` (the session and the data are dropped), `409 id_stale` or `503 index_rebuilding` (the session and the data are **kept**; send an empty chunk at `Upload-Offset` = the size you uploaded after `Retry-After`).
+
+#### Batch
+`POST /api/fs/batch` ops take the same fields: `item_id` (the item), `parent_id` (the folder a `mkdir` makes its folder in), `dest_parent_id` and `name` (the new name for `rename`, or the name inside `dest_parent_id` for `cut`/`copy`). `id` stays your own operation id. Each op fails or succeeds on its own with the single route's `status` and `code` (`in_trash`, `id_stale`, `path_and_id`, ...), and `stop_on_error` skips the rest as before. An op's `key` replays by ID like a single request.
+
+#### Recommended client behaviour
+Queue changes with `id` (and `dest_parent_id`) for every item the server has told you about; use the path only for items that do not exist on the server yet, and replace your temporary local ID with the `id` of the answer (`mkdir`, `new`, `upload`) before sending changes that depend on it. On `404 not_found` drop the change, on `404 in_trash` ask the user, on `409 id_stale` / `503 index_rebuilding` retry after `Retry-After` (and, after several tries, fall back to the path you last knew).
+
 ---
 
 ## 5. WebDAV (removed)
@@ -995,7 +1048,12 @@ All error responses return a standardized JSON structure:
 | `401` | `bad_password` | Master password or token signature is invalid. |
 | `401` | `token_expired` | Session token has expired. Renew session via `POST /api/login`. |
 | `403` | `permission_denied`| Server filesystem permissions prevented reading or writing. |
-| `404` | `not_found` | File or folder does not exist at the specified path. |
+| `404` | `not_found` | File or folder does not exist at the specified path, or no item has the ID you sent (4.16). |
+| `404` | `in_trash` | `ops-by-id`: the item named by ID is in the trash (4.16). |
+| `409` | `id_stale` | `ops-by-id`: the server's index and the disk disagree about where the item is. Nothing was changed; retry after `Retry-After` or use the path (4.16). |
+| `503` | `index_rebuilding` | `ops-by-id`: the server is rebuilding its item index. Retry after `Retry-After`; paths work (4.16). |
+| `400` | `path_and_id` | The request named an item both by path and by ID (4.16). |
+| `400` | `invalid_id`, `ids_unsupported`, `not_a_directory`, `not_a_file`, `invalid_name` | `ops-by-id` input errors, see 4.16. |
 | `400` | `invalid_idempotency_key` | The `Idempotency-Key` header is empty, longer than 128 characters, or not visible ASCII. |
 | `400` | `too_many_ops` | A batch (4.13) holds more than 500 operations. Nothing ran. |
 | `413` | `request_too_large` | The body of a request that carries an `Idempotency-Key` is over 1 MiB. |
