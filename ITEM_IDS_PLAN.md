@@ -425,3 +425,40 @@ What differs from, or is added to, the plan text:
 - **Test hook** `TestHooks.IndexWalkLock` holds the rebuild walk so a test can keep the index not ready.
 - **Left out**: thumbnails, video, HLS and the upload status / abort routes (they have IDs of their own); `feed-catchup` (step 6).
   A hard link's second name (index-only ID, shared mark) is `id_stale` on durable file systems, as the known limits already say.
+
+### Step 6: catching up from the index (done)
+
+Feature `feed-catchup`, announced with `item-ids`. `internal/storage/itemids_catchup.go` (new), `Journal.Read` (`ReadResult.Stale`),
+`itemindex` (`ChangedSince`, `PurgeGoneSeq`, `ClearChangedSeq`, `Meta`/`SetMeta`), `internal/api/changes.go`, `docs/client-api.md` 4.10, the
+Contract text for the VaultDrive repo in `~/.cache/oversee/contract-step6.md`.
+
+Verified before building: `changed_seq` was never written (`SetChangedSeq` had no caller) and events are numbered only in
+`Journal.Append`, called from `emitEvent`. `Put` keeps an existing `changed_seq` when the new row carries none, so the many `Put`s that
+follow an event do not wipe it.
+
+How it is built: `emitEvent` calls `noteCatchup` right after `Append`: an event with an ID stamps its row (one `UPDATE`, no
+transaction), one without raises the floor to its seq. State is in the index's meta table: `catchup_epoch`, `catchup_floor`,
+`catchup_close_seq`, mirrored in `Storage.catch`. `OpenIndex` settles it (`catchupOpen`): another epoch than `catchup_epoch` clears
+every `changed_seq` and sets the floor to the journal seq; the same epoch with a journal seq different from `catchup_close_seq`
+(stored by `CloseIndex`, read before the index is detached; cleared again at open) raises the floor to the journal seq; the end of a
+rebuild walk raises it to the journal seq then; `PurgeGoneSeq` raises it to the highest `changed_seq` it deleted. `handleChanges`
+asks `Storage.Catchup` only when `catchup=1` AND the journal says the answer is a reset only because `since` is older than the ring
+(`ReadResult.Stale`: explicit equal epoch, not ahead).
+
+What differs from, or is added to, the spec:
+
+- **`epoch` must be given** for a catch-up (the ring accepts a missing one; a catch-up built on an assumed epoch is not safe).
+- **Events without an ID raise the floor only while the index is Ready**: during a walk the walk's end raises it past everything.
+- **A failed stamp** (`UPDATE` error) logs, degrades the index (next start walks) and raises the floor to that event's seq.
+- **`OpenJournal` after `OpenIndex`** re-settles the state (`catchupJournalReplaced`), for callers that open them in the other order.
+- **Floor is checked twice** (before and after the rows are read), so a floor raised during the query turns the answer into a `reset`.
+- **Paging**: `ChangedSince` reads `limit+1` rows and cuts back to the start of the group at the cut; a group larger than `limit`
+  is returned whole. (One event stamps one row, so groups of more than one row do not arise today.)
+- **Add events read the item from the disk** (`Lstat`) for size, mtime and ETag, because the row lags behind (an upload sets the mtime
+  after the row was written); the row's values are used when the file is not there.
+- **Root and rows without a whole chain**: the root is never listed; a live row whose chain does not reach the root is a `remove`
+  with an empty path. Index-only IDs and symbolic links: no events.
+- **Outside changes while the server is down** are not in the index's numbers (as they are not in the ring); the rescan reports what it
+  finds in watched folders after the restart. Stated in the docs as the same limit the ring has.
+- **Left out**: no `catchup` for `HEAD`/`wait` long-polls (a stale position never waits), no events for items below a trashed folder
+  whose own row is old (as specified).

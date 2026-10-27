@@ -52,11 +52,11 @@ Host: 192.0.2.10:8080
     "durable-writes", "resume-multipart", "damage-detection", "upload-takeover",
     "storage-limit", "changes-feed", "idempotency-key", "idempotency-persistent", "safe-replace", "trash-restore-info", "batch-ops", "event-origin", "dir-seq",
     "tree-listing", "batch-stat",
-    "item-ids", "item-ids-durable", "ops-by-id"
+    "item-ids", "item-ids-durable", "ops-by-id", "feed-catchup"
   ]
 }
 ```
-`vault_id` and the flags `item-ids`, `item-ids-durable` and `ops-by-id` are present only while the server has its item index open (see 4.15 and 4.16). A client that sees a **different `vault_id`** than the one it stored for this server is talking to another storage folder (or to one whose index and marks were both lost): drop everything it keyed by item ID.
+`vault_id` and the flags `item-ids`, `item-ids-durable`, `ops-by-id` and `feed-catchup` are present only while the server has its item index open (see 4.15, 4.16 and 4.10). A client that sees a **different `vault_id`** than the one it stored for this server is talking to another storage folder (or to one whose index and marks were both lost): drop everything it keyed by item ID.
 
 #### Feature Flags Reference
 | Flag | Description |
@@ -92,6 +92,7 @@ Host: 192.0.2.10:8080
 | `item-ids` | (only while the item index is open) Every file and folder has a permanent, opaque `id`, and listings, properties, stat, search, tree, create/rename/cut/copy/upload answers and change-feed events carry it with the `parent_id`. `/api/ping` has `vault_id`. See 4.15. |
 | `item-ids-durable` | (only with `item-ids`, and only when the file system holds user extended attributes) The IDs are stored on the items themselves, so they survive the loss of the server's index. Without it they last as long as the index does. See 4.15. |
 | `ops-by-id` | (only while the item index is open) Every route that takes a `path` also takes the item's `id`; destinations take `dest_parent_id` + `name`, creations `parent_id` + `name`. The ID is turned into a path under the server's namespace lock, so a queued change lands wherever the item is now. See 4.16. |
+| `feed-catchup` | (only while the item index is open) `GET /api/fs/changes?catchup=1` answers a position older than the 50,000 events the journal keeps from the item index (`catchup: true`) instead of `reset`, as long as the index can vouch for every change since. See 4.10. |
 | `changes-feed` | `GET /api/fs/changes` tells a client what changed in the storage folder after a sequence number, optionally holding the request until something does (long-poll). See 4.10. |
 
 ---
@@ -683,6 +684,7 @@ Authorization: Bearer <token>
 | `epoch` | The epoch you saw last (optional). If it differs from the server's, you get `reset: true`. |
 | `wait` | Seconds to hold the request when nothing newer exists. Default `0`, maximum `30` (larger values are cut to 30). It ends the moment an event arrives, or when you disconnect. |
 | `limit` | Maximum events per answer. Default `1000`, maximum `5000`. |
+| `catchup` | `1` (or `true`) asks for a catch-up from the item index instead of `reset` when `since` is only too old (`feed-catchup`, below). Without it nothing changes. |
 
 A value that is not a non-negative whole number answers `400` `invalid_request`.
 
@@ -734,6 +736,41 @@ A value that is not a non-negative whole number answers `400` `invalid_request`.
 Never reported: anything under `.trash` and `.cache`, upload and save temporary files, OS junk while `os-junk-filter` is on, and purging items that are already in the trash.
 
 **Treat every event as "refresh this path".** An `add` can name something you already know (a copy over an existing entry, or an event for a change your own listing already contains). A `remove` for something you do not have, or a `rename` whose `from` you do not know, is not an error. Applying the same event twice is harmless.
+
+#### Catching up from the index (`feed-catchup`)
+Announced by `feed-catchup` (only while `item-ids` is). Without it, a client whose `since` fell out of the ring (50,000 events) must list everything again. With `catchup=1` the server answers such a request from its item index: every item remembers the `seq` of the last event about it, so the server can name what changed after `since` without keeping the events.
+
+```http
+GET /api/fs/changes?since=412&epoch=9f2c0e5d7a3b4c1e8d6f5a4b3c2d1e0f&catchup=1&limit=1000 HTTP/1.1
+```
+```json
+{
+  "epoch": "9f2c0e5d7a3b4c1e8d6f5a4b3c2d1e0f",
+  "seq": 61780,
+  "catchup": true,
+  "events": [
+    {"seq": 40113, "op": "add", "path": "/Photos/2026/img.jpg", "id": "k3m5qz7a2vb4n", "parent_id": "q2w4e6r8t0y1u", "is_dir": false, "size": 2048, "mtime_ms": 1700000000123, "etag": "\"2048-1700000000123456789\""},
+    {"seq": 41002, "op": "remove", "path": "/Old/gone.txt", "id": "z7x5c3v1b9n2m", "parent_id": "a1s3d5f7g9h0j", "is_dir": false, "size": 7, "mtime_ms": 1699999999000}
+  ],
+  "reset": false,
+  "more": false
+}
+```
+When it is used: `catchup=1`, an explicit `epoch` equal to the server's, a `since` that is not ahead of the latest `seq` but older than the oldest event kept, and an index that can vouch for every change since (below). **Every other case is answered as before**: `reset: true` for another epoch, a `since` ahead of the server or below what the index can vouch for, or while the index is being rebuilt; the normal events when `since` is still inside the ring. Send `catchup=1` always if you like; it only matters when the answer would have been a `reset`.
+
+What the events are: one per item whose last change is after `since`, in the order of that change (`seq` of the event = the `seq` of the item's last event, so several changes to one item are one event), at most `limit`, and never cutting events with the same `seq` across two answers.
+- A live item is an **`add`** with its **current** `path`, `id`, `parent_id`, `is_dir`, `size`, `mtime_ms` and `etag` (files). It stands for add, change and rename alike.
+- An item that was deleted, trashed, found missing by the rescan, or is below such a folder, is a **`remove`** with its `id`, `parent_id` and the last path the server still knows for it (`path` may be empty when even that is gone). Items below a folder that was trashed or deleted are not listed one by one unless they changed on their own: the folder's `remove` covers them.
+- There is no `from`, no `from_parent_id`, no `origin`, and no events for what has no ID (symbolic links).
+- `seq` of the answer: when `more`, the `seq` of the last event; ask again with `since` = that. When nothing is left, the journal's `seq` read **before** the index was queried: continue with `since` = `seq` from the normal feed. You may get an event twice (once here, once from the ring); events are idempotent.
+
+What a client does with them (match by `id`, not by path):
+- An `add` of an item you know whose `path` or `parent_id` differs: the item (and, for a folder, everything below it) **moved or was renamed**. Rebase what you hold under it by ID. Children of a renamed folder get no event of their own.
+- An `add` of a **file** you know with another `etag`: its content changed; fetch it again.
+- An `add` of an item you do **not** know: new. For a **folder** also **list it** (`GET /api/fs/list?id=`): a copied or restored folder's children are not listed one by one.
+- A `remove`: drop the item by `id`. (A trashed item keeps its ID and can come back as an `add`.)
+
+When the index cannot vouch, the answer is `reset`. It cannot for positions before: an event it could not give an ID to (a symbolic link, a change seen while the index was being rebuilt), the end of a rebuild of the index after a crash, a run of the server without the index, and the deletion of rows retired more than 30 days ago. After such a point the server vouches again for positions at or after it. A new epoch starts afresh: `catchup` is only possible within one epoch.
 
 #### Long-poll loop
 ```
@@ -922,7 +959,7 @@ Announced by `item-ids` (and `item-ids-durable`, below). A path changes whenever
 - An ID is an **opaque string** (today 13 lowercase letters and digits). Do not parse it, order it or assume a length. Files and folders share one ID space; the storage root has one too (`id` of `GET /api/fs/properties?path=/`).
 - An ID **never changes and is never handed out again**, not to a new item that takes the name of a deleted one. After a delete the ID is only remembered by the server (for 30 days) so that it cannot come back.
 - `/api/ping` has `vault_id`: the ID of the storage folder. If it differs from the one you stored, throw away everything keyed by item ID and list again.
-- IDs are accepted in requests: see 4.16 (`ops-by-id`). (`feed-catchup` is not announced.)
+- IDs are accepted in requests: see 4.16 (`ops-by-id`). Positions older than the change journal's ring can be caught up from the index (`feed-catchup`, 4.10).
 
 #### Where IDs appear
 | Answer | Fields |
