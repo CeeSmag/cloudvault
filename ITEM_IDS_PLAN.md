@@ -375,7 +375,12 @@ What the code made different from, or added to, the plan text:
 - **Listings follow rule 7 too** (`settleCopy` in `itemids_answers.go`): a step-3 gap found on the way. A listing
   of a folder made with `cp -a` took the originals' IDs because `refAt` trusted the mark; an item whose mark is
   the ID of another inode that is still at its place now gets a new ID there as well.
-- **Not done / left out**: no `add` event when a *listing* (not the rescan) brings a lost row back (the listing
-  itself shows the item, and the folder is watched from then on, so the rescan has nothing to add); hard links made
-  outside get an index-only ID in the rescan, but a later listing of that name still reads the shared mark (step-3
-  behaviour, unchanged); no catching up from the index (step 6); no `ops-by-id` (step 5).
+- **Answers announce what they change** (review fix): a read (`refAt`, so listing, properties, stat, tree, search)
+  that meets a lost row, a live row whose old place is gone, or an item on a name held by another row used to revive,
+  move or displace the row silently, and the rescan's baseline (the listing) hid it from the feed. `arrivalOf` /
+  `announceArrival` now record `add` (lost, back), `rename` (moved) and, first, `remove` (name taken) under `nsMu`
+  after the row is written, through `emitAnswer`, which leaves the folder's listing in progress valid as the baseline.
+  A retired or trash ID found on a stranger gets a new ID (`settleCopy`).
+- **Not done / left out**: hard links made
+  outside get an index-only ID in the rescan, but a later listing of that name still reads the shared mark and moves the
+  row to it without an event (step-3 behaviour, unchanged: the one case the rule above does not cover); no catching up from the index (step 6); no `ops-by-id` (step 5).

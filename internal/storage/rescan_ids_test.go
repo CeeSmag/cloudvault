@@ -254,26 +254,108 @@ func TestRescanIDs_AMoveIntoAnUnwatchedFolderIsARemoveAndTheRowIsLostNotRetired(
 	requireIndexMatchesDiskAfterRescan(t, st, root)
 }
 
-func TestRescanIDs_ListingTheFolderItWentIntoBringsTheSameIDBack(t *testing.T) {
+func TestRescanIDs_ListingTheFolderItWentIntoAnnouncesTheItemBackWithTheSameID(t *testing.T) {
 	st, root := newIDStorage(t)
 	write(t, root, "w/a.txt", "aaa")
 	must(t, os.MkdirAll(filepath.Join(root, "u"), 0o755))
 	listed(t, st, "/w")
 	id := idOf(t, st, "/w/a.txt")
+	uID := dirIDOf(t, st, "/u")
+	st.ForgetListing("/u")
 
 	mv(t, root, "w/a.txt", "u/a.txt")
 	wantEvents(t, eventsAfter(t, st, func() { rescan(st) }), "remove /w/a.txt")
 
-	items, _, _, err := st.ListDir("/u", false, "", 0)
-	must(t, err)
+	// the listing brings the lost row back; the feed must say so, once
+	var items []storage.FileInfo
+	evs := eventsAfter(t, st, func() {
+		var err error
+		items, _, _, err = st.ListDir("/u", false, "", 0)
+		must(t, err)
+		rescan(st)
+	})
 	if len(items) != 1 || items[0].ID != id {
 		t.Fatalf("listing /u = %+v, want the item with its old id %s", items, id)
 	}
-	if row := rowOf(t, st, id); row.State != itemindex.StateLive || row.Name != "a.txt" {
+	ev := onlyEvent(t, evs)
+	if ev.Op != storage.OpAdd || ev.Path != "/u/a.txt" || ev.ID != id || ev.ParentID != uID {
+		t.Fatalf("event = %+v, want an add of /u/a.txt with the old id %s", ev, id)
+	}
+	if row := rowOf(t, st, id); row.State != itemindex.StateLive || row.Name != "a.txt" || row.ParentID != uID {
 		t.Fatalf("row after the listing = %+v", row)
 	}
-	// the listing is the baseline now: the rescan has nothing to add
+	requireEventsNameKnownIDs(t, st, evs)
+	// the listing is the baseline now and /u is watched: nothing more
 	wantEvents(t, eventsAfter(t, st, func() { rescan(st) }))
+	write(t, root, "u/later.txt", "l")
+	wantEvents(t, eventsAfter(t, st, func() { rescan(st) }), "add /u/later.txt")
+	requireIndexMatchesDiskAfterRescan(t, st, root)
+}
+
+func TestRescanIDs_ListingAMovedItemBeforeTheRescanIsOneRename(t *testing.T) {
+	for _, dir := range []bool{false, true} {
+		name := "file"
+		if dir {
+			name = "folder"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, root := newIDStorage(t)
+			if dir {
+				write(t, root, "w/a/c.txt", "ccc")
+			} else {
+				write(t, root, "w/a", "aaa")
+			}
+			must(t, os.MkdirAll(filepath.Join(root, "u"), 0o755))
+			listed(t, st, "/w")
+			if dir {
+				listed(t, st, "/w/a")
+			}
+			id, wID := idOf(t, st, "/w/a"), dirIDOf(t, st, "/w")
+			uID := dirIDOf(t, st, "/u")
+			st.ForgetListing("/u")
+
+			mv(t, root, "w/a", "u/a")
+			var items []storage.FileInfo
+			evs := eventsAfter(t, st, func() {
+				var err error
+				items, _, _, err = st.ListDir("/u", false, "", 0)
+				must(t, err)
+				rescan(st)
+				rescan(st)
+			})
+			if len(items) != 1 || items[0].ID != id {
+				t.Fatalf("listing /u = %+v, want the item with its id %s", items, id)
+			}
+			ev := onlyEvent(t, evs)
+			if ev.Op != storage.OpRename || ev.Path != "/u/a" || ev.From != "/w/a" || ev.ID != id || ev.ParentID != uID || ev.FromParentID != wID || ev.IsDir != dir {
+				t.Fatalf("event = %+v, want one rename of %s from /w/a to /u/a", ev, id)
+			}
+			requireEventsNameKnownIDs(t, st, evs)
+			requireIndexMatchesDiskAfterRescan(t, st, root)
+		})
+	}
+}
+
+func TestRescanIDs_ListingAFolderThatReplacedAFileAnnouncesBoth(t *testing.T) {
+	st, root := newIDStorage(t)
+	write(t, root, "d/f.txt", "the first version")
+	listed(t, st, "/d")
+	oldID, dirID := idOf(t, st, "/d/f.txt"), idOf(t, st, "/d")
+
+	write(t, root, "d/f.txt.swp", "the second version, longer")
+	mv(t, root, "d/f.txt.swp", "d/f.txt")
+	var items []storage.FileInfo
+	evs := eventsAfter(t, st, func() {
+		var err error
+		items, _, _, err = st.ListDir("/d", false, "", 0)
+		must(t, err)
+		rescan(st)
+	})
+	wantEvents(t, evs, "remove /d/f.txt", "add /d/f.txt")
+	if evs[0].ID != oldID || evs[0].ParentID != dirID || evs[1].ID == oldID || evs[1].ID != items[0].ID || evs[1].ParentID != dirID {
+		t.Fatalf("events = %+v / %+v, listing %+v", evs[0], evs[1], items)
+	}
+	requireEventsNameKnownIDs(t, st, evs)
 	requireIndexMatchesDiskAfterRescan(t, st, root)
 }
 

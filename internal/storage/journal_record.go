@@ -83,11 +83,19 @@ func eventFor(op, rel string, info os.FileInfo) ChangeEvent {
 
 // emit stores one event. It runs after the filesystem operation succeeded and
 // before the caller answers its client.
-func (s *Storage) emit(ev ChangeEvent) {
+func (s *Storage) emit(ev ChangeEvent) { s.emitEvent(ev, true) }
+
+// emitAnswer stores an event that an answer to a read (a listing, properties)
+// had to announce: the read found an item that came back or moved without the
+// feed knowing. The answer being made already shows it, so the folder's listing
+// in progress stays valid as the rescan's baseline.
+func (s *Storage) emitAnswer(ev ChangeEvent) { s.emitEvent(ev, false) }
+
+func (s *Storage) emitEvent(ev ChangeEvent, touch bool) {
 	// Cached listings go first: a reader that sees this event's seq must not
 	// still be told that its listing is unchanged.
 	s.invalidateForEvent(ev)
-	s.applySnapshots(ev) // so the rescan does not find this change again
+	s.applySnapshots(ev, touch) // so the rescan does not find this change again
 	ev = s.Journal().Append(ev)
 	if ev.Op == OpRename && ev.From != "" {
 		s.dirSeq.note(ev.Seq, ev.Path, ev.From)

@@ -55,7 +55,9 @@ func (s *Storage) refAt(x *itemindex.Index, full string) ItemRef {
 		return ItemRef{}
 	}
 	id = s.settleCopy(x, full, id)
+	arr := s.arrivalOf(x, full, id)
 	s.idxPlaceAs(full, id)
+	s.announceArrival(arr, full, id)
 	if row, found, err := x.Get(id); err == nil && found && row.State == itemindex.StateLive {
 		return ItemRef{ID: id, ParentID: row.ParentID}
 	}
@@ -69,7 +71,14 @@ func (s *Storage) refAt(x *itemindex.Index, full string) ItemRef {
 // rescan has not seen yet, a second name of a hard link.
 func (s *Storage) settleCopy(x *itemindex.Index, full, id string) string {
 	row, found, err := x.Get(id)
-	if err != nil || !found || row.State != itemindex.StateLive {
+	if err != nil || !found {
+		return id
+	}
+	if row.State == itemindex.StateGone || row.State == itemindex.StateTrash {
+		// retired, or the trash's: a stranger that carries a copied mark
+		return s.idxTagFresh(full)
+	}
+	if row.State != itemindex.StateLive {
 		return id
 	}
 	if row.Name == filepath.Base(full) && row.ParentID == s.itemID(x, filepath.Dir(full), false) {
@@ -86,6 +95,78 @@ func (s *Storage) settleCopy(x *itemindex.Index, full, id string) string {
 		return s.idxTagFresh(full)
 	}
 	return id
+}
+
+// An answer that reads (a listing, properties, stat, tree, search) may meet an
+// item the index has down somewhere else: one that came back from lost, one
+// that was moved outside the API and not seen by the rescan yet, one that took
+// the name of another. It writes the row, which changes what the index says, so
+// it must also say it in the feed (the rescan would not: the listing is the
+// baseline it compares with). The caller holds nsMu; the row is written before
+// the event, as everywhere.
+type arrival struct {
+	back       bool // a lost row, or one whose old place cannot be told, is live again
+	moved      bool // the item is gone from its old place
+	fromRel    string
+	fromParent string
+	parentID   string
+	replaced   *itemindex.Item // the live row that held the name
+}
+
+// arrivalOf works out what placing id at full will change. It writes nothing
+// but the row of the folder above, if that was missing.
+func (s *Storage) arrivalOf(x *itemindex.Index, full, id string) (a arrival) {
+	a.parentID = s.dirRow(x, filepath.Dir(full))
+	if a.parentID == "" {
+		return a
+	}
+	if occ, ok, err := x.Child(a.parentID, filepath.Base(full)); err == nil && ok && occ.ID != id {
+		a.replaced = &occ
+	}
+	row, found, err := x.Get(id)
+	if err != nil || !found {
+		return a
+	}
+	switch {
+	case row.State == itemindex.StateLost:
+		a.back = true
+	case row.State == itemindex.StateLive && (row.ParentID != a.parentID || row.Name != filepath.Base(full)):
+		rel, there, known := s.rowStillThere(x, row)
+		switch {
+		case there: // a second name of a hard link: the row stays as step 3 had it
+		case known:
+			a.moved, a.fromRel, a.fromParent = true, rel, row.ParentID
+		default:
+			a.back = true
+		}
+	}
+	return a
+}
+
+// announceArrival records the events for arr after the row was written: a
+// remove of the item whose name was taken, then an add (back) or a rename
+// (moved) of the item that arrived.
+func (s *Storage) announceArrival(a arrival, full, id string) {
+	if a.parentID == "" || (!a.back && !a.moved && a.replaced == nil) {
+		return
+	}
+	rel, ok := s.journalPath(full)
+	if !ok {
+		return
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return
+	}
+	if r := a.replaced; r != nil {
+		s.emitAnswer(ChangeEvent{Op: OpRemove, Path: rel, IsDir: r.IsDir, Size: r.Size, MtimeMs: r.MtimeNs / 1e6, ID: r.ID, ParentID: a.parentID})
+	}
+	ev := eventFor(OpAdd, rel, info)
+	ev.ID, ev.ParentID = id, a.parentID
+	if a.moved {
+		ev.Op, ev.From, ev.FromParentID = OpRename, a.fromRel, a.fromParent
+	}
+	s.emitAnswer(ev)
 }
 
 // knownRef answers from the item's ID and the index, without writing: the item

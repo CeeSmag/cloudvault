@@ -209,13 +209,17 @@ func (sn *snapshots) moveTreeLocked(from, to string) {
 // applySnapshots brings the snapshots up to date with a journaled change, so
 // that the next rescan does not report it again. It runs before the event is
 // numbered, like the cache invalidation.
-func (s *Storage) applySnapshots(ev ChangeEvent) {
+//
+// touch says the change may be newer than a listing that is being made right now
+// (every change but the ones a listing announces itself, see emitAnswer): such
+// a listing then does not become the folder's baseline.
+func (s *Storage) applySnapshots(ev ChangeEvent, touch bool) {
 	sn := &s.snap
 	sn.mu.Lock()
 	sn.gen++
 	gen := sn.gen
 	for _, p := range []string{ev.Path, ev.From} {
-		if p != "" {
+		if p != "" && touch {
 			sn.touchLocked(parentDir(p), gen)
 			if ev.IsDir {
 				sn.touchLocked(p, gen)
