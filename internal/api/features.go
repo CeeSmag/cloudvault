@@ -27,7 +27,11 @@ const featureIdempotencyPersistent = "idempotency-persistent"
 // featureOpsByID is announced with it: every route that takes a path also takes
 // the item's id (`id`, `dest_parent_id`, `parent_id`, `ids`), resolved under the
 // namespace lock.
+//
+// featureFeedCatchup is announced with them: GET /api/fs/changes?catchup=1 can
+// answer a position older than the journal's ring from the index.
 const (
+	featureFeedCatchup    = "feed-catchup"
 	featureOpsByID        = "ops-by-id"
 	featureItemIDs        = "item-ids"
 	featureItemIDsDurable = "item-ids-durable"

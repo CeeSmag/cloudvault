@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 )
 
@@ -22,6 +23,9 @@ type changesResponse struct {
 	Events []storage.ChangeEvent `json:"events"`
 	Reset  bool                  `json:"reset"`
 	More   bool                  `json:"more"`
+	// Catchup marks an answer made from the item index for a position older
+	// than the journal's ring (`feed-catchup`, opt-in with catchup=1).
+	Catchup bool `json:"catchup,omitempty"`
 }
 
 // intParam reads an optional non-negative integer query parameter. ok is false
@@ -88,6 +92,20 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 
 	j := s.storage.Journal()
 	res := j.Read(since, epoch, limit)
+	if res.Stale && queryFlag(r, "catchup") {
+		// Only because the position is older than the ring: the index may be able
+		// to say what changed since (it answers nothing it cannot vouch for).
+		caught, ok, err := s.storage.Catchup(epoch, sinceVal, res.Seq, limit)
+		if err != nil {
+			diag.LogWarn("SYSTEM", "Change feed catch-up failed, answering reset: %v", err)
+		} else if ok {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(changesResponse{
+				Epoch: res.Epoch, Seq: caught.Seq, Events: caught.Events, More: caught.More, Catchup: true,
+			})
+			return
+		}
+	}
 	if hasSince && !res.Reset && len(res.Events) == 0 && wait > 0 {
 		if !j.AcquireWaiter() {
 			WriteRateLimited(w, r, time.Second, "Too many clients are waiting for changes. Try again shortly.")
