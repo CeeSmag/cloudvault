@@ -97,8 +97,14 @@ func (s *Storage) emitEvent(ev ChangeEvent, touch bool) {
 	// still be told that its listing is unchanged.
 	s.invalidateForEvent(ev)
 	s.applySnapshots(ev, touch) // so the rescan does not find this change again
+	// numbered and stamped as one step for a catch-up (see catchupState.stampMu)
+	s.catch.stampMu.Lock()
 	ev = s.Journal().Append(ev)
+	if h := s.hooks.Load(); h != nil && h.AfterEventNumbered != nil {
+		h.AfterEventNumbered(ev)
+	}
 	s.noteCatchup(ev) // the item's row remembers this seq (feed-catchup)
+	s.catch.stampMu.Unlock()
 	if ev.Op == OpRename && ev.From != "" {
 		s.dirSeq.note(ev.Seq, ev.Path, ev.From)
 	} else {

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"cloudvault/internal/storage"
 )
@@ -355,5 +357,73 @@ func TestCatchup_OrdinaryOperationsKeepItAvailable(t *testing.T) {
 	}
 	if ev := got[e.idOfPath("/e/up.txt")]; ev.Op != "add" || ev.Path != "/e/up.txt" || ev.Size != 11 {
 		t.Errorf("up.txt: %+v", ev)
+	}
+}
+
+// An event is numbered and then its row is stamped. A catch-up that runs in
+// between must not answer a seq at or past the event while the row still has its
+// old number, or the client continues from the ring after the event and never
+// hears about the change.
+func TestCatchup_NeverAnswersPastAnEventWhoseRowIsNotStampedYet(t *testing.T) {
+	e := newCatchupEnv(t, 3)
+	e.ok("POST", "/api/fs/new", `{"path":"/","name":"x.txt","type":"file","content":"x"}`)
+	x := e.idOfPath("/x.txt")
+	epoch, since := e.here()
+	for i := range 5 { // the position is out of the ring
+		e.ok("POST", "/api/fs/new", fmt.Sprintf(`{"path":"/","name":"f%d.txt","type":"file"}`, i))
+	}
+
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.store.SetTestHooks(&storage.TestHooks{AfterEventNumbered: func(ev storage.ChangeEvent) {
+		if ev.ID == x {
+			once.Do(func() { close(reached) })
+			<-release
+		}
+	}})
+	done := make(chan struct{})
+	go func() { // the rename of x is numbered, then waits before its row is stamped
+		defer close(done)
+		e.do("POST", "/api/fs/rename", fmt.Sprintf(`{"id":%q,"name":"y.txt"}`, x), nil)
+	}()
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the event was never numbered")
+	}
+	_, numbered := e.here() // the seq of the rename
+
+	answer := make(chan catchAnswer, 1)
+	go func() {
+		answer <- e.catchup(fmt.Sprintf("?since=%d&epoch=%s&catchup=1", since, epoch))
+	}()
+	select {
+	case a := <-answer: // it did not wait: it must not claim to know the rename
+		checkCatchupAnswer(t, a, x, numbered)
+	case <-time.After(150 * time.Millisecond): // it waits for the stamp
+	}
+	close(release)
+	<-done
+	select {
+	case a := <-answer:
+		checkCatchupAnswer(t, a, x, numbered)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the catch-up never answered")
+	}
+}
+
+func checkCatchupAnswer(t *testing.T, a catchAnswer, id string, numbered int64) {
+	t.Helper()
+	if a.Reset {
+		return // a reset is always safe
+	}
+	for _, ev := range a.Events {
+		if ev.ID == id && ev.Path == "/y.txt" {
+			return
+		}
+	}
+	if a.Seq >= numbered {
+		t.Fatalf("answered seq %d (the rename is %d) without the renamed item: %s", a.Seq, numbered, summary(a.Events))
 	}
 }

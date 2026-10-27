@@ -46,9 +46,13 @@ const (
 
 // catchupState is the part of Storage that belongs to the catch-up.
 type catchupState struct {
-	mu    sync.Mutex
-	epoch string // the journal epoch the row numbers belong to
-	floor int64
+	// stampMu makes "numbered" and "stamped" one step for a reader: emitEvent
+	// holds it from Journal.Append until the row has its seq, and Catchup reads
+	// the journal seq under it. Lock order: nsMu, stampMu, mu, the index's lock.
+	stampMu sync.Mutex
+	mu      sync.Mutex
+	epoch   string // the journal epoch the row numbers belong to
+	floor   int64
 }
 
 // catchupOpen settles the catch-up state when the index is opened. The journal
@@ -165,10 +169,12 @@ type CatchupResult struct {
 
 // Catchup answers a client whose position since is older than the journal's
 // ring from the index: one event per item that changed after since, in the
-// order of its last change. journalSeq is the journal's seq read before the call
-// (the answer's Seq when nothing is left). ok is false when the index cannot
+// order of its last change. The answer's Seq when nothing is left is the
+// journal's seq read here, before the rows, under stampMu: every event up to it
+// has its row stamped, so a client that continues from the ring after it misses
+// nothing. ok is false when the index cannot
 // answer: IDs off, a rebuild running, another epoch, or since below the floor.
-func (s *Storage) Catchup(epoch string, since, journalSeq int64, limit int) (res CatchupResult, ok bool, err error) {
+func (s *Storage) Catchup(epoch string, since int64, limit int) (res CatchupResult, ok bool, err error) {
 	x := s.ix()
 	if x == nil || !x.Ready() {
 		return CatchupResult{}, false, nil
@@ -179,6 +185,9 @@ func (s *Storage) Catchup(epoch string, since, journalSeq int64, limit int) (res
 	if !s.catchupCan(epoch, since) {
 		return CatchupResult{}, false, nil
 	}
+	s.catch.stampMu.Lock()
+	_, journalSeq := s.Journal().State()
+	s.catch.stampMu.Unlock()
 	rows, more, err := x.ChangedSince(since, limit)
 	if err != nil {
 		return CatchupResult{}, false, err

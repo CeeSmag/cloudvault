@@ -95,7 +95,7 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	if res.Stale && queryFlag(r, "catchup") {
 		// Only because the position is older than the ring: the index may be able
 		// to say what changed since (it answers nothing it cannot vouch for).
-		caught, ok, err := s.storage.Catchup(epoch, sinceVal, res.Seq, limit)
+		caught, ok, err := s.storage.Catchup(epoch, sinceVal, limit)
 		if err != nil {
 			diag.LogWarn("SYSTEM", "Change feed catch-up failed, answering reset: %v", err)
 		} else if ok {

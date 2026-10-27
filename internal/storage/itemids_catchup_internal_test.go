@@ -131,10 +131,10 @@ func TestCatchup_AnEventWithoutAnIDRaisesTheFloor(t *testing.T) {
 	if f := st.catchupFloorForTest(); f != seq {
 		t.Fatalf("floor = %d after a lower raise", f)
 	}
-	if _, ok, err := st.Catchup(st.catchupEpochForTest(), seq-1, seq, 10); ok || err != nil {
+	if _, ok, err := st.Catchup(st.catchupEpochForTest(), seq-1, 10); ok || err != nil {
 		t.Fatalf("answered below the floor: %v %v", ok, err)
 	}
-	if _, ok, err := st.Catchup(st.catchupEpochForTest(), seq, seq, 10); !ok || err != nil {
+	if _, ok, err := st.Catchup(st.catchupEpochForTest(), seq, 10); !ok || err != nil {
 		t.Fatalf("refused at the floor: %v %v", ok, err)
 	}
 }

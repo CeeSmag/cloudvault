@@ -462,3 +462,7 @@ What differs from, or is added to, the spec:
   finds in watched folders after the restart. Stated in the docs as the same limit the ring has.
 - **Left out**: no `catchup` for `HEAD`/`wait` long-polls (a stale position never waits), no events for items below a trashed folder
   whose own row is old (as specified).
+- **Review fix: numbered and stamped are one step for a catch-up.** `emitEvent` holds `catchupState.stampMu` from `Journal.Append` until the
+  row has its `changed_seq`, and `Catchup` reads the journal seq itself under that mutex before it queries the rows (the `journalSeq`
+  argument is gone), so an answer never has a `seq` at or past an event whose row is not stamped yet. Lock order: `nsMu`, `stampMu`,
+  `catch.mu`, the index's write lock. Test hook `TestHooks.AfterEventNumbered` pauses an event between the two.

@@ -24,6 +24,9 @@ type TestHooks struct {
 	// IndexWalkLock runs before the item index walk takes the namespace lock
 	// for a batch (a test holds the walk here to keep the index not ready).
 	IndexWalkLock func()
+	// AfterEventNumbered runs in emitEvent between the numbering of an event and
+	// the stamping of its row (a test holds the event here).
+	AfterEventNumbered func(ev ChangeEvent)
 }
 
 // SetTestHooks installs hooks (nil removes them). Call it before the storage is
