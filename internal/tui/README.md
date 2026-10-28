@@ -110,11 +110,25 @@ Terminal Window (cols × rows)
 | `diagnostics.go` | Option `[16] Diagnostics & Logs` sub-view (`DiagSubView`), live logs/streams sub-view (`TextPageSubView`), `InfoModal` (`ModalDoctor`, `ModalErrors`, `ModalExport`) |
 | `danger.go` | Options `[17] Reset All Settings` and `[99] Uninstall CloudVault` + post-reset hook (`HandleDangerResult`) |
 
+### Test Suite Files (`internal/tui/*_test.go` & `addons/*_test.go`)
+
+| File | Purpose |
+| :--- | :--- |
+| `main_test.go` | `TestMain` sandbox setup (isolates `HOME`/`XDG_CONFIG_HOME` to a temp dir and blocks real `sudo`/`systemctl`/`ufw` calls) |
+| `addons_init_test.go` | Blank-imports `cloudvault/internal/tui/addons` so engine tests run with all add-ons registered |
+| `fake_test.go` | In-memory `fakeBackend` implementation and test driver helpers (`newBTTest`, `btPress`, `btGoto`, `btPlain`, `btFrameOf`) |
+| `guard_test.go` | Architectural boundary tests (`TestBTEngineIsIndependentOfAddons`, `TestBTUniversalAddonsAreProjectIndependent`, `TestBTRunsNoPrivilegedCommandsItself`) |
+| `flow_test.go` | End-to-end user flows, page/panel navigation, number jumping, modals, and `[19]` 4-directional spacing slider tests |
+| `render_test.go` | Frame geometry checks from `1×1` to `200×60`, 1–4 section layouts, badge alignment, and dynamic add-on registration tests |
+| `widgets_test.go` | Unit tests for meters (`btMeter`), braille graphs (`btBraille`), choice rows (`btChoiceRows`), sliders (`btSliderBar`), and log wrapping (`btLogRows`) |
+| `storage_test.go`, `trash_test.go`, `junk_test.go`, `restart_test.go`, `selfheal_test.go`, `backend_test.go`, `run_test.go`, `browser_test.go`, `service_client_test.go` | Domain-specific modal, self-healing, restart, and backend unit tests |
+| `addons/addons_test.go` | Direct unit tests for the `internal/tui/addons` package |
+
 ---
 
 ## 4. Current Dashboard Pages, Sections & Options
 
-The dashboard currently defines **3 pages** in `m.dashPages()` (`internal/tui/sections.go`):
+The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/monitor.go`, with a matching fallback in `internal/tui/sections.go`):
 
 ### Page 1: `Monitor` (`btDashMonitor`)
 - **Layout**: `LayoutColumns` (2 side-by-side live telemetry panels; falls back to stacked/summary on narrow terminals)
@@ -358,13 +372,13 @@ type ResultModal interface {
 }
 ```
 
-- **For simple text/password input, Y/N confirmation, or typed phrase confirmation**, reuse the built-in modals in `addons/prompts.go`:
+- **For simple text/password input, Y/N confirmation, or typed phrase confirmation**, reuse the universal modals in `addons/universal/prompts.go` (re-exported in `addons/prompts.go`):
   - `OpenEdit(m, &EditModal{Key: tui.SetListen, Title: "...", Current: "...", Help: "...", Secret: false})`
   - `OpenConfirm(m, &ConfirmModal{Title: "...", Lines: []string{"..."}, Accept: "Confirm", Action: func(m *tui.Model) tea.Cmd { ... }})`
   - `OpenTyped(m, &TypedModal{Title: "...", Lines: []string{"..."}, Word: "RESET", Prompt: "...", Action: func(m *tui.Model) tea.Cmd { ... }})`
-- **For a custom interactive modal** (like `SectionGapModal` in `addons/theme.go` or `UploadWorkersModal` in `addons/workers.go`):
-  1. Add a `btModalKind` constant in `dashboard.go` and export it in `engine_api.go`.
-  2. Implement `Kind()`, `HandleKey(m, msg)`, and `Render(m, cols, rows)` in `internal/tui/addons/`.
+- **For a custom interactive modal** (like `SectionGapModal` in `addons/universal/theme.go` or `UploadWorkersModal` in `addons/workers.go`):
+  1. Define a modal kind ID with `var ModalMyPopup = tui.NewModalKind(100)` (no need to edit `dashboard.go`).
+  2. Implement `Kind()`, `HandleKey(m, msg)`, and `Render(m, cols, rows)` in `internal/tui/addons/`, using `tui.ChoiceRows(...)` for numbered option lists or `tui.SliderBar(...)` for discrete sliders.
   3. Open it from any option's `run` callback via `m.OpenModal(&MyModal{...})` and close it via `m.CloseModal()`.
 
 ---
