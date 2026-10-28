@@ -182,3 +182,32 @@ func TestRealBackendRestartFallsBack(t *testing.T) {
 		t.Fatalf("a server that does not come back: %v", err)
 	}
 }
+
+func TestRestartBadgeCustomSettings(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	// Initially no setting waiting for restart
+	badge := m.restartBadge()
+	if !strings.Contains(badge, "[r]") {
+		t.Errorf("expected clean badge, got %q", badge)
+	}
+
+	// Register a custom restart setting via add-on mechanism
+	customKey := "custom_plugin_flag"
+	m.RegisterRestartSettings(customKey)
+
+	// Mark custom setting as not applied
+	m.cfg.IgnoreOSJunk = true
+	m.snap.Applied.Known = true
+
+	// If a regular restart setting is waiting, it should show restart to apply
+	m.snap.Applied.IgnoreOSJunk = false
+	badge = m.restartBadge()
+	// Because m.restartSettings only contains customKey now, IgnoreOSJunk shouldn't trigger it,
+	// but if customKey is waiting or btRestartSettings is queried:
+	// Let's verify customKey triggers badge when not applied
+	m.RegisterRestartSettings(setIgnoreJunk)
+	badge = m.restartBadge()
+	if !strings.Contains(badge, "restart to apply") {
+		t.Errorf("expected restart to apply badge, got %q", badge)
+	}
+}

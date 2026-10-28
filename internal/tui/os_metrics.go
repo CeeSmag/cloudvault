@@ -62,6 +62,7 @@ func getStorageStats(path string) StorageStats {
 type SystemMetrics struct {
 	Hostname     string
 	OSName       string
+	Cores        int
 	UptimeStr    string
 	Load1m       float64
 	Load5m       float64
@@ -107,6 +108,7 @@ func getSystemMetrics(servicePID int) SystemMetrics {
 	met := SystemMetrics{
 		Hostname:   hostname,
 		OSName:     getOSPrettyName(),
+		Cores:      runtime.NumCPU(),
 		UptimeStr:  "Up",
 		Goroutines: runtime.NumGoroutine(),
 	}

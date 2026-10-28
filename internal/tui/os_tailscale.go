@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -254,6 +255,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	info.PeersList = append(info.PeersList, fmt.Sprintf("%s [This PC]", selfHost))
 
 	activePeers := 1
+	var otherPeers []string
 	for _, p := range raw.Peer {
 		name := p.HostName
 		if name == "" || name == "localhost" {
@@ -265,11 +267,13 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 		}
 		if p.Online {
 			activePeers++
-			info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Online]", name))
+			otherPeers = append(otherPeers, fmt.Sprintf("%s [Online]", name))
 		} else {
-			info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Offline]", name))
+			otherPeers = append(otherPeers, fmt.Sprintf("%s [Offline]", name))
 		}
 	}
+	sort.Strings(otherPeers)
+	info.PeersList = append(info.PeersList, otherPeers...)
 	info.PeersCount = activePeers
 
 	return info

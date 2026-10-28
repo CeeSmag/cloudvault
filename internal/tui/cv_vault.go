@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"cloudvault/internal/storage"
@@ -26,9 +27,13 @@ type vaultUsage struct {
 
 // storageFor opens the storage folder the way the server does.
 func storageFor(cfg *Config) (*storage.Storage, error) {
+	trashDir := strings.TrimSpace(cfg.TrashDir)
+	if trashDir != "" {
+		trashDir = resolveStorageDir(trashDir)
+	}
 	st, err := storage.New(storage.Options{
 		RootDir:      resolveStorageDir(cfg.StorageDir),
-		TrashDir:     cfg.TrashDir,
+		TrashDir:     trashDir,
 		TrashTTLDays: cfg.TrashTTLDays,
 		IgnoreOSJunk: cfg.IgnoreOSJunk,
 	})

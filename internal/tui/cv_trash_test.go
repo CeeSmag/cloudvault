@@ -228,3 +228,18 @@ func TestBTBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageForDefaultTrash(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.StorageDir = root
+	cfg.TrashDir = "" // Empty should default cleanly without path resolving bugs
+	st, err := storageFor(cfg)
+	if err != nil {
+		t.Fatalf("storageFor failed with empty TrashDir: %v", err)
+	}
+	expectedTrash := filepath.Join(root, ".trash")
+	if st.TrashDir() != expectedTrash {
+		t.Errorf("got trash dir %q, want %q", st.TrashDir(), expectedTrash)
+	}
+}

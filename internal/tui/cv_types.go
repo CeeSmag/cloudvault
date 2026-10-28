@@ -141,8 +141,10 @@ func resetAllSettingsFiles() error {
 
 func listTrashItems() ([]TrashItem, error) {
 	cfg := loadConfig()
-	trashDir := cfg.TrashDir
-	if trashDir == "" {
+	trashDir := strings.TrimSpace(cfg.TrashDir)
+	if trashDir != "" {
+		trashDir = resolveStorageDir(trashDir)
+	} else {
 		trashDir = filepath.Join(resolveStorageDir(cfg.StorageDir), ".trash")
 	}
 	entries, err := os.ReadDir(trashDir)

@@ -282,3 +282,19 @@ func TestBTStorageBadge(t *testing.T) {
 		t.Errorf("room = %d, want the free space minus the reserve", room)
 	}
 }
+
+func TestStorageProblem(t *testing.T) {
+	tmp := t.TempDir()
+	if prob := storageProblem(""); prob != "not set" {
+		t.Errorf("empty dir should be 'not set', got %q", prob)
+	}
+	if prob := storageProblem("   "); prob != "not set" {
+		t.Errorf("whitespace dir should be 'not set', got %q", prob)
+	}
+	if prob := storageProblem(tmp); prob != "" {
+		t.Errorf("valid temp dir should have no problem, got %q", prob)
+	}
+	if prob := storageProblem(tmp + "/nonexistent"); prob != "folder missing" {
+		t.Errorf("missing dir should be 'folder missing', got %q", prob)
+	}
+}

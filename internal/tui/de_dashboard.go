@@ -467,7 +467,7 @@ func (m *btModel) dashHeader(cols int) string {
 	segs := []btSegment{
 		{text: stWhite.Render(title), prio: 100},
 		{text: stCyan.Render(met.Hostname), prio: 60},
-		{text: stMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.CloudThreads, 0))), prio: 20},
+		{text: stMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.Cores, 1))), prio: 20},
 		{text: stMuted.Render(fmt.Sprintf("Load: %.2f", met.Load1m)), prio: 40},
 		{text: stGreen.Render(m.clock()), prio: 80},
 	}

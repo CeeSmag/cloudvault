@@ -127,9 +127,18 @@ func runFullUninstall(cfg *Config, deleteStorage bool) {
 	}
 
 	if deleteStorage {
-		if absPath, err := filepath.Abs(cfg.StorageDir); err == nil {
-			_ = os.RemoveAll(absPath)
-			fmt.Printf("  %s✓ Root storage directory permanently deleted: %s%s\n", colRed, absPath, ansiReset)
+		storageDir := strings.TrimSpace(cfg.StorageDir)
+		if storageDir == "" {
+			fmt.Printf("  %s⚠ No root storage directory configured; skipping storage deletion.%s\n", colYellow, ansiReset)
+		} else {
+			absPath := resolveStorageDir(storageDir)
+			home := getUserHome()
+			if absPath == "" || absPath == "/" || absPath == "." || (home != "" && absPath == home) || (homeDir != "" && absPath == homeDir) {
+				fmt.Printf("  %s⚠ Root storage directory points to a protected system path (%s); skipping deletion for safety.%s\n", colYellow, absPath, ansiReset)
+			} else {
+				_ = os.RemoveAll(absPath)
+				fmt.Printf("  %s✓ Root storage directory permanently deleted: %s%s\n", colRed, absPath, ansiReset)
+			}
 		}
 	} else {
 		fmt.Printf("  %s✓ Root storage directory preserved untouched at: %s%s\n", colNeonGreen, cfg.StorageDir, ansiReset)

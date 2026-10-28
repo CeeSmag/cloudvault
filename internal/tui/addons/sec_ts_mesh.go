@@ -94,7 +94,10 @@ func tsLines(m *tui.Model, inner, graphRows int) []string {
 			label = "≤" + tui.RateShort(scale) + " · 120s"
 		}
 		spark := tui.Braille(vals, scale, cells, 1)
-		sparkWidget := tui.StBorder.Render("[") + spark[0] + tui.StBorder.Render("]")
+		sparkWidget := ""
+		if len(spark) > 0 {
+			sparkWidget = tui.StBorder.Render("[") + spark[0] + tui.StBorder.Render("]")
+		}
 		rows = append(rows, tui.Row("Traffic", sparkWidget+" "+tui.StMuted.Render(label)))
 	}
 	return append(rows, tui.Row("Status", status))

@@ -117,7 +117,11 @@ func (m *btModel) withNotApplied(badge string, keys ...string) string {
 // restartBadge is [8]'s badge: its shortcut, amber while a saved setting
 // waits for the restart.
 func (m *btModel) restartBadge() string {
-	for k := range btRestartSettings {
+	keys := btRestartSettings
+	if len(m.restartSettings) > 0 {
+		keys = m.restartSettings
+	}
+	for k := range keys {
 		if m.notApplied(k) {
 			return stAmber.Render("[r · restart to apply]")
 		}

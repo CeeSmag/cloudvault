@@ -321,10 +321,11 @@ func fetchJournalLines(n int) []string {
 
 // storageProblem says in a few words why dir cannot hold files ("" = fine).
 func storageProblem(dir string) string {
-	if dir == "" {
+	if strings.TrimSpace(dir) == "" {
 		return "not set"
 	}
-	st, err := os.Stat(dir)
+	resolved := resolveStorageDir(dir)
+	st, err := os.Stat(resolved)
 	switch {
 	case os.IsNotExist(err):
 		return "folder missing"
@@ -332,7 +333,7 @@ func storageProblem(dir string) string {
 		return "cannot be read"
 	case !st.IsDir():
 		return "not a folder"
-	case syscall.Access(dir, 2) != nil: // W_OK
+	case syscall.Access(resolved, 2) != nil: // W_OK
 		return "not writable"
 	}
 	return ""

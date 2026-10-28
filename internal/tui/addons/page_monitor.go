@@ -14,7 +14,7 @@ func BuildCloudVaultHeader(m *tui.Model) []tui.Segment {
 	return []tui.Segment{
 		tui.NewSegment(tui.StWhite.Render("CloudVault v"+tui.Version), 100),
 		tui.NewSegment(tui.StCyan.Render(met.Hostname), 60),
-		tui.NewSegment(tui.StMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.CloudThreads, 0))), 20),
+		tui.NewSegment(tui.StMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.Cores, 1))), 20),
 		tui.NewSegment(tui.StMuted.Render(fmt.Sprintf("Load: %.2f", met.Load1m)), 40),
 		tui.NewSegment(tui.StGreen.Render(m.Clock()), 80),
 	}
