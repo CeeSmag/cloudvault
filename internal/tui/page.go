@@ -7,7 +7,10 @@ package tui
 // 2-bottom, 2-top + 1-bottom, or a 2x2 grid by changing a single field on the
 // page definition.
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // SectionLayoutMode tells the page layout engine how to arrange a page's
 // sections when the terminal has enough room. On narrow terminals every
@@ -86,13 +89,27 @@ func (m *btModel) renderPage(p btPage, cols, body int) []string {
 	if len(secs) == 0 {
 		return nil
 	}
-	if p.fallback != nil && cols < btTightCols && body < 2*btStatusPanelH {
-		return p.fallback(m, cols, body)
+	pad := m.pageSectionGap()
+	if cols-2*pad < btMinCols {
+		pad = max((cols-btMinCols)/2, 0)
 	}
-	if p.fallback != nil && body < 8 {
-		return p.fallback(m, cols, body)
+	secCols := cols - 2*pad
+
+	var lines []string
+	if p.fallback != nil && secCols < btTightCols && body < 2*btStatusPanelH {
+		lines = p.fallback(m, secCols, body)
+	} else if p.fallback != nil && body < 8 {
+		lines = p.fallback(m, secCols, body)
+	} else {
+		lines = m.renderPageSections(secs, p.layout, secCols, body)
 	}
-	return m.renderPageSections(secs, p.layout, cols, body)
+	if pad > 0 {
+		margin := strings.Repeat(" ", pad)
+		for i, line := range lines {
+			lines[i] = btFit(margin+btFit(line, secCols)+margin, cols)
+		}
+	}
+	return lines
 }
 
 // renderPageSections arranges 1, 2, 3, or 4 (or more) sections in cols x body

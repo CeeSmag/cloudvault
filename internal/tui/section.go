@@ -295,15 +295,22 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	if len(items) == 0 || w <= 0 || h <= 0 {
 		return nil
 	}
+	pad := m.sectionOptionGap()
+	if w-2*pad < 16 {
+		pad = max((w-16)/2, 0)
+	}
+	innerW := max(w-2*pad, 1)
+	padStr := strings.Repeat(" ", pad)
+
 	numW := btNumTagWidth(items)
 	labelW := btLabelWidth(items)
 	selSect, selIdx := m.sect, m.cursorAt()
 	selected := func(i int) bool { return sectIdx == selSect && i == selIdx }
 
-	if !sec.oneCol && btTwoColumn(w) && len(items) > h && (len(items)+1)/2 <= h {
+	if !sec.oneCol && btTwoColumn(innerW) && len(items) > h && (len(items)+1)/2 <= h {
 		half := (len(items) + 1) / 2
-		colW := (w - btMenuGap) / 2
-		rightW := w - btMenuGap - colW
+		colW := (innerW - btMenuGap) / 2
+		rightW := innerW - btMenuGap - colW
 		lines := make([]string, 0, half)
 		for r := 0; r < half; r++ {
 			left := m.btMenuRow(items[r], colW, numW, labelW, selected(r))
@@ -311,7 +318,7 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 			if j := r + half; j < len(items) {
 				right = m.btMenuRow(items[j], rightW, numW, labelW, selected(j))
 			}
-			lines = append(lines, left+stBorder.Render(" │ ")+right)
+			lines = append(lines, btFit(padStr+left+stBorder.Render(" │ ")+right, w))
 		}
 		return lines
 	}
@@ -325,7 +332,7 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	}
 	lines := make([]string, 0, len(items))
 	for i, it := range items {
-		lines = append(lines, m.btMenuRow(it, w, numW, labelW, selected(start+i)))
+		lines = append(lines, btFit(padStr+m.btMenuRow(it, innerW, numW, labelW, selected(start+i)), w))
 	}
 	return lines
 }

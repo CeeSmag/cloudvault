@@ -113,23 +113,67 @@ type Config struct {
 	// the last hour again, to put files added or removed outside the API into
 	// the change feed. 0 switches the rescan off.
 	RescanMinutes int `json:"rescan_minutes"`
+	// TerminalPageGap is the horizontal space between the terminal edge and the page (0..6, default 0).
+	TerminalPageGap *int `json:"terminal_page_gap,omitempty"`
+	// PageSectionGap is the horizontal space between the page and its sections (0..6, default 0).
+	PageSectionGap *int `json:"page_section_gap,omitempty"`
 	// SectionGap is the horizontal gap in spaces between side-by-side panels
 	// on the dashboard (0..10, default 2).
 	SectionGap *int `json:"section_gap,omitempty"`
+	// SectionOptionGap is the horizontal space between a section border and its options/add-ons (0..6, default 0).
+	SectionOptionGap *int `json:"section_option_gap,omitempty"`
 }
 
 // DefaultRescanMinutes is the default of Config.RescanMinutes.
 const DefaultRescanMinutes = 5
 
-// SectionGap bounds and default for the dashboard theme.
+// Theme spacing bounds and defaults for the dashboard.
 const (
+	DefaultTerminalPageGap = 0
+	MinTerminalPageGap     = 0
+	MaxTerminalPageGap     = 6
+
+	DefaultPageSectionGap = 0
+	MinPageSectionGap     = 0
+	MaxPageSectionGap     = 6
+
 	DefaultSectionGap = 2
 	MinSectionGap     = 0
 	MaxSectionGap     = 10
+
+	DefaultSectionOptionGap = 0
+	MinSectionOptionGap     = 0
+	MaxSectionOptionGap     = 6
 )
 
 // IntPtr returns a pointer to v.
 func IntPtr(v int) *int { return &v }
+
+// NormalizeTerminalPageGap clamps a terminal-to-page gap to [MinTerminalPageGap, MaxTerminalPageGap].
+func NormalizeTerminalPageGap(gap int) int {
+	return min(max(gap, MinTerminalPageGap), MaxTerminalPageGap)
+}
+
+// EffectiveTerminalPageGap returns the configured terminal-to-page gap.
+func (c Config) EffectiveTerminalPageGap() int {
+	if c.TerminalPageGap == nil {
+		return DefaultTerminalPageGap
+	}
+	return NormalizeTerminalPageGap(*c.TerminalPageGap)
+}
+
+// NormalizePageSectionGap clamps a page-to-section gap to [MinPageSectionGap, MaxPageSectionGap].
+func NormalizePageSectionGap(gap int) int {
+	return min(max(gap, MinPageSectionGap), MaxPageSectionGap)
+}
+
+// EffectivePageSectionGap returns the configured page-to-section gap.
+func (c Config) EffectivePageSectionGap() int {
+	if c.PageSectionGap == nil {
+		return DefaultPageSectionGap
+	}
+	return NormalizePageSectionGap(*c.PageSectionGap)
+}
 
 // NormalizeSectionGap clamps a section gap to [MinSectionGap, MaxSectionGap].
 func NormalizeSectionGap(gap int) int {
@@ -143,6 +187,19 @@ func (c Config) EffectiveSectionGap() int {
 		return DefaultSectionGap
 	}
 	return NormalizeSectionGap(*c.SectionGap)
+}
+
+// NormalizeSectionOptionGap clamps a section-to-option gap to [MinSectionOptionGap, MaxSectionOptionGap].
+func NormalizeSectionOptionGap(gap int) int {
+	return min(max(gap, MinSectionOptionGap), MaxSectionOptionGap)
+}
+
+// EffectiveSectionOptionGap returns the configured section-to-option gap.
+func (c Config) EffectiveSectionOptionGap() int {
+	if c.SectionOptionGap == nil {
+		return DefaultSectionOptionGap
+	}
+	return NormalizeSectionOptionGap(*c.SectionOptionGap)
 }
 
 const (

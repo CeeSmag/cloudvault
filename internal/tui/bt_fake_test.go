@@ -147,13 +147,35 @@ func (f *btFake) SetConfig(key, value string) (string, error) {
 	if err := f.setErr[key]; err != nil {
 		return "", err
 	}
-	if key == setSectionGap {
+	switch key {
+	case setTerminalPageGap:
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			f.mu.Lock()
+			f.cfg.TerminalPageGap = config.IntPtr(n)
+			f.mu.Unlock()
+			btTerminalPageGap = n
+		}
+	case setPageSectionGap:
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			f.mu.Lock()
+			f.cfg.PageSectionGap = config.IntPtr(n)
+			f.mu.Unlock()
+			btPageSectionGap = n
+		}
+	case setSectionGap:
 		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
 			f.mu.Lock()
 			f.cfg.SectionGap = config.IntPtr(n)
 			f.mu.Unlock()
 			btSectionPadding = n
 			btSectionGap = n
+		}
+	case setSectionOptionGap:
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			f.mu.Lock()
+			f.cfg.SectionOptionGap = config.IntPtr(n)
+			f.mu.Unlock()
+			btSectionOptionGap = n
 		}
 	}
 	return "Saved " + key + ".", nil

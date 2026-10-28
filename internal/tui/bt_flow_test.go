@@ -1460,13 +1460,19 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 }
 
 func TestBTThemePageAndSectionGapSlider(t *testing.T) {
-	origPad, origGap := btSectionPadding, btSectionGap
+	origTerm, origPage, origPad, origGap, origOpt := btTerminalPageGap, btPageSectionGap, btSectionPadding, btSectionGap, btSectionOptionGap
 	t.Cleanup(func() {
+		btTerminalPageGap = origTerm
+		btPageSectionGap = origPage
 		btSectionPadding = origPad
 		btSectionGap = origGap
+		btSectionOptionGap = origOpt
 	})
+	btTerminalPageGap = btTerminalPageGapDefault
+	btPageSectionGap = btPageSectionGapDefault
 	btSectionPadding = btSectionGapDefault
 	btSectionGap = btSectionGapDefault
+	btSectionOptionGap = btSectionOptionGapDefault
 
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
@@ -1486,13 +1492,27 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 		}
 	}
 
-	// Press Enter to open the slider pop-up
+	// Press Enter to open the 4-option spacing pop-up (Step 0)
 	btPress(t, m, "enter")
 	if m.modal != btModalSectionGap || m.activeModal == nil {
-		t.Fatalf("enter on [19] did not open section gap slider modal, got %d", m.modal)
+		t.Fatalf("enter on [19] did not open section gap modal, got %d", m.modal)
 	}
+	step0Txt := btModalText(m, 120, 32)
+	for _, want := range []string{
+		"Space Between Terminal and Page",
+		"Space Between Page and Section",
+		"Space Between Sections",
+		"Space Between Section and Option",
+	} {
+		if !strings.Contains(step0Txt, want) {
+			t.Errorf("step 0 menu missing %q: %s", want, step0Txt)
+		}
+	}
+
+	// Select [3] Space Between Sections to open its slider (0..10, default 2)
+	btPress(t, m, "3")
 	modalTxt := btModalText(m, 120, 32)
-	for _, want := range []string{"Section Gap", "0 (min)", "10 (max)", "Selected: 2 spaces (default)", "Slide", "Save", "Cancel"} {
+	for _, want := range []string{"Space Between Sections", "0 (min)", "10 (max)", "Selected: 2 spaces (default)", "Slide", "Save", "Cancel"} {
 		if !strings.Contains(modalTxt, want) {
 			t.Errorf("slider modal missing %q: %s", want, modalTxt)
 		}
@@ -1528,8 +1548,14 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 		t.Fatalf("after 'r' want 2 spaces, got %q", btModalText(m, 120, 32))
 	}
 
+	// Test 'b' returns to Step 0 (the 4-option menu)
+	btPress(t, m, "b")
+	if !strings.Contains(btModalText(m, 120, 32), "Space Between Terminal and Page") {
+		t.Fatalf("pressing 'b' did not return to 4-option menu: %q", btModalText(m, 120, 32))
+	}
+
 	// Esc cancels without saving
-	btPress(t, m, "right", "right", "esc")
+	btPress(t, m, "3", "right", "right", "esc")
 	if m.modal != btModalNone {
 		t.Fatalf("esc did not close modal: %d", m.modal)
 	}
@@ -1537,25 +1563,57 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 		t.Fatalf("esc mutated backend: %v", f.mutating())
 	}
 
-	// Reopen, slide to 4, and press Enter to save
-	btPress(t, m, "enter", "right", "right", "enter")
+	// Reopen [19], choose [3] Space Between Sections, slide to 4, and press Enter to save
+	btPress(t, m, "enter", "3", "right", "right", "enter")
 	if m.modal != btModalNone {
 		t.Fatalf("enter did not close modal: %d", m.modal)
 	}
 	if !f.has("set:" + setSectionGap + "=4") {
 		t.Fatalf("expected set:%s=4, got %v", setSectionGap, f.calls)
 	}
-
-	// Verify the Theme page badge updated to [4 spaces]
 	if !strings.Contains(btPlain(t, m, 120, 32), "[4 spaces]") {
 		t.Errorf("theme badge did not update to [4 spaces]")
 	}
 
-	// Switch to Monitor page and verify the dashboard layout immediately reflects the 4-space gap
+	// Switch to Monitor page and verify the dashboard layout immediately reflects the 4-space section gap
 	m.dashPage = btDashMonitor
 	frameMon := btFrameOf(t, m, 100, 20)
 	btAssertFrame(t, frameMon, 100, 20, "monitor after saving gap 4")
 	if !strings.Contains(ansi.Strip(frameMon[2]), "╮    ╭") {
 		t.Errorf("monitor page did not update to 4-space gap: %q", ansi.Strip(frameMon[2]))
+	}
+
+	// Test [1] Space Between Terminal and Page (0..6): set to 2 spaces
+	btGoto(t, m, "19")
+	btPress(t, m, "enter", "1", "right", "right", "enter")
+	if !f.has("set:" + setTerminalPageGap + "=2") {
+		t.Fatalf("expected set:%s=2, got %v", setTerminalPageGap, f.calls)
+	}
+	frameTermGap := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameTermGap, 100, 20, "theme after saving terminal_page_gap 2")
+	if !strings.HasPrefix(ansi.Strip(frameTermGap[0]), "  ╭") {
+		t.Errorf("expected 2-space left terminal margin on header row, got %q", ansi.Strip(frameTermGap[0]))
+	}
+
+	// Test [2] Space Between Page and Section (0..6): set to 3 spaces
+	btPress(t, m, "enter", "2", "3", "enter")
+	if !f.has("set:" + setPageSectionGap + "=3") {
+		t.Fatalf("expected set:%s=3, got %v", setPageSectionGap, f.calls)
+	}
+	framePageSecGap := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, framePageSecGap, 100, 20, "theme after saving page_section_gap 3")
+	if !strings.HasPrefix(ansi.Strip(framePageSecGap[2]), "     ╭") { // 2 terminal margin + 3 page-section inset = 5 spaces
+		t.Errorf("expected 5-space total left inset on section row, got %q", ansi.Strip(framePageSecGap[2]))
+	}
+
+	// Test [4] Space Between Section and Option (0..6): set to 4 spaces
+	btPress(t, m, "enter", "4", "4", "enter")
+	if !f.has("set:" + setSectionOptionGap + "=4") {
+		t.Fatalf("expected set:%s=4, got %v", setSectionOptionGap, f.calls)
+	}
+	frameOptGap := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameOptGap, 100, 20, "theme after saving section_option_gap 4")
+	if !strings.Contains(ansi.Strip(frameOptGap[3]), "│     ❯ [19]") { // 1 panel space + 4 option spaces = 5 spaces before ❯
+		t.Errorf("expected 4 extra spaces between section border and option [19], got %q", ansi.Strip(frameOptGap[3]))
 	}
 }

@@ -248,10 +248,19 @@ func (m *btModel) sync() {
 	m.diag = m.b.Diag()
 	m.net = m.b.NetSamples()
 	m.cfg = m.b.Config()
+	if m.cfg.TerminalPageGap != nil {
+		btTerminalPageGap = m.cfg.EffectiveTerminalPageGap()
+	}
+	if m.cfg.PageSectionGap != nil {
+		btPageSectionGap = m.cfg.EffectivePageSectionGap()
+	}
 	if m.cfg.SectionGap != nil {
 		gap := m.cfg.EffectiveSectionGap()
 		btSectionPadding = gap
 		btSectionGap = gap
+	}
+	if m.cfg.SectionOptionGap != nil {
+		btSectionOptionGap = m.cfg.EffectiveSectionOptionGap()
 	}
 }
 
@@ -343,14 +352,27 @@ func (m *btModel) screen(cols, rows int) []string {
 
 // dashScreen draws the active dashboard page with header, tab bar, body, and footer.
 func (m *btModel) dashScreen(cols, rows int) []string {
+	pad := m.terminalPageGap()
+	if cols-2*pad < btMinCols {
+		pad = max((cols-btMinCols)/2, 0)
+	}
+	pageCols := cols - 2*pad
+
 	body := rows - 3 // 1 header, 1 tab bar, 1 footer
 	if body < 1 {
 		body = 1
 	}
-	tabBar := m.dashTabBar(cols)
-	lines := m.renderPage(m.currentDashPage(), cols, body)
-	out := append([]string{m.dashHeader(cols), tabBar}, btFrame(lines, cols, body)...)
-	return append(out, m.dashFooter(cols))
+	tabBar := m.dashTabBar(pageCols)
+	lines := m.renderPage(m.currentDashPage(), pageCols, body)
+	out := append([]string{m.dashHeader(pageCols), tabBar}, btFrame(lines, pageCols, body)...)
+	out = append(out, m.dashFooter(pageCols))
+	if pad > 0 {
+		margin := strings.Repeat(" ", pad)
+		for i, line := range out {
+			out[i] = btFit(margin+btFit(line, pageCols)+margin, cols)
+		}
+	}
+	return out
 }
 
 // header is the strip along the top of every page.

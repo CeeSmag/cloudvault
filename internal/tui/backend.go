@@ -107,19 +107,22 @@ const (
 
 // Settings understood by SetConfig.
 const (
-	setPassword      = "master_password"
-	setStorage       = "storage_dir"
-	setListen        = "listen_addr"
-	setStorageLimit  = "storage_limit_mb"
-	setDiskReserve   = "disk_reserve_mb"
-	setTrashTTL      = "trash_ttl_days"
-	setHardwareAccel = "hardware_accel"
-	setIgnoreJunk    = "ignore_os_junk"
-	setTSKey         = "ts_auth_key"
-	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
-	setTSHostname    = "ts_hostname"
-	setUploadWorkers = "upload_workers"
-	setSectionGap    = "section_gap"
+	setPassword         = "master_password"
+	setStorage          = "storage_dir"
+	setListen           = "listen_addr"
+	setStorageLimit     = "storage_limit_mb"
+	setDiskReserve      = "disk_reserve_mb"
+	setTrashTTL         = "trash_ttl_days"
+	setHardwareAccel    = "hardware_accel"
+	setIgnoreJunk       = "ignore_os_junk"
+	setTSKey            = "ts_auth_key"
+	setTSKeyReplace     = "ts_auth_key_replace" // also deletes the current login
+	setTSHostname       = "ts_hostname"
+	setUploadWorkers    = "upload_workers"
+	setTerminalPageGap  = "terminal_page_gap"
+	setPageSectionGap   = "page_section_gap"
+	setSectionGap       = "section_gap"
+	setSectionOptionGap = "section_option_gap"
 )
 
 // ---------------------------------------------------------------------------
@@ -467,19 +470,22 @@ func appliedText(err error) string {
 // settingAppliers maps every setting understood by SetConfig to the method
 // that validates, saves and applies it.
 var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value string) (string, error){
-	setPassword:      (*realBackend).applyPassword,
-	setStorage:       (*realBackend).applyStorage,
-	setListen:        (*realBackend).applyListen,
-	setStorageLimit:  (*realBackend).applyStorageLimit,
-	setDiskReserve:   (*realBackend).applyDiskReserve,
-	setTrashTTL:      (*realBackend).applyTrashTTL,
-	setHardwareAccel: (*realBackend).applyHardwareAccel,
-	setIgnoreJunk:    (*realBackend).applyIgnoreJunk,
-	setTSKey:         (*realBackend).applyTSKey,
-	setTSKeyReplace:  (*realBackend).applyTSKey,
-	setTSHostname:    (*realBackend).applyTSHostname,
-	setUploadWorkers: (*realBackend).applyUploadWorkers,
-	setSectionGap:    (*realBackend).applySectionGap,
+	setPassword:         (*realBackend).applyPassword,
+	setStorage:          (*realBackend).applyStorage,
+	setListen:           (*realBackend).applyListen,
+	setStorageLimit:     (*realBackend).applyStorageLimit,
+	setDiskReserve:      (*realBackend).applyDiskReserve,
+	setTrashTTL:         (*realBackend).applyTrashTTL,
+	setHardwareAccel:    (*realBackend).applyHardwareAccel,
+	setIgnoreJunk:       (*realBackend).applyIgnoreJunk,
+	setTSKey:            (*realBackend).applyTSKey,
+	setTSKeyReplace:     (*realBackend).applyTSKey,
+	setTSHostname:       (*realBackend).applyTSHostname,
+	setUploadWorkers:    (*realBackend).applyUploadWorkers,
+	setTerminalPageGap:  (*realBackend).applyTerminalPageGap,
+	setPageSectionGap:   (*realBackend).applyPageSectionGap,
+	setSectionGap:       (*realBackend).applySectionGap,
+	setSectionOptionGap: (*realBackend).applySectionOptionGap,
 }
 
 // SetConfig validates, saves and applies one setting.
@@ -709,6 +715,38 @@ func (b *realBackend) applyUploadWorkers(cfg *Config, _, value string) (string, 
 	return fmt.Sprintf("Upload workers set to %d.", val), nil
 }
 
+func (b *realBackend) applyTerminalPageGap(cfg *Config, _, value string) (string, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < btTerminalPageGapMin || n > btTerminalPageGapMax {
+		return "", fmt.Errorf("choose a space between %d and %d", btTerminalPageGapMin, btTerminalPageGapMax)
+	}
+	cfg.TerminalPageGap = config.IntPtr(n)
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	btTerminalPageGap = n
+	if n == 1 {
+		return "Terminal-to-page space set to 1 space.", nil
+	}
+	return fmt.Sprintf("Terminal-to-page space set to %d spaces.", n), nil
+}
+
+func (b *realBackend) applyPageSectionGap(cfg *Config, _, value string) (string, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < btPageSectionGapMin || n > btPageSectionGapMax {
+		return "", fmt.Errorf("choose a space between %d and %d", btPageSectionGapMin, btPageSectionGapMax)
+	}
+	cfg.PageSectionGap = config.IntPtr(n)
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	btPageSectionGap = n
+	if n == 1 {
+		return "Page-to-section space set to 1 space.", nil
+	}
+	return fmt.Sprintf("Page-to-section space set to %d spaces.", n), nil
+}
+
 func (b *realBackend) applySectionGap(cfg *Config, _, value string) (string, error) {
 	n, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || n < btSectionGapMin || n > btSectionGapMax {
@@ -724,6 +762,22 @@ func (b *realBackend) applySectionGap(cfg *Config, _, value string) (string, err
 		return "Section gap set to 1 space.", nil
 	}
 	return fmt.Sprintf("Section gap set to %d spaces.", n), nil
+}
+
+func (b *realBackend) applySectionOptionGap(cfg *Config, _, value string) (string, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < btSectionOptionGapMin || n > btSectionOptionGapMax {
+		return "", fmt.Errorf("choose a space between %d and %d", btSectionOptionGapMin, btSectionOptionGapMax)
+	}
+	cfg.SectionOptionGap = config.IntPtr(n)
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	btSectionOptionGap = n
+	if n == 1 {
+		return "Section-to-option space set to 1 space.", nil
+	}
+	return fmt.Sprintf("Section-to-option space set to %d spaces.", n), nil
 }
 
 // ---------------------------------------------------------------------------

@@ -188,6 +188,10 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 			btGoto(t, m, "19")
 			btPress(t, m, "enter")
 		},
+		"section-gap-slider": func(m *btModel) {
+			btGoto(t, m, "19")
+			btPress(t, m, "enter", "3")
+		},
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {

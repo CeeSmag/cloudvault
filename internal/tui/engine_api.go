@@ -79,12 +79,26 @@ const (
 
 // Flash duration and layout constants.
 const (
-	FlashHint         = btFlashHint
-	FlashResult       = btFlashResult
+	FlashHint   = btFlashHint
+	FlashResult = btFlashResult
+
+	TerminalPageGapMin     = btTerminalPageGapMin
+	TerminalPageGapMax     = btTerminalPageGapMax
+	TerminalPageGapDefault = btTerminalPageGapDefault
+
+	PageSectionGapMin     = btPageSectionGapMin
+	PageSectionGapMax     = btPageSectionGapMax
+	PageSectionGapDefault = btPageSectionGapDefault
+
 	SectionGapMin     = btSectionGapMin
 	SectionGapMax     = btSectionGapMax
 	SectionGapDefault = btSectionGapDefault
-	LabelW            = btLabelW
+
+	SectionOptionGapMin     = btSectionOptionGapMin
+	SectionOptionGapMax     = btSectionOptionGapMax
+	SectionOptionGapDefault = btSectionOptionGapDefault
+
+	LabelW = btLabelW
 )
 
 // Backend action and setting key constants.
@@ -108,19 +122,22 @@ const (
 	ActTrashEmpty   = actTrashEmpty
 	ActResetAll     = actResetAll
 
-	SetPassword      = setPassword
-	SetStorage       = setStorage
-	SetListen        = setListen
-	SetStorageLimit  = setStorageLimit
-	SetDiskReserve   = setDiskReserve
-	SetTrashTTL      = setTrashTTL
-	SetIgnoreJunk    = setIgnoreJunk
-	SetHardwareAccel = setHardwareAccel
-	SetUploadWorkers = setUploadWorkers
-	SetSectionGap    = setSectionGap
-	SetTSKey         = setTSKey
-	SetTSKeyReplace  = setTSKeyReplace
-	SetTSHostname    = setTSHostname
+	SetPassword         = setPassword
+	SetStorage          = setStorage
+	SetListen           = setListen
+	SetStorageLimit     = setStorageLimit
+	SetDiskReserve      = setDiskReserve
+	SetTrashTTL         = setTrashTTL
+	SetIgnoreJunk       = setIgnoreJunk
+	SetHardwareAccel    = setHardwareAccel
+	SetUploadWorkers    = setUploadWorkers
+	SetTerminalPageGap  = setTerminalPageGap
+	SetPageSectionGap   = setPageSectionGap
+	SetSectionGap       = setSectionGap
+	SetSectionOptionGap = setSectionOptionGap
+	SetTSKey            = setTSKey
+	SetTSKeyReplace     = setTSKeyReplace
+	SetTSHostname       = setTSHostname
 )
 
 // Exported Lipgloss styles and palette colors from the dashboard theme.
@@ -171,11 +188,29 @@ var (
 	Row        = btRow
 )
 
+// SetTerminalPageGap updates the model's config and runtime terminal-to-page gap.
+func (m *btModel) SetTerminalPageGap(val int) {
+	m.cfg.TerminalPageGap = config.IntPtr(val)
+	btTerminalPageGap = val
+}
+
+// SetPageSectionGap updates the model's config and runtime page-to-section gap.
+func (m *btModel) SetPageSectionGap(val int) {
+	m.cfg.PageSectionGap = config.IntPtr(val)
+	btPageSectionGap = val
+}
+
 // SetSectionGap updates the model's config and runtime section padding and gap variables.
 func (m *btModel) SetSectionGap(val int) {
 	m.cfg.SectionGap = config.IntPtr(val)
 	btSectionPadding = val
 	btSectionGap = val
+}
+
+// SetSectionOptionGap updates the model's config and runtime section-to-option gap.
+func (m *btModel) SetSectionOptionGap(val int) {
+	m.cfg.SectionOptionGap = config.IntPtr(val)
+	btSectionOptionGap = val
 }
 
 // ModalWidth picks a pop-up width up to want that fits inside cols with a margin.
@@ -367,14 +402,17 @@ func (m *btModel) ExportState() ExportResult   { return m.export }
 func (m *btModel) SetExportState(e ExportResult) {
 	m.export = e
 }
-func (m *btModel) AfterReset() bool     { return m.afterReset }
-func (m *btModel) SetAfterReset(v bool) { m.afterReset = v }
-func (m *btModel) Token() int           { return m.token }
-func (m *btModel) NextToken() int       { m.token++; return m.token }
-func (m *btModel) SectionGap() int      { return m.sectionGap() }
-func (m *btModel) StorageUsed() int64   { return m.storageUsed() }
-func (m *btModel) StorageRoom() int64   { return m.storageRoom() }
-func (m *btModel) TSBadge() string      { return m.tsBadge() }
+func (m *btModel) AfterReset() bool      { return m.afterReset }
+func (m *btModel) SetAfterReset(v bool)  { m.afterReset = v }
+func (m *btModel) Token() int            { return m.token }
+func (m *btModel) NextToken() int        { m.token++; return m.token }
+func (m *btModel) TerminalPageGap() int  { return m.terminalPageGap() }
+func (m *btModel) PageSectionGap() int   { return m.pageSectionGap() }
+func (m *btModel) SectionGap() int       { return m.sectionGap() }
+func (m *btModel) SectionOptionGap() int { return m.sectionOptionGap() }
+func (m *btModel) StorageUsed() int64    { return m.storageUsed() }
+func (m *btModel) StorageRoom() int64    { return m.storageRoom() }
+func (m *btModel) TSBadge() string       { return m.tsBadge() }
 
 // Engine actions.
 func (m *btModel) OpenModal(modal Modal) { m.openModal(modal) }

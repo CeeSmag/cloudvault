@@ -32,18 +32,36 @@ const (
 	btMenu2Cols    = 76  // a two-column menu needs this much width
 )
 
-// btSectionGapMin, btSectionGapMax, and btSectionGapDefault define the allowed
-// range for horizontal padding between adjacent section panels.
+// Theme spacing bounds and defaults for the 4 dashboard spacing layers:
+//  1. Terminal <-> Page:    0..6  (default 0)
+//  2. Page <-> Section:     0..6  (default 0)
+//  3. Section <-> Section:  0..10 (default 2)
+//  4. Section <-> Option:   0..6  (default 0)
 const (
+	btTerminalPageGapMin     = 0
+	btTerminalPageGapMax     = 6
+	btTerminalPageGapDefault = 0
+
+	btPageSectionGapMin     = 0
+	btPageSectionGapMax     = 6
+	btPageSectionGapDefault = 0
+
 	btSectionGapMin     = 0
 	btSectionGapMax     = 10
 	btSectionGapDefault = 2
+
+	btSectionOptionGapMin     = 0
+	btSectionOptionGapMax     = 6
+	btSectionOptionGapDefault = 0
 )
 
-// btSectionPadding (or btSectionGap) controls the horizontal padding between adjacent section panels.
+// Package-level runtime spacing overrides (synced with user config).
 var (
-	btSectionPadding = btSectionGapDefault
-	btSectionGap     = btSectionGapDefault
+	btTerminalPageGap  = btTerminalPageGapDefault
+	btPageSectionGap   = btPageSectionGapDefault
+	btSectionPadding   = btSectionGapDefault
+	btSectionGap       = btSectionGapDefault
+	btSectionOptionGap = btSectionOptionGapDefault
 )
 
 // btSectionPad returns the configured padding between section panels, clamped to [0, 10].
@@ -57,6 +75,22 @@ func btSectionPad() int {
 	return btSectionGapDefault
 }
 
+// terminalPageGap returns the active horizontal space between the terminal edge and the page.
+func (m *btModel) terminalPageGap() int {
+	if m.cfg.TerminalPageGap != nil {
+		return m.cfg.EffectiveTerminalPageGap()
+	}
+	return min(max(btTerminalPageGap, btTerminalPageGapMin), btTerminalPageGapMax)
+}
+
+// pageSectionGap returns the active horizontal space between the page and its sections.
+func (m *btModel) pageSectionGap() int {
+	if m.cfg.PageSectionGap != nil {
+		return m.cfg.EffectivePageSectionGap()
+	}
+	return min(max(btPageSectionGap, btPageSectionGapMin), btPageSectionGapMax)
+}
+
 // sectionGap returns the active horizontal gap between side-by-side panels:
 // the user's saved theme setting when present, or the package-level default/override.
 func (m *btModel) sectionGap() int {
@@ -64,6 +98,14 @@ func (m *btModel) sectionGap() int {
 		return m.cfg.EffectiveSectionGap()
 	}
 	return btSectionPad()
+}
+
+// sectionOptionGap returns the active horizontal space between a section border and its options/add-ons.
+func (m *btModel) sectionOptionGap() int {
+	if m.cfg.SectionOptionGap != nil {
+		return m.cfg.EffectiveSectionOptionGap()
+	}
+	return min(max(btSectionOptionGap, btSectionOptionGapMin), btSectionOptionGapMax)
 }
 
 // btLayout is which arrangement the dashboard body uses.
