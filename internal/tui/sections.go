@@ -34,6 +34,9 @@ func btRow(label, value string) string {
 }
 
 // dashPages returns the ordered list of pages on the main dashboard.
+// Footer hints and Tab page numbers are generated automatically from each
+// page's position and interactive sections unless a custom hints callback is
+// explicitly provided.
 func (m *btModel) dashPages() []btPage {
 	return []btPage{
 		{
@@ -46,16 +49,6 @@ func (m *btModel) dashPages() []btPage {
 			fallback: func(m *btModel, cols, body int) []string {
 				sh := min(body, len(m.summaryLines(cols-4))+2)
 				return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
-			},
-			hints: func(_ *btModel, nextLabel string) []btHint {
-				return []btHint{
-					{key: "Tab", label: nextLabel, style: stKey, prio: 70},
-					{key: "d", label: "Diagnostics", style: stKey, prio: 40},
-					{key: "o", label: "Web", style: stCyan, prio: 30},
-					{key: "r", label: "Restart", style: stOrange, prio: 20},
-					{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
-					{key: "q", label: "Quit", style: stRed, prio: 1000},
-				}
 			},
 		},
 		{
@@ -70,39 +63,7 @@ func (m *btModel) dashPages() []btPage {
 				return ""
 			},
 			sections: func(m *btModel) []btSection {
-				return []btSection{m.setupSection()}
-			},
-			hints: func(_ *btModel, nextLabel string) []btHint {
-				return []btHint{
-					{key: "↑↓", label: "Move", style: stKey, prio: 60},
-					{key: "↵", label: "Open", style: stKey, prio: 55},
-					{key: "Tab", label: nextLabel, style: stKey, prio: 70},
-					{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
-					{key: "q", label: "Quit", style: stRed, prio: 1000},
-				}
-			},
-		},
-		{
-			id:         btDashActions,
-			title:      "Quick Actions & Settings",
-			shortTitle: "Actions & Settings",
-			tinyTitle:  "Actions",
-			layout:     LayoutColumns,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.actionsSection(), m.settingsSection()}
-			},
-			hints: func(_ *btModel, nextLabel string) []btHint {
-				return []btHint{
-					{key: "↑↓", label: "Move", style: stKey, prio: 60},
-					{key: "←→", label: "Panel", style: stKey, prio: 50},
-					{key: "↵", label: "Open", style: stKey, prio: 55},
-					{key: "Tab", label: nextLabel, style: stKey, prio: 70},
-					{key: "d", label: "Diagnostics", style: stKey, prio: 40},
-					{key: "o", label: "Web", style: stCyan, prio: 30},
-					{key: "r", label: "Restart", style: stOrange, prio: 20},
-					{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
-					{key: "q", label: "Quit", style: stRed, prio: 1000},
-				}
+				return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection()}
 			},
 		},
 		{
@@ -111,15 +72,6 @@ func (m *btModel) dashPages() []btPage {
 			layout: LayoutAuto,
 			sections: func(m *btModel) []btSection {
 				return []btSection{m.themeSection()}
-			},
-			hints: func(_ *btModel, nextLabel string) []btHint {
-				return []btHint{
-					{key: "↑↓", label: "Move", style: stKey, prio: 60},
-					{key: "↵", label: "Open", style: stKey, prio: 55},
-					{key: "Tab", label: nextLabel, style: stKey, prio: 70},
-					{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
-					{key: "q", label: "Quit", style: stRed, prio: 1000},
-				}
 			},
 		},
 	}

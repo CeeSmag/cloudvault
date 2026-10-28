@@ -88,7 +88,7 @@ func (m *btModel) sectionRows(sec btSection, w int) int {
 		lines := sec.render(m, max(w-4, 0), 0)
 		return max(len(lines)+2, 3)
 	}
-	return btMenuRows(sec, w)
+	return btMenuRows(sec, w) + 2*m.sectionOptionGap()
 }
 
 // items is the menu panel the cursor is in.

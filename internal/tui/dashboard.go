@@ -37,12 +37,12 @@ type btDashPage int
 
 const (
 	btDashMonitor btDashPage = iota // Page 1: CloudVault System & Tailscale Mesh & Proxy
-	btDashSetup                     // Page 2: First-Time Setup
-	btDashActions                   // Page 3: Quick Actions & Settings
-	btDashTheme                     // Page 4: Theme
-)
+	btDashSetup                     // Page 2: First-Time Setup, Quick Actions & Settings
+	btDashTheme                     // Page 3: Theme
 
-const btDashPageCount = 4
+	// btDashActions aliases btDashSetup since Quick Actions and Settings live on Page 2.
+	btDashActions = btDashSetup
+)
 
 // btModalKind identifies the kind of pop-up open on top of the page, if any.
 type btModalKind int
@@ -137,8 +137,8 @@ type btModel struct {
 	view     btView
 	stack    []btView // views to come back to
 	dashPage btDashPage
-	pageSect [btDashPageCount]int
-	pageCur  [btDashPageCount][]int
+	pageSect map[btDashPage]int
+	pageCur  map[btDashPage][]int
 
 	// Plugin registries populated by add-ons (or tests).
 	sectionBuilders map[string]func(*btModel) btSection
@@ -197,6 +197,8 @@ func newBTModel(b dashBackend) *btModel {
 		exec:            btRealHandover,
 		ticker:          btTickCmd,
 		cur:             []int{0, 0},
+		pageSect:        make(map[btDashPage]int),
+		pageCur:         make(map[btDashPage][]int),
 		sectionBuilders: make(map[string]func(*btModel) btSection),
 		tabBadges:       make(map[string]func(*btModel) string),
 		addons:          make(map[string][]btItem),
@@ -465,17 +467,60 @@ func (m *btModel) footer(cols int, mode string, hints []btHint) string {
 }
 
 // dashFooter is the dashboard's hint bar. Quit has the highest priority, so
-// it is the one hint that never disappears.
+// it is the one hint that never disappears. When a page does not define a
+// custom hints callback, hints are derived automatically from the page's
+// sections (Move/Open when >=1 interactive section, Panel when >=2, and
+// Diagnostics/Web/Restart shortcuts on Monitor or pages with Quick Actions).
 func (m *btModel) dashFooter(cols int) string {
 	pages := m.dashPages()
 	cur := m.currentDashPage()
-	nextNum := (int(cur.id)+1)%len(pages) + 1
+	curIdx := m.dashPageIndex(cur.id)
+	nextNum := (curIdx+1)%max(len(pages), 1) + 1
 	nextLabel := fmt.Sprintf("Page %d/%d", nextNum, len(pages))
 	var hints []btHint
 	if cur.hints != nil {
 		hints = cur.hints(m, nextLabel)
+	} else {
+		hints = m.autoPageHints(cur, nextLabel)
 	}
 	return m.footer(cols, "LIVE 1s", hints)
+}
+
+// autoPageHints builds the footer hint strip automatically from a page's sections.
+func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
+	secs := p.sections(m)
+	inter := m.interactiveSections(secs)
+	var hints []btHint
+	if len(inter) >= 1 {
+		hints = append(hints, btHint{key: "↑↓", label: "Move", style: stKey, prio: 60})
+	}
+	if len(inter) >= 2 {
+		hints = append(hints, btHint{key: "←→", label: "Panel", style: stKey, prio: 50})
+	}
+	if len(inter) >= 1 {
+		hints = append(hints, btHint{key: "↵", label: "Open", style: stKey, prio: 55})
+	}
+	hints = append(hints, btHint{key: "Tab", label: nextLabel, style: stKey, prio: 70})
+
+	hasActionsOrMonitor := p.id == btDashMonitor
+	for _, s := range secs {
+		if s.id == "actions" {
+			hasActionsOrMonitor = true
+			break
+		}
+	}
+	if hasActionsOrMonitor {
+		hints = append(hints,
+			btHint{key: "d", label: "Diagnostics", style: stKey, prio: 40},
+			btHint{key: "o", label: "Web", style: stCyan, prio: 30},
+			btHint{key: "r", label: "Restart", style: stOrange, prio: 20},
+		)
+	}
+	hints = append(hints,
+		btHint{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
+		btHint{key: "q", label: "Quit", style: stRed, prio: 1000},
+	)
+	return hints
 }
 
 // onTick advances everything that moves on its own.
@@ -680,40 +725,61 @@ func (m *btModel) sections() []btSection {
 	return m.interactiveSections(m.currentDashPage().sections(m))
 }
 
-// nextDashPage cycles between the dashboard pages.
+// dashPageIndex returns the 0-based position of page in m.dashPages(), or -1 if not found.
+func (m *btModel) dashPageIndex(page btDashPage) int {
+	for i, p := range m.dashPages() {
+		if p.id == page {
+			return i
+		}
+	}
+	return -1
+}
+
+// nextDashPage cycles between the registered dashboard pages in m.dashPages().
 func (m *btModel) nextDashPage(delta int) {
+	pages := m.dashPages()
+	n := len(pages)
+	if n == 0 {
+		return
+	}
 	m.digits = ""
 	oldPage := m.dashPage
-	if oldPage >= 0 && int(oldPage) < btDashPageCount {
-		m.pageSect[oldPage] = m.sect
-		m.pageCur[oldPage] = append([]int(nil), m.cur...)
+	if m.pageSect == nil {
+		m.pageSect = make(map[btDashPage]int)
+		m.pageCur = make(map[btDashPage][]int)
 	}
+	m.pageSect[oldPage] = m.sect
+	m.pageCur[oldPage] = append([]int(nil), m.cur...)
 
-	m.dashPage = (m.dashPage + btDashPage(delta)%btDashPageCount + btDashPageCount) % btDashPageCount
+	curIdx := max(m.dashPageIndex(oldPage), 0)
+	nextIdx := ((curIdx+delta)%n + n) % n
+	newPage := pages[nextIdx].id
+	m.dashPage = newPage
 
-	newPage := m.dashPage
 	secs := m.sections()
 	m.sect = 0
-	if newPage >= 0 && int(newPage) < btDashPageCount && m.pageSect[newPage] < len(secs) {
-		m.sect = m.pageSect[newPage]
+	if savedSect, ok := m.pageSect[newPage]; ok && savedSect >= 0 && savedSect < len(secs) {
+		m.sect = savedSect
 	}
 	m.cur = make([]int, max(len(secs), 1))
-	if newPage >= 0 && int(newPage) < btDashPageCount && len(m.pageCur[newPage]) == len(secs) {
-		copy(m.cur, m.pageCur[newPage])
+	if savedCur := m.pageCur[newPage]; len(savedCur) == len(secs) {
+		copy(m.cur, savedCur)
 	}
 }
 
 // setDashPage switches directly to a dashboard page and focuses a section and item.
 func (m *btModel) setDashPage(page btDashPage, sect, idx int) {
-	if page < 0 || int(page) >= btDashPageCount {
+	if m.dashPageIndex(page) < 0 {
 		return
+	}
+	if m.pageSect == nil {
+		m.pageSect = make(map[btDashPage]int)
+		m.pageCur = make(map[btDashPage][]int)
 	}
 	if m.dashPage != page {
 		oldPage := m.dashPage
-		if oldPage >= 0 && int(oldPage) < btDashPageCount {
-			m.pageSect[oldPage] = m.sect
-			m.pageCur[oldPage] = append([]int(nil), m.cur...)
-		}
+		m.pageSect[oldPage] = m.sect
+		m.pageCur[oldPage] = append([]int(nil), m.cur...)
 		m.dashPage = page
 	}
 	secs := m.sections()

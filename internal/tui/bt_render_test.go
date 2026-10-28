@@ -208,7 +208,7 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 func TestBTDashboardKeepsItsElements(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	var sb strings.Builder
-	for _, page := range []btDashPage{btDashMonitor, btDashSetup, btDashActions, btDashTheme} {
+	for _, page := range []btDashPage{btDashMonitor, btDashSetup, btDashTheme} {
 		m.dashPage = page
 		sb.WriteString(btPlain(t, m, 160, 50))
 		sb.WriteString("\n")
@@ -491,15 +491,15 @@ func TestBTSectionPaddingControlsGapBetweenPanels(t *testing.T) {
 		t.Errorf("zero-gap frame line 2 expected '╮╭' (0 spaces), got: %q", plainZero)
 	}
 
-	// Verify Page 3 (Quick Actions & Settings) also respects the gap.
-	m.dashPage = btDashActions
+	// Verify Page 2 (First-Time Setup + Quick Actions & Settings) also respects the gap between Quick Actions and Settings.
+	m.dashPage = btDashSetup
 	btSectionPadding = 4
 	btSectionGap = 4
 	frameActionsPadded := btFrameOf(t, m, 100, 20)
-	btAssertFrame(t, frameActionsPadded, 100, 20, "dash actions gap 4")
-	plainAct := ansi.Strip(frameActionsPadded[2])
+	btAssertFrame(t, frameActionsPadded, 100, 20, "dash setup actions gap 4")
+	plainAct := ansi.Strip(strings.Join(frameActionsPadded, "\n"))
 	if !strings.Contains(plainAct, "╮    ╭") {
-		t.Errorf("actions frame line 2 expected '╮    ╭' (4 spaces), got: %q", plainAct)
+		t.Errorf("setup/actions frame expected '╮    ╭' (4 spaces) between bottom panels, got:\n%s", plainAct)
 	}
 }
 

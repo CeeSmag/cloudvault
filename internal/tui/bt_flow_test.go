@@ -80,70 +80,71 @@ func TestBTTabSwitchesPanelAndRemembersTheRow(t *testing.T) {
 		t.Fatalf("dashboard started on page %d, want Monitor (0)", m.dashPage)
 	}
 
-	// Tab switches to Page 2: First-Time Setup
+	// Tab switches to Page 2: First-Time Setup, Quick Actions & Settings (3 sections)
 	btPress(t, m, "tab")
 	if m.dashPage != btDashSetup {
 		t.Fatalf("tab moved to page %d, want Setup (1)", m.dashPage)
 	}
 	if got := btCurrent(m).num; got != 1 {
-		t.Fatalf("setup page starts on [%d], want [1]", got)
+		t.Fatalf("setup section starts on [%d], want [1]", got)
 	}
 	btPress(t, m, "down", "down") // setup [3]
 	if got := btCurrent(m).num; got != 3 {
 		t.Fatalf("cursor on setup is [%d], want [3]", got)
 	}
 
-	// Tab switches to Page 3: Quick Actions & Settings
-	btPress(t, m, "tab")
-	if m.dashPage != btDashActions {
-		t.Fatalf("tab moved to page %d, want Actions (2)", m.dashPage)
+	// On Page 2: Left/Right switches between the 3 sections (Setup -> Quick Actions -> Settings)
+	btPress(t, m, "right")
+	if m.sect != 1 {
+		t.Fatalf("right arrow did not switch to Quick Actions panel (sect %d)", m.sect)
 	}
 	if got := btCurrent(m).num; got != 7 {
-		t.Fatalf("actions page starts on [%d], want [7]", got)
+		t.Fatalf("actions section starts on [%d], want [7]", got)
 	}
 	btPress(t, m, "down") // actions [8]
 	if got := btCurrent(m).num; got != 8 {
 		t.Fatalf("cursor on actions is [%d], want [8]", got)
 	}
 
-	// On Page 3: Left/Right switches between Quick Actions and Settings panels
 	btPress(t, m, "right")
-	if m.sect != 1 {
+	if m.sect != 2 {
 		t.Fatalf("right arrow did not switch to Settings panel (sect %d)", m.sect)
 	}
 	if got := btCurrent(m).num; got != 10 {
 		t.Fatalf("settings panel starts on [%d], want [10]", got)
 	}
 	btPress(t, m, "left")
-	if m.sect != 0 || btCurrent(m).num != 8 {
+	if m.sect != 1 || btCurrent(m).num != 8 {
 		t.Fatalf("left arrow did not return to Actions panel item [8] (sect %d, got [%d])", m.sect, btCurrent(m).num)
 	}
 
-	// Shift+Tab returns to Page 2: First-Time Setup, remembering row [3]
-	btPress(t, m, "shift+tab")
-	if m.dashPage != btDashSetup || btCurrent(m).num != 3 {
-		t.Fatalf("shift+tab returned to page %d item [%d], want Setup item [3]", m.dashPage, btCurrent(m).num)
-	}
-
-	// Tab advances back to Page 3: Quick Actions, remembering row [8]
-	btPress(t, m, "tab")
-	if m.dashPage != btDashActions || btCurrent(m).num != 8 {
-		t.Fatalf("the actions panel forgot its row: page %d [%d], want [8]", m.dashPage, btCurrent(m).num)
-	}
-
-	// Tab advances to Page 4: Theme
+	// Tab advances to Page 3: Theme
 	btPress(t, m, "tab")
 	if m.dashPage != btDashTheme {
-		t.Fatalf("tab from page 3 did not move to Theme, got page %d", m.dashPage)
+		t.Fatalf("tab from page 2 did not move to Theme (page 3), got page %d", m.dashPage)
 	}
 	if got := btCurrent(m).num; got != 19 {
 		t.Fatalf("theme page starts on [%d], want [19]", got)
 	}
 
-	// Tab advances to Page 1: Monitor (cycling back to start)
+	// Shift+Tab returns to Page 2, remembering section 1 (Quick Actions) item [8] and section 0 item [3]
+	btPress(t, m, "shift+tab")
+	if m.dashPage != btDashSetup || m.sect != 1 || btCurrent(m).num != 8 {
+		t.Fatalf("shift+tab returned to page %d sect %d item [%d], want Setup sect 1 item [8]", m.dashPage, m.sect, btCurrent(m).num)
+	}
+	btPress(t, m, "left")
+	if m.sect != 0 || btCurrent(m).num != 3 {
+		t.Fatalf("setup section forgot its row: sect %d [%d], want sect 0 [3]", m.sect, btCurrent(m).num)
+	}
+
+	// Tab advances to Page 3: Theme, then Tab cycles back to Page 1: Monitor
+	btPress(t, m, "tab")
+	if m.dashPage != btDashTheme {
+		t.Fatalf("tab from page 2 did not move to Theme, got page %d", m.dashPage)
+	}
 	btPress(t, m, "tab")
 	if m.dashPage != btDashMonitor {
-		t.Fatalf("tab from page 4 did not cycle to Monitor, got page %d", m.dashPage)
+		t.Fatalf("tab from page 3 did not cycle to Monitor, got page %d", m.dashPage)
 	}
 }
 
