@@ -82,8 +82,28 @@ Terminal Window (cols × rows)
 | `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
 | `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
 | `run.go` | Generic entrypoints (`runBubbleDashboard`, `RunWithBackend`), alternate-scroll mode (`DEC 1007`), standard logger capture, and decoupled post-exit lifecycle hook dispatch |
-| `backend.go` | `dashBackend` interface and `realBackend` implementation bridging `config`, `systemd`, `ufw`, `tailscale`, and diagnostics |
-| `browser.go`, `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `series.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, time-series buffers (`timeSeries`), browser detection, health checks, QR rendering (`renderQR`), self-healing, restart tracking, and system integration helpers |
+
+### CloudVault Application Domain (`cv_*.go`)
+
+| File | Purpose |
+| :--- | :--- |
+| `cv_backend.go` | `realBackend` implementation bridging `dashBackend` to CloudVault config, systemd, ufw, tailscale, and diagnostics |
+| `cv_types.go` | Domain data types (`Config`, `SpaceFacts`, `dashSnapshot`, `diagSnapshot`) and public `RunBubbleDashboard` entrypoint |
+| `cv_data.go` | Background telemetry polling loop and live dashboard snapshot aggregator |
+| `cv_vault.go` | Storage folder, vault file count, and trash retention size calculations |
+| `cv_restart.go` | Setting restart tracking and pending apply diff checks |
+| `cv_selfheal.go` | Pre-flight configuration and systemd service self-repair launch checks |
+| `cv_uninstall.go` | Step-by-step uninstaller wizard executed after dashboard termination |
+| `cv_diag.go` | Health diagnostics self-tests, doctor runners, and structured log collector |
+
+### Operating System & Host Integration (`os_*.go`)
+
+| File | Purpose |
+| :--- | :--- |
+| `os_metrics.go` | Linux `/proc` filesystem telemetry reader (CPU, RAM, load averages, uptime) |
+| `os_service.go` | Systemd unit generation, service status queries, and CloudVault daemon HTTP API client (`callService`) |
+| `os_tailscale.go` | Tailscale daemon status query, peer list parsing, CLI integration, and QR login |
+| `os_browser.go` | Desktop browser environment detector and URL launcher (`xdg-open`, `gio`, etc.) |
 
 ### Universal Add-ons (`internal/tui/addons/universal/`)
 
@@ -133,7 +153,8 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | `flow_test.go` | End-to-end user flows, page/panel navigation, number jumping, modals, and `[19]` 4-directional spacing slider tests |
 | `render_test.go` | Frame geometry checks from `1×1` to `200×60`, 1–4 section layouts, badge alignment, and dynamic add-on registration tests |
 | `widgets_test.go` | Unit tests for meters (`btMeter`), braille graphs (`btBraille`), choice rows (`btChoiceRows`), sliders (`btSliderBar`), and log wrapping (`btLogRows`) |
-| `storage_test.go`, `trash_test.go`, `junk_test.go`, `restart_test.go`, `selfheal_test.go`, `backend_test.go`, `run_test.go`, `browser_test.go`, `service_client_test.go` | Domain-specific modal, self-healing, restart, and backend unit tests |
+| `cv_*_test.go` (`cv_storage_test.go`, `cv_trash_test.go`, `cv_junk_test.go`, `cv_restart_test.go`, `cv_selfheal_test.go`, `cv_backend_test.go`) | Domain-specific CloudVault modal, self-healing, restart, and backend unit tests |
+| `os_*_test.go` (`os_browser_test.go`, `os_service_test.go`) | Operating system host integration tests (browser detection, systemd service client) |
 | `addons/addons_test.go` | Direct unit tests for the `internal/tui/addons` package |
 
 ---
