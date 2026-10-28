@@ -73,7 +73,7 @@ Terminal Window (cols × rows)
 | `engine_api.go` | Complete public API exported for `internal/tui/addons` (types, constants, styles, constructors, registration hooks, state accessors, and backend command triggers) |
 | `page.go` | `btPage` definition, `SectionLayoutMode` constants, 4-directional Page-to-Section padding (`renderPage`), and 1/2/3/4+ section panel layout algorithms (`renderPageSections`) |
 | `section.go` | `btSection` and `btItem` types, 4-directional Section-to-Option padding (`btMenuBody`), per-panel cursor management (`moveCursor`, `movePanel`), and multi-digit number jump (`typeDigit`, `findItemByPrefix`) |
-| `sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), section builder dispatch (`buildMenuSection`), and live telemetry panels (`cvSystemSection`, `tsMeshSection`) |
+| `sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), and section builder dispatch (`buildMenuSection`) |
 | `keys.go` | Keyboard router (`onKey`, `dashKey`, `navKey`, `modalKey`, `pageKey`, `textPageKey`) and scroll key handling (`btScrollKey`) |
 | `layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btOverlay`, `btClipHeight`, `btFitSegments`, `btFitHints`, and `btTooSmallNotice` |
 | `panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) and block layout helpers (`btVStack`, `btHJoin`, `btBlank`) |
@@ -110,6 +110,8 @@ Terminal Window (cols × rows)
 | `transcode.go` | Self-contained add-on: registers option `[13] Video Transcoding` in Settings, restart setting (`SetHardwareAccel`), and `HwAccelModal` |
 | `junk.go` | Self-contained add-on: registers option `[14] Junk File Filter` in Settings, restart setting (`SetIgnoreJunk`), and `JunkFilterModal` |
 | `workers.go` | Self-contained add-on: registers option `[18] Upload Workers` in Settings, restart setting (`SetUploadWorkers`), and `UploadWorkersModal` |
+| `cv_system.go` | Self-contained widget add-on: registers `cv_system` (`CloudVault System`) live telemetry section into Page 1 (`Monitor`), CPU/RAM/Disk meters, disk storage breakdown, daemon status, and uptime |
+| `ts_mesh.go` | Self-contained widget add-on: registers `ts_mesh` (`Tailscale Mesh & Proxy`) live telemetry section into Page 1 (`Monitor`), WireGuard IP/MagicDNS, peers, SSL cert, and 120s traffic Braille sparkline |
 | `disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and Braille sparkline |
 | `diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
 | `danger.go` | Self-contained add-on: registers options `[17] Reset All Settings` and `[99] Uninstall CloudVault` in Settings, plus post-reset hook (`HandleDangerResult`) |
@@ -137,8 +139,8 @@ The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/t
 ### Page 1: `Monitor` (`btDashMonitor`)
 - **Layout**: `LayoutAuto` (spans full width on top for System, side-by-side for Mesh and Disk I/O; falls back to stacked/summary on narrow terminals)
 - **Sections**:
-  1. `CloudVault System` (`m.cvSystemSection()`): CPU, RAM, Disk, Storage, Network sparkline, Daemon status, Uptime
-  2. `Tailscale Mesh & Proxy` (`m.tsMeshSection()`): IP, Endpoint, Proxy, Peers, SSL Cert, Traffic, Peer list
+  1. `CloudVault System` (`cv_system`, built by `addons.BuildCVSystemSection`): CPU, RAM, Disk, Storage, Network sparkline, Daemon status, Uptime
+  2. `Tailscale Mesh & Proxy` (`ts_mesh`, built by `addons.BuildTSMeshSection`): IP, Endpoint, Proxy, Peers, SSL Cert, Traffic, Peer list
   3. `Disk I/O Activity` (`disk_io`, built by `addons.BuildDiskIOSection`): Read/Write rate, IOPS, physical disk names, and live Braille throughput sparkline
 
 ### Page 2: `First-Time Setup` (`btDashSetup`, aliased by `btDashActions`)
@@ -532,8 +534,8 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 | **Constructors & IDs** | `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
 | **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
 | **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `RegisterBackendAction(action, fn)`, `m.RunTask(tag, pending, fn)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
-| **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
-| **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)`, `Meter(pct, w)`, `MeterWidth(inner)`, `Braille(vals, scale, w, h)`, `Rate(bps)`, `RateShort(bps)`, `GraphScale(vals)` |
+| **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.CVBadge()`, `m.TSBadge()`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
+| **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)`, `Meter(pct, w)`, `MeterWidth(inner)`, `Braille(vals, scale, w, h)`, `Rate(bps)`, `RateShort(bps)`, `GraphScale(vals)`, `GraphRows(w, spare)`, `Resample(samples, end, window, n)`, `m.NetSamples()` |
 | **Styles (`theme.go`)** | `StBorder`, `StTitle`, `StCyan`, `StKey`, `StGreen`, `StMint`, `StAmber`, `StOrange`, `StRed`, `StMuted`, `StWhite`, `StTrack`, `StCursor` |
 
 ---

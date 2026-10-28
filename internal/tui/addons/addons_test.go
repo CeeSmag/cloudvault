@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,50 @@ func TestDiskIOMonitor(t *testing.T) {
 	tiny := renderDiskIO(nil, 1, 1)
 	if len(tiny) == 0 {
 		t.Fatal("renderDiskIO at 1x1 returned 0 lines")
+	}
+}
+
+func TestCVSystemSection(t *testing.T) {
+	badge := CVBadge(nil)
+	if !strings.Contains(badge, "OFFLINE") {
+		t.Errorf("CVBadge(nil) = %q, want OFFLINE", badge)
+	}
+
+	sec := BuildCVSystemSection(nil)
+	if sec.Items() != nil {
+		t.Error("cv_system telemetry section should not have interactive items")
+	}
+
+	if lines := renderCVSystem(nil, 50, 10); lines != nil {
+		t.Errorf("renderCVSystem(nil) = %v, want nil", lines)
+	}
+}
+
+func TestTSMeshSection(t *testing.T) {
+	cases := map[string]bool{
+		"cloudvault.example.ts.net": true,
+		"100.64.0.1":                true,
+		"":                          false,
+		"No MagicDNS":               false,
+		"[not ready]":               false,
+	}
+	for host, want := range cases {
+		if got := isHostname(host); got != want {
+			t.Errorf("isHostname(%q) = %v, want %v", host, got, want)
+		}
+	}
+
+	badge := TSBadge(nil)
+	if !strings.Contains(badge, "DISCONNECTED") {
+		t.Errorf("TSBadge(nil) = %q, want DISCONNECTED", badge)
+	}
+
+	sec := BuildTSMeshSection(nil)
+	if sec.Items() != nil {
+		t.Error("ts_mesh telemetry section should not have interactive items")
+	}
+
+	if lines := renderTSMesh(nil, 50, 10); lines != nil {
+		t.Errorf("renderTSMesh(nil) = %v, want nil", lines)
 	}
 }

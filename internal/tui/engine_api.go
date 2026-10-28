@@ -38,6 +38,7 @@ type (
 	Snapshot        = dashSnapshot
 	DiagSnapshot    = diagSnapshot
 	TSServiceStatus = tsServiceStatus
+	Sample          = tsSample
 )
 
 // View constants.
@@ -99,7 +100,9 @@ const (
 	SectionOptionGapMax     = btSectionOptionGapMax
 	SectionOptionGapDefault = btSectionOptionGapDefault
 
-	LabelW = btLabelW
+	LabelW       = btLabelW
+	StatusPanelH = btStatusPanelH
+	GraphWindow  = btGraphWindow
 )
 
 // Backend action and setting key constants.
@@ -196,6 +199,7 @@ var (
 	RateShort  = btRateShort
 	GraphScale = btGraphScale
 	Resample   = btResample
+	GraphRows  = btGraphRows
 )
 
 // MenuSubView is an embeddable base struct for menu-driven SubView implementations
@@ -507,7 +511,9 @@ func (m *btModel) SectionGap() int       { return m.sectionGap() }
 func (m *btModel) SectionOptionGap() int { return m.sectionOptionGap() }
 func (m *btModel) StorageUsed() int64    { return m.storageUsed() }
 func (m *btModel) StorageRoom() int64    { return m.storageRoom() }
+func (m *btModel) CVBadge() string       { return m.cvBadge() }
 func (m *btModel) TSBadge() string       { return m.tsBadge() }
+func (m *btModel) NetSamples() []Sample  { return append([]Sample(nil), m.net...) }
 
 // Engine actions.
 func (m *btModel) OpenModal(modal Modal) { m.openModal(modal) }
