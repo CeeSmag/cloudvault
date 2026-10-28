@@ -32,6 +32,23 @@ const (
 	btMenu2Cols    = 76  // a two-column menu needs this much width
 )
 
+// btSectionPadding (or btSectionGap) controls the horizontal padding between adjacent section panels.
+var (
+	btSectionPadding = 2
+	btSectionGap     = 2
+)
+
+// btSectionPad returns the configured padding between section panels.
+func btSectionPad() int {
+	if btSectionPadding != 2 {
+		return max(btSectionPadding, 0)
+	}
+	if btSectionGap != 2 {
+		return max(btSectionGap, 0)
+	}
+	return 2
+}
+
 // btLayout is which arrangement the dashboard body uses.
 type btLayout int
 

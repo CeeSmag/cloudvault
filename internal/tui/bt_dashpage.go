@@ -369,13 +369,15 @@ func (m *btModel) dashMonitorScreen(cols, body int) []string {
 		return nil
 	}
 	if cols >= btTightCols && body >= 8 {
-		lw := (cols - 2) / 2
-		rw := cols - 2 - lw
+		pad := btSectionPad()
+		avail := max(cols-pad, 0)
+		lw := avail / 2
+		rw := avail - lw
 		gr := btGraphRows(rw-4, max(body-btStatusPanelH, 0))
 		ph := body
 		left := btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", lw, ph, m.cvLines(lw-4, gr))
 		right := btPanel("Tailscale Mesh & Proxy", m.tsBadge(), "wireguard mesh", rw, ph, m.tsLines(rw-4, gr))
-		return btHJoin(2, left, right)
+		return btHJoin(pad, left, right)
 	}
 
 	if body >= 2*btStatusPanelH {
@@ -411,11 +413,13 @@ func (m *btModel) dashActionsScreen(cols, body int) []string {
 		secs[i].oneCol = true
 	}
 	if cols >= btTightCols && body >= 8 {
-		lw := (cols - 2) / 2
-		rw := cols - 2 - lw
+		pad := btSectionPad()
+		avail := max(cols-pad, 0)
+		lw := avail / 2
+		rw := avail - lw
 		actions := m.btMenuPanel(secs[0], 0, lw, body)
 		settings := m.btMenuPanel(secs[1], 1, rw, body)
-		return btHJoin(2, actions, settings)
+		return btHJoin(pad, actions, settings)
 	}
 
 	h1 := min(btMenuRows(secs[0], cols), max(body/2, 3))

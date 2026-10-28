@@ -358,3 +358,55 @@ func TestBTBadgesStayNextToTheirLabels(t *testing.T) {
 		t.Errorf("the badge column is %d, too far from the labels", column)
 	}
 }
+
+func TestBTSectionPaddingControlsGapBetweenPanels(t *testing.T) {
+	origPad, origGap := btSectionPadding, btSectionGap
+	t.Cleanup(func() {
+		btSectionPadding = origPad
+		btSectionGap = origGap
+	})
+
+	m, _ := newBTTest(t, true)
+	m.dashPage = btDashMonitor
+
+	// Verify default padding of 2 gives a 2-space gap between left and right panel borders.
+	btSectionPadding = 2
+	btSectionGap = 2
+	frameDefault := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameDefault, 100, 20, "dash monitor default gap")
+
+	// Set padding to 4.
+	btSectionPadding = 4
+	framePadded := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, framePadded, 100, 20, "dash monitor gap 4")
+
+	plainDef := ansi.Strip(frameDefault[2])
+	plainPad := ansi.Strip(framePadded[2])
+	if !strings.Contains(plainDef, "╮  ╭") {
+		t.Errorf("default frame line 2 expected '╮  ╭' (2 spaces), got: %q", plainDef)
+	}
+	if !strings.Contains(plainPad, "╮    ╭") {
+		t.Errorf("padded frame line 2 expected '╮    ╭' (4 spaces), got: %q", plainPad)
+	}
+
+	// Verify btSectionGap works as well when btSectionPadding is left at default (2).
+	btSectionPadding = 2
+	btSectionGap = 0
+	frameZero := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameZero, 100, 20, "dash monitor gap 0")
+	plainZero := ansi.Strip(frameZero[2])
+	if !strings.Contains(plainZero, "╮╭") {
+		t.Errorf("zero-gap frame line 2 expected '╮╭' (0 spaces), got: %q", plainZero)
+	}
+
+	// Verify Page 3 (Quick Actions & Settings) also respects the gap.
+	m.dashPage = btDashActions
+	btSectionPadding = 4
+	btSectionGap = 4
+	frameActionsPadded := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameActionsPadded, 100, 20, "dash actions gap 4")
+	plainAct := ansi.Strip(frameActionsPadded[2])
+	if !strings.Contains(plainAct, "╮    ╭") {
+		t.Errorf("actions frame line 2 expected '╮    ╭' (4 spaces), got: %q", plainAct)
+	}
+}
