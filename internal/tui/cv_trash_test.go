@@ -243,3 +243,18 @@ func TestStorageForDefaultTrash(t *testing.T) {
 		t.Errorf("got trash dir %q, want %q", st.TrashDir(), expectedTrash)
 	}
 }
+
+func TestStorageForCustomTrash(t *testing.T) {
+	root := t.TempDir()
+	customTrash := filepath.Join(root, "my-custom-trash")
+	cfg := defaultConfig()
+	cfg.StorageDir = root
+	cfg.TrashDir = customTrash
+	st, err := storageFor(cfg)
+	if err != nil {
+		t.Fatalf("storageFor failed with custom TrashDir: %v", err)
+	}
+	if st.TrashDir() != customTrash {
+		t.Errorf("got trash dir %q, want %q", st.TrashDir(), customTrash)
+	}
+}

@@ -127,18 +127,15 @@ func runFullUninstall(cfg *Config, deleteStorage bool) {
 	}
 
 	if deleteStorage {
-		storageDir := strings.TrimSpace(cfg.StorageDir)
-		if storageDir == "" {
-			fmt.Printf("  %s⚠ No root storage directory configured; skipping storage deletion.%s\n", colYellow, ansiReset)
-		} else {
-			absPath := resolveStorageDir(storageDir)
-			home := getUserHome()
-			if absPath == "" || absPath == "/" || absPath == "." || (home != "" && absPath == home) || (homeDir != "" && absPath == homeDir) {
-				fmt.Printf("  %s⚠ Root storage directory points to a protected system path (%s); skipping deletion for safety.%s\n", colYellow, absPath, ansiReset)
+		if absPath, ok := isSafeToDeleteStorage(cfg.StorageDir, homeDir); !ok {
+			if strings.TrimSpace(cfg.StorageDir) == "" {
+				fmt.Printf("  %s⚠ No root storage directory configured; skipping storage deletion.%s\n", colYellow, ansiReset)
 			} else {
-				_ = os.RemoveAll(absPath)
-				fmt.Printf("  %s✓ Root storage directory permanently deleted: %s%s\n", colRed, absPath, ansiReset)
+				fmt.Printf("  %s⚠ Root storage directory points to a protected system path (%s); skipping deletion for safety.%s\n", colYellow, absPath, ansiReset)
 			}
+		} else {
+			_ = os.RemoveAll(absPath)
+			fmt.Printf("  %s✓ Root storage directory permanently deleted: %s%s\n", colRed, absPath, ansiReset)
 		}
 	} else {
 		fmt.Printf("  %s✓ Root storage directory preserved untouched at: %s%s\n", colNeonGreen, cfg.StorageDir, ansiReset)
@@ -153,4 +150,20 @@ func runFullUninstall(cfg *Config, deleteStorage bool) {
 	fmt.Println("Thank you for using CloudVault!")
 	fmt.Println("")
 	os.Exit(0)
+}
+
+// isSafeToDeleteStorage validates that the resolved storage path is safe to remove,
+// guarding against deleting "", "/", ".", or the user's home directory.
+func isSafeToDeleteStorage(storageDir, homeDir string) (string, bool) {
+	s := strings.TrimSpace(storageDir)
+	if s == "" || s == "." || s == ".." {
+		return "", false
+	}
+	absPath := resolveStorageDir(s)
+	home := getUserHome()
+	cwd, _ := os.Getwd()
+	if absPath == "" || absPath == "/" || absPath == "." || (cwd != "" && absPath == cwd) || (home != "" && absPath == home) || (homeDir != "" && absPath == homeDir) {
+		return absPath, false
+	}
+	return absPath, true
 }

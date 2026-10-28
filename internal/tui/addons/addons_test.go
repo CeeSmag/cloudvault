@@ -3,6 +3,8 @@ package addons
 import (
 	"strings"
 	"testing"
+
+	"cloudvault/internal/tui"
 )
 
 func TestSetupStepsAndProgress(t *testing.T) {
@@ -121,5 +123,19 @@ func TestTSMeshSection(t *testing.T) {
 
 	if lines := renderTSMesh(nil, 50, 10); lines != nil {
 		t.Errorf("renderTSMesh(nil) = %v, want nil", lines)
+	}
+}
+
+func TestTSMeshSparklineBounds(t *testing.T) {
+	// Braille with 0 cells or 0 height returns nil
+	if spark := tui.Braille([]float64{10, 20}, 100, 0, 1); len(spark) != 0 {
+		t.Errorf("Braille(..., 0, 1) = %v, want empty", spark)
+	}
+	if spark := tui.Braille([]float64{10, 20}, 100, 10, 0); len(spark) != 0 {
+		t.Errorf("Braille(..., 10, 0) = %v, want empty", spark)
+	}
+	// Braille with 1 cell returns 1 row
+	if spark := tui.Braille([]float64{10, 20}, 100, 1, 1); len(spark) != 1 {
+		t.Errorf("Braille(..., 1, 1) returned %d rows, want 1", len(spark))
 	}
 }

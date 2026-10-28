@@ -687,3 +687,20 @@ func TestBTRunTaskAndDynamicBackendActions(t *testing.T) {
 		t.Errorf("taskRes.text = %q, want %q", taskRes.text, "Task complete: 100% healthy")
 	}
 }
+
+func TestDashHeaderDisplaysCores(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	m.snap.Met.OSName = "Linux"
+	m.snap.Met.Cores = 16
+	header := m.dashHeader(120)
+	if !strings.Contains(header, "Linux (16 Cores)") {
+		t.Errorf("dashHeader does not contain 'Linux (16 Cores)': %s", header)
+	}
+
+	// Floor at 1 when Cores is 0 or negative
+	m.snap.Met.Cores = 0
+	header = m.dashHeader(120)
+	if !strings.Contains(header, "Linux (1 Cores)") {
+		t.Errorf("dashHeader does not clamp Cores to 1: %s", header)
+	}
+}
