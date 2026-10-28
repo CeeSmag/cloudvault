@@ -95,17 +95,10 @@ func btLogRows(line string, w int) []string {
 	if w <= btLogIndent+4 {
 		return btWrap(line, w)
 	}
-	first := btWrap(line, w)[0]
-	rest := strings.TrimLeft(btSlice(line, btWidth(first), btWidth(line)), " ")
-	if rest == "" {
-		return []string{first}
-	}
 	pad := strings.Repeat(" ", btLogIndent)
-	tail := btWrap(rest, w-btLogIndent)
-	rows := make([]string, 0, 1+len(tail))
-	rows = append(rows, first)
-	for _, r := range tail {
-		rows = append(rows, pad+r)
+	rows := btWrap(line, w-btLogIndent)
+	for i := 1; i < len(rows); i++ {
+		rows[i] = pad + rows[i]
 	}
 	return rows
 }

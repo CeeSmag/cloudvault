@@ -3,8 +3,6 @@ package addons
 // [14] Junk File Filter add-on and two-choice selector modal.
 
 import (
-	"fmt"
-
 	tea "charm.land/bubbletea/v2"
 
 	"cloudvault/internal/tui"
@@ -79,19 +77,6 @@ func (j *JunkFilterModal) Render(m *tui.Model, cols, rows int) []string {
 		topBadge = tui.StGreen.Render("ON")
 	}
 
-	choice := func(num int, label, badge, detail string, selected bool) []string {
-		mark := "  "
-		if selected {
-			mark = tui.StKey.Render("❯") + " "
-			label = tui.StWhite.Render(label)
-		}
-		line := mark + tui.StKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
-		if badge != "" && tui.Width(line)+1+tui.Width(badge) <= inner {
-			line += " " + badge
-		}
-		return []string{tui.Trunc(line, inner), tui.StMuted.Render(tui.Trunc("      "+detail, inner))}
-	}
-
 	body := tui.Wrap("Windows and macOS drop hidden helper files into folders by themselves: Thumbs.db, .DS_Store, files starting with ._ and a few more.", inner)
 	body = append(body, "")
 	body = append(body, tui.Wrap(tui.StGreen.Render("ON")+"  hides them from lists and search, and throws them away when they are uploaded.", inner)...)
@@ -105,9 +90,9 @@ func (j *JunkFilterModal) Render(m *tui.Model, cols, rows int) []string {
 	} else {
 		offBadge = tui.StWhite.Render("[✓ current]")
 	}
-	body = append(body, choice(1, "ON (Recommended)", onBadge, "Hide junk files and discard them on upload", j.Cursor == 0)...)
+	body = append(body, tui.ChoiceRows(1, "ON (Recommended)", onBadge, "Hide junk files and discard them on upload", inner, j.Cursor == 0)...)
 	body = append(body, "")
-	body = append(body, choice(2, "OFF", offBadge, "Keep every file exactly as it is uploaded", j.Cursor == 1)...)
+	body = append(body, tui.ChoiceRows(2, "OFF", offBadge, "Keep every file exactly as it is uploaded", inner, j.Cursor == 1)...)
 	body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("Enter")+" Select    "+tui.StMuted.Render("Esc")+" Cancel", inner))
 	return tui.ClipHeight(tui.Popup("Junk File Filter", topBadge, w, body), rows)
 }

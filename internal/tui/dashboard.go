@@ -141,11 +141,15 @@ type btModel struct {
 	pageCur  map[btDashPage][]int
 
 	// Plugin registries populated by add-ons (or tests).
+	windowTitle     string
+	headerBuilder   func(*btModel) []btSegment
+	pages           []btPage
 	sectionBuilders map[string]func(*btModel) btSection
 	tabBadges       map[string]func(*btModel) string
 	addons          map[string][]btItem
 	subViews        map[btView]SubView
 	shortcuts       map[string]func(*btModel) tea.Cmd
+	restartSettings map[string]bool
 	ctrlQHandler    func(*btModel) tea.Cmd
 	invalidKeyHint  func(*btModel, string) string
 	tickHooks       []func(*btModel, time.Time) tea.Cmd
@@ -204,6 +208,7 @@ func newBTModel(b dashBackend) *btModel {
 		addons:          make(map[string][]btItem),
 		subViews:        make(map[btView]SubView),
 		shortcuts:       make(map[string]func(*btModel) tea.Cmd),
+		restartSettings: make(map[string]bool),
 		pluginState:     make(map[string]any),
 	}
 	pluginInstallersMu.RLock()
@@ -321,7 +326,11 @@ func (m *btModel) View() tea.View {
 	v := tea.NewView(m.render(m.cols, m.rows))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeNone
-	v.WindowTitle = "CloudVault"
+	title := m.windowTitle
+	if title == "" {
+		title = "CloudVault"
+	}
+	v.WindowTitle = title
 	return v
 }
 
@@ -404,6 +413,9 @@ func (m *btModel) header(cols int, segs []btSegment) string {
 // dashHeader names the program, the machine and the time, dropping the least
 // useful part first when the terminal narrows.
 func (m *btModel) dashHeader(cols int) string {
+	if m.headerBuilder != nil {
+		return m.header(cols, m.headerBuilder(m))
+	}
 	met := m.snap.Met
 	segs := []btSegment{
 		{text: stWhite.Render("CloudVault v" + Version), prio: 100},
@@ -544,6 +556,14 @@ var btRestartSettings = map[string]bool{
 	setStorageLimit: true, setDiskReserve: true, setIgnoreJunk: true, setHardwareAccel: true, setUploadWorkers: true,
 }
 
+// requiresRestartOnSave reports whether saving key requires a service restart.
+func (m *btModel) requiresRestartOnSave(key string) bool {
+	if len(m.restartSettings) > 0 {
+		return m.restartSettings[key]
+	}
+	return btRestartSettings[key]
+}
+
 // onResult turns a backend answer into a footer message, and carries on the
 // few flows that need a second step.
 func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
@@ -563,7 +583,7 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 		m.quitting = true
 		return tea.Quit
 
-	case msg.kind == "set" && btRestartSettings[msg.tag] && msg.err == nil:
+	case msg.kind == "set" && m.requiresRestartOnSave(msg.tag) && msg.err == nil:
 		if m.snap.CVOnline {
 			m.pendingApply = btOneLine(msg.text)
 			return m.do(actRestart, "", m.pendingApply+" Restarting the server…")
@@ -767,7 +787,8 @@ func (m *btModel) nextDashPage(delta int) {
 	}
 }
 
-// setDashPage switches directly to a dashboard page and focuses a section and item.
+// setDashPage switches directly to a dashboard page and focuses a section and item,
+// preserving the remembered cursor rows of all other sections on that page.
 func (m *btModel) setDashPage(page btDashPage, sect, idx int) {
 	if m.dashPageIndex(page) < 0 {
 		return
@@ -776,18 +797,28 @@ func (m *btModel) setDashPage(page btDashPage, sect, idx int) {
 		m.pageSect = make(map[btDashPage]int)
 		m.pageCur = make(map[btDashPage][]int)
 	}
-	if m.dashPage != page {
+	switched := m.dashPage != page
+	if switched {
 		oldPage := m.dashPage
 		m.pageSect[oldPage] = m.sect
 		m.pageCur[oldPage] = append([]int(nil), m.cur...)
 		m.dashPage = page
 	}
 	secs := m.sections()
+	if switched {
+		m.cur = make([]int, max(len(secs), 1))
+		if savedCur := m.pageCur[page]; len(savedCur) == len(secs) {
+			copy(m.cur, savedCur)
+		}
+	} else {
+		for len(m.cur) < max(len(secs), 1) {
+			m.cur = append(m.cur, 0)
+		}
+	}
 	m.sect = 0
 	if sect >= 0 && sect < len(secs) {
 		m.sect = sect
 	}
-	m.cur = make([]int, max(len(secs), 1))
 	m.setCursor(m.sect, idx)
 }
 

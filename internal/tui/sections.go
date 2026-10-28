@@ -34,18 +34,21 @@ func btRow(label, value string) string {
 }
 
 // dashPages returns the ordered list of pages on the main dashboard.
+// When add-ons register pages via RegisterPage, those pages are returned;
+// otherwise the default 3-page layout is used.
 // Footer hints and Tab page numbers are generated automatically from each
 // page's position and interactive sections unless a custom hints callback is
 // explicitly provided.
 func (m *btModel) dashPages() []btPage {
+	if len(m.pages) > 0 {
+		return m.pages
+	}
 	return []btPage{
 		{
-			id:     btDashMonitor,
-			title:  "Monitor",
-			layout: LayoutColumns,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.cvSystemSection(), m.tsMeshSection()}
-			},
+			id:       btDashMonitor,
+			title:    "Monitor",
+			layout:   LayoutColumns,
+			sections: m.sectionsByID("cv_system", "ts_mesh"),
 			fallback: func(m *btModel, cols, body int) []string {
 				sh := min(body, len(m.summaryLines(cols-4))+2)
 				return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
@@ -62,18 +65,52 @@ func (m *btModel) dashPages() []btPage {
 				}
 				return ""
 			},
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection()}
-			},
+			sections: m.sectionsByID("setup", "actions", "settings"),
 		},
 		{
-			id:     btDashTheme,
-			title:  "Theme",
-			layout: LayoutAuto,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.themeSection()}
-			},
+			id:       btDashTheme,
+			title:    "Theme",
+			layout:   LayoutAuto,
+			sections: m.sectionsByID("theme"),
 		},
+	}
+}
+
+// section builds a section by its ID ("cv_system", "ts_mesh", "setup",
+// "actions", "settings", "theme", or any custom registered section ID).
+func (m *btModel) section(id string) btSection {
+	switch id {
+	case "cv_system":
+		if fn := m.sectionBuilders[id]; fn != nil {
+			return fn(m)
+		}
+		return m.cvSystemSection()
+	case "ts_mesh":
+		if fn := m.sectionBuilders[id]; fn != nil {
+			return fn(m)
+		}
+		return m.tsMeshSection()
+	case "setup":
+		return m.setupSection()
+	case "actions":
+		return m.actionsSection()
+	case "settings":
+		return m.settingsSection()
+	case "theme":
+		return m.themeSection()
+	default:
+		return m.buildMenuSection(id, id, "↑↓ move • ↵ open", "option", "options")
+	}
+}
+
+// sectionsByID returns a page sections callback that builds the listed section IDs in order.
+func (m *btModel) sectionsByID(ids ...string) func(*btModel) []btSection {
+	return func(m *btModel) []btSection {
+		out := make([]btSection, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, m.section(id))
+		}
+		return out
 	}
 }
 

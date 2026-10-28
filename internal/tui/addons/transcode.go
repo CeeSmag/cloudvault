@@ -3,7 +3,6 @@ package addons
 // [13] Video Transcoding (HwAccel) add-on and two-step selector modal.
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -125,20 +124,6 @@ func (h *HwAccelModal) Render(m *tui.Model, cols, rows int) []string {
 		topBadge = tui.StWhite.Render("Manual - ") + tui.StGreen.Render(curName)
 	}
 
-	renderChoice := func(num int, labelStyled, badge, detail string, selected bool) []string {
-		mark := "  "
-		if selected {
-			mark = tui.StKey.Render("❯") + " "
-		}
-		head := mark + tui.StKey.Render(fmt.Sprintf("[%d]", num)) + " "
-		line := head + labelStyled
-		if badge != "" && tui.Width(line)+1+tui.Width(badge) <= inner {
-			line += " " + badge
-		}
-		desc := tui.StMuted.Render(tui.Trunc("      "+detail, inner))
-		return []string{tui.Trunc(line, inner), desc}
-	}
-
 	devs := tui.AvailableManualDevices()
 	availNames := make([]string, 0, len(devs))
 	for _, dev := range devs {
@@ -153,15 +138,12 @@ func (h *HwAccelModal) Render(m *tui.Model, cols, rows int) []string {
 		if curMode == "auto" {
 			autoBadge = tui.StWhite.Render("[✓ Auto - ") + tui.StGreen.Render(autoName) + tui.StWhite.Render("]")
 		}
-		autoLbl := "Automatic (Recommended)"
-		if h.Cursor == 0 {
-			autoLbl = tui.StWhite.Render(autoLbl)
-		}
-		body = append(body, renderChoice(
+		body = append(body, tui.ChoiceRows(
 			1,
-			autoLbl,
+			"Automatic (Recommended)",
 			autoBadge,
 			"Prioritizes discrete GPU (dGPU) → integrated GPU (iGPU) → CPU",
+			inner,
 			h.Cursor == 0,
 		)...)
 
@@ -170,15 +152,12 @@ func (h *HwAccelModal) Render(m *tui.Model, cols, rows int) []string {
 		if curMode != "auto" {
 			manBadge = tui.StWhite.Render("[✓ Manual - ") + tui.StGreen.Render(curName) + tui.StWhite.Render("]")
 		}
-		manLbl := "Manual Encoder"
-		if h.Cursor == 1 {
-			manLbl = tui.StWhite.Render(manLbl)
-		}
-		body = append(body, renderChoice(
+		body = append(body, tui.ChoiceRows(
 			2,
-			manLbl,
+			"Manual Encoder",
 			manBadge,
 			"Available on this system: "+strings.Join(availNames, ", "),
+			inner,
 			h.Cursor == 1,
 		)...)
 
@@ -194,7 +173,7 @@ func (h *HwAccelModal) Render(m *tui.Model, cols, rows int) []string {
 		if curMode != "auto" && (strings.EqualFold(curMode, dev.ID) || strings.EqualFold(curName, dev.Name)) {
 			badge = tui.StGreen.Render("[✓ active]")
 		}
-		body = append(body, renderChoice(i+1, tui.StGreen.Render(dev.Name), badge, dev.Detail, cursor == i)...)
+		body = append(body, tui.ChoiceRows(i+1, tui.StGreen.Render(dev.Name), badge, dev.Detail, inner, cursor == i)...)
 	}
 	body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("Enter")+" Save    "+tui.StMuted.Render("b")+" Back    "+tui.StMuted.Render("Esc")+" Cancel", inner))
 	return tui.ClipHeight(tui.Popup("Manual Video Encoder", topBadge, w, body), rows)

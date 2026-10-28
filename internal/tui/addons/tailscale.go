@@ -19,7 +19,9 @@ var loginSpinner = []string{"◐", "◓", "◑", "◒"}
 const loginPluginStateKey = "tailscale_login"
 
 // TSSubView implements tui.SubView for [6] Remote Access (Tailscale).
-type TSSubView struct{}
+type TSSubView struct {
+	tui.MenuSubView
+}
 
 func (TSSubView) Render(m *tui.Model, cols, rows int) []string {
 	return m.RenderSubScreen(cols, rows, tsChrome(m))
@@ -52,16 +54,6 @@ func (TSSubView) Sections(_ *tui.Model) []tui.Section {
 			confirmResetNode),
 	)}
 }
-
-func (TSSubView) HandleKey(m *tui.Model, key string) tea.Cmd {
-	return m.PageKey(key)
-}
-
-func (TSSubView) ScrollSurface(_ *tui.Model) (tui.Scroll, bool) {
-	return tui.Scroll{}, false
-}
-
-func (TSSubView) OnDataUpdated(_ *tui.Model) {}
 
 func tsChrome(m *tui.Model) tui.PageChrome {
 	s, cfg := m.Snap(), m.Cfg()

@@ -17,7 +17,9 @@ import (
 const diagPanelH = 6
 
 // DiagSubView implements tui.SubView for [16] Diagnostics & Logs.
-type DiagSubView struct{}
+type DiagSubView struct {
+	tui.MenuSubView
+}
 
 func (DiagSubView) Render(m *tui.Model, cols, rows int) []string {
 	body := rows - 2
@@ -86,16 +88,6 @@ func (DiagSubView) Sections(_ *tui.Model) []tui.Section {
 			func(m *tui.Model) tea.Cmd { return OpenInfoModal(m, tui.ModalExport) }),
 	)}
 }
-
-func (DiagSubView) HandleKey(m *tui.Model, key string) tea.Cmd {
-	return m.PageKey(key)
-}
-
-func (DiagSubView) ScrollSurface(_ *tui.Model) (tui.Scroll, bool) {
-	return tui.Scroll{}, false
-}
-
-func (DiagSubView) OnDataUpdated(_ *tui.Model) {}
 
 func healthBadge(m *tui.Model) string {
 	r := m.Diag().Report
@@ -308,25 +300,9 @@ func logsContent(m *tui.Model, inner int) (string, string, []string) {
 	}
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, wrapLogRows(line, inner)...)
+		out = append(out, tui.LogRows(line, inner)...)
 	}
 	return "Live Activity & Event Stream", tui.StGreen.Render("● STREAMING (1s)"), out
-}
-
-const logIndent = 2
-
-func wrapLogRows(line string, inner int) []string {
-	if inner <= 0 {
-		return nil
-	}
-	if inner <= logIndent+8 {
-		return tui.Wrap(line, inner)
-	}
-	rows := tui.Wrap(line, inner-logIndent)
-	for i := 1; i < len(rows); i++ {
-		rows[i] = strings.Repeat(" ", logIndent) + rows[i]
-	}
-	return rows
 }
 
 func formatLogLine(e tui.LogEntry) string {

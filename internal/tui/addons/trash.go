@@ -97,23 +97,13 @@ func (t *TrashModal) Render(m *tui.Model, cols, rows int) []string {
 		topBadge = tui.StWhite.Render(fmt.Sprintf("%s · %d items", tui.Bytes(v.TrashBytes), v.TrashCount))
 	}
 
-	choice := func(num int, label, detail string, selected bool) []string {
-		mark := "  "
-		if selected {
-			mark = tui.StKey.Render("❯") + " "
-			label = tui.StWhite.Render(label)
-		}
-		line := mark + tui.StKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
-		return []string{tui.Trunc(line, inner), tui.StMuted.Render(tui.Trunc("      "+detail, inner))}
-	}
-
 	body := tui.Wrap("When a file or folder is deleted in the web app or in VaultDrive it is not erased at once: it moves to the trash and waits there.", inner)
 	body = append(body, "")
 	body = append(body, tui.Wrap(fmt.Sprintf("After %d days the server removes it for good. Until then it still takes up disk space.", m.Cfg().TrashTTLDays), inner)...)
 	body = append(body, "")
-	body = append(body, choice(1, "Delete Trash", "Delete everything in the trash for good (asks to confirm)", t.Cursor == 0)...)
+	body = append(body, tui.ChoiceRows(1, "Delete Trash", "", "Delete everything in the trash for good (asks to confirm)", inner, t.Cursor == 0)...)
 	body = append(body, "")
-	body = append(body, choice(2, "Restore Trash", "Put the deleted files back (not available yet)", t.Cursor == 1)...)
+	body = append(body, tui.ChoiceRows(2, "Restore Trash", "", "Put the deleted files back (not available yet)", inner, t.Cursor == 1)...)
 	body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("Enter")+" Select    "+tui.StMuted.Render("Esc")+" Close", inner))
 	return tui.ClipHeight(tui.Popup("Trash", topBadge, w, body), rows)
 }

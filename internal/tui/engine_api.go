@@ -186,7 +186,29 @@ var (
 	StateBadge = btState
 	CountBadge = btCount
 	Row        = btRow
+	ChoiceRows = btChoiceRows
+	SliderBar  = btSliderBar
 )
+
+// MenuSubView is an embeddable base struct for menu-driven SubView implementations
+// that use standard PageKey navigation and do not have a custom scroll surface.
+type MenuSubView struct{}
+
+func (MenuSubView) HandleKey(m *btModel, key string) tea.Cmd {
+	return m.PageKey(key)
+}
+
+func (MenuSubView) ScrollSurface(_ *btModel) (btScroll, bool) {
+	return btScroll{}, false
+}
+
+func (MenuSubView) OnDataUpdated(_ *btModel) {}
+
+// Self-registering ID constructors so add-ons can define new Pages, Sub-Views,
+// and Modals without editing central enum constants in the engine.
+func NewDashPageID(id int) DashPage { return DashPage(id) }
+func NewViewID(id int) View         { return View(id) }
+func NewModalKind(id int) ModalKind { return ModalKind(id) }
 
 // SetTerminalPageGap updates the model's config and runtime terminal-to-page gap.
 func (m *btModel) SetTerminalPageGap(val int) {
@@ -282,6 +304,30 @@ func NewSection(id, title, badge, subtitle string, oneCol bool, items ...Item) S
 	}
 }
 
+func NewCustomSection(id, title, badge, subtitle string, minH int, render func(m *Model, innerW, innerH int) []string) Section {
+	return btSection{
+		id:       id,
+		title:    title,
+		badge:    badge,
+		subtitle: subtitle,
+		minH:     minH,
+		render:   render,
+	}
+}
+
+func NewPage(id DashPage, title, shortTitle, tinyTitle string, layout SectionLayoutMode, sections func(*Model) []Section, tabBadge func(*Model) string, fallback func(m *Model, cols, body int) []string) Page {
+	return btPage{
+		id:         id,
+		title:      title,
+		shortTitle: shortTitle,
+		tinyTitle:  tinyTitle,
+		layout:     layout,
+		sections:   sections,
+		tabBadge:   tabBadge,
+		fallback:   fallback,
+	}
+}
+
 func (s btSection) Items() []Item       { return s.items }
 func (s *btSection) SetOneCol(v bool)   { s.oneCol = v }
 func (s *btSection) SetBadge(b string)  { s.badge = b }
@@ -314,6 +360,40 @@ func NewScroll(at *int, max int, tail bool) Scroll {
 }
 
 // --- Plugin Registration & Host Methods on Model ---
+
+func (m *btModel) SetWindowTitle(title string) {
+	m.windowTitle = title
+}
+
+func (m *btModel) RegisterHeaderBuilder(fn func(*Model) []Segment) {
+	m.headerBuilder = fn
+}
+
+func (m *btModel) RegisterPage(pages ...Page) {
+	m.pages = append(m.pages, pages...)
+}
+
+func (m *btModel) RegisterRestartSettings(keys ...string) {
+	if m.restartSettings == nil {
+		m.restartSettings = make(map[string]bool)
+	}
+	for _, k := range keys {
+		m.restartSettings[k] = true
+	}
+}
+
+func (m *btModel) Section(id string) Section {
+	return m.section(id)
+}
+
+func (m *btModel) SectionsByID(ids ...string) func(*Model) []Section {
+	return m.sectionsByID(ids...)
+}
+
+func (m *btModel) MonitorFallback(cols, body int) []string {
+	sh := min(body, len(m.summaryLines(cols-4))+2)
+	return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
+}
 
 func (m *btModel) RegisterSectionBuilder(id string, fn func(*Model) Section) {
 	if m.sectionBuilders == nil {

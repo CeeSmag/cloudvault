@@ -237,27 +237,17 @@ func TestBTGraphRows(t *testing.T) {
 	}
 }
 
-func TestBTChooseLayout(t *testing.T) {
-	cases := []struct {
-		cols, h int
-		want    btLayout
-	}{
-		{120, 40, btLayoutWide},
-		{120, 21, btLayoutWide},
-		{120, 20, btLayoutCompact},
-		{90, 25, btLayoutWide},
-		{90, 35, btLayoutStacked},
-		{90, 34, btLayoutWide},
-		{90, 20, btLayoutCompact},
-		{70, 45, btLayoutStacked},
-		{70, 44, btLayoutStacked},
-		{70, 43, btLayoutCompact},
-		{40, 12, btLayoutCompact},
+func TestBTChoiceRowsAndSliderBar(t *testing.T) {
+	rows := btChoiceRows(1, "Auto Mode", "[✓ active]", "Recommended setting", 60, true)
+	if len(rows) != 2 {
+		t.Fatalf("btChoiceRows len = %d, want 2", len(rows))
 	}
-	for _, c := range cases {
-		if got := btChooseLayout(c.cols, c.h); got != c.want {
-			t.Errorf("btChooseLayout(%d,%d) = %d, want %d", c.cols, c.h, got, c.want)
-		}
+	if !strings.Contains(rows[0], "[1]") || !strings.Contains(rows[0], "Auto Mode") {
+		t.Errorf("btChoiceRows[0] = %q, missing [1] or label", rows[0])
+	}
+	bar := btSliderBar(3, 0, 6, 60)
+	if !strings.Contains(bar, "●") || !strings.Contains(bar, "0 (min)") || !strings.Contains(bar, "6 (max)") {
+		t.Errorf("btSliderBar = %q, missing knob or min/max labels", bar)
 	}
 }
 

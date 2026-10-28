@@ -4,8 +4,8 @@ package addons
 //
 // Importing cloudvault/internal/tui/addons registers Install with the TUI
 // engine so every dashboard model receives all setup steps, quick actions,
-// settings, theme controls, pop-up modals, and sub-views without the engine
-// in internal/tui depending on this package.
+// settings, universal theme controls, pop-up modals, and sub-views without the
+// engine in internal/tui depending on this package.
 
 import "cloudvault/internal/tui"
 
@@ -13,9 +13,22 @@ func init() {
 	tui.RegisterPluginInstaller(Install)
 }
 
-// Install attaches all CloudVault add-ons, section builders, sub-views,
+// Install attaches all CloudVault pages, add-ons, section builders, sub-views,
 // keyboard shortcuts, and lifecycle hooks to m.
 func Install(m *tui.Model) {
+	// Application window title & top header
+	m.SetWindowTitle("CloudVault")
+	m.RegisterHeaderBuilder(BuildCloudVaultHeader)
+
+	// Settings that require restarting a running server on save
+	m.RegisterRestartSettings(
+		tui.SetStorageLimit,
+		tui.SetDiskReserve,
+		tui.SetIgnoreJunk,
+		tui.SetHardwareAccel,
+		tui.SetUploadWorkers,
+	)
+
 	// Dashboard sections
 	m.RegisterTabBadge("setup", func(m *tui.Model) string {
 		if steps := SetupSteps(m); steps != nil {
@@ -27,6 +40,9 @@ func Install(m *tui.Model) {
 	m.RegisterSectionBuilder("actions", BuildActionsSection)
 	m.RegisterSectionBuilder("settings", BuildSettingsSection)
 	m.RegisterSectionBuilder("theme", BuildThemeSection)
+
+	// Dashboard pages
+	m.RegisterPage(CloudVaultPages(m)...)
 
 	// Sub-page views
 	m.RegisterSubView(tui.ViewNet, NetSubView{})

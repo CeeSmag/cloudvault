@@ -332,19 +332,6 @@ func (st *StorageModal) Render(m *tui.Model, cols, rows int) []string {
 	snap := m.Snap()
 	limit, reserve := cfg.StorageLimitMB, cfg.DiskReserveMB
 
-	choice := func(num int, label, badge, detail string, selected bool) []string {
-		mark := "  "
-		if selected {
-			mark = tui.StKey.Render("❯") + " "
-			label = tui.StWhite.Render(label)
-		}
-		line := mark + tui.StKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
-		if badge != "" && tui.Width(line)+1+tui.Width(badge) <= inner {
-			line += " " + badge
-		}
-		return []string{tui.Trunc(line, inner), tui.StMuted.Render(tui.Trunc("      "+detail, inner))}
-	}
-
 	body := tui.Wrap("Decides how much of the disk CloudVault may fill. When there is no room left, uploads, copies and saves are refused with \"storage is full\"; files already stored are never deleted. A file of any size is accepted while it fits.", inner)
 	if snap.Ready {
 		line := tui.Bytes(snap.Storage.FreeBytes) + " free on the disk"
@@ -361,12 +348,12 @@ func (st *StorageModal) Render(m *tui.Model, cols, rows int) []string {
 	} else {
 		limitBadge = tui.StGreen.Render("[✓ " + config.FormatMB(limit) + "]")
 	}
-	body = append(body, choice(1, "Max Storage", maxBadge, "Use the free disk space, minus the reserve", st.Cursor == 0)...)
+	body = append(body, tui.ChoiceRows(1, "Max Storage", maxBadge, "Use the free disk space, minus the reserve", inner, st.Cursor == 0)...)
 	body = append(body, "")
-	body = append(body, choice(2, "Storage Limit…", limitBadge, "A fixed cap on the storage folder, at least 500 MB", st.Cursor == 1)...)
+	body = append(body, tui.ChoiceRows(2, "Storage Limit…", limitBadge, "A fixed cap on the storage folder, at least 500 MB", inner, st.Cursor == 1)...)
 	body = append(body, "")
-	body = append(body, choice(3, "Reserve Limit…", tui.StWhite.Render("["+config.FormatMB(reserve)+"]"),
-		"Disk space always kept free, at least 500 MB", st.Cursor == 2)...)
+	body = append(body, tui.ChoiceRows(3, "Reserve Limit…", tui.StWhite.Render("["+config.FormatMB(reserve)+"]"),
+		"Disk space always kept free, at least 500 MB", inner, st.Cursor == 2)...)
 	body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("Enter")+" Select    "+tui.StMuted.Render("Esc")+" Cancel", inner))
 
 	top := tui.StWhite.Render("Max Storage")

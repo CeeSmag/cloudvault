@@ -38,7 +38,12 @@ func btSourceFiles(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("glob addons: %v", err)
 	}
+	univPaths, err := filepath.Glob(filepath.Join("addons", "universal", "*.go"))
+	if err != nil {
+		t.Fatalf("glob addons/universal: %v", err)
+	}
 	paths := append(engineFiles, addonPaths...)
+	paths = append(paths, univPaths...)
 	out := map[string]string{}
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -69,8 +74,38 @@ func TestBTEngineIsIndependentOfAddons(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", p, err)
 		}
-		if strings.Contains(string(b), `"cloudvault/internal/tui/addons"`) {
+		if strings.Contains(string(b), `"cloudvault/internal/tui/addons`) {
 			t.Errorf("engine file %s imports internal/tui/addons; engine must remain independent of add-ons", p)
+		}
+	}
+}
+
+func TestBTUniversalAddonsAreProjectIndependent(t *testing.T) {
+	entries, err := filepath.Glob(filepath.Join("addons", "universal", "*.go"))
+	if err != nil {
+		t.Fatalf("glob addons/universal/*.go: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no files found in addons/universal")
+	}
+	forbidden := []string{
+		`"cloudvault/internal/config"`,
+		`"cloudvault/internal/system"`,
+		`"cloudvault/internal/firewall"`,
+		`"cloudvault/internal/activity"`,
+		`"cloudvault/internal/logging"`,
+		`"cloudvault/internal/tui/addons"`,
+	}
+	for _, p := range entries {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		src := string(b)
+		for _, bad := range forbidden {
+			if strings.Contains(src, bad) {
+				t.Errorf("universal add-on file %s imports project-specific package %s", p, bad)
+			}
 		}
 	}
 }

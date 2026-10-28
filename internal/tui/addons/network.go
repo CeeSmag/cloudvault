@@ -13,7 +13,9 @@ import (
 )
 
 // NetSubView implements tui.SubView for [5] Local Network Access.
-type NetSubView struct{}
+type NetSubView struct {
+	tui.MenuSubView
+}
 
 func (NetSubView) Render(m *tui.Model, cols, rows int) []string {
 	return m.RenderSubScreen(cols, rows, netChrome(m))
@@ -41,16 +43,6 @@ func (NetSubView) Sections(m *tui.Model) []tui.Section {
 		),
 	)}
 }
-
-func (NetSubView) HandleKey(m *tui.Model, key string) tea.Cmd {
-	return m.PageKey(key)
-}
-
-func (NetSubView) ScrollSurface(_ *tui.Model) (tui.Scroll, bool) {
-	return tui.Scroll{}, false
-}
-
-func (NetSubView) OnDataUpdated(_ *tui.Model) {}
 
 func netChrome(m *tui.Model) tui.PageChrome {
 	s, cfg := m.Snap(), m.Cfg()

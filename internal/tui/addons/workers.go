@@ -145,19 +145,6 @@ func (u *UploadWorkersModal) Render(m *tui.Model, cols, rows int) []string {
 	curVal := tui.NormalizeUploadWorkers(cfg.UploadWorkers)
 	isAuto := config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto
 
-	choice := func(num int, label, badge, detail string, selected bool) []string {
-		mark := "  "
-		if selected {
-			mark = tui.StKey.Render("❯") + " "
-			label = tui.StWhite.Render(label)
-		}
-		line := mark + tui.StKey.Render(fmt.Sprintf("[%d]", num)) + " " + label
-		if badge != "" && tui.Width(line)+1+tui.Width(badge) <= inner {
-			line += " " + badge
-		}
-		return []string{tui.Trunc(line, inner), tui.StMuted.Render(tui.Trunc("      "+detail, inner))}
-	}
-
 	if u.Step == 0 {
 		topBadge := tui.StWhite.Render(fmt.Sprintf("%d threads", curVal))
 		if isAuto {
@@ -174,11 +161,11 @@ func (u *UploadWorkersModal) Render(m *tui.Model, cols, rows int) []string {
 			manualBadge = tui.StWhite.Render("[✓ active]")
 		}
 
-		body = append(body, choice(1, "Evaluate System", "", "Inspect CPU, storage drive, and network to check optimal tuning", u.Cursor == 0)...)
+		body = append(body, tui.ChoiceRows(1, "Evaluate System", "", "Inspect CPU, storage drive, and network to check optimal tuning", inner, u.Cursor == 0)...)
 		body = append(body, "")
-		body = append(body, choice(2, "Automatic (Recommended)", autoBadge, "Auto-tune upload workers dynamically on every server startup", u.Cursor == 1)...)
+		body = append(body, tui.ChoiceRows(2, "Automatic (Recommended)", autoBadge, "Auto-tune upload workers dynamically on every server startup", inner, u.Cursor == 1)...)
 		body = append(body, "")
-		body = append(body, choice(3, "Manual Input", manualBadge, fmt.Sprintf("Set custom worker count (1 to %d ceiling on this system)", u.Profile.CeilingWorkers), u.Cursor == 2)...)
+		body = append(body, tui.ChoiceRows(3, "Manual Input", manualBadge, fmt.Sprintf("Set custom worker count (1 to %d ceiling on this system)", u.Profile.CeilingWorkers), inner, u.Cursor == 2)...)
 		body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("Enter")+" Select    "+tui.StMuted.Render("Esc")+" Cancel", inner))
 		return tui.ClipHeight(tui.Popup("Upload Workers", topBadge, w, body), rows)
 	}
@@ -202,7 +189,7 @@ func (u *UploadWorkersModal) Render(m *tui.Model, cols, rows int) []string {
 		tui.StMuted.Render(tui.Trunc("  Tuning reason: "+u.Profile.Reason, inner)),
 		"",
 	)
-	body = append(body, choice(1, fmt.Sprintf("Apply Optimal (%d workers)", u.Profile.OptimalWorkers), "", "Save and apply this evaluated optimal worker count", true)...)
+	body = append(body, tui.ChoiceRows(1, fmt.Sprintf("Apply Optimal (%d workers)", u.Profile.OptimalWorkers), "", "Save and apply this evaluated optimal worker count", inner, true)...)
 	body = append(body, "")
 	body = append(body, tui.Trunc(tui.StMuted.Render("1")+" Apply Optimal    "+tui.StMuted.Render("Esc/b")+" Back", inner))
 	return tui.ClipHeight(tui.Popup("System Hardware Evaluation", topBadge, w, body), rows)

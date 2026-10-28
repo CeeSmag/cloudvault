@@ -4,21 +4,27 @@ This document explains how the CloudVault Terminal User Interface (`internal/tui
 
 ---
 
-## 1. Architecture Overview
+## 1. Architecture Overview (3-Tier Portable Design)
 
-The TUI is split into two packages with a strict one-way dependency boundary:
+The TUI is organized into three strictly separated tiers so the **Engine** and **Universal Add-ons** can be copied into any Go project without CloudVault dependencies:
 
 ```text
 cmd/cloudvault/main.go
-  ├── imports cloudvault/internal/tui          (Dashboard Engine)
-  └── imports _ "cloudvault/internal/tui/addons" (Built-in Add-ons / Plugins)
+  ├── imports cloudvault/internal/tui                    (Tier 1: Dashboard Engine)
+  └── imports _ "cloudvault/internal/tui/addons"          (Tier 3: CloudVault Add-ons)
+        └── imports cloudvault/internal/tui/addons/universal (Tier 2: Universal Add-ons)
 ```
 
-1. **Dashboard Engine (`internal/tui`)**:
-   - Owns the Bubble Tea v2 model (`btModel` / `tui.Model`), terminal frame sizing, page tab bar, multi-section layout engine (`page.go`), menu/telemetry section renderer (`section.go`), keyboard router (`keys.go`), modal overlay host, sub-view navigation stack, and backend system bridge (`backend.go`).
-   - **Zero dependency on `internal/tui/addons`**: The engine never imports `internal/tui/addons`. This invariant is enforced automatically by `TestBTEngineIsIndependentOfAddons` in `bt_guard_test.go`.
-2. **Add-ons Package (`internal/tui/addons`)**:
-   - Owns all interactive options (`[1]`–`[19]` and `[99]`), section builders (`setup`, `actions`, `settings`, `theme`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
+1. **Tier 1 — Dashboard Engine (`internal/tui`)**:
+   - Owns the Bubble Tea v2 model (`btModel` / `tui.Model`), terminal frame sizing, page tab bar, multi-section layout engine (`page.go`), menu/telemetry section renderer (`section.go`), keyboard router (`keys.go`), modal overlay host, sub-view navigation stack, reusable UI widgets (`ChoiceRows`, `SliderBar`, `Panel`, `Popup`, `btMeter`, `btBraille`), and backend bridge (`backend.go`).
+   - **Zero dependency on `internal/tui/addons` or `internal/tui/addons/universal`**: Enforced automatically by `TestBTEngineIsIndependentOfAddons` in `guard_test.go`.
+2. **Tier 2 — Universal Add-ons (`internal/tui/addons/universal`)**:
+   - Project-independent add-ons that work in **any** project using the Engine:
+     - `universal/theme.go`: Option `[19] Section Gap` and `SectionGapModal` (the 4-directional spacing sliders for Terminal-to-Page, Page-to-Section, Section-to-Section, and Section-to-Option).
+     - `universal/prompts.go`: Reusable `EditModal` (text/password input), `ConfirmModal` (Y/N confirmation), and `TypedModal` (type-phrase confirmation).
+   - **Zero project-specific imports**: Enforced automatically by `TestBTUniversalAddonsAreProjectIndependent` in `guard_test.go`.
+3. **Tier 3 — Project Add-ons (`internal/tui/addons`)**:
+   - Owns CloudVault's window title, top header (`monitor.go`), dashboard pages (`CloudVaultPages`), interactive options (`[1]`–`[18]` and `[99]`), section builders (`setup`, `actions`, `settings`, `theme`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
    - Registers itself with the engine at startup via `init()` in `addons/install.go`:
      ```go
      func init() {
@@ -64,36 +70,44 @@ Terminal Window (cols × rows)
 | `engine_api.go` | Complete public API exported for `internal/tui/addons` (types, constants, styles, constructors, registration hooks, state accessors, and backend command triggers) |
 | `page.go` | `btPage` definition, `SectionLayoutMode` constants, 4-directional Page-to-Section padding (`renderPage`), and 1/2/3/4+ section panel layout algorithms (`renderPageSections`) |
 | `section.go` | `btSection` and `btItem` types, 4-directional Section-to-Option padding (`btMenuBody`), per-panel cursor management (`moveCursor`, `movePanel`), and multi-digit number jump (`typeDigit`, `findItemByPrefix`) |
-| `sections.go` | Declarative dashboard page list (`dashPages()`), section builder dispatch (`buildRegisteredSection`), and live telemetry panels (`cvSystemSection`, `tsMeshSection`) |
+| `sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), section builder dispatch (`buildMenuSection`), and live telemetry panels (`cvSystemSection`, `tsMeshSection`) |
 | `keys.go` | Keyboard router (`onKey`, `dashKey`, `navKey`, `modalKey`, `pageKey`, `textPageKey`) and scroll key handling (`btScrollKey`) |
 | `layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btClipHeight`, `btVStack`, and `btHJoin` |
 | `panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) |
-| `widgets.go` | Progress meters (`btBar`), sparklines (`btSparkline`), byte formatters (`btBytes`), QR rendering (`renderQR`), and key-value rows (`btRow`) |
+| `widgets.go` | Progress meters (`btMeter`), braille sparklines (`btBraille`), modal choice rows (`btChoiceRows`), discrete sliders (`btSliderBar`), and rate formatters (`btRate`) |
 | `theme.go` | 24-bit color palette (`hexBorder`, `hexCyan`, `hexGreen`, etc.), Lipgloss styles (`stBorder`, `stTitle`, `stKey`, etc.), and gradient interpolation (`btGradient`) |
-| `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), and modal backdrop splicing (`btSpliceRow`) |
-| `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btSnapMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
+| `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
+| `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
 | `run.go` | Entrypoint (`runBubbleDashboard`), alternate-scroll mode (`DEC 1007`), standard logger capture, and post-exit uninstall handoff |
-| `backend.go` | `btBackend` interface and `realBackend` implementation bridging `config`, `systemd`, `ufw`, `tailscale`, and diagnostics |
-| `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, health checks, self-healing, restart tracking, and system integration helpers |
+| `backend.go` | `dashBackend` interface and `realBackend` implementation bridging `config`, `systemd`, `ufw`, `tailscale`, and diagnostics |
+| `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, health checks, QR rendering (`renderQR`), self-healing, restart tracking, and system integration helpers |
 
-### Add-ons (`internal/tui/addons/`)
+### Universal Add-ons (`internal/tui/addons/universal/`)
 
 | File | Purpose |
 | :--- | :--- |
-| `install.go` | `Install(m *tui.Model)` — wires all section builders, sub-views, shortcuts, and hooks into the engine |
+| `universal/theme.go` | Project-independent `Theme` section builder (`"theme"`), option `[19] Section Gap`, and `SectionGapModal` (4-option spacing menu + interactive slider) |
+| `universal/prompts.go` | Project-independent `EditModal` (single-line text/password input), `ConfirmModal` (Y/N confirmation), and `TypedModal` (type-phrase confirmation) |
+
+### Project Add-ons (`internal/tui/addons/`)
+
+| File | Purpose |
+| :--- | :--- |
+| `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, restart settings, section builders, sub-views, shortcuts, and hooks into the engine |
+| `monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
 | `setup.go` | `First-Time Setup` section builder (`"setup"`) and options `[1]`–`[6]` |
 | `actions.go` | `Quick Actions` section builder (`"actions"`), options `[7]`, `[8]`, `[9]`, `[12]`, `[16]`, and `s`/`o`/`r`/`x` shortcut handlers |
 | `settings.go` | `Settings` section builder (`"settings"`) and options `[10]`, `[11]`, `[13]`, `[14]`, `[18]`, `[17]`, `[99]` |
-| `theme.go` | `Theme` section builder (`"theme"`), option `[19] Section Gap`, and `SectionGapModal` (4-option spacing menu + interactive slider) |
-| `prompts.go` | Reusable `EditModal` (single-line text/password input), `ConfirmModal` (Y/N confirmation), `TypedModal` (type-phrase confirmation), `StopModal` (`Ctrl+Q`), and `InvalidHint` |
+| `theme.go` | Re-exports `universal.BuildThemeSection`, `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
+| `prompts.go` | Re-exports `universal.EditModal`, `ConfirmModal`, `TypedModal`, and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
 | `network.go` | Option `[5] Local Network Access` sub-view (`NetSubView`) |
 | `tailscale.go` | Option `[6] Remote Access (Tailscale)` sub-view (`TSSubView`) and `LoginModal` |
 | `storage.go` | Option `[10] Storage Limits` modal (`StorageModal`) |
 | `trash.go` | Option `[12] Trash` modal (`TrashModal`) |
 | `transcode.go` | Option `[13] Video Transcoding` modal (`HwAccelModal`) |
-| `junk.go` | Option `[14] Junk File Filter` modal (`JunkModal`) |
+| `junk.go` | Option `[14] Junk File Filter` modal (`JunkFilterModal`) |
 | `workers.go` | Option `[18] Upload Workers` modal (`UploadWorkersModal`) |
-| `diagnostics.go` | Option `[16] Diagnostics & Logs` sub-view (`DiagSubView`), live logs/streams sub-view (`TextPageSubView`), `DoctorModal`, `ErrorsModal`, and `ExportModal` |
+| `diagnostics.go` | Option `[16] Diagnostics & Logs` sub-view (`DiagSubView`), live logs/streams sub-view (`TextPageSubView`), `InfoModal` (`ModalDoctor`, `ModalErrors`, `ModalExport`) |
 | `danger.go` | Options `[17] Reset All Settings` and `[99] Uninstall CloudVault` + post-reset hook (`HandleDangerResult`) |
 
 ---
@@ -128,7 +142,7 @@ The dashboard currently defines **3 pages** in `m.dashPages()` (`internal/tui/se
      - `[10]` Storage Limits *(opens `StorageModal`)*
      - `[11]` Keep Deleted Files *(opens `EditModal` for `SetTrashTTL`)*
      - `[13]` Video Transcoding *(opens `HwAccelModal`)*
-     - `[14]` Junk File Filter *(opens `JunkModal`)*
+     - `[14]` Junk File Filter *(opens `JunkFilterModal`)*
      - `[18]` Upload Workers *(opens `UploadWorkersModal`)*
      - `[17]` Reset All Settings *(opens `TypedModal`)*
      - `[99]` Uninstall CloudVault *(opens `ConfirmModal` -> `TypedModal`)*
@@ -154,7 +168,7 @@ All 4 spacing settings are persisted in `~/.config/couldvault-config.json` and t
 | `[3]` | **Space Between Sections** | `section_gap` | `SetSectionGap` (`"section_gap"`) | `0..10` | `2` | Horizontal space between adjacent side-by-side section panels (`page.go:renderPageSections()`) |
 | `[4]` | **Space Between Section and Option** | `section_option_gap` | `SetSectionOptionGap` (`"section_option_gap"`) | `0..6` | `0` | **4 directions** (top, bottom, left, right) inside each interactive section's border around its option rows (`section.go:btMenuBody()`) |
 
-> **Small-Terminal Safety**: Whenever the terminal is too small to accommodate the configured padding while keeping the minimum readable content area (`btMinCols = 36`, minimum body height, or minimum menu width), the engine automatically clamps the effective padding down so frames never overflow or panic, even at `1×1`.
+> **Small-Terminal Safety**: Whenever the terminal is too small to accommodate the configured padding while keeping the minimum readable content area (`btMinCols = 40`, minimum body height, or minimum menu width), the engine automatically clamps the effective padding down so frames never overflow or panic, even at `1×1`.
 
 ### 5.2 Section Layout Modes (`SectionLayoutMode` in `page.go`)
 
@@ -218,45 +232,54 @@ m.RegisterAddon("theme", tui.NewItem(
 
 ### Guide 2: Move Sections Between Pages or Reorder Pages
 
-All page-to-section assignments live in **one place**: `dashPages()` in `internal/tui/sections.go`:
+All page-to-section assignments live in `CloudVaultPages(m)` in `internal/tui/addons/monitor.go` (with a matching default in `internal/tui/sections.go`):
 
 ```go
-func (m *btModel) dashPages() []btPage {
-	return []btPage{
-		{
-			id:     btDashMonitor,
-			title:  "Monitor",
-			layout: LayoutColumns,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.cvSystemSection(), m.tsMeshSection()}
+func CloudVaultPages(m *tui.Model) []tui.Page {
+	return []tui.Page{
+		tui.NewPage(
+			tui.DashMonitor,
+			"Monitor",
+			"",
+			"",
+			tui.LayoutColumns,
+			m.SectionsByID("cv_system", "ts_mesh"),
+			nil,
+			(*tui.Model).MonitorFallback,
+		),
+		tui.NewPage(
+			tui.DashSetup,
+			"First-Time Setup",
+			"Setup",
+			"",
+			tui.LayoutAuto,
+			m.SectionsByID("setup", "actions", "settings"),
+			func(m *tui.Model) string {
+				if steps := SetupSteps(m); steps != nil {
+					return SetupBadge(steps)
+				}
+				return ""
 			},
-			// ...
-		},
-		{
-			id:         btDashSetup,
-			title:      "First-Time Setup",
-			shortTitle: "Setup",
-			layout:     LayoutAuto,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection()}
-			},
-		},
-		{
-			id:     btDashTheme,
-			title:  "Theme",
-			layout: LayoutAuto,
-			sections: func(m *btModel) []btSection {
-				return []btSection{m.themeSection()}
-			},
-		},
+			nil,
+		),
+		tui.NewPage(
+			tui.DashTheme,
+			"Theme",
+			"",
+			"",
+			tui.LayoutAuto,
+			m.SectionsByID("theme"),
+			nil,
+			nil,
+		),
 	}
 }
 ```
 
-- **Moving a section**: Move `m.actionsSection()`, `m.settingsSection()`, `m.setupSection()`, or `m.themeSection()` from one page's `sections` slice to another.
-- **Changing how sections are arranged on a page**: Change `layout` on that `btPage` (e.g. `LayoutAuto`, `LayoutColumns`, `LayoutRows`, `Layout1Top2Bottom`, `Layout2Top1Bottom`, `LayoutGrid2x2`).
+- **Moving a section**: Move `"setup"`, `"actions"`, `"settings"`, or `"theme"` in `m.SectionsByID(...)` from one page to another.
+- **Changing how sections are arranged on a page**: Change the `SectionLayoutMode` argument on `tui.NewPage` (e.g. `tui.LayoutAuto`, `tui.LayoutColumns`, `tui.LayoutRows`, `tui.Layout1Top2Bottom`, `tui.Layout2Top1Bottom`, `tui.LayoutGrid2x2`).
 - **Automatic updates**:
-  - `Tab` / `Shift+Tab` page cycling, `Tab Page X/Y` numbering, `↑↓ Move`, `←→ Panel` (shown only when a page has $\ge 2$ interactive sections), `↵ Open`, and number-key jumping across pages all update automatically from `dashPages()`.
+  - `Tab` / `Shift+Tab` page cycling, `Tab Page X/Y` numbering, `↑↓ Move`, `←→ Panel` (shown only when a page has $\ge 2$ interactive sections), `↵ Open`, and number-key jumping across pages all update automatically.
 
 ---
 
@@ -288,25 +311,28 @@ func (m *btModel) dashPages() []btPage {
    ```go
    m.RegisterSectionBuilder("backup", BuildBackupSection)
    ```
-2. **In `internal/tui/sections.go`**, include `m.withSectionAddons(m.buildRegisteredSection("backup", "Backups"))` in the desired page's `sections` slice inside `dashPages()`.
+2. **Add `"backup"` to any page's `m.SectionsByID(...)` list** in `addons/monitor.go`!
 
 ---
 
 ### Guide 4: Create a New Dashboard Page
 
-1. Add a `btDashPage` constant in `internal/tui/dashboard.go` (and export it in `internal/tui/engine_api.go` if add-ons need to reference it).
-2. Add a `btPage` entry to `dashPages()` in `internal/tui/sections.go`:
-   ```go
-   {
-       id:     btDashBackups,
-       title:  "Backups",
-       layout: LayoutAuto,
-       sections: func(m *btModel) []btSection {
-           return []btSection{m.withSectionAddons(m.buildRegisteredSection("backup", "Backups"))}
-       },
-   },
-   ```
-   Because `pageSect` and `pageCur` use `map[btDashPage]` and `nextDashPage` / `autoPageHints` derive page count from `len(m.dashPages())`, no hardcoded page counts or footer hints need to be edited.
+Define a page ID with `tui.NewDashPageID(10)` and register the page in `addons/monitor.go` / `addons/install.go` without touching engine files:
+```go
+var DashBackups = tui.NewDashPageID(10)
+
+m.RegisterPage(tui.NewPage(
+    DashBackups,
+    "Backups",
+    "",
+    "",
+    tui.LayoutAuto,
+    m.SectionsByID("backup"),
+    nil,
+    nil,
+))
+```
+Because `pageSect` and `pageCur` use `map[btDashPage]` and `nextDashPage` / `autoPageHints` derive page count from `len(m.dashPages())`, no hardcoded page counts or footer hints need to be edited.
 
 ---
 
@@ -349,28 +375,61 @@ A full-screen drill-down page (like `[5] Local Network Access`, `[6] Remote Acce
 
 ```go
 type SubView interface {
+    Render(m *Model, cols, rows int) []string
     Sections(m *Model) []Section
     HandleKey(m *Model, key string) tea.Cmd
-    Render(m *Model, cols, rows int) []string
+    ScrollSurface(m *Model) (Scroll, bool)
+    OnDataUpdated(m *Model)
 }
 ```
 
-1. Add a `btView` constant in `dashboard.go` and export it in `engine_api.go`.
-2. Implement `SubView` in `internal/tui/addons/` (use `m.RenderSubScreen(cols, rows, tui.NewPageChrome(...))` and `m.PageKey(key)` to get standard header, status panel, menu panel, footer hints, and `Esc`/`b` back-stack navigation automatically).
-3. Register it in `addons/install.go` with `m.RegisterSubView(tui.ViewMyPage, MySubView{})`.
-4. Navigate to it from any option with `m.SetView(tui.ViewMyPage)`.
+Embed `tui.MenuSubView` to inherit default `HandleKey`, `ScrollSurface`, and `OnDataUpdated` implementations automatically:
+
+1. Define a view ID with `var ViewMyPage = tui.NewViewID(100)`.
+2. Embed `tui.MenuSubView` and implement `Render` (using `m.RenderSubScreen(cols, rows, tui.NewPageChrome(...))`) and `Sections(m)`.
+3. Register it in `addons/install.go` with `m.RegisterSubView(ViewMyPage, MySubView{})`.
+4. Navigate to it from any option with `m.SetView(ViewMyPage)`.
 
 ---
 
-### Guide 7: Add a New Persisted Setting or Backend Action
+### Guide 7: How to Copy & Reuse This Engine in Another Project
+
+Because Tier 1 (Engine) and Tier 2 (`addons/universal`) are decoupled from CloudVault's domain logic, you can reuse them in another Go project in 3 steps:
+
+1. **Copy the core engine & universal add-on files**:
+   - Engine UI files: `dashboard.go`, `page.go`, `section.go`, `sections.go`, `keys.go`, `layout.go`, `panel.go`, `widgets.go`, `theme.go`, `text.go`, `ansi.go`, `msgs.go`, `exec.go`, `engine_api.go`.
+   - Universal add-ons: `addons/universal/theme.go` (`[19] Section Gap` 4-layer spacing sliders) and `addons/universal/prompts.go` (`EditModal`, `ConfirmModal`, `TypedModal`).
+2. **Create your new project's `addons/install.go`**:
+   ```go
+   func Install(m *tui.Model) {
+       m.SetWindowTitle("MyApp")
+       m.RegisterHeaderBuilder(func(m *tui.Model) []tui.Segment {
+           return []tui.Segment{
+               tui.NewSegment(tui.StWhite.Render("MyApp v1.0"), 100),
+               tui.NewSegment(tui.StGreen.Render(m.Clock()), 80),
+           }
+       })
+       m.RegisterSectionBuilder("main", BuildMainSection)
+       m.RegisterSectionBuilder("theme", universal.BuildThemeSection)
+       m.RegisterPage(
+           tui.NewPage(tui.NewDashPageID(1), "Main", "", "", tui.LayoutAuto, m.SectionsByID("main"), nil, nil),
+           tui.NewPage(tui.NewDashPageID(2), "Theme", "", "", tui.LayoutAuto, m.SectionsByID("theme"), nil, nil),
+       )
+   }
+   ```
+3. **Implement the `dashBackend` interface** for your new application's config and actions.
+
+---
+
+### Guide 8: Add a New Persisted Setting or Backend Action
 
 When a new option needs to save a setting to `~/.config/couldvault-config.json` or run a system action:
 
 1. **Config field**: Add the field to `Config` in `internal/config/config.go` (and mirror it in `internal/tui/types.go` if needed).
 2. **Backend key**:
    - In `internal/tui/backend.go`: Add a `set...` or `act...` constant and handle it inside `realBackend.Set(key, value)` or `realBackend.Do(action, arg)`.
-   - In `internal/tui/bt_fake_test.go`: Handle the same key in `fakeBackend.Set` or `fakeBackend.Do` so unit tests can assert on `f.has("set:...")` without touching the host system.
-3. **Export constant**: Export `Set...` or `Act...` in `internal/tui/engine_api.go` and call `m.Set(tui.SetMyKey, val)` or `m.Do(tui.ActMyAction, arg, pendingMsg)` from your add-on in `internal/tui/addons/`.
+   - In `internal/tui/fake_test.go`: Handle the same key in `fakeBackend.Set` or `fakeBackend.Do` so unit tests can assert on `f.has("set:...")` without touching the host system.
+3. **Export constant**: Export `Set...` or `Act...` in `internal/tui/engine_api.go` (and call `m.RegisterRestartSettings(tui.SetMyKey)` in `addons/install.go` if saving it should auto-restart a running server).
 
 ---
 
@@ -378,12 +437,12 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 
 | Category | Key Functions / Methods |
 | :--- | :--- |
-| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
-| **Constructors** | `NewItem(num, label, badgeFn, runFn)`, `NewSection(id, title, badge, subtitle, oneCol, items...)`, `NewPageChrome(title, badge, subtitle, mode, status)`, `NewHint(key, label, style, prio)`, `NewSegment(text, prio)` |
+| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterPage(pages...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
+| **Constructors & IDs** | `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
 | **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
 | **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
 | **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
-| **Layout & Framing** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value, w)` |
+| **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)` |
 | **Styles (`theme.go`)** | `StBorder`, `StTitle`, `StCyan`, `StKey`, `StGreen`, `StMint`, `StAmber`, `StOrange`, `StRed`, `StMuted`, `StWhite`, `StTrack`, `StCursor` |
 
 ---
@@ -391,18 +450,19 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 ## 8. Testing & Verification
 
 ### Safety & Isolation Guarantees
-- All TUI tests run against `fakeBackend` (`bt_fake_test.go`) and **never** touch `~/.config/couldvault-config.json`, `systemd`, `ufw`, `tailscale`, or `sudo`.
+- All TUI tests run against `fakeBackend` (`fake_test.go`) and **never** touch `~/.config/couldvault-config.json`, `systemd`, `ufw`, `tailscale`, or `sudo`.
 - `TestMain` (`main_test.go`) redirects `HOME` and `XDG_CONFIG_HOME` to a temporary directory and blocks real privileged commands during `go test`.
 
 ### Key Test Suites
-- `bt_guard_test.go`:
+- `guard_test.go`:
   - `TestBTEngineIsIndependentOfAddons`: Fails if any non-test file in `internal/tui` imports `internal/tui/addons`.
-  - `TestBTNoForbiddenCalls`: Verifies no raw ANSI escapes or unsafe calls exist in dashboard files.
-- `bt_render_test.go`:
+  - `TestBTUniversalAddonsAreProjectIndependent`: Fails if any file in `internal/tui/addons/universal` imports project-specific packages.
+  - `TestBTDoesNotUseTheOldEngine` & `TestBTRunsNoPrivilegedCommandsItself`: Enforces clean rendering and test isolation.
+- `render_test.go`:
   - `TestBTEveryModalFitsEverySize`: Verifies every page, sub-view, and modal renders cleanly down to `1×1` without panicking or overflowing frame bounds.
   - `TestBTDashboardKeepsItsElements`: Verifies all pages, sections, and options render expected telemetry and labels.
   - `TestBTPageSectionLayouts1To4`: Verifies 1-, 2-, 3-, and 4-section layout modes.
-- `bt_flow_test.go`:
+- `flow_test.go`:
   - End-to-end keyboard navigation, `Tab` / `Shift+Tab` page cycling, `←` / `→` section switching, number jumping (`[1]`–`[19]`, `[99]`), modal flows, and 4-directional spacing slider tests (`TestBTThemePageAndSectionGapSlider`).
 
 ### Verification Commands

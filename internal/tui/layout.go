@@ -25,8 +25,6 @@ const (
 // Body sizes, in rows and columns.
 const (
 	btStatusPanelH = 11  // 9 status rows plus the two borders
-	btMenuH2       = 13  // two-column menus: 3 + 6 rows plus borders
-	btMenuH1       = 22  // one-column menus: 6 + 12 rows plus borders
 	btWideCols     = 100 // side-by-side status panels from here up
 	btTightCols    = 80  // still side by side when stacking does not fit
 	btMenu2Cols    = 76  // a two-column menu needs this much width
@@ -106,36 +104,6 @@ func (m *btModel) sectionOptionGap() int {
 		return m.cfg.EffectiveSectionOptionGap()
 	}
 	return min(max(btSectionOptionGap, btSectionOptionGapMin), btSectionOptionGapMax)
-}
-
-// btLayout is which arrangement the dashboard body uses.
-type btLayout int
-
-const (
-	btLayoutWide    btLayout = iota // status panels side by side
-	btLayoutStacked                 // status panels one above the other
-	btLayoutCompact                 // one merged summary panel
-)
-
-// btChooseLayout picks the arrangement for a body of cols x h, where h is the
-// rows left after the header and footer. A terminal wide and tall enough gets
-// the panels side by side; a tall but narrow one stacks them at full width
-// instead of truncating every row; anything shorter gets the merged summary.
-func btChooseLayout(cols, h int) btLayout {
-	menuH := btMenuH1
-	if cols >= btMenu2Cols {
-		menuH = btMenuH2
-	}
-	switch {
-	case cols >= btWideCols && h >= 21:
-		return btLayoutWide
-	case h >= 2*btStatusPanelH+menuH:
-		return btLayoutStacked
-	case cols >= btTightCols && h >= 21:
-		return btLayoutWide
-	default:
-		return btLayoutCompact
-	}
 }
 
 // btSegment is one piece of the header strip. Lower priorities are dropped

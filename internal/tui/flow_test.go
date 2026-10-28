@@ -146,6 +146,17 @@ func TestBTTabSwitchesPanelAndRemembersTheRow(t *testing.T) {
 	if m.dashPage != btDashMonitor {
 		t.Fatalf("tab from page 3 did not cycle to Monitor, got page %d", m.dashPage)
 	}
+
+	// Jumping from Page 1 directly to [8] on Page 2 (section 1) via setDashPage
+	// must preserve section 0's remembered cursor row [3].
+	btGoto(t, m, "8")
+	if m.dashPage != btDashSetup || m.sect != 1 || btCurrent(m).num != 8 {
+		t.Fatalf("digit jump to 8 landed on page %d sect %d [%d], want Setup sect 1 [8]", m.dashPage, m.sect, btCurrent(m).num)
+	}
+	btPress(t, m, "left")
+	if m.sect != 0 || btCurrent(m).num != 3 {
+		t.Fatalf("digit jump via setDashPage wiped section 0's remembered row: sect %d [%d], want sect 0 [3]", m.sect, btCurrent(m).num)
+	}
 }
 
 func TestBTDigitsMoveTheCursorAndEnterOpens(t *testing.T) {
