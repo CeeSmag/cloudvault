@@ -158,6 +158,13 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 			return btDashActions, 1, ii, true
 		}
 	}
+	// Page 4: Theme (item 19)
+	themeSec := m.themeSection()
+	for ii, it := range themeSec.items {
+		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+			return btDashTheme, 0, ii, true
+		}
+	}
 	return 0, 0, 0, false
 }
 
@@ -165,7 +172,7 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 func (m *btModel) invalidHint(key string) string {
 	switch m.view {
 	case btViewDash:
-		return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-18] for actions, [99], or [q].", key)
+		return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-19] for actions, [99], or [q].", key)
 	case btViewDiag:
 		return fmt.Sprintf("Nothing on [%s]. Choose [1-6], or Esc to go back.", key)
 	default:

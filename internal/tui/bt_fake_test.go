@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -145,6 +146,15 @@ func (f *btFake) SetConfig(key, value string) (string, error) {
 	f.record("set:" + key + "=" + value)
 	if err := f.setErr[key]; err != nil {
 		return "", err
+	}
+	if key == setSectionGap {
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			f.mu.Lock()
+			f.cfg.SectionGap = config.IntPtr(n)
+			f.mu.Unlock()
+			btSectionPadding = n
+			btSectionGap = n
+		}
 	}
 	return "Saved " + key + ".", nil
 }
@@ -333,6 +343,10 @@ func btKey(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
 		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
 	case "pgup":
 		return tea.KeyPressMsg{Code: tea.KeyPgUp}
 	case "pgdown":

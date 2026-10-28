@@ -119,6 +119,7 @@ const (
 	setTSKeyReplace  = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname    = "ts_hostname"
 	setUploadWorkers = "upload_workers"
+	setSectionGap    = "section_gap"
 )
 
 // ---------------------------------------------------------------------------
@@ -478,6 +479,7 @@ var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value st
 	setTSKeyReplace:  (*realBackend).applyTSKey,
 	setTSHostname:    (*realBackend).applyTSHostname,
 	setUploadWorkers: (*realBackend).applyUploadWorkers,
+	setSectionGap:    (*realBackend).applySectionGap,
 }
 
 // SetConfig validates, saves and applies one setting.
@@ -705,6 +707,23 @@ func (b *realBackend) applyUploadWorkers(cfg *Config, _, value string) (string, 
 		return "", err
 	}
 	return fmt.Sprintf("Upload workers set to %d.", val), nil
+}
+
+func (b *realBackend) applySectionGap(cfg *Config, _, value string) (string, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < btSectionGapMin || n > btSectionGapMax {
+		return "", fmt.Errorf("choose a section gap between %d and %d spaces", btSectionGapMin, btSectionGapMax)
+	}
+	cfg.SectionGap = config.IntPtr(n)
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	btSectionPadding = n
+	btSectionGap = n
+	if n == 1 {
+		return "Section gap set to 1 space.", nil
+	}
+	return fmt.Sprintf("Section gap set to %d spaces.", n), nil
 }
 
 // ---------------------------------------------------------------------------

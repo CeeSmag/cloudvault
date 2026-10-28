@@ -141,7 +141,7 @@ func (m *btModel) openInfo(kind btModalKind) tea.Cmd {
 // closeModal puts the pop-up away.
 func (m *btModel) closeModal() {
 	m.modal = btModalNone
-	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.storage, m.uploadWorkers = nil, nil, nil, nil, nil, nil, nil, nil, nil
+	m.edit, m.confirm, m.typed, m.login, m.hwAccel, m.junk, m.trash, m.storage, m.uploadWorkers, m.gapModal = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	m.modalScroll = 0
 }
 
@@ -168,6 +168,8 @@ func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.storageKey(msg)
 	case btModalUploadWorkers:
 		return m.uploadWorkersKey(msg)
+	case btModalSectionGap:
+		return m.sectionGapKey(msg)
 	default:
 		return m.infoKey(msg)
 	}
@@ -427,6 +429,8 @@ func (m *btModel) modalBox(cols, rows int) []string {
 		return m.storageBox(cols, rows)
 	case btModalUploadWorkers:
 		return m.uploadWorkersBox(cols, rows)
+	case btModalSectionGap:
+		return m.sectionGapBox(cols, rows)
 	case btModalDoctor, btModalErrors, btModalExport:
 		return m.infoBox(cols, rows)
 	default:
@@ -895,4 +899,141 @@ func (m *btModel) uploadWorkersBox(cols, rows int) []string {
 	body = append(body, "")
 	body = append(body, btTrunc(stMuted.Render("1")+" Apply Optimal    "+stMuted.Render("Esc/b")+" Back", inner))
 	return btClipHeight(btPopup("System Hardware Evaluation", topBadge, w, body), rows)
+}
+
+// btSectionGapModal is the slider pop-up for configuring the horizontal gap
+// between side-by-side dashboard panels.
+type btSectionGapModal struct {
+	value int // 0..10
+}
+
+// openSectionGap opens the Section Gap slider pop-up initialized to the
+// current gap.
+func (m *btModel) openSectionGap() tea.Cmd {
+	m.modal = btModalSectionGap
+	m.gapModal = &btSectionGapModal{
+		value: m.sectionGap(),
+	}
+	return nil
+}
+
+// sectionGapKey handles slider movement, saving, and cancellation in the
+// Section Gap pop-up.
+func (m *btModel) sectionGapKey(msg tea.KeyPressMsg) tea.Cmd {
+	sg := m.gapModal
+	if sg == nil {
+		m.closeModal()
+		return nil
+	}
+	switch key := btKeyName(msg); key {
+	case "left", "h", "down", "j", "-":
+		sg.value = max(sg.value-1, btSectionGapMin)
+	case "right", "l", "up", "k", "+", "=":
+		sg.value = min(sg.value+1, btSectionGapMax)
+	case "home":
+		sg.value = btSectionGapMin
+	case "end":
+		sg.value = btSectionGapMax
+	case "r":
+		sg.value = btSectionGapDefault
+	case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		sg.value = int(key[0] - '0')
+	case "esc", "q":
+		m.closeModal()
+	case "enter", "space":
+		val := sg.value
+		m.closeModal()
+		m.cfg.SectionGap = config.IntPtr(val)
+		btSectionPadding = val
+		btSectionGap = val
+		return m.set(setSectionGap, strconv.Itoa(val))
+	}
+	return nil
+}
+
+// btSliderBar draws an interactive discrete slider bar from minVal to maxVal.
+func btSliderBar(val, minVal, maxVal, maxWidth int) string {
+	steps := maxVal - minVal
+	if steps <= 0 {
+		return stBorder.Render("[") + stKey.Render("●") + stBorder.Render("]")
+	}
+	// Decide segment width per step so the slider looks balanced.
+	segW := 3
+	minLabel := fmt.Sprintf("%d (min) ", minVal)
+	maxLabel := fmt.Sprintf(" %d (max)", maxVal)
+	overhead := btWidth(minLabel) + btWidth(maxLabel) + 3 // brackets + knob
+	for segW > 1 && overhead+steps*segW > maxWidth {
+		segW--
+	}
+
+	var track strings.Builder
+	track.WriteString(stBorder.Render("["))
+	for i := minVal; i <= maxVal; i++ {
+		if i == val {
+			track.WriteString(stKey.Render("●"))
+		} else if i < val {
+			track.WriteString(stGreen.Render("■"))
+		} else {
+			track.WriteString(stTrack.Render("─"))
+		}
+		if i < maxVal && segW > 1 {
+			fill := strings.Repeat("─", segW-1)
+			if i < val {
+				track.WriteString(stGreen.Render(fill))
+			} else {
+				track.WriteString(stTrack.Render(fill))
+			}
+		}
+	}
+	track.WriteString(stBorder.Render("]"))
+
+	full := stMuted.Render(minLabel) + track.String() + stMuted.Render(maxLabel)
+	if btWidth(full) <= maxWidth {
+		return full
+	}
+	if btWidth(track.String()) <= maxWidth {
+		return track.String()
+	}
+	return btTrunc(track.String(), maxWidth)
+}
+
+// sectionGapBox renders the Section Gap slider pop-up.
+func (m *btModel) sectionGapBox(cols, rows int) []string {
+	sg := m.gapModal
+	if sg == nil {
+		return nil
+	}
+	w := btModalWidth(cols, 68)
+	inner := max(w-4, 1)
+
+	valWord := fmt.Sprintf("%d spaces", sg.value)
+	if sg.value == 1 {
+		valWord = "1 space"
+	}
+	topBadge := stGreen.Render(valWord)
+
+	body := btWrap("Adjusts the horizontal gap between side-by-side panels on Monitor and Quick Actions & Settings.", inner)
+	body = append(body, "")
+
+	slider := btSliderBar(sg.value, btSectionGapMin, btSectionGapMax, inner)
+	body = append(body, btCenter(slider, inner))
+
+	note := ""
+	switch sg.value {
+	case btSectionGapMin:
+		note = " (panels touch)"
+	case btSectionGapDefault:
+		note = " (default)"
+	case btSectionGapMax:
+		note = " (maximum)"
+	}
+	valLine := stMuted.Render("Selected: ") + stWhite.Render(valWord) + stMuted.Render(note)
+	body = append(body, btCenter(valLine, inner))
+
+	// Visual border spacing preview
+	gapPreview := stBorder.Render("──╮") + strings.Repeat("·", sg.value) + stBorder.Render("╭──")
+	body = append(body, "", btCenter(stMuted.Render("Preview: ")+gapPreview, inner))
+
+	body = append(body, "", btTrunc(stMuted.Render("←→")+" Slide    "+stMuted.Render("r")+" Default (2)    "+stMuted.Render("Enter")+" Save    "+stMuted.Render("Esc")+" Cancel", inner))
+	return btClipHeight(btPopup("Section Gap", topBadge, w, body), rows)
 }

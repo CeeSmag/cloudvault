@@ -32,21 +32,38 @@ const (
 	btMenu2Cols    = 76  // a two-column menu needs this much width
 )
 
-// btSectionPadding (or btSectionGap) controls the horizontal padding between adjacent section panels.
-var (
-	btSectionPadding = 2
-	btSectionGap     = 2
+// btSectionGapMin, btSectionGapMax, and btSectionGapDefault define the allowed
+// range for horizontal padding between adjacent section panels.
+const (
+	btSectionGapMin     = 0
+	btSectionGapMax     = 10
+	btSectionGapDefault = 2
 )
 
-// btSectionPad returns the configured padding between section panels.
+// btSectionPadding (or btSectionGap) controls the horizontal padding between adjacent section panels.
+var (
+	btSectionPadding = btSectionGapDefault
+	btSectionGap     = btSectionGapDefault
+)
+
+// btSectionPad returns the configured padding between section panels, clamped to [0, 10].
 func btSectionPad() int {
-	if btSectionPadding != 2 {
-		return max(btSectionPadding, 0)
+	if btSectionPadding != btSectionGapDefault {
+		return min(max(btSectionPadding, btSectionGapMin), btSectionGapMax)
 	}
-	if btSectionGap != 2 {
-		return max(btSectionGap, 0)
+	if btSectionGap != btSectionGapDefault {
+		return min(max(btSectionGap, btSectionGapMin), btSectionGapMax)
 	}
-	return 2
+	return btSectionGapDefault
+}
+
+// sectionGap returns the active horizontal gap between side-by-side panels:
+// the user's saved theme setting when present, or the package-level default/override.
+func (m *btModel) sectionGap() int {
+	if m.cfg.SectionGap != nil {
+		return m.cfg.EffectiveSectionGap()
+	}
+	return btSectionPad()
 }
 
 // btLayout is which arrangement the dashboard body uses.

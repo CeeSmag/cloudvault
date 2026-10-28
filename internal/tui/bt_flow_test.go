@@ -131,10 +131,19 @@ func TestBTTabSwitchesPanelAndRemembersTheRow(t *testing.T) {
 		t.Fatalf("the actions panel forgot its row: page %d [%d], want [8]", m.dashPage, btCurrent(m).num)
 	}
 
+	// Tab advances to Page 4: Theme
+	btPress(t, m, "tab")
+	if m.dashPage != btDashTheme {
+		t.Fatalf("tab from page 3 did not move to Theme, got page %d", m.dashPage)
+	}
+	if got := btCurrent(m).num; got != 19 {
+		t.Fatalf("theme page starts on [%d], want [19]", got)
+	}
+
 	// Tab advances to Page 1: Monitor (cycling back to start)
 	btPress(t, m, "tab")
 	if m.dashPage != btDashMonitor {
-		t.Fatalf("tab from page 3 did not cycle to Monitor, got page %d", m.dashPage)
+		t.Fatalf("tab from page 4 did not cycle to Monitor, got page %d", m.dashPage)
 	}
 }
 
@@ -230,6 +239,11 @@ func TestBTStartSaysSoWhenAlreadyRunning(t *testing.T) {
 }
 
 func TestBTEnterOnEveryAction(t *testing.T) {
+	origPad, origGap := btSectionPadding, btSectionGap
+	t.Cleanup(func() {
+		btSectionPadding = origPad
+		btSectionGap = origGap
+	})
 	cases := map[string]struct {
 		call  string
 		modal btModalKind
@@ -245,6 +259,8 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"14": {modal: btModalJunk},
 		"16": {view: btViewDiag},
 		"17": {modal: btModalTyped},
+		"18": {modal: btModalUploadWorkers},
+		"19": {modal: btModalSectionGap},
 		"99": {modal: btModalTyped},
 	}
 	for num, exp := range cases {
@@ -1443,5 +1459,109 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	btPress(t, m, "enter")
 	if !f.has("set:" + setUploadWorkers + "=1") {
 		t.Fatalf("expected set:%s=1 call, calls = %v", setUploadWorkers, f.calls)
+	}
+}
+
+func TestBTThemePageAndSectionGapSlider(t *testing.T) {
+	origPad, origGap := btSectionPadding, btSectionGap
+	t.Cleanup(func() {
+		btSectionPadding = origPad
+		btSectionGap = origGap
+	})
+	btSectionPadding = btSectionGapDefault
+	btSectionGap = btSectionGapDefault
+
+	m, f := newBTTest(t, true)
+	btSize(t, m, 120, 32)
+
+	// Jump to [19] Section Gap on Page 4 (Theme)
+	btGoto(t, m, "19")
+	if m.dashPage != btDashTheme {
+		t.Fatalf("typing 19 did not switch to Theme page, got %d", m.dashPage)
+	}
+	if got := btCurrent(m).num; got != 19 {
+		t.Fatalf("typing 19 landed on [%d], want [19]", got)
+	}
+	plainTheme := btPlain(t, m, 120, 32)
+	for _, want := range []string{"Theme", "Section Gap", "[19]", "[2 spaces]", "[1 option]"} {
+		if !strings.Contains(plainTheme, want) {
+			t.Errorf("theme page missing %q: %s", want, plainTheme)
+		}
+	}
+
+	// Press Enter to open the slider pop-up
+	btPress(t, m, "enter")
+	if m.modal != btModalSectionGap || m.gapModal == nil {
+		t.Fatalf("enter on [19] did not open section gap slider modal, got %d", m.modal)
+	}
+	if m.gapModal.value != 2 {
+		t.Fatalf("slider initial value = %d, want 2", m.gapModal.value)
+	}
+	modalTxt := btModalText(m, 120, 32)
+	for _, want := range []string{"Section Gap", "0 (min)", "10 (max)", "Selected: 2 spaces (default)", "Slide", "Save", "Cancel"} {
+		if !strings.Contains(modalTxt, want) {
+			t.Errorf("slider modal missing %q: %s", want, modalTxt)
+		}
+	}
+
+	// Test sliding right and clamping at max (10)
+	btPress(t, m, "right", "right")
+	if m.gapModal.value != 4 {
+		t.Fatalf("after 2 rights value = %d, want 4", m.gapModal.value)
+	}
+	btPress(t, m, "end")
+	if m.gapModal.value != btSectionGapMax {
+		t.Fatalf("after end value = %d, want %d", m.gapModal.value, btSectionGapMax)
+	}
+	btPress(t, m, "right") // cannot exceed max
+	if m.gapModal.value != btSectionGapMax {
+		t.Fatalf("exceeded max: %d", m.gapModal.value)
+	}
+
+	// Test sliding left and clamping at min (0)
+	btPress(t, m, "home")
+	if m.gapModal.value != btSectionGapMin {
+		t.Fatalf("after home value = %d, want %d", m.gapModal.value, btSectionGapMin)
+	}
+	btPress(t, m, "left") // cannot go below min
+	if m.gapModal.value != btSectionGapMin {
+		t.Fatalf("went below min: %d", m.gapModal.value)
+	}
+
+	// Test reset key 'r' returns to default (2)
+	btPress(t, m, "r")
+	if m.gapModal.value != btSectionGapDefault {
+		t.Fatalf("after 'r' value = %d, want %d", m.gapModal.value, btSectionGapDefault)
+	}
+
+	// Esc cancels without saving
+	btPress(t, m, "right", "right", "esc")
+	if m.modal != btModalNone {
+		t.Fatalf("esc did not close modal: %d", m.modal)
+	}
+	if len(f.mutating()) != 0 {
+		t.Fatalf("esc mutated backend: %v", f.mutating())
+	}
+
+	// Reopen, slide to 4, and press Enter to save
+	btPress(t, m, "enter", "right", "right", "enter")
+	if m.modal != btModalNone {
+		t.Fatalf("enter did not close modal: %d", m.modal)
+	}
+	if !f.has("set:" + setSectionGap + "=4") {
+		t.Fatalf("expected set:%s=4, got %v", setSectionGap, f.calls)
+	}
+
+	// Verify the Theme page badge updated to [4 spaces]
+	if !strings.Contains(btPlain(t, m, 120, 32), "[4 spaces]") {
+		t.Errorf("theme badge did not update to [4 spaces]")
+	}
+
+	// Switch to Monitor page and verify the dashboard layout immediately reflects the 4-space gap
+	m.dashPage = btDashMonitor
+	frameMon := btFrameOf(t, m, 100, 20)
+	btAssertFrame(t, frameMon, 100, 20, "monitor after saving gap 4")
+	if !strings.Contains(ansi.Strip(frameMon[2]), "╮    ╭") {
+		t.Errorf("monitor page did not update to 4-space gap: %q", ansi.Strip(frameMon[2]))
 	}
 }

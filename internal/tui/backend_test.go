@@ -26,6 +26,11 @@ func realTestBackend(t *testing.T) *realBackend {
 }
 
 func TestRealBackendSetConfig(t *testing.T) {
+	origPad, origGap := btSectionPadding, btSectionGap
+	t.Cleanup(func() {
+		btSectionPadding = origPad
+		btSectionGap = origGap
+	})
 	b := realTestBackend(t)
 	bad := map[string]string{
 		setPassword:      "  ",
@@ -34,6 +39,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		setHardwareAccel: "invalid-gpu",
 		setTSHostname:    "!!!",
 		setTSKey:         "",
+		setSectionGap:    "15",
 	}
 	for key, value := range bad {
 		if _, err := b.SetConfig(key, value); err == nil {
@@ -51,6 +57,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		setTSHostname:    "Office PC",
 		setTSKey:         "tskey-auth-example",
 		setListen:        "127.0.0.1:2",
+		setSectionGap:    "4",
 	}
 	for key, value := range ok {
 		msg, err := b.SetConfig(key, value)

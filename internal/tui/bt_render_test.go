@@ -105,6 +105,7 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 		"hwaccel-manual":      func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
 		"upload-workers":      func(m *btModel) { m.openUploadWorkers() },
 		"upload-workers-eval": func(m *btModel) { m.openUploadWorkers(); m.uploadWorkers.step = 1 },
+		"section-gap":         func(m *btModel) { m.openSectionGap() },
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {
@@ -121,7 +122,7 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 func TestBTDashboardKeepsItsElements(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	var sb strings.Builder
-	for _, page := range []btDashPage{btDashMonitor, btDashSetup, btDashActions} {
+	for _, page := range []btDashPage{btDashMonitor, btDashSetup, btDashActions, btDashTheme} {
 		m.dashPage = page
 		sb.WriteString(btPlain(t, m, 160, 50))
 		sb.WriteString("\n")
@@ -137,9 +138,10 @@ func TestBTDashboardKeepsItsElements(t *testing.T) {
 		"First-Time Setup", "6/6 ready",
 		"Set Master Password", "Choose Storage Folder", "Start the Server",
 		"Start Automatically at Boot", "Local Network Access", "Remote Access (Tailscale)",
-		"Quick Actions", "Settings",
+		"Quick Actions", "Settings", "Theme",
 		"Open Web App", "Restart Server", "Stop Server",
 		"Keep Deleted Files", "Trash", "Video Transcoding", "Junk File Filter", "Diagnostics & Logs", "Reset All Settings", "Uninstall CloudVault",
+		"Section Gap", "[19]", "[2 spaces]",
 		"[1]", "[7]", "[12]", "[13]", "[14]", "[16]", "[17]", "[99]", "[Auto - AMD iGPU]", "[ON]", "[Caution]", "[Danger]", "[30 days]",
 		"LIVE 1s", "[q] Quit", "[Ctrl+Q] Stop & Exit", "❯",
 	}

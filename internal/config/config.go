@@ -113,10 +113,37 @@ type Config struct {
 	// the last hour again, to put files added or removed outside the API into
 	// the change feed. 0 switches the rescan off.
 	RescanMinutes int `json:"rescan_minutes"`
+	// SectionGap is the horizontal gap in spaces between side-by-side panels
+	// on the dashboard (0..10, default 2).
+	SectionGap *int `json:"section_gap,omitempty"`
 }
 
 // DefaultRescanMinutes is the default of Config.RescanMinutes.
 const DefaultRescanMinutes = 5
+
+// SectionGap bounds and default for the dashboard theme.
+const (
+	DefaultSectionGap = 2
+	MinSectionGap     = 0
+	MaxSectionGap     = 10
+)
+
+// IntPtr returns a pointer to v.
+func IntPtr(v int) *int { return &v }
+
+// NormalizeSectionGap clamps a section gap to [MinSectionGap, MaxSectionGap].
+func NormalizeSectionGap(gap int) int {
+	return min(max(gap, MinSectionGap), MaxSectionGap)
+}
+
+// EffectiveSectionGap returns the configured section gap, defaulting to
+// DefaultSectionGap when unset and clamping to [MinSectionGap, MaxSectionGap].
+func (c Config) EffectiveSectionGap() int {
+	if c.SectionGap == nil {
+		return DefaultSectionGap
+	}
+	return NormalizeSectionGap(*c.SectionGap)
+}
 
 const (
 	UploadWorkersModeAuto   = "auto"
@@ -320,6 +347,10 @@ func loadConfigLocked() *Config {
 	}
 	cfg.HardwareAccel = NormalizeHardwareAccel(cfg.HardwareAccel)
 	cfg.UploadWorkers = NormalizeUploadWorkers(cfg.UploadWorkers)
+	if cfg.SectionGap != nil {
+		clamped := NormalizeSectionGap(*cfg.SectionGap)
+		cfg.SectionGap = &clamped
+	}
 	for _, w := range cfg.NormalizeStorage() {
 		logWarn("%s", w)
 	}

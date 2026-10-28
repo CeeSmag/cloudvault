@@ -81,7 +81,7 @@ func (m *btModel) dashFooter(cols int) string {
 	switch m.dashPage {
 	case btDashMonitor:
 		hints = []btHint{
-			{key: "Tab", label: "Page 2/3", style: stKey, prio: 70},
+			{key: "Tab", label: "Page 2/4", style: stKey, prio: 70},
 			{key: "d", label: "Diagnostics", style: stKey, prio: 40},
 			{key: "o", label: "Web", style: stCyan, prio: 30},
 			{key: "r", label: "Restart", style: stOrange, prio: 20},
@@ -92,7 +92,15 @@ func (m *btModel) dashFooter(cols int) string {
 		hints = []btHint{
 			{key: "↑↓", label: "Move", style: stKey, prio: 60},
 			{key: "↵", label: "Open", style: stKey, prio: 55},
-			{key: "Tab", label: "Page 3/3", style: stKey, prio: 70},
+			{key: "Tab", label: "Page 3/4", style: stKey, prio: 70},
+			{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
+			{key: "q", label: "Quit", style: stRed, prio: 1000},
+		}
+	case btDashTheme:
+		hints = []btHint{
+			{key: "↑↓", label: "Move", style: stKey, prio: 60},
+			{key: "↵", label: "Open", style: stKey, prio: 55},
+			{key: "Tab", label: "Page 1/4", style: stKey, prio: 70},
 			{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
 			{key: "q", label: "Quit", style: stRed, prio: 1000},
 		}
@@ -101,7 +109,7 @@ func (m *btModel) dashFooter(cols int) string {
 			{key: "↑↓", label: "Move", style: stKey, prio: 60},
 			{key: "←→", label: "Panel", style: stKey, prio: 50},
 			{key: "↵", label: "Open", style: stKey, prio: 55},
-			{key: "Tab", label: "Page 1/3", style: stKey, prio: 70},
+			{key: "Tab", label: "Page 4/4", style: stKey, prio: 70},
 			{key: "d", label: "Diagnostics", style: stKey, prio: 40},
 			{key: "o", label: "Web", style: stCyan, prio: 30},
 			{key: "r", label: "Restart", style: stOrange, prio: 20},
@@ -309,6 +317,8 @@ func (m *btModel) dashScreen(cols, rows int) []string {
 		lines = m.dashSetupScreen(cols, body)
 	case btDashActions:
 		lines = m.dashActionsScreen(cols, body)
+	case btDashTheme:
+		lines = m.dashThemeScreen(cols, body)
 	default:
 		lines = m.dashMonitorScreen(cols, body)
 	}
@@ -333,24 +343,25 @@ func (m *btModel) dashTabBar(cols int) string {
 		if steps := m.btSetupSteps(); steps != nil {
 			setupLabel = "Setup " + btSetupBadge(steps)
 		}
-	} else if cols < 90 {
+	} else if cols < 100 {
 		setupLabel = "Setup"
 	}
 
 	actionsLabel := "Quick Actions & Settings"
-	if cols < 90 {
+	if cols < 100 {
 		actionsLabel = "Actions & Settings"
 	}
-	if cols < 65 {
+	if cols < 75 {
 		actionsLabel = "Actions"
 	}
 
 	t1 := tab(btDashMonitor, "1", "Monitor")
 	t2 := tab(btDashSetup, "2", setupLabel)
 	t3 := tab(btDashActions, "3", actionsLabel)
+	t4 := tab(btDashTheme, "4", "Theme")
 
 	sep := stBorder.Render(" │ ")
-	tabs := " " + t1 + sep + t2 + sep + t3
+	tabs := " " + t1 + sep + t2 + sep + t3 + sep + t4
 	hint := stKey.Render("[Tab]") + " " + stMuted.Render("Next Page") + " "
 
 	if btWidth(tabs)+btWidth(hint)+2 <= cols {
@@ -369,7 +380,7 @@ func (m *btModel) dashMonitorScreen(cols, body int) []string {
 		return nil
 	}
 	if cols >= btTightCols && body >= 8 {
-		pad := btSectionPad()
+		pad := m.sectionGap()
 		avail := max(cols-pad, 0)
 		lw := avail / 2
 		rw := avail - lw
@@ -413,7 +424,7 @@ func (m *btModel) dashActionsScreen(cols, body int) []string {
 		secs[i].oneCol = true
 	}
 	if cols >= btTightCols && body >= 8 {
-		pad := btSectionPad()
+		pad := m.sectionGap()
 		avail := max(cols-pad, 0)
 		lw := avail / 2
 		rw := avail - lw
@@ -427,6 +438,16 @@ func (m *btModel) dashActionsScreen(cols, body int) []string {
 	actions := m.btMenuPanel(secs[0], 0, cols, h1)
 	settings := m.btMenuPanel(secs[1], 1, cols, h2)
 	return btVStack(actions, settings)
+}
+
+// dashThemeScreen draws Page 4: Theme.
+func (m *btModel) dashThemeScreen(cols, body int) []string {
+	if body <= 0 {
+		return nil
+	}
+	sec := m.themeSection()
+	sec.oneCol = true
+	return m.btMenuPanel(sec, 0, cols, body)
 }
 
 // setupSection is the menu for First-Time Setup.
@@ -502,9 +523,30 @@ func (m *btModel) settingsSection() btSection {
 	}
 }
 
+// themeSection is the menu for the Theme page.
+func (m *btModel) themeSection() btSection {
+	return btSection{
+		title:    "Theme",
+		badge:    stMuted.Render("[1 option]"),
+		subtitle: "↑↓ move • ↵ open",
+		items: []btItem{
+			{num: 19, label: "Section Gap", badge: (*btModel).sectionGapBadge, run: (*btModel).openSectionGap},
+		},
+	}
+}
+
 // dashSections is all sections across the dashboard.
 func (m *btModel) dashSections() []btSection {
-	return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection()}
+	return []btSection{m.setupSection(), m.actionsSection(), m.settingsSection(), m.themeSection()}
+}
+
+// sectionGapBadge shows the configured horizontal padding between adjacent sections.
+func (m *btModel) sectionGapBadge() string {
+	gap := m.sectionGap()
+	if gap == 1 {
+		return stWhite.Render("[1 space]")
+	}
+	return stWhite.Render(fmt.Sprintf("[%d spaces]", gap))
 }
 
 // webBadge shows the shortcut, or why the web app cannot be opened.

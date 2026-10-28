@@ -214,3 +214,26 @@ func TestRescanMinutesDefaultsToFiveAndZeroSwitchesItOff(t *testing.T) {
 		t.Fatalf("rescan_minutes: 0 became %d", got)
 	}
 }
+
+func TestSectionGapDefaultAndPersistence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := LoadConfig().EffectiveSectionGap(); got != DefaultSectionGap {
+		t.Fatalf("default section_gap = %d, want %d", got, DefaultSectionGap)
+	}
+
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","section_gap":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().EffectiveSectionGap(); got != 0 {
+		t.Fatalf("section_gap: 0 became %d", got)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","section_gap":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().EffectiveSectionGap(); got != MaxSectionGap {
+		t.Fatalf("section_gap: 99 clamped to %d, want %d", got, MaxSectionGap)
+	}
+}

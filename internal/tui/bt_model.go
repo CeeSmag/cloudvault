@@ -35,9 +35,10 @@ const (
 	btDashMonitor btDashPage = iota // Page 1: CloudVault System & Tailscale Mesh & Proxy
 	btDashSetup                     // Page 2: First-Time Setup
 	btDashActions                   // Page 3: Quick Actions & Settings
+	btDashTheme                     // Page 4: Theme
 )
 
-const btDashPageCount = 3
+const btDashPageCount = 4
 
 // btModalKind is the pop-up on top of the page, if any.
 type btModalKind int
@@ -57,6 +58,7 @@ const (
 	btModalTrash
 	btModalStorage
 	btModalUploadWorkers
+	btModalSectionGap
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -136,6 +138,7 @@ type btModel struct {
 	trash         *btTrash
 	storage       *btStorage
 	uploadWorkers *btUploadWorkersModal
+	gapModal      *btSectionGapModal
 	export        exportResult
 
 	token int // request counter; answers carry the token they belong to
@@ -172,6 +175,11 @@ func (m *btModel) sync() {
 	m.diag = m.b.Diag()
 	m.net = m.b.NetSamples()
 	m.cfg = m.b.Config()
+	if m.cfg.SectionGap != nil {
+		gap := m.cfg.EffectiveSectionGap()
+		btSectionPadding = gap
+		btSectionGap = gap
+	}
 }
 
 // holdLogView keeps the lines being read in place when new ones arrive. The
@@ -488,6 +496,8 @@ func (m *btModel) sections() []btSection {
 			return []btSection{m.setupSection()}
 		case btDashActions:
 			return []btSection{m.actionsSection(), m.settingsSection()}
+		case btDashTheme:
+			return []btSection{m.themeSection()}
 		default:
 			return m.dashSections()
 		}
