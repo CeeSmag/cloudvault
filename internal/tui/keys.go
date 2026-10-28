@@ -1,19 +1,15 @@
 package tui
 
-// Keys.
+// Keyboard navigation and input routing for the dashboard engine.
 //
 // Ctrl+Q is checked first and works everywhere, including over a pop-up. A
-// pop-up takes every other key. Otherwise the page decides, on top of the
-// navigation every page shares: arrows or j/k move the cursor, Tab moves
-// between panels, Enter opens, and a number moves the cursor to that item.
-//
-// The scroll keys are also the mouse: the dashboard never captures the mouse,
-// so the terminal turns wheel notches and two-finger gestures into arrow keys
-// (see btEnableAltScroll). Everything long scrolls through one place,
-// scrollSurface, so a new long page only has to name its offset there to be
-// scrollable by the keyboard and by the wheel at once.
+// pop-up takes every other key. Otherwise the active page or sub-view decides,
+// on top of the navigation every menu page shares: arrows or j/k move the
+// cursor, left/right move between panels, Tab moves between pages, Enter opens,
+// and a number moves the cursor to that item.
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -29,21 +25,35 @@ func btKeyName(msg tea.KeyPressMsg) string {
 func (m *btModel) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := btKeyName(msg)
 	if key == "ctrl+q" {
-		// Stopping the service is reachable from anywhere, even mid-pop-up.
 		m.digits = ""
-		return m.openStop()
+		if m.ctrlQHandler != nil {
+			return m.ctrlQHandler(m)
+		}
+		return m.quit()
 	}
-	if m.modal != btModalNone {
+	if m.modal != btModalNone && m.activeModal != nil {
 		return m.modalKey(msg)
 	}
-	switch m.view {
-	case btViewLogs, btViewStreams:
-		return m.textPageKey(key)
-	case btViewNet, btViewTS, btViewDiag:
+	if m.view != btViewDash {
+		if sv, ok := m.subViews[m.view]; ok && sv != nil {
+			return sv.HandleKey(m, key)
+		}
 		return m.pageKey(key)
-	default:
-		return m.dashKey(key)
 	}
+	return m.dashKey(key)
+}
+
+// modalKey routes a keypress to the active pop-up modal, handling scroll keys
+// first when the modal implements ScrollableModal.
+func (m *btModel) modalKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.activeModal == nil {
+		m.closeModal()
+		return nil
+	}
+	if m.btScrollKey(btKeyName(msg)) {
+		return nil
+	}
+	return m.activeModal.HandleKey(m, msg)
 }
 
 // navKey handles the navigation every menu page shares. It reports whether
@@ -95,32 +105,21 @@ func (m *btModel) dashKey(key string) tea.Cmd {
 		return m.quit()
 	case "esc":
 		m.digits, m.flash = "", ""
-	case "s":
-		return m.startServer()
-	case "t":
-		m.setView(btViewTS)
-	case "o":
-		return m.openWeb()
-	case "r":
-		return m.restartServer()
-	case "x":
-		return m.stopServer()
-	case "d":
-		m.setView(btViewDiag)
-	case "l":
-		return m.followJournal()
+		return nil
 	case "m":
 		return btRefreshCmd(m.b)
 	case "?":
 		m.setFlash("Tab switches page · ↑↓ move · Enter opens · numbers jump · q quits", false, btFlashResult)
-	default:
-		m.setFlash(m.invalidHint(key), true, btFlashHint)
+		return nil
 	}
+	if fn, ok := m.shortcuts[key]; ok && fn != nil {
+		return fn(m)
+	}
+	m.setFlash(m.invalidHint(key), true, btFlashHint)
 	return nil
 }
 
-// pageKey handles the menu pages behind [5], [6] and [12], where q goes back
-// to the dashboard instead of leaving.
+// pageKey handles menu sub-pages where q/Esc/b returns to the previous view.
 func (m *btModel) pageKey(key string) tea.Cmd {
 	if cmd, ok := m.navKey(key); ok {
 		return cmd
@@ -138,43 +137,83 @@ func (m *btModel) pageKey(key string) tea.Cmd {
 	return nil
 }
 
+// textPageKey handles scrolling text sub-pages (such as live logs and active streams).
+func (m *btModel) textPageKey(key string) tea.Cmd {
+	if m.btScrollKey(key) {
+		return nil
+	}
+	switch key {
+	case "esc", "q", "b", "enter", "space":
+		m.back()
+	case "ctrl+c":
+		return m.quit()
+	}
+	return nil
+}
+
+// invalidHint explains what keys work when an unmapped key is pressed.
+func (m *btModel) invalidHint(key string) string {
+	if m.invalidKeyHint != nil {
+		return m.invalidKeyHint(m, key)
+	}
+	shown := key
+	if shown == "" {
+		shown = "that key"
+	}
+	if m.view == btViewDash {
+		return fmt.Sprintf("No shortcut for %q. Use ↑↓, Enter, Tab (next page) or q (quit).", shown)
+	}
+	return fmt.Sprintf("No shortcut for %q. Use ↑↓, Enter or Esc/b (back).", shown)
+}
+
 // btScroll is one scrollable surface: where its offset lives, how far it may
 // go, and which end it is anchored to.
 type btScroll struct {
-	at  *int
-	max int
-	// tail anchors the window to the bottom: the offset counts the lines
-	// hidden below it, so 0 is the live edge and a bigger offset is older.
-	// A log reads that way; a list of current work does not.
+	at   *int
+	max  int
 	tail bool
 }
 
-// scrollSurface is what the scroll keys move right now: the open pop-up when
-// it has more lines than it can show, the open long page otherwise. A new
-// scrolling view belongs here, and it is then scrollable by the keyboard and
-// by the wheel at once.
+// modalScrollMax returns the maximum scroll offset for the active scrollable modal.
+func (m *btModel) modalScrollMax() int {
+	if m.modal != btModalNone && m.activeModal != nil {
+		if sm, ok := m.activeModal.(ScrollableModal); ok {
+			return sm.ScrollMax(m, m.cols, m.rows)
+		}
+	}
+	return 0
+}
+
+// pageScrollMax returns the maximum scroll offset for the active sub-view.
+func (m *btModel) pageScrollMax() int {
+	if m.view != btViewDash {
+		if sv, ok := m.subViews[m.view]; ok && sv != nil {
+			if s, ok := sv.ScrollSurface(m); ok {
+				return s.max
+			}
+		}
+	}
+	return 0
+}
+
+// scrollSurface returns the active scrollable surface (pop-up or sub-view).
 func (m *btModel) scrollSurface() (btScroll, bool) {
-	if m.modal != btModalNone {
-		switch m.modal {
-		case btModalDoctor, btModalErrors, btModalExport:
+	if m.modal != btModalNone && m.activeModal != nil {
+		if _, ok := m.activeModal.(ScrollableModal); ok {
 			return btScroll{at: &m.modalScroll, max: m.modalScrollMax()}, true
 		}
 		return btScroll{}, false
 	}
-	switch m.view {
-	case btViewLogs:
-		return btScroll{at: &m.scroll, max: m.pageScrollMax(), tail: true}, true
-	case btViewStreams:
-		return btScroll{at: &m.scroll, max: m.pageScrollMax()}, true
+	if m.view != btViewDash {
+		if sv, ok := m.subViews[m.view]; ok && sv != nil {
+			return sv.ScrollSurface(m)
+		}
 	}
 	return btScroll{}, false
 }
 
 // btScrollKey moves the current scroll surface and reports whether the key
-// was used. One line for an arrow (so one line per wheel notch), ten for a
-// page key, and Home/End reach the ends. On a tailing surface the keys keep
-// their meaning on screen rather than on the offset: up walks into older
-// lines, End returns to the live edge.
+// was used.
 func (m *btModel) btScrollKey(key string) bool {
 	s, ok := m.scrollSurface()
 	if !ok {
@@ -197,13 +236,13 @@ func (m *btModel) btScrollKey(key string) bool {
 		step(10)
 	case "home":
 		if s.tail {
-			*s.at = s.max // the oldest line there is
+			*s.at = s.max
 			break
 		}
 		*s.at = 0
 	case "end":
 		if s.tail {
-			*s.at = 0 // back to live
+			*s.at = 0
 			break
 		}
 		*s.at = s.max
@@ -212,20 +251,6 @@ func (m *btModel) btScrollKey(key string) bool {
 	}
 	*s.at = min(max(*s.at, 0), max(s.max, 0))
 	return true
-}
-
-// textPageKey handles the scrolling pages (live logs, active streams).
-func (m *btModel) textPageKey(key string) tea.Cmd {
-	if m.btScrollKey(key) {
-		return nil
-	}
-	switch key {
-	case "esc", "q", "b", "enter", "space":
-		m.back()
-	case "ctrl+c":
-		return m.quit()
-	}
-	return nil
 }
 
 // quit leaves the dashboard; the service keeps running.

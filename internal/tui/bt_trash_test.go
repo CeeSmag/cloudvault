@@ -73,7 +73,7 @@ func TestBTTrashPopupExplainsAndOffersTwoChoices(t *testing.T) {
 	btSize(t, m, 120, 44)
 	btGoto(t, m, "12")
 	btPress(t, m, "enter")
-	if m.modal != btModalTrash || m.trash == nil || m.trash.cursor != 0 {
+	if m.modal != btModalTrash || m.activeModal == nil {
 		t.Fatalf("[12] did not open the Trash pop-up on its first choice (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 44)
@@ -113,10 +113,10 @@ func TestBTTrashDeleteAsksForTheWordFirst(t *testing.T) {
 	btSize(t, m, 120, 44)
 	btGoto(t, m, "12")
 	btPress(t, m, "enter", "enter")
-	if m.modal != btModalTyped || m.typed == nil || m.typed.word != "delete" {
+	if m.modal != btModalTyped || m.activeModal == nil {
 		t.Fatalf("Delete Trash did not ask for the word (modal %d)", m.modal)
 	}
-	if text := strings.Join(m.typed.lines, " "); !strings.Contains(text, "14 items (1.2 GB)") {
+	if text := btModalText(m, 120, 44); !strings.Contains(text, "14 items (1.2 GB)") {
 		t.Errorf("the question does not say what goes: %q", text)
 	}
 	if len(f.mutating()) != 0 {

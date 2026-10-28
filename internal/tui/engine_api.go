@@ -1,0 +1,484 @@
+package tui
+
+// Exported Engine API for add-on plugins (internal/tui/addons).
+//
+// The engine in internal/tui defines only the generic dashboard shell, page
+// layout engine, section renderer, and backend bridge. Add-on packages import
+// cloudvault/internal/tui and use this API to register sections, options,
+// modals, sub-views, and keyboard shortcuts without the engine ever importing
+// the add-on packages.
+
+import (
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"cloudvault/internal/config"
+)
+
+// Type aliases for add-on plugins.
+type (
+	Model           = btModel
+	View            = btView
+	DashPage        = btDashPage
+	ModalKind       = btModalKind
+	ExitKind        = btExitKind
+	Section         = btSection
+	Item            = btItem
+	Option          = btItem
+	Page            = btPage
+	PageChrome      = btPageChrome
+	Hint            = btHint
+	Segment         = btSegment
+	Scroll          = btScroll
+	ResultMsg       = btResultMsg
+	JournalMsg      = btJournalMsg
+	ExportResult    = exportResult
+	Snapshot        = dashSnapshot
+	DiagSnapshot    = diagSnapshot
+	TSServiceStatus = tsServiceStatus
+)
+
+// View constants.
+const (
+	ViewDash    = btViewDash
+	ViewNet     = btViewNet
+	ViewTS      = btViewTS
+	ViewDiag    = btViewDiag
+	ViewLogs    = btViewLogs
+	ViewStreams = btViewStreams
+)
+
+// Dashboard page constants.
+const (
+	DashMonitor = btDashMonitor
+	DashSetup   = btDashSetup
+	DashActions = btDashActions
+	DashTheme   = btDashTheme
+)
+
+// Modal kind constants.
+const (
+	ModalNone          = btModalNone
+	ModalEdit          = btModalEdit
+	ModalConfirm       = btModalConfirm
+	ModalTyped         = btModalTyped
+	ModalStop          = btModalStop
+	ModalDoctor        = btModalDoctor
+	ModalErrors        = btModalErrors
+	ModalExport        = btModalExport
+	ModalLogin         = btModalLogin
+	ModalHwAccel       = btModalHwAccel
+	ModalJunk          = btModalJunk
+	ModalTrash         = btModalTrash
+	ModalStorage       = btModalStorage
+	ModalUploadWorkers = btModalUploadWorkers
+	ModalSectionGap    = btModalSectionGap
+)
+
+// Flash duration and layout constants.
+const (
+	FlashHint         = btFlashHint
+	FlashResult       = btFlashResult
+	SectionGapMin     = btSectionGapMin
+	SectionGapMax     = btSectionGapMax
+	SectionGapDefault = btSectionGapDefault
+	LabelW            = btLabelW
+)
+
+// Backend action and setting key constants.
+const (
+	ActStart        = actStart
+	ActStop         = actStop
+	ActStopForExit  = actStopForExit
+	ActRestart      = actRestart
+	ActRestartSudo  = actRestartSudo
+	ActStartup      = actStartup
+	ActOpenWeb      = actOpenWeb
+	ActFirewallOpen = actFirewallOpen
+	ActFirewallShut = actFirewallShut
+	ActTSEnabled    = actTSEnabled
+	ActTSHTTPS      = actTSHTTPS
+	ActTSLogin      = actTSLogin
+	ActTSLoginStop  = actTSLoginStop
+	ActTSOpenedLink = actTSOpenedLink
+	ActTSResetNode  = actTSResetNode
+	ActDebug        = actDebug
+	ActTrashEmpty   = actTrashEmpty
+	ActResetAll     = actResetAll
+
+	SetPassword      = setPassword
+	SetStorage       = setStorage
+	SetListen        = setListen
+	SetStorageLimit  = setStorageLimit
+	SetDiskReserve   = setDiskReserve
+	SetTrashTTL      = setTrashTTL
+	SetIgnoreJunk    = setIgnoreJunk
+	SetHardwareAccel = setHardwareAccel
+	SetUploadWorkers = setUploadWorkers
+	SetSectionGap    = setSectionGap
+	SetTSKey         = setTSKey
+	SetTSKeyReplace  = setTSKeyReplace
+	SetTSHostname    = setTSHostname
+)
+
+// Exported Lipgloss styles and palette colors from the dashboard theme.
+const (
+	HexCyan  = hexCyan
+	HexWhite = hexWhite
+)
+
+var (
+	StBorder = stBorder
+	StTitle  = stTitle
+	StCyan   = stCyan
+	StKey    = stKey
+	StGreen  = stGreen
+	StMint   = stMint
+	StAmber  = stAmber
+	StOrange = stOrange
+	StRed    = stRed
+	StMuted  = stMuted
+	StWhite  = stWhite
+	StTrack  = stTrack
+	StCursor = stCursor
+)
+
+// Exported text, panel, and widget helpers.
+var (
+	Width      = btWidth
+	Trunc      = btTrunc
+	Pad        = btPad
+	Fit        = btFit
+	Center     = btCenter
+	Wrap       = btWrap
+	Slice      = btSlice
+	LogRows    = btLogRows
+	Panel      = btPanel
+	PanelRule  = btPanelRule
+	Divider    = btDivider
+	VStack     = btVStack
+	HJoin      = btHJoin
+	Frame      = btFrame
+	ClipHeight = btClipHeight
+	Bytes      = btBytes
+	KeyName    = btKeyName
+	OneLine    = btOneLine
+	OnOff      = btOnOff
+	StateBadge = btState
+	CountBadge = btCount
+	Row        = btRow
+)
+
+// SetSectionGap updates the model's config and runtime section padding and gap variables.
+func (m *btModel) SetSectionGap(val int) {
+	m.cfg.SectionGap = config.IntPtr(val)
+	btSectionPadding = val
+	btSectionGap = val
+}
+
+// ModalWidth picks a pop-up width up to want that fits inside cols with a margin.
+func ModalWidth(cols, want int) int {
+	w := min(want, cols-4)
+	if w < 30 {
+		return cols
+	}
+	return w
+}
+
+// Popup frames a pop-up body into a panel tall enough to hold it.
+func Popup(title, badge string, w int, body []string) []string {
+	return btPanel(title, badge, "", w, len(body)+2, body)
+}
+
+// Domain helper wrappers for add-ons.
+var (
+	ListenPort              = listenPort
+	ListensOnNetwork        = listensOnNetwork
+	GetUserHome             = getUserHome
+	AvailableManualDevices  = availableManualDevices
+	NormalizeHardwareAccel  = normalizeHardwareAccel
+	HardwareAccelShortName  = hardwareAccelShortName
+	NormalizeUploadWorkers  = normalizeUploadWorkers
+	RenderQR                = renderQR
+	LoginMethodText         = loginMethodText
+	TailscaleHostnamePrefix = tailscaleHostnamePrefix
+)
+
+// ErrStalePasswordText returns the error message used when the running server
+// still has an older master password in memory.
+func ErrStalePasswordText() string {
+	return errStalePassword.Error()
+}
+
+// LoggedIn reports whether the Tailscale node is logged in.
+func (s tsServiceStatus) LoggedIn() bool {
+	return s.loggedIn()
+}
+
+// ResultMsg accessors.
+func (r btResultMsg) Token() int   { return r.token }
+func (r btResultMsg) Kind() string { return r.kind }
+func (r btResultMsg) Tag() string  { return r.tag }
+func (r btResultMsg) Text() string { return r.text }
+func (r btResultMsg) Err() error   { return r.err }
+
+// ExportResult accessors.
+func (e exportResult) Done() bool   { return e.done }
+func (e exportResult) Path() string { return e.path }
+func (e exportResult) Size() int    { return e.size }
+func (e exportResult) Err() error   { return e.err }
+
+// Constructors for Section, Item, PageChrome, Hint, Segment, Scroll.
+
+func NewItem(num int, label string, badge func(*Model) string, run func(*Model) tea.Cmd) Item {
+	return btItem{num: num, label: label, badge: badge, run: run}
+}
+
+func NewSection(id, title, badge, subtitle string, oneCol bool, items ...Item) Section {
+	return btSection{
+		id:       id,
+		title:    title,
+		badge:    badge,
+		subtitle: subtitle,
+		oneCol:   oneCol,
+		items:    items,
+	}
+}
+
+func (s btSection) Items() []Item       { return s.items }
+func (s *btSection) SetOneCol(v bool)   { s.oneCol = v }
+func (s *btSection) SetBadge(b string)  { s.badge = b }
+func (s *btSection) SetItems(it []Item) { s.items = it }
+func (it btItem) Num() int              { return it.num }
+func (it btItem) Label() string         { return it.label }
+func (it btItem) Badge(m *Model) string { return it.badge(m) }
+func (it btItem) Run(m *Model) tea.Cmd  { return it.run(m) }
+
+func NewPageChrome(title, badge, subtitle, mode string, status []string) PageChrome {
+	return btPageChrome{
+		title:    title,
+		badge:    badge,
+		subtitle: subtitle,
+		status:   status,
+		mode:     mode,
+	}
+}
+
+func NewHint(key, label string, style lipgloss.Style, prio int) Hint {
+	return btHint{key: key, label: label, style: style, prio: prio}
+}
+
+func NewSegment(text string, prio int) Segment {
+	return btSegment{text: text, prio: prio}
+}
+
+func NewScroll(at *int, max int, tail bool) Scroll {
+	return btScroll{at: at, max: max, tail: tail}
+}
+
+// --- Plugin Registration & Host Methods on Model ---
+
+func (m *btModel) RegisterSectionBuilder(id string, fn func(*Model) Section) {
+	if m.sectionBuilders == nil {
+		m.sectionBuilders = make(map[string]func(*Model) Section)
+	}
+	m.sectionBuilders[id] = fn
+}
+
+func (m *btModel) RegisterTabBadge(id string, fn func(*Model) string) {
+	if m.tabBadges == nil {
+		m.tabBadges = make(map[string]func(*Model) string)
+	}
+	m.tabBadges[id] = fn
+}
+
+func (m *btModel) RegisterAddon(sectionID string, items ...Item) {
+	m.registerAddon(sectionID, items...)
+}
+
+func (m *btModel) RegisterSubView(v View, sv SubView) {
+	if m.subViews == nil {
+		m.subViews = make(map[View]SubView)
+	}
+	m.subViews[v] = sv
+}
+
+func (m *btModel) RegisterShortcut(key string, fn func(*Model) tea.Cmd) {
+	if m.shortcuts == nil {
+		m.shortcuts = make(map[string]func(*Model) tea.Cmd)
+	}
+	m.shortcuts[key] = fn
+}
+
+func (m *btModel) RegisterCtrlQ(fn func(*Model) tea.Cmd) {
+	m.ctrlQHandler = fn
+}
+
+func (m *btModel) RegisterInvalidKeyHint(fn func(*Model, string) string) {
+	m.invalidKeyHint = fn
+}
+
+func (m *btModel) RegisterTickHook(fn func(*Model, time.Time) tea.Cmd) {
+	m.tickHooks = append(m.tickHooks, fn)
+}
+
+func (m *btModel) RegisterResultHook(fn func(*Model, ResultMsg) (bool, tea.Cmd)) {
+	m.resultHooks = append(m.resultHooks, fn)
+}
+
+func (m *btModel) SetPluginState(key string, val any) {
+	if m.pluginState == nil {
+		m.pluginState = make(map[string]any)
+	}
+	m.pluginState[key] = val
+}
+
+func (m *btModel) PluginState(key string) any {
+	if m.pluginState == nil {
+		return nil
+	}
+	return m.pluginState[key]
+}
+
+// State accessors.
+func (m *btModel) Snap() Snapshot              { return m.snap }
+func (m *btModel) Diag() DiagSnapshot          { return m.diag }
+func (m *btModel) Cfg() Config                 { return m.cfg }
+func (m *btModel) Now() time.Time              { return m.now() }
+func (m *btModel) Clock() string               { return m.clock() }
+func (m *btModel) Ticks() int                  { return m.ticks }
+func (m *btModel) Cols() int                   { return m.cols }
+func (m *btModel) Rows() int                   { return m.rows }
+func (m *btModel) CurrentView() View           { return m.view }
+func (m *btModel) CurrentDashPage() DashPage   { return m.dashPage }
+func (m *btModel) CurrentModalKind() ModalKind { return m.modal }
+func (m *btModel) ActiveModal() Modal          { return m.activeModal }
+func (m *btModel) ScrollOffset() int           { return m.scroll }
+func (m *btModel) SetScrollOffset(v int)       { m.scroll = v }
+func (m *btModel) ScrollPtr() *int             { return &m.scroll }
+func (m *btModel) ModalScrollOffset() int      { return m.modalScroll }
+func (m *btModel) SetModalScrollOffset(v int)  { m.modalScroll = v }
+func (m *btModel) ModalScrollPtr() *int        { return &m.modalScroll }
+func (m *btModel) LogRows() int                { return m.logRows }
+func (m *btModel) SetLogRows(v int)            { m.logRows = v }
+func (m *btModel) ExportState() ExportResult   { return m.export }
+func (m *btModel) SetExportState(e ExportResult) {
+	m.export = e
+}
+func (m *btModel) AfterReset() bool     { return m.afterReset }
+func (m *btModel) SetAfterReset(v bool) { m.afterReset = v }
+func (m *btModel) Token() int           { return m.token }
+func (m *btModel) NextToken() int       { m.token++; return m.token }
+func (m *btModel) SectionGap() int      { return m.sectionGap() }
+func (m *btModel) StorageUsed() int64   { return m.storageUsed() }
+func (m *btModel) StorageRoom() int64   { return m.storageRoom() }
+func (m *btModel) TSBadge() string      { return m.tsBadge() }
+
+// Engine actions.
+func (m *btModel) OpenModal(modal Modal) { m.openModal(modal) }
+func (m *btModel) CloseModal()           { m.closeModal() }
+
+func (m *btModel) Do(action, arg, pending string) tea.Cmd {
+	return m.do(action, arg, pending)
+}
+
+func (m *btModel) DoDirect(action, arg string) tea.Cmd {
+	m.token++
+	return btDoCmd(m.b, m.token, action, arg)
+}
+
+func (m *btModel) Set(key, value string) tea.Cmd {
+	return m.set(key, value)
+}
+
+func (m *btModel) Refresh() tea.Cmd {
+	return btRefreshCmd(m.b)
+}
+
+func (m *btModel) OpenURL(url string) tea.Cmd {
+	return btOpenURLCmd(m.b, url)
+}
+
+func (m *btModel) ExportReport() tea.Cmd {
+	return btExportCmd(m.b)
+}
+
+func (m *btModel) SetFlash(text string, bad bool, d time.Duration) {
+	m.setFlash(text, bad, d)
+}
+
+func (m *btModel) FlashResult(text string, err error) {
+	m.flashResult(text, err)
+}
+
+func (m *btModel) SetView(v View) {
+	m.setView(v)
+}
+
+func (m *btModel) Back() {
+	m.back()
+}
+
+func (m *btModel) Quit() tea.Cmd {
+	return m.quit()
+}
+
+func (m *btModel) LeaveForUninstall(deleteStorage bool) tea.Cmd {
+	m.deleteStorage = deleteStorage
+	m.exit = btExitUninstall
+	m.quitting = true
+	return tea.Quit
+}
+
+func (m *btModel) FollowJournal() tea.Cmd {
+	if !m.snap.Sys.Active {
+		m.setFlash("The service is not running, so it has no live log. [2] in Diagnostics shows the app's own log.", false, btFlashResult)
+		return nil
+	}
+	return m.exec("journal", func() error {
+		m.b.FollowJournal()
+		return nil
+	}, func(error) tea.Msg { return btJournalMsg{} })
+}
+
+func (m *btModel) CanOpenBrowser() bool {
+	return m.b.CanOpenBrowser()
+}
+
+func (m *btModel) SpaceFacts() (config.SpaceFacts, error) {
+	return m.b.SpaceFacts()
+}
+
+func (m *btModel) WithNotApplied(badge string, keys ...string) string {
+	return m.withNotApplied(badge, keys...)
+}
+
+func (m *btModel) RestartBadge() string {
+	return m.restartBadge()
+}
+
+func (m *btModel) PageKey(key string) tea.Cmd {
+	return m.pageKey(key)
+}
+
+func (m *btModel) TextPageKey(key string) tea.Cmd {
+	return m.textPageKey(key)
+}
+
+func (m *btModel) RenderSubScreen(cols, rows int, ch PageChrome) []string {
+	return m.renderSubScreen(cols, rows, ch)
+}
+
+func (m *btModel) Header(cols int, segs []Segment) string {
+	return m.header(cols, segs)
+}
+
+func (m *btModel) Footer(cols int, mode string, hints []Hint) string {
+	return m.footer(cols, mode, hints)
+}
+
+func (m *btModel) MenuPanel(sec Section, sectIdx, w, h int) []string {
+	return m.btMenuPanel(sec, sectIdx, w, h)
+}

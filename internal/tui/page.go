@@ -86,8 +86,6 @@ func (m *btModel) renderPage(p btPage, cols, body int) []string {
 	if len(secs) == 0 {
 		return nil
 	}
-	// If the page provides a compact fallback when the terminal is too short
-	// for both status panels and too narrow for side-by-side:
 	if p.fallback != nil && cols < btTightCols && body < 2*btStatusPanelH {
 		return p.fallback(m, cols, body)
 	}
@@ -109,7 +107,6 @@ func (m *btModel) renderPageSections(secs []btSection, mode SectionLayoutMode, c
 		return nil
 	}
 
-	// Map each section index to its interactive index (-1 if non-interactive).
 	interIdx := make([]int, n)
 	nextInter := 0
 	for i := range secs {
@@ -126,7 +123,6 @@ func (m *btModel) renderPageSections(secs []btSection, mode SectionLayoutMode, c
 		return m.renderSectionPanel(secs[idx], interIdx[idx], w, h)
 	}
 
-	// 1 section: always full width and full height.
 	if n == 1 {
 		return draw(0, cols, body)
 	}
@@ -261,7 +257,6 @@ func (m *btModel) splitHeights2(topSec, _ btSection, cols, body int) (int, int) 
 func (m *btModel) stackSections(secs []btSection, interIdx []int, cols, body int) []string {
 	n := len(secs)
 	if n == 2 {
-		// Preserve exact 2-section stacking heights for Monitor and Actions & Settings.
 		if secs[0].render != nil && secs[1].render != nil {
 			topH := min(btStatusPanelH+2, body/2)
 			botH := body - topH
@@ -299,9 +294,9 @@ func (m *btModel) stackSections(secs []btSection, interIdx []int, cols, body int
 	return btVStack(blocks...)
 }
 
-// --- Sub-page chrome (for [5] Local Network Access, [6] Tailscale) ---
+// --- Sub-page chrome skeleton ---
 
-// btPageChrome is what a sub-page contributes to the shared skeleton.
+// btPageChrome is what a sub-page contributes to the shared sub-page skeleton.
 type btPageChrome struct {
 	title    string
 	badge    string
@@ -310,17 +305,14 @@ type btPageChrome struct {
 	mode     string
 }
 
-// subScreen draws a sub-page from its chrome and its menu panel(s).
-func (m *btModel) subScreen(cols, rows int) []string {
-	ch := m.pageChrome()
+// renderSubScreen draws a sub-page from its chrome and its menu panel(s).
+func (m *btModel) renderSubScreen(cols, rows int, ch btPageChrome) []string {
 	secs := m.sections()
 	if len(secs) == 0 {
 		secs = []btSection{{title: ch.title}}
 	}
 	body := rows - 2
 
-	// The status panel takes what it needs and the menu takes the rest, so
-	// the page fills the window instead of trailing off into blank rows.
 	statusH := min(len(ch.status)+2, max(body-5, 3))
 	menuH := max(body-statusH, 3)
 	if len(secs[0].items)+2 <= menuH {
@@ -343,16 +335,6 @@ func (m *btModel) subScreen(cols, rows int) []string {
 	}
 	out := append([]string{m.header(cols, segs)}, btFrame(lines, cols, body)...)
 	return append(out, m.footer(cols, ch.mode, hints))
-}
-
-// pageChrome is the open sub-page's own content.
-func (m *btModel) pageChrome() btPageChrome {
-	switch m.view {
-	case btViewTS:
-		return m.tsChrome()
-	default:
-		return m.netChrome()
-	}
 }
 
 // btOnOff is a small state badge for a setting that is simply on or off.

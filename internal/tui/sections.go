@@ -7,6 +7,10 @@ package tui
 // that page's sections slice (1, 2, 3, or 4 sections) and picking the desired
 // SectionLayoutMode (LayoutColumns, LayoutRows, Layout1Top2Bottom,
 // Layout2Top1Bottom, LayoutGrid2x2, or LayoutAuto).
+//
+// Concrete options for each section are supplied by the add-ons package via
+// RegisterSectionBuilder and RegisterAddon, keeping the engine independent of
+// individual add-on implementations.
 
 import (
 	"fmt"
@@ -60,8 +64,8 @@ func (m *btModel) dashPages() []btPage {
 			shortTitle: "Setup",
 			layout:     LayoutAuto,
 			tabBadge: func(m *btModel) string {
-				if steps := m.btSetupSteps(); steps != nil {
-					return btSetupBadge(steps)
+				if fn := m.tabBadges["setup"]; fn != nil {
+					return fn(m)
 				}
 				return ""
 			},
@@ -141,6 +145,32 @@ func (m *btModel) dashSections() []btSection {
 	return out
 }
 
+// buildMenuSection builds a menu section using its registered section builder
+// (if any) and appends any dynamically registered add-ons for its ID.
+func (m *btModel) buildMenuSection(id, title, subtitle, singular, plural string) btSection {
+	var sec btSection
+	if fn := m.sectionBuilders[id]; fn != nil {
+		sec = fn(m)
+		sec.id = id
+		sec = m.withSectionAddons(sec)
+	} else {
+		sec = m.withSectionAddons(btSection{
+			id:       id,
+			title:    title,
+			subtitle: subtitle,
+			oneCol:   true,
+		})
+	}
+	if singular != "" {
+		word := plural
+		if len(sec.items) == 1 {
+			word = singular
+		}
+		sec.badge = btCount(len(sec.items), word)
+	}
+	return sec
+}
+
 // --- Section builders for Page 1: Monitor ---
 
 // cvSystemSection is the CloudVault System telemetry section on Page 1.
@@ -177,62 +207,46 @@ func (m *btModel) tsMeshSection() btSection {
 
 // setupSection is the menu section for First-Time Setup (Page 2).
 func (m *btModel) setupSection() btSection {
-	steps := m.btSetupSteps()
-	setup := btSection{
-		id:       "setup",
-		title:    "First-Time Setup",
-		badge:    btSetupBadge(steps),
-		subtitle: "steps in order • ↑↓ move • ↵ open",
-		oneCol:   true,
-		items:    m.setupOptions(steps),
-	}
-	return m.withSectionAddons(setup)
+	return m.buildMenuSection("setup", "First-Time Setup", "steps in order • ↑↓ move • ↵ open", "", "")
 }
 
 // actionsSection is the menu section for Quick Actions (Page 3, left).
 func (m *btModel) actionsSection() btSection {
-	sec := m.withSectionAddons(btSection{
-		id:       "actions",
-		title:    "Quick Actions",
-		subtitle: "↵ open • ←→ switch panel",
-		oneCol:   true,
-		items:    m.quickActionOptions(),
-	})
-	sec.badge = btCount(len(sec.items), "tools")
-	return sec
+	return m.buildMenuSection("actions", "Quick Actions", "↵ open • ←→ switch panel", "tool", "tools")
 }
 
 // settingsSection is the menu section for Settings (Page 3, right).
 func (m *btModel) settingsSection() btSection {
-	sec := m.withSectionAddons(btSection{
-		id:       "settings",
-		title:    "Settings",
-		subtitle: "↵ open • ←→ switch panel • [99] uninstall",
-		oneCol:   true,
-		items:    m.settingsOptions(),
-	})
-	sec.badge = btCount(len(sec.items), "options")
-	return sec
+	return m.buildMenuSection("settings", "Settings", "↵ open • ←→ switch panel • [99] uninstall", "option", "options")
 }
 
 // themeSection is the menu section for Theme (Page 4).
 func (m *btModel) themeSection() btSection {
-	sec := m.withSectionAddons(btSection{
-		id:       "theme",
-		title:    "Theme",
-		subtitle: "↑↓ move • ↵ open",
-		oneCol:   true,
-		items:    m.themeOptions(),
-	})
-	word := "options"
-	if len(sec.items) == 1 {
-		word = "option"
-	}
-	sec.badge = btCount(len(sec.items), word)
-	return sec
+	return m.buildMenuSection("theme", "Theme", "↑↓ move • ↵ open", "option", "options")
 }
 
 // --- Monitor Telemetry Rows ---
+
+// storageUsed is what the storage folder holds (files and trash), -1 while
+// the first walk is still running.
+func (m *btModel) storageUsed() int64 {
+	if !m.snap.Vault.Ready {
+		return -1
+	}
+	return m.snap.Vault.VaultBytes + m.snap.Vault.TrashBytes
+}
+
+// storageRoom is how much more CloudVault may store: the free disk space
+// above the reserve, or less when the storage limit is closer.
+func (m *btModel) storageRoom() int64 {
+	room := m.snap.Storage.FreeBytes - m.cfg.DiskReserveMB<<20
+	if m.cfg.StorageLimitMB > 0 {
+		if used := m.storageUsed(); used >= 0 {
+			room = min(room, m.cfg.StorageLimitMB<<20-used)
+		}
+	}
+	return max(room, 0)
+}
 
 // cvBadge is the service's state, for the status panel's tab.
 func (m *btModel) cvBadge() string {
@@ -298,8 +312,6 @@ func (m *btModel) storageRows() []string {
 	if s.Storage.TotalGB > 0 {
 		system = usedFree(s.Storage.UsedBytes, s.Storage.FreeBytes)
 	}
-	// CloudVault may use the free disk space except the reserve it keeps for
-	// the system, and no more than the storage limit: what uploads are held to.
 	vault := stMuted.Render("measuring…")
 	if s.Vault.Ready {
 		vault = usedFree(s.Vault.VaultBytes, m.storageRoom())
@@ -341,8 +353,6 @@ func (m *btModel) tsLines(inner, graphRows int) []string {
 	case btIsHostname(s.TS.MagicDNS):
 		endpoint = stMuted.Render("https://" + s.TS.MagicDNS + " (offline)")
 	case s.TS.MagicDNS != "":
-		// The collector puts a human explanation here when there is no name
-		// yet, so it is shown as one rather than turned into a URL.
 		endpoint = stMuted.Render(s.TS.MagicDNS)
 	}
 	peers := stMuted.Render("None detected")
@@ -369,8 +379,6 @@ func (m *btModel) tsLines(inner, graphRows int) []string {
 		rows = append(rows, btRow("Traffic", stMuted.Render("≤"+btRateShort(scale)+" · 120s (WireGuard Mesh)")))
 		rows = append(rows, btBraille(vals, scale, inner, graphRows)...)
 	} else {
-		// Calculate available width for inline sparkline with styled brackets [···]
-		// Overheads: label column (btLabelW = 8) + 1 space between label and value + brackets (2) + 1 space before text
 		approxLabelW := 12
 		cells := max(inner-btLabelW-approxLabelW-4, 4)
 		vals, scale := m.trafficWindow(cells)

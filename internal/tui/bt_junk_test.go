@@ -25,7 +25,7 @@ func TestBTJunkFilterPopupExplainsAndSwitchesOff(t *testing.T) {
 	btSize(t, m, 120, 32)
 	btGoto(t, m, "14")
 	btPress(t, m, "enter")
-	if m.modal != btModalJunk || m.junk == nil || m.junk.cursor != 0 {
+	if m.modal != btModalJunk || m.activeModal == nil {
 		t.Fatalf("[14] did not open the pop-up on ON (modal %d)", m.modal)
 	}
 	text := btModalText(m, 120, 32)
@@ -62,7 +62,7 @@ func TestBTJunkFilterSwitchesOnWhenItIsOff(t *testing.T) {
 	}
 	btGoto(t, m, "14")
 	btPress(t, m, "enter")
-	if m.junk == nil || m.junk.cursor != 1 {
+	if m.activeModal == nil || !strings.Contains(btModalText(m, 120, 32), "❯ [2] OFF") {
 		t.Fatalf("the pop-up did not start on the current setting (OFF)")
 	}
 	btPress(t, m, "up", "enter")
@@ -89,7 +89,7 @@ func TestBTJunkFilterEscapeCancels(t *testing.T) {
 	btSize(t, m, 120, 32)
 	btGoto(t, m, "14")
 	btPress(t, m, "enter", "2", "esc")
-	if m.modal != btModalNone || m.junk != nil {
+	if m.modal != btModalNone || m.activeModal != nil {
 		t.Fatal("Esc did not close the pop-up")
 	}
 	if f.has("set:ignore_os_junk=off") {
@@ -97,8 +97,8 @@ func TestBTJunkFilterEscapeCancels(t *testing.T) {
 	}
 	// the cursor keys move between the two answers and stay inside them
 	btPress(t, m, "enter", "down", "down", "down", "k")
-	if m.junk.cursor < 0 || m.junk.cursor > 1 {
-		t.Fatalf("cursor out of range: %d", m.junk.cursor)
+	if !strings.Contains(btModalText(m, 120, 32), "❯") {
+		t.Fatalf("cursor missing in junk modal")
 	}
 }
 

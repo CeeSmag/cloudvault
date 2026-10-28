@@ -2,38 +2,25 @@ package tui
 
 import "strings"
 
-// btop-grade TrueColor and ANSI terminal palette
+// Terminal ANSI escape sequences used by plain-terminal CLI output
+// (uninstall, self-heal, service installation, and journalctl line colouring).
 const (
-	ansiReset        = "\033[0m"
-	ansiBold         = "\033[1m"
-	ansiDim          = "\033[2m"
-	ansiItalic       = "\033[3m"
-	colUnderline     = "\033[4m"
-	colBorder        = "\033[38;2;0;180;216m" // Electric Cyan / Teal
-	colTitleTag      = "\033[1;38;2;255;255;255;48;2;14;116;144m"
-	colCyan          = "\033[38;2;56;189;248m"
-	colBrightCyan    = "\033[1;38;2;56;189;248m"
-	colNeonGreen     = "\033[1;38;2;34;197;94m"
-	colGreen         = "\033[38;2;74;222;128m"
-	colYellow        = "\033[38;2;251;191;36m"
-	colBrightYellow  = "\033[1;38;2;251;191;36m"
-	colOrange        = "\033[38;2;249;115;22m"
-	colRed           = "\033[1;38;2;239;68;68m"
-	colPurple        = "\033[38;2;168;85;247m"
-	colMuted         = "\033[38;2;148;163;184m"
-	colWhite         = "\033[1;38;2;248;250;252m"
-	ansiBorderCol    = colBorder
-	ansiGreen        = colGreen
-	ansiBrightGreen  = colNeonGreen
-	ansiCyan         = colCyan
-	ansiBrightCyan   = colBrightCyan
-	ansiYellow       = colYellow
-	ansiBrightYellow = colBrightYellow
-	ansiRed          = colRed
-	ansiBrightRed    = colRed
+	ansiReset       = "\033[0m"
+	ansiBold        = "\033[1m"
+	ansiDim         = "\033[2m"
+	colBorder       = "\033[38;2;0;180;216m"
+	colCyan         = "\033[38;2;56;189;248m"
+	colBrightCyan   = "\033[1;38;2;56;189;248m"
+	colNeonGreen    = "\033[1;38;2;34;197;94m"
+	colYellow       = "\033[38;2;251;191;36m"
+	colRed          = "\033[1;38;2;239;68;68m"
+	colMuted        = "\033[38;2;148;163;184m"
+	colWhite        = "\033[1;38;2;248;250;252m"
+	ansiBrightGreen = colNeonGreen
+	ansiBrightCyan  = colBrightCyan
 )
 
-// colorizeLogLine applies TrueColor highlights to log lines based on level and status codes.
+// colorizeLogLine applies TrueColor highlights to journalctl log lines based on level and status codes.
 func colorizeLogLine(line string) string {
 	if strings.Contains(line, "[ERROR]") {
 		line = strings.Replace(line, "[ERROR]", colRed+"[ERROR]"+ansiReset, 1)

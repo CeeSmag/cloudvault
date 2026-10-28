@@ -96,7 +96,7 @@ func TestBTNotAppliedSettingsAreMarked(t *testing.T) {
 	if b := m.restartBadge(); !strings.Contains(b, "restart to apply") {
 		t.Errorf("[8] = %q", b)
 	}
-	if b := m.withNotApplied(m.storageBadge(), setStorageLimit, setDiskReserve); !strings.Contains(b, "not applied") {
+	if b := m.withNotApplied(btItemBadge(m, 10), setStorageLimit, setDiskReserve); !strings.Contains(b, "not applied") {
 		t.Errorf("[10] = %q", b)
 	}
 

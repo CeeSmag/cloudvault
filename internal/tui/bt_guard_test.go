@@ -1,9 +1,11 @@
 package tui
 
-// Guards for the two rules the Bubble Tea dashboard was written under:
-// it reuses the old dashboard's look but none of its engine, and it runs no
-// privileged command itself - every one of those still goes through the
-// backend, which the test harness stubs.
+// Guards for the Bubble Tea dashboard architecture:
+// 1. The engine and add-ons reuse the old dashboard's look but none of its old engine.
+// 2. Neither the engine nor the add-ons run privileged commands directly — every one
+//    of those goes through the backend, which the test harness stubs.
+// 3. The dashboard engine in internal/tui is 100% independent of internal/tui/addons
+//    (zero imports of internal/tui/addons in non-test engine files).
 
 import (
 	"os"
@@ -13,14 +15,30 @@ import (
 	"testing"
 )
 
-// btSourceFiles returns the dashboard's own source files (tests excluded).
+// btSourceFiles returns the dashboard engine and add-on source files (tests excluded).
 func btSourceFiles(t *testing.T) map[string]string {
 	t.Helper()
-	paths, err := filepath.Glob("bt_*.go")
-	if err != nil {
-		t.Fatalf("glob: %v", err)
+	engineFiles := []string{
+		"dashboard.go",
+		"page.go",
+		"section.go",
+		"sections.go",
+		"layout.go",
+		"panel.go",
+		"widgets.go",
+		"theme.go",
+		"text.go",
+		"keys.go",
+		"msgs.go",
+		"exec.go",
+		"run.go",
+		"engine_api.go",
 	}
-	paths = append(paths, "dashboard.go", "page.go", "section.go", "sections.go", "options.go")
+	addonPaths, err := filepath.Glob(filepath.Join("addons", "*.go"))
+	if err != nil {
+		t.Fatalf("glob addons: %v", err)
+	}
+	paths := append(engineFiles, addonPaths...)
 	out := map[string]string{}
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -36,6 +54,25 @@ func btSourceFiles(t *testing.T) map[string]string {
 		t.Fatal("no dashboard sources found")
 	}
 	return out
+}
+
+func TestBTEngineIsIndependentOfAddons(t *testing.T) {
+	entries, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("glob *.go: %v", err)
+	}
+	for _, p := range entries {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		if strings.Contains(string(b), `"cloudvault/internal/tui/addons"`) {
+			t.Errorf("engine file %s imports internal/tui/addons; engine must remain independent of add-ons", p)
+		}
+	}
 }
 
 func TestBTDoesNotUseTheOldEngine(t *testing.T) {
@@ -64,17 +101,15 @@ func TestBTDoesNotUseTheOldEngine(t *testing.T) {
 }
 
 // btMentions reports whether src names token as its own identifier, so this
-// dashboard's own btPanel does not look like the old engine's Panel.
+// dashboard's own btPanel or tui.Panel does not look like the old engine's Panel.
 func btMentions(src, token string) bool {
-	return regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(token)).MatchString(src)
+	return regexp.MustCompile(`(^|[^\pL\pN_.])` + regexp.QuoteMeta(token)).MatchString(src)
 }
 
 func TestBTRunsNoPrivilegedCommandsItself(t *testing.T) {
 	// Every sudo/systemctl/ufw call goes through dashBackend, which TestMain
 	// stubs. Reaching for one of these would escape that and could touch the
-	// real system during a test run. (Those words appear in what the
-	// dashboard tells the user, so the check is about the ways to run a
-	// command, not about the words.)
+	// real system during a test run.
 	banned := []string{
 		"os/exec", "exec.Command", "exec.CommandContext", "syscall.Exec",
 		"runPrivileged", "runPrivilegedOutput", "systemctlQuery",

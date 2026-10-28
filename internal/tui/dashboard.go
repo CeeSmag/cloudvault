@@ -1,19 +1,20 @@
 package tui
 
-// Top-level dashboard shell and Bubble Tea model.
+// Top-level dashboard shell and plugin-driven Bubble Tea engine.
 //
 // Hierarchy:
-//   dashboard.go -> top-level shell, header, tab bar, footer, and Bubble Tea loop
-//   page.go      -> page abstraction and 1-to-4 section layout engine
-//   section.go   -> section model, menu rendering, and cursor/panel navigation
-//   sections.go  -> concrete page & section registry and telemetry builders
-//   options.go   -> section options, add-ons/extensions, badges, actions, and modals
+//   dashboard.go  -> top-level shell, header, tab bar, footer, and plugin registries
+//   page.go       -> page abstraction and 1-to-4 section layout engine
+//   section.go    -> section model, menu rendering, and cursor/panel navigation
+//   sections.go   -> dashboard page registry and Monitor telemetry sections
+//   engine_api.go -> exported engine API for the internal/tui/addons package
 
 import (
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -43,7 +44,7 @@ const (
 
 const btDashPageCount = 4
 
-// btModalKind is the pop-up on top of the page, if any.
+// btModalKind identifies the kind of pop-up open on top of the page, if any.
 type btModalKind int
 
 const (
@@ -79,6 +80,50 @@ const (
 	btFlashResult = 6 * time.Second
 )
 
+// Modal is an interactive pop-up overlay managed by the engine and implemented
+// by an add-on plugin.
+type Modal interface {
+	Kind() btModalKind
+	HandleKey(m *btModel, msg tea.KeyPressMsg) tea.Cmd
+	Render(m *btModel, cols, rows int) []string
+}
+
+// ScrollableModal is an optional interface implemented by modals whose body can
+// be scrolled with arrow/page/home/end keys or the mouse wheel.
+type ScrollableModal interface {
+	Modal
+	ScrollMax(m *btModel, cols, rows int) int
+}
+
+// ResultModal is an optional interface implemented by modals that inspect
+// backend result messages while open (such as an input editor displaying an error).
+type ResultModal interface {
+	Modal
+	OnResult(m *btModel, msg btResultMsg) (handled bool, cmd tea.Cmd)
+}
+
+// SubView is a full-screen sub-page plugin registered with the dashboard engine.
+type SubView interface {
+	Render(m *btModel, cols, rows int) []string
+	Sections(m *btModel) []btSection
+	HandleKey(m *btModel, key string) tea.Cmd
+	ScrollSurface(m *btModel) (btScroll, bool)
+	OnDataUpdated(m *btModel)
+}
+
+var (
+	pluginInstallersMu sync.RWMutex
+	pluginInstallers   []func(*btModel)
+)
+
+// RegisterPluginInstaller registers an initializer that attaches add-on
+// options, sections, modals, sub-views, and shortcuts to every new dashboard model.
+func RegisterPluginInstaller(fn func(*btModel)) {
+	pluginInstallersMu.Lock()
+	defer pluginInstallersMu.Unlock()
+	pluginInstallers = append(pluginInstallers, fn)
+}
+
 // btModel is the whole dashboard state.
 type btModel struct {
 	b      dashBackend
@@ -95,8 +140,17 @@ type btModel struct {
 	pageSect [btDashPageCount]int
 	pageCur  [btDashPageCount][]int
 
-	// addons holds dynamically registered options/plugins/extensions keyed by section id.
-	addons map[string][]btItem
+	// Plugin registries populated by add-ons (or tests).
+	sectionBuilders map[string]func(*btModel) btSection
+	tabBadges       map[string]func(*btModel) string
+	addons          map[string][]btItem
+	subViews        map[btView]SubView
+	shortcuts       map[string]func(*btModel) tea.Cmd
+	ctrlQHandler    func(*btModel) tea.Cmd
+	invalidKeyHint  func(*btModel, string) string
+	tickHooks       []func(*btModel, time.Time) tea.Cmd
+	resultHooks     []func(*btModel, btResultMsg) (bool, tea.Cmd)
+	pluginState     map[string]any
 
 	snap dashSnapshot
 	diag diagSnapshot
@@ -117,18 +171,9 @@ type btModel struct {
 	flashBad   bool
 	flashUntil time.Time
 
-	modal         btModalKind
-	edit          *btEdit
-	confirm       *btConfirm
-	typed         *btTyped
-	login         *btLogin
-	hwAccel       *btHwAccel
-	junk          *btJunkFilter
-	trash         *btTrash
-	storage       *btStorage
-	uploadWorkers *btUploadWorkersModal
-	gapModal      *btSectionGapModal
-	export        exportResult
+	modal       btModalKind
+	activeModal Modal
+	export      exportResult
 
 	token int // request counter; answers carry the token they belong to
 
@@ -143,18 +188,57 @@ type btModel struct {
 	quitting      bool
 }
 
-// newBTModel builds the dashboard on a backend.
+// newBTModel builds the dashboard on a backend and runs any registered plugin installers.
 func newBTModel(b dashBackend) *btModel {
 	m := &btModel{
-		b:      b,
-		now:    time.Now,
-		done:   make(chan struct{}),
-		exec:   btRealHandover,
-		ticker: btTickCmd,
-		cur:    []int{0, 0},
+		b:               b,
+		now:             time.Now,
+		done:            make(chan struct{}),
+		exec:            btRealHandover,
+		ticker:          btTickCmd,
+		cur:             []int{0, 0},
+		sectionBuilders: make(map[string]func(*btModel) btSection),
+		tabBadges:       make(map[string]func(*btModel) string),
+		addons:          make(map[string][]btItem),
+		subViews:        make(map[btView]SubView),
+		shortcuts:       make(map[string]func(*btModel) tea.Cmd),
+		pluginState:     make(map[string]any),
+	}
+	pluginInstallersMu.RLock()
+	installers := append([]func(*btModel){}, pluginInstallers...)
+	pluginInstallersMu.RUnlock()
+	for _, fn := range installers {
+		fn(m)
 	}
 	m.sync()
 	return m
+}
+
+// openModal opens a plugin modal on top of the active page.
+func (m *btModel) openModal(modal Modal) {
+	m.modalScroll = 0
+	if modal == nil {
+		m.modal = btModalNone
+		m.activeModal = nil
+		return
+	}
+	m.modal = modal.Kind()
+	m.activeModal = modal
+}
+
+// closeModal dismisses any open pop-up modal.
+func (m *btModel) closeModal() {
+	m.modal = btModalNone
+	m.activeModal = nil
+	m.modalScroll = 0
+}
+
+// modalBox renders the currently open pop-up modal.
+func (m *btModel) modalBox(cols, rows int) []string {
+	if m.activeModal == nil {
+		return nil
+	}
+	return m.activeModal.Render(m, cols, rows)
 }
 
 // sync copies the latest data out of the backend. It is the only place the
@@ -171,20 +255,14 @@ func (m *btModel) sync() {
 	}
 }
 
-// holdLogView keeps the lines being read in place when new ones arrive. The
-// log offset counts the rows hidden below the window, so without this every
-// new entry would slide a scrolled-up view one row towards the present. At
-// the live edge nothing moves and the page keeps following the newest line.
+// holdLogView notifies the active sub-view when new collector data arrives so
+// scrolled views can hold their reading position.
 func (m *btModel) holdLogView() {
-	if m.view != btViewLogs || m.cols <= 4 {
-		m.logRows = 0
+	if sv, ok := m.subViews[m.view]; ok && sv != nil {
+		sv.OnDataUpdated(m)
 		return
 	}
-	_, _, rows := m.logsContent(m.cols - 4)
-	if m.scroll > 0 && m.logRows > 0 && len(rows) > m.logRows {
-		m.scroll = min(m.scroll+len(rows)-m.logRows, max(m.pageScrollMax(), 0))
-	}
-	m.logRows = len(rows)
+	m.logRows = 0
 }
 
 // Init starts the clock and subscribes to the collectors. The collectors
@@ -250,17 +328,14 @@ func (m *btModel) screen(cols, rows int) []string {
 		return btTooSmallNotice(cols, rows)
 	}
 	var s []string
-	switch m.view {
-	case btViewNet, btViewTS:
-		s = m.subScreen(cols, rows)
-	case btViewDiag:
-		s = m.diagScreen(cols, rows)
-	case btViewLogs, btViewStreams:
-		s = m.textPageScreen(cols, rows)
-	default:
+	if m.view != btViewDash {
+		if sv, ok := m.subViews[m.view]; ok && sv != nil {
+			s = sv.Render(m, cols, rows)
+		}
+	} else {
 		s = m.dashScreen(cols, rows)
 	}
-	if m.modal != btModalNone {
+	if m.modal != btModalNone && m.activeModal != nil {
 		return btOverlay(btFrame(s, cols, rows), m.modalBox(cols, rows), cols, rows)
 	}
 	return s
@@ -369,8 +444,10 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 		m.flash, m.flashBad = "", false
 	}
 	cmds := []tea.Cmd{m.ticker(btFrameInterval)}
-	if cmd := m.trackLogin(now); cmd != nil {
-		cmds = append(cmds, cmd)
+	for _, hook := range m.tickHooks {
+		if cmd := hook(m, now); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -382,17 +459,13 @@ var btRestartSettings = map[string]bool{
 }
 
 // onResult turns a backend answer into a footer message, and carries on the
-// few flows that need a second step: some settings only take effect after a
-// restart, and a reset leaves the server with no password at all.
+// few flows that need a second step.
 func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
-	// An editor still waiting for this answer shows the error itself, so the
-	// value stays on screen to be corrected.
-	if msg.kind == "set" && m.modal == btModalEdit && m.edit != nil && m.edit.token == msg.token {
-		if msg.err != nil {
-			m.edit.err = btOneLine(msg.err.Error())
-			return nil
+	// Let an open modal inspect the result first (e.g. an editor waiting for validation).
+	if rm, ok := m.activeModal.(ResultModal); ok {
+		if handled, cmd := rm.OnResult(m, msg); handled {
+			return cmd
 		}
-		m.closeModal()
 	}
 
 	switch {
@@ -426,19 +499,12 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 			m.setFlash("✓ "+saved+" The server restarted and uses it now.", false, btFlashResult)
 		}
 		return btRefreshCmd(m.b)
+	}
 
-	case msg.kind == "set" && msg.tag == setPassword && msg.err == nil && m.afterReset:
-		m.afterReset = false
-		m.flashResult(msg.text, nil)
-		if m.snap.CVOnline {
-			return m.confirmRestartAfterPassword()
+	for _, hook := range m.resultHooks {
+		if handled, cmd := hook(m, msg); handled {
+			return cmd
 		}
-		return btRefreshCmd(m.b)
-
-	case msg.kind == "do" && msg.tag == actResetAll && msg.err == nil:
-		m.flashResult(msg.text, nil)
-		m.afterReset = true
-		return m.askNewPassword()
 	}
 
 	m.flashResult(msg.text, msg.err)
@@ -553,7 +619,7 @@ func (m *btModel) setInitialView(v btView) {
 	}
 	if v == btViewLogs {
 		// When starting directly on live logs, set up the back-stack so
-		// going back walks [15] Diagnostics & Logs -> Dashboard.
+		// going back walks [16] Diagnostics & Logs -> Dashboard.
 		m.stack = []btView{btViewDash, btViewDiag}
 		m.gotoView(btViewLogs)
 		return
@@ -564,18 +630,13 @@ func (m *btModel) setInitialView(v btView) {
 
 // sections returns the current view's interactive menu sections, panel by panel.
 func (m *btModel) sections() []btSection {
-	switch m.view {
-	case btViewNet:
-		return m.netSections()
-	case btViewTS:
-		return m.tsSections()
-	case btViewDiag:
-		return m.diagSections()
-	case btViewLogs, btViewStreams:
+	if m.view != btViewDash {
+		if sv, ok := m.subViews[m.view]; ok && sv != nil {
+			return sv.Sections(m)
+		}
 		return nil
-	default:
-		return m.interactiveSections(m.currentDashPage().sections(m))
 	}
+	return m.interactiveSections(m.currentDashPage().sections(m))
 }
 
 // nextDashPage cycles between the dashboard pages.

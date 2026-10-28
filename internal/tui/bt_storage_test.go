@@ -40,7 +40,7 @@ func TestBTStorageLimitSavesAndRestarts(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 40)
 	openStorageChoice(t, m, "2")
-	if m.modal != btModalEdit || m.edit.key != setStorageLimit {
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 40), "Storage Limit") {
 		t.Fatalf("[2] did not open the limit editor (modal %d)", m.modal)
 	}
 	if text := btModalText(m, 120, 40); !strings.Contains(text, "Allowed now: 500 MB – 502 GB") {
@@ -91,7 +91,7 @@ func TestBTStorageLimitAboveTheDiskWarnsAndEscGoesBack(t *testing.T) {
 	}
 	// Esc goes back to the editor with the typed value, to correct it.
 	btPress(t, m, "esc")
-	if m.modal != btModalEdit || m.edit.input.Value() != "2TB" {
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 40), "2TB") {
 		t.Fatalf("Esc did not go back to the editor with the value (modal %d)", m.modal)
 	}
 	if len(f.mutating()) != 0 {
@@ -130,13 +130,13 @@ func TestBTStorageLimitBelowWhatIsStoredAsksFirst(t *testing.T) {
 func TestBTStorageLimitRefusesWhatItCannotRead(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 40)
-	openStorageChoice(t, m, "2")
 	for _, bad := range []string{"lots", "-5GB", "20PB"} {
-		m.edit.input.SetValue("")
+		btPress(t, m, "esc")
+		openStorageChoice(t, m, "2")
 		btType(t, m, bad)
 		btPress(t, m, "enter")
-		if m.modal != btModalEdit || m.edit.err == "" {
-			t.Errorf("%q: modal %d, error %q", bad, m.modal, m.edit.err)
+		if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 40), "✗ ") {
+			t.Errorf("%q: modal %d, text %q", bad, m.modal, btModalText(m, 120, 40))
 		}
 	}
 	if len(f.mutating()) != 0 {
@@ -145,11 +145,12 @@ func TestBTStorageLimitRefusesWhatItCannotRead(t *testing.T) {
 
 	// Without the free disk space nothing can be checked, so nothing is saved.
 	f.spaceErr = errBTTest
-	m.edit.input.SetValue("")
+	btPress(t, m, "esc")
+	openStorageChoice(t, m, "2")
 	btType(t, m, "20GB")
 	btPress(t, m, "enter")
-	if !strings.Contains(m.edit.err, "cannot be read") || len(f.mutating()) != 0 {
-		t.Fatalf("unreadable disk: error %q, calls %v", m.edit.err, f.mutating())
+	if !strings.Contains(btModalText(m, 120, 40), "cannot be read") || len(f.mutating()) != 0 {
+		t.Fatalf("unreadable disk: text %q, calls %v", btModalText(m, 120, 40), f.mutating())
 	}
 }
 
@@ -173,7 +174,7 @@ func TestBTReserveLimit(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 40)
 	openStorageChoice(t, m, "3")
-	if m.modal != btModalEdit || m.edit.key != setDiskReserve {
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 40), "Reserve Limit") {
 		t.Fatalf("[3] did not open the reserve editor (modal %d)", m.modal)
 	}
 	btType(t, m, "600MB")
@@ -246,24 +247,35 @@ func TestBTNothingFitsOnAFullDisk(t *testing.T) {
 	}
 }
 
+func btItemBadge(m *btModel, num int) string {
+	for _, sec := range m.dashSections() {
+		for _, it := range sec.items {
+			if it.num == num && it.badge != nil {
+				return it.badge(m)
+			}
+		}
+	}
+	return ""
+}
+
 func TestBTStorageBadge(t *testing.T) {
 	m, f := newBTTest(t, true)
 	f.cfg.StorageLimitMB = 20 * 1024
 	f.snap.Storage.FreeBytes = 500 << 30
 	f.snap.Vault = vaultUsage{Ready: true, VaultBytes: 15 << 30, TrashBytes: 5 << 30}
 	m.sync()
-	if b := m.storageBadge(); !strings.Contains(b, "20 GB limit · FULL") {
+	if b := btItemBadge(m, 10); !strings.Contains(b, "20 GB limit · FULL") {
 		t.Errorf("a full limit: %q", b)
 	}
 	f.snap.Vault = vaultUsage{Ready: true, VaultBytes: 19<<30 + 512<<20}
 	m.sync()
-	if b := m.storageBadge(); !strings.Contains(b, "left") {
+	if b := btItemBadge(m, 10); !strings.Contains(b, "left") {
 		t.Errorf("nearly full: %q", b)
 	}
 	f.cfg.StorageLimitMB = 0
 	f.cfg.DiskReserveMB = 1024
 	m.sync()
-	if b := m.storageBadge(); !strings.Contains(b, "Max · 1 GB reserve") || strings.Contains(b, "FULL") {
+	if b := btItemBadge(m, 10); !strings.Contains(b, "Max · 1 GB reserve") || strings.Contains(b, "FULL") {
 		t.Errorf("Max Storage: %q", b)
 	}
 	if room := m.storageRoom(); room != 499<<30 {

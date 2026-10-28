@@ -75,37 +75,119 @@ func TestBTEveryWidthAndHeightRenders(t *testing.T) {
 
 func TestBTEveryModalFitsEverySize(t *testing.T) {
 	sizes := [][2]int{{1, 1}, {39, 9}, {40, 10}, {60, 16}, {75, 24}, {80, 24}, {100, 24}, {120, 30}, {160, 50}, {250, 80}}
+	if testing.Short() {
+		sizes = [][2]int{{1, 1}, {40, 10}, {120, 30}}
+	}
 	openers := map[string]func(*btModel){
-		"edit":        func(m *btModel) { m.openPasswordEdit() },
-		"edit-error":  func(m *btModel) { m.openPasswordEdit(); m.edit.err = "that is not a valid value" },
-		"confirm":     func(m *btModel) { m.confirmResetNode() },
-		"typed":       func(m *btModel) { m.openUninstall() },
-		"typed-files": func(m *btModel) { m.askKeepFiles() },
-		"typed-error": func(m *btModel) {
-			m.openResetAll()
-			m.typed.err = "Type the word reset exactly, or press Esc to cancel."
+		"edit": func(m *btModel) {
+			btGoto(t, m, "1")
+			btPress(t, m, "enter")
 		},
-		"storage":      func(m *btModel) { m.openStorageSettings() },
-		"storage-edit": func(m *btModel) { m.openStorageLimitEdit("20GB") },
-		"storage-warn": func(m *btModel) { m.openStorageLimitEdit("2TB"); m.submitStorageLimit("2TB") },
-		"stop":         func(m *btModel) { m.openStop() },
-		"doctor":       func(m *btModel) { m.openInfo(btModalDoctor) },
-		"errors":       func(m *btModel) { m.openInfo(btModalErrors) },
-		"export":       func(m *btModel) { m.modal = btModalExport },
-		"login-wait":   func(m *btModel) { m.modal, m.login = btModalLogin, &btLogin{requested: true, startedAt: btClock} },
+		"edit-error": func(m *btModel) {
+			btGoto(t, m, "11")
+			btPress(t, m, "enter")
+			btType(t, m, "nonsense")
+		},
+		"confirm": func(m *btModel) {
+			m.gotoView(btViewTS)
+			btGoto(t, m, "5")
+			btPress(t, m, "enter")
+		},
+		"typed": func(m *btModel) {
+			btGoto(t, m, "99")
+			btPress(t, m, "enter")
+		},
+		"typed-files": func(m *btModel) {
+			btGoto(t, m, "99")
+			btPress(t, m, "enter")
+			btType(t, m, "uninstall")
+			btPress(t, m, "enter")
+		},
+		"typed-error": func(m *btModel) {
+			btGoto(t, m, "17")
+			btPress(t, m, "enter")
+			btType(t, m, "wrong")
+			btPress(t, m, "enter")
+		},
+		"storage": func(m *btModel) {
+			btGoto(t, m, "10")
+			btPress(t, m, "enter")
+		},
+		"storage-edit": func(m *btModel) {
+			btGoto(t, m, "10")
+			btPress(t, m, "enter", "2", "enter")
+			btType(t, m, "20GB")
+		},
+		"storage-warn": func(m *btModel) {
+			btGoto(t, m, "10")
+			btPress(t, m, "enter", "2", "enter")
+			btType(t, m, "2TB")
+			btPress(t, m, "enter")
+		},
+		"stop": func(m *btModel) {
+			btPress(t, m, "ctrl+q")
+		},
+		"doctor": func(m *btModel) {
+			m.gotoView(btViewDiag)
+			btGoto(t, m, "1")
+			btPress(t, m, "enter")
+		},
+		"errors": func(m *btModel) {
+			m.gotoView(btViewDiag)
+			btGoto(t, m, "3")
+			btPress(t, m, "enter")
+		},
+		"export": func(m *btModel) {
+			m.gotoView(btViewDiag)
+			btGoto(t, m, "6")
+			btPress(t, m, "enter")
+		},
+		"login-wait": func(m *btModel) {
+			m.gotoView(btViewTS)
+			btGoto(t, m, "2")
+			btPress(t, m, "enter")
+		},
 		"login-qr": func(m *btModel) {
-			m.modal, m.login = btModalLogin, &btLogin{requested: true, startedAt: btClock}
+			m.gotoView(btViewTS)
+			btGoto(t, m, "2")
+			btPress(t, m, "enter")
 			m.snap.TSS.AuthURL = "https://login.tailscale.com/a/0123456789abcdef"
 		},
 		"login-done": func(m *btModel) {
-			m.modal, m.login = btModalLogin, &btLogin{requested: true, sawOut: true, doneAt: btClock, startedAt: btClock}
+			m.snap.TSS.BackendState = "NeedsLogin"
+			m.gotoView(btViewTS)
+			btGoto(t, m, "2")
+			btPress(t, m, "enter")
+			m.snap.TSS.BackendState = "Running"
+			m.snap.TSS.LoginName = "user@example.com"
+			_, _ = m.Update(btTickMsg(btClock))
 		},
-		"overwrite":           func(m *btModel) { m.askOverwrite(func(*btModel) tea.Cmd { return nil }) },
-		"hwaccel-mode":        func(m *btModel) { m.openHwAccel() },
-		"hwaccel-manual":      func(m *btModel) { m.openHwAccel(); m.hwAccel.step = 1 },
-		"upload-workers":      func(m *btModel) { m.openUploadWorkers() },
-		"upload-workers-eval": func(m *btModel) { m.openUploadWorkers(); m.uploadWorkers.step = 1 },
-		"section-gap":         func(m *btModel) { m.openSectionGap() },
+		"overwrite": func(m *btModel) {
+			m.snap.TSS.BackendState = "Running"
+			m.gotoView(btViewTS)
+			btGoto(t, m, "2")
+			btPress(t, m, "enter")
+		},
+		"hwaccel-mode": func(m *btModel) {
+			btGoto(t, m, "13")
+			btPress(t, m, "enter")
+		},
+		"hwaccel-manual": func(m *btModel) {
+			btGoto(t, m, "13")
+			btPress(t, m, "enter", "2", "enter")
+		},
+		"upload-workers": func(m *btModel) {
+			btGoto(t, m, "18")
+			btPress(t, m, "enter")
+		},
+		"upload-workers-eval": func(m *btModel) {
+			btGoto(t, m, "18")
+			btPress(t, m, "enter", "1")
+		},
+		"section-gap": func(m *btModel) {
+			btGoto(t, m, "19")
+			btPress(t, m, "enter")
+		},
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {
@@ -190,10 +272,14 @@ func TestBTTooSmallSaysSo(t *testing.T) {
 
 func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	m, f := newBTTest(t, true)
-	steps := m.btSetupSteps()
-	for i, s := range steps {
-		if s.state != btStepDone {
-			t.Errorf("step %d (%s) = %v, want done on a healthy system", i+1, s.label, s.state)
+	sec := m.setupSection()
+	if !strings.Contains(ansi.Strip(sec.badge), "6/6 ready") {
+		t.Errorf("healthy setup badge = %q, want 6/6 ready", ansi.Strip(sec.badge))
+	}
+	for i, it := range sec.items {
+		b := ansi.Strip(it.badge(m))
+		if !strings.HasPrefix(b, "[✓ ") {
+			t.Errorf("step %d (%s) badge = %q, want [✓ ...]", i+1, it.label, b)
 		}
 	}
 	// A stopped server, a missing folder and no password change three of them.
@@ -202,33 +288,33 @@ func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	f.snap.StoreErr = "folder missing"
 	f.cfg.MasterPassword = ""
 	m.sync()
-	steps = m.btSetupSteps()
-	if steps[0].state != btStepTodo || steps[0].detail != "Not set" {
-		t.Errorf("password step = %+v", steps[0])
+	sec = m.setupSection()
+	if got := ansi.Strip(sec.items[0].badge(m)); got != "[✗ Not set]" {
+		t.Errorf("password step = %q", got)
 	}
-	if steps[1].state != btStepTodo || steps[1].detail != "Folder missing" {
-		t.Errorf("storage step = %+v", steps[1])
+	if got := ansi.Strip(sec.items[1].badge(m)); got != "[✗ Folder missing]" {
+		t.Errorf("storage step = %q", got)
 	}
-	if steps[2].state != btStepTodo || steps[2].detail != "Stopped" {
-		t.Errorf("server step = %+v", steps[2])
+	if got := ansi.Strip(sec.items[2].badge(m)); got != "[✗ Stopped]" {
+		t.Errorf("server step = %q", got)
 	}
 	// A unit that is up but silent is a different problem from a stopped one.
 	f.snap.Sys.Active = true
 	m.sync()
-	if got := m.btSetupSteps()[2]; got.state != btStepWrong || got.detail != "Not responding" {
-		t.Errorf("silent server step = %+v", got)
+	sec = m.setupSection()
+	if got := ansi.Strip(sec.items[2].badge(m)); got != "[⚠ Not responding]" {
+		t.Errorf("silent server step = %q", got)
 	}
 	// Switching the optional steps off counts as ready, not as unfinished.
 	f.cfg.ListenAddr = "127.0.0.1:8080"
 	f.cfg.TailscaleEnabled = false
 	m.sync()
-	steps = m.btSetupSteps()
-	if steps[4].state != btStepOptional || steps[5].state != btStepOptional {
-		t.Errorf("optional steps = %+v / %+v", steps[4], steps[5])
+	sec = m.setupSection()
+	if !strings.HasPrefix(ansi.Strip(sec.items[4].badge(m)), "[○ ") || !strings.HasPrefix(ansi.Strip(sec.items[5].badge(m)), "[○ ") {
+		t.Errorf("optional steps = %q / %q", ansi.Strip(sec.items[4].badge(m)), ansi.Strip(sec.items[5].badge(m)))
 	}
-	ok, total := btSetupProgress(steps)
-	if total != 6 || ok != 3 {
-		t.Errorf("progress = %d/%d", ok, total)
+	if !strings.Contains(ansi.Strip(sec.badge), "3/6 ready") {
+		t.Errorf("progress badge = %q, want 3/6 ready", ansi.Strip(sec.badge))
 	}
 }
 
@@ -272,12 +358,12 @@ func TestBTWriteSnapshots(t *testing.T) {
 		}
 	}
 	for name, open := range map[string]func(*btModel){
-		"modal-edit":    func(m *btModel) { m.openPasswordEdit() },
-		"modal-typed":   func(m *btModel) { m.openUninstall() },
-		"modal-stop":    func(m *btModel) { m.openStop() },
-		"modal-doctor":  func(m *btModel) { m.openInfo(btModalDoctor) },
-		"modal-errors":  func(m *btModel) { m.openInfo(btModalErrors) },
-		"modal-confirm": func(m *btModel) { m.confirmResetNode() },
+		"modal-edit":    func(m *btModel) { btGoto(t, m, "1"); btPress(t, m, "enter") },
+		"modal-typed":   func(m *btModel) { btGoto(t, m, "99"); btPress(t, m, "enter") },
+		"modal-stop":    func(m *btModel) { btPress(t, m, "ctrl+q") },
+		"modal-doctor":  func(m *btModel) { m.gotoView(btViewDiag); btGoto(t, m, "1"); btPress(t, m, "enter") },
+		"modal-errors":  func(m *btModel) { m.gotoView(btViewDiag); btGoto(t, m, "3"); btPress(t, m, "enter") },
+		"modal-confirm": func(m *btModel) { m.gotoView(btViewTS); btGoto(t, m, "5"); btPress(t, m, "enter") },
 	} {
 		m, _ := newBTTest(t, true)
 		open(m)

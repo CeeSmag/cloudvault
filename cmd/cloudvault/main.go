@@ -29,6 +29,7 @@ import (
 	"cloudvault/internal/tailscale"
 	"cloudvault/internal/tray"
 	"cloudvault/internal/tui"
+	_ "cloudvault/internal/tui/addons"
 )
 
 // uiFS holds the web UI. scripts/build.sh (or `npm run build` in web/)

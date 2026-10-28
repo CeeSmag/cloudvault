@@ -394,15 +394,12 @@ func TestBTEditorKeepsTheErrorInsideItself(t *testing.T) {
 	if m.modal != btModalEdit {
 		t.Fatal("a rejected value closed the editor")
 	}
-	if m.edit.err == "" {
-		t.Error("the editor shows no error")
-	}
 	if !strings.Contains(btModalText(m, 120, 32), errBTTest.Error()) {
 		t.Errorf("the error is not on screen: %q", btModalText(m, 120, 32))
 	}
 	// Typing again clears it, so the message belongs to the value that caused it.
 	btType(t, m, "4")
-	if m.edit.err != "" {
+	if strings.Contains(btModalText(m, 120, 32), errBTTest.Error()) {
 		t.Error("the error outlived the value")
 	}
 }
@@ -550,7 +547,7 @@ func TestBTCtrlQReachesThroughAPopUp(t *testing.T) {
 	if m.modal != btModalStop {
 		t.Fatalf("Ctrl+Q did not get through the editor (modal %d)", m.modal)
 	}
-	if m.edit != nil {
+	if m.activeModal == nil || m.activeModal.Kind() != btModalStop {
 		t.Error("the editor is still holding the typed value")
 	}
 }
@@ -566,7 +563,7 @@ func TestBTUninstallNeedsBothWords(t *testing.T) {
 	// The wrong word is refused and the field is cleared.
 	btType(t, m, "yes")
 	btPress(t, m, "enter")
-	if m.modal != btModalTyped || m.typed.err == "" {
+	if m.modal != btModalTyped || !strings.Contains(btModalText(m, 120, 32), "Type the word uninstall") {
 		t.Fatalf("the wrong word was accepted (modal %d)", m.modal)
 	}
 	if m.quitting {
@@ -651,10 +648,10 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 
 	// Step into Manual Encoder -> verify ONLY available devices (AMD iGPU, CPU) are shown, NOT Nvidia or Intel
 	btPress(t, m, "2", "enter")
-	if m.hwAccel == nil || m.hwAccel.step != 1 {
+	step1Text := btModalText(m, 120, 32)
+	if !strings.Contains(step1Text, "Manual Video Encoder") {
 		t.Fatal("selecting Manual Encoder did not advance to step 1")
 	}
-	step1Text := btModalText(m, 120, 32)
 	for _, want := range []string{"Manual Video Encoder", "AMD iGPU", "CPU"} {
 		if !strings.Contains(step1Text, want) {
 			t.Errorf("step 1 missing %q: %q", want, step1Text)
@@ -668,12 +665,12 @@ func TestBTHwAccelModalFlow(t *testing.T) {
 
 	// Out-of-range number keys (e.g. "4" when only 2 options exist) must not move cursor out of bounds
 	btPress(t, m, "4")
-	if m.hwAccel.cursor < 0 || m.hwAccel.cursor >= 2 {
-		t.Fatalf("cursor out of bounds: %d", m.hwAccel.cursor)
+	if !strings.Contains(btModalText(m, 120, 32), "❯") {
+		t.Fatalf("cursor out of bounds after pressing 4")
 	}
 
 	btPress(t, m, "b")
-	if m.hwAccel.step != 0 {
+	if !strings.Contains(btModalText(m, 120, 32), "Video Transcoding Mode") {
 		t.Fatal("b did not return to step 0")
 	}
 	btPress(t, m, "enter", "1", "enter")
@@ -893,7 +890,7 @@ func TestBTLoginFlowFromLinkToDone(t *testing.T) {
 	if !strings.Contains(btModalText(m, 120, 32), "Logged in as user@example.com") {
 		t.Errorf("success state = %q", btModalText(m, 120, 32))
 	}
-	later := btClock.Add(btLoginHold + time.Second)
+	later := btClock.Add(2*time.Second + time.Second)
 	m.now = func() time.Time { return later }
 	btSend(t, m, btTickMsg(later))
 	if m.modal != btModalNone {
@@ -1258,11 +1255,11 @@ func TestBTArrowsScrollEveryLongSurface(t *testing.T) {
 			at:   func(m *btModel) int { return m.scroll },
 			max:  (*btModel).pageScrollMax},
 		{name: "health check",
-			open: func(m *btModel) { m.modal, m.modalScroll = btModalDoctor, 0 },
+			open: func(m *btModel) { m.setView(btViewDiag); btGoto(t, m, "1"); btPress(t, m, "enter") },
 			at:   func(m *btModel) int { return m.modalScroll },
 			max:  (*btModel).modalScrollMax},
 		{name: "recent errors",
-			open: func(m *btModel) { m.modal, m.modalScroll = btModalErrors, 0 },
+			open: func(m *btModel) { m.setView(btViewDiag); btGoto(t, m, "3"); btPress(t, m, "enter") },
 			at:   func(m *btModel) int { return m.modalScroll },
 			max:  (*btModel).modalScrollMax},
 	}
@@ -1375,7 +1372,7 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 
 	// Enter opens the 3-choice Upload Workers modal
 	btPress(t, m, "enter")
-	if m.modal != btModalUploadWorkers || m.uploadWorkers == nil {
+	if m.modal != btModalUploadWorkers || m.activeModal == nil {
 		t.Fatalf("modal = %d, want btModalUploadWorkers", m.modal)
 	}
 
@@ -1388,13 +1385,13 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	// Reopen and test Choice [1]: Evaluate System
 	btPress(t, m, "enter")
 	btPress(t, m, "1") // Jump to evaluate step
-	if m.modal != btModalUploadWorkers || m.uploadWorkers.step != 1 {
-		t.Fatalf("expected step 1 for evaluate, got %d", m.uploadWorkers.step)
+	if m.modal != btModalUploadWorkers || !strings.Contains(btModalText(m, 120, 32), "System Hardware Evaluation") {
+		t.Fatalf("expected step 1 for evaluate, got %q", btModalText(m, 120, 32))
 	}
 	// 'b' or 'esc' goes back to 3-choice menu
 	btPress(t, m, "b")
-	if m.uploadWorkers.step != 0 {
-		t.Fatalf("expected step 0 after 'b', got %d", m.uploadWorkers.step)
+	if !strings.Contains(btModalText(m, 120, 32), "Evaluate System") {
+		t.Fatalf("expected step 0 after 'b', got %q", btModalText(m, 120, 32))
 	}
 
 	// Test Choice [2]: Auto
@@ -1409,8 +1406,8 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	// Reopen and test Choice [3]: Manual Input
 	btPress(t, m, "enter")
 	btPress(t, m, "3")
-	if m.modal != btModalEdit || m.edit == nil || m.edit.key != setUploadWorkers {
-		t.Fatalf("modal = %d, want btModalEdit with key %s", m.modal, setUploadWorkers)
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 32), "Manual Upload Workers") {
+		t.Fatalf("modal = %d, want btModalEdit for Manual Upload Workers", m.modal)
 	}
 
 	// Enter empty string submits nothing and closes with flash
@@ -1427,8 +1424,8 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	btPress(t, m, "3")
 	btType(t, m, "abc")
 	btPress(t, m, "enter")
-	if m.modal != btModalEdit || m.edit.err == "" {
-		t.Fatalf("expected error for 'abc', modal=%d, err=%q", m.modal, m.edit.err)
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 32), "valid whole number") {
+		t.Fatalf("expected error for 'abc', modal=%d, text=%q", m.modal, btModalText(m, 120, 32))
 	}
 
 	// Enter 0 (too small)
@@ -1437,8 +1434,8 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	btPress(t, m, "3")
 	btType(t, m, "0")
 	btPress(t, m, "enter")
-	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "at least 1") {
-		t.Fatalf("expected 'at least 1' error for 0, got %q", m.edit.err)
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 32), "at least 1") {
+		t.Fatalf("expected 'at least 1' error for 0, got %q", btModalText(m, 120, 32))
 	}
 
 	// Enter 9999 (too large)
@@ -1447,8 +1444,8 @@ func TestBTUploadWorkersOptionFlow(t *testing.T) {
 	btPress(t, m, "3")
 	btType(t, m, "9999")
 	btPress(t, m, "enter")
-	if m.modal != btModalEdit || !strings.Contains(m.edit.err, "Cannot exceed") {
-		t.Fatalf("expected 'Cannot exceed' error for 9999, got %q", m.edit.err)
+	if m.modal != btModalEdit || !strings.Contains(btModalText(m, 120, 32), "Cannot exceed") {
+		t.Fatalf("expected 'Cannot exceed' error for 9999, got %q", btModalText(m, 120, 32))
 	}
 
 	// Enter valid value (1)
@@ -1491,11 +1488,8 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 
 	// Press Enter to open the slider pop-up
 	btPress(t, m, "enter")
-	if m.modal != btModalSectionGap || m.gapModal == nil {
+	if m.modal != btModalSectionGap || m.activeModal == nil {
 		t.Fatalf("enter on [19] did not open section gap slider modal, got %d", m.modal)
-	}
-	if m.gapModal.value != 2 {
-		t.Fatalf("slider initial value = %d, want 2", m.gapModal.value)
 	}
 	modalTxt := btModalText(m, 120, 32)
 	for _, want := range []string{"Section Gap", "0 (min)", "10 (max)", "Selected: 2 spaces (default)", "Slide", "Save", "Cancel"} {
@@ -1506,32 +1500,32 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 
 	// Test sliding right and clamping at max (10)
 	btPress(t, m, "right", "right")
-	if m.gapModal.value != 4 {
-		t.Fatalf("after 2 rights value = %d, want 4", m.gapModal.value)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 4 spaces") {
+		t.Fatalf("after 2 rights want 4 spaces, got %q", btModalText(m, 120, 32))
 	}
 	btPress(t, m, "end")
-	if m.gapModal.value != btSectionGapMax {
-		t.Fatalf("after end value = %d, want %d", m.gapModal.value, btSectionGapMax)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 10 spaces (maximum)") {
+		t.Fatalf("after end want 10 spaces, got %q", btModalText(m, 120, 32))
 	}
 	btPress(t, m, "right") // cannot exceed max
-	if m.gapModal.value != btSectionGapMax {
-		t.Fatalf("exceeded max: %d", m.gapModal.value)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 10 spaces (maximum)") {
+		t.Fatalf("exceeded max: %q", btModalText(m, 120, 32))
 	}
 
 	// Test sliding left and clamping at min (0)
 	btPress(t, m, "home")
-	if m.gapModal.value != btSectionGapMin {
-		t.Fatalf("after home value = %d, want %d", m.gapModal.value, btSectionGapMin)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 0 spaces (panels touch)") {
+		t.Fatalf("after home want 0 spaces, got %q", btModalText(m, 120, 32))
 	}
 	btPress(t, m, "left") // cannot go below min
-	if m.gapModal.value != btSectionGapMin {
-		t.Fatalf("went below min: %d", m.gapModal.value)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 0 spaces (panels touch)") {
+		t.Fatalf("went below min: %q", btModalText(m, 120, 32))
 	}
 
 	// Test reset key 'r' returns to default (2)
 	btPress(t, m, "r")
-	if m.gapModal.value != btSectionGapDefault {
-		t.Fatalf("after 'r' value = %d, want %d", m.gapModal.value, btSectionGapDefault)
+	if !strings.Contains(btModalText(m, 120, 32), "Selected: 2 spaces (default)") {
+		t.Fatalf("after 'r' want 2 spaces, got %q", btModalText(m, 120, 32))
 	}
 
 	// Esc cancels without saving

@@ -18,6 +18,17 @@ import (
 // btMenuGap is the space between the two columns of a wide menu.
 const btMenuGap = 3
 
+// btItem is one selectable option, add-on, plugin, or extension in a section.
+type btItem struct {
+	num   int                    // the number that selects it: 1-19, 99, etc.
+	label string                 // what it is called
+	badge func(*btModel) string  // its current state, already styled
+	run   func(*btModel) tea.Cmd // what pressing Enter does
+}
+
+// btOption is an alias for btItem representing a section option/add-on.
+type btOption = btItem
+
 // btSection is one panel on a page: either a group of interactive options
 // under one title, or a custom-rendered telemetry/status panel.
 type btSection struct {
@@ -39,7 +50,24 @@ func (s btSection) isInteractive() bool {
 	return len(s.items) > 0
 }
 
-// renderPanel renders the section as a bordered panel of w x h cells.
+// withSectionAddons appends any dynamically registered add-ons/plugins for sec.id.
+func (m *btModel) withSectionAddons(sec btSection) btSection {
+	if m.addons != nil && len(m.addons[sec.id]) > 0 {
+		sec.items = append(append([]btItem(nil), sec.items...), m.addons[sec.id]...)
+	}
+	return sec
+}
+
+// registerAddon dynamically attaches one or more options/add-ons/plugins to a
+// section identified by sectionID (e.g. "setup", "actions", "settings", "theme").
+func (m *btModel) registerAddon(sectionID string, items ...btItem) {
+	if m.addons == nil {
+		m.addons = make(map[string][]btItem)
+	}
+	m.addons[sectionID] = append(m.addons[sectionID], items...)
+}
+
+// renderSectionPanel renders the section as a bordered panel of w x h cells.
 func (m *btModel) renderSectionPanel(sec btSection, sectIdx, w, h int) []string {
 	if w <= 0 || h <= 0 {
 		return nil
@@ -198,18 +226,6 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 	return 0, 0, 0, false
 }
 
-// invalidHint names the keys that do work on this page.
-func (m *btModel) invalidHint(key string) string {
-	switch m.view {
-	case btViewDash:
-		return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-19] for actions, [99], or [q].", key)
-	case btViewDiag:
-		return fmt.Sprintf("Nothing on [%s]. Choose [1-6], or Esc to go back.", key)
-	default:
-		return fmt.Sprintf("Nothing on [%s]. Choose a listed number, or Esc to go back.", key)
-	}
-}
-
 // btNumTagWidth is the width of the widest "[n]" in a panel, so every label
 // in it starts in the same column.
 func btNumTagWidth(items []btItem) int {
@@ -236,8 +252,6 @@ func btLabelWidth(items []btItem) int {
 
 // btMenuRow draws one menu row w cells wide: the cursor, the number, the
 // label, and the item's state one space after the longest label in the list.
-// Lining the badges up on that column keeps them next to what they describe
-// instead of stranding them at the right-hand edge of a wide panel.
 func (m *btModel) btMenuRow(it btItem, w, numW, labelW int, selected bool) string {
 	if w <= 0 {
 		return ""
@@ -257,7 +271,6 @@ func (m *btModel) btMenuRow(it btItem, w, numW, labelW int, selected bool) strin
 	}
 	bw := btWidth(badge)
 	if badge == "" || bw+2 > avail {
-		// No room for the state; the label is the part worth keeping.
 		return btFit(head+m.btLabelText(it.label, avail, selected), w)
 	}
 	col := min(max(labelW, 1), avail-bw-1)
@@ -288,7 +301,6 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	selected := func(i int) bool { return sectIdx == selSect && i == selIdx }
 
 	if !sec.oneCol && btTwoColumn(w) && len(items) > h && (len(items)+1)/2 <= h {
-		// Two columns: the first half down the left, the rest down the right.
 		half := (len(items) + 1) / 2
 		colW := (w - btMenuGap) / 2
 		rightW := w - btMenuGap - colW
@@ -304,7 +316,6 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 		return lines
 	}
 
-	// One column, scrolled to keep the cursor in view.
 	start := 0
 	if len(items) > h {
 		if sectIdx == selSect {

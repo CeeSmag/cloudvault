@@ -78,3 +78,34 @@ func btSlice(s string, left, right int) string {
 	}
 	return ansi.Cut(s, left, right)
 }
+
+// btLogIndent is how far a wrapped log line is set in under its first row,
+// so the timestamp on the next entry stands out from a continuation.
+const btLogIndent = 4
+
+// btLogRows wraps one log entry to w cells, setting any continuation rows in
+// by btLogIndent spaces when there is room to do so.
+func btLogRows(line string, w int) []string {
+	if w <= 0 {
+		return nil
+	}
+	if btWidth(line) <= w {
+		return []string{line}
+	}
+	if w <= btLogIndent+4 {
+		return btWrap(line, w)
+	}
+	first := btWrap(line, w)[0]
+	rest := strings.TrimLeft(btSlice(line, btWidth(first), btWidth(line)), " ")
+	if rest == "" {
+		return []string{first}
+	}
+	pad := strings.Repeat(" ", btLogIndent)
+	tail := btWrap(rest, w-btLogIndent)
+	rows := make([]string, 0, 1+len(tail))
+	rows = append(rows, first)
+	for _, r := range tail {
+		rows = append(rows, pad+r)
+	}
+	return rows
+}
