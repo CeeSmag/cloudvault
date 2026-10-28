@@ -36,6 +36,13 @@ func CVBadge(m *tui.Model) string {
 	return tui.StRed.Render("● OFFLINE")
 }
 
+// CVMonitorFallback renders a compact CloudVault system panel when screen height is too small for normal sections.
+func CVMonitorFallback(m *tui.Model, cols, body int) []string {
+	lines := cvLines(m, cols-4, 0)
+	sh := min(body, len(lines)+2)
+	return tui.Panel("CloudVault System", CVBadge(m), "cloudvault.service", cols, sh, lines)
+}
+
 func renderCVSystem(m *tui.Model, innerW, innerH int) []string {
 	if m == nil {
 		return nil

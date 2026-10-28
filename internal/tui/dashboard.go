@@ -73,6 +73,18 @@ const (
 	btExitUninstall
 )
 
+var (
+	exitHandlersMu     sync.RWMutex
+	globalExitHandlers = make(map[btExitKind]func(b dashBackend, deleteStorage bool))
+)
+
+// btRegisterExitHandler registers a global callback invoked after the program terminates.
+func btRegisterExitHandler(kind btExitKind, fn func(b dashBackend, deleteStorage bool)) {
+	exitHandlersMu.Lock()
+	defer exitHandlersMu.Unlock()
+	globalExitHandlers[kind] = fn
+}
+
 // Flash durations: a hint is a nudge, an action result is something the user
 // may want to read twice.
 const (
@@ -192,11 +204,19 @@ type btModel struct {
 	exit          btExitKind
 	exitMsg       string
 	deleteStorage bool
+	exitHandlers  map[btExitKind]func(b dashBackend, deleteStorage bool)
 	quitting      bool
 }
 
 // newBTModel builds the dashboard on a backend and runs any registered plugin installers.
 func newBTModel(b dashBackend) *btModel {
+	exitHandlersMu.RLock()
+	handlers := make(map[btExitKind]func(b dashBackend, deleteStorage bool), len(globalExitHandlers))
+	for k, v := range globalExitHandlers {
+		handlers[k] = v
+	}
+	exitHandlersMu.RUnlock()
+
 	m := &btModel{
 		b:                      b,
 		now:                    time.Now,
@@ -214,6 +234,7 @@ func newBTModel(b dashBackend) *btModel {
 		restartSettings:        make(map[string]bool),
 		registeredPageSections: make(map[btDashPage][]string),
 		pluginState:            make(map[string]any),
+		exitHandlers:           handlers,
 	}
 	pluginInstallersMu.RLock()
 	installers := append([]func(*btModel){}, pluginInstallers...)
@@ -223,6 +244,13 @@ func newBTModel(b dashBackend) *btModel {
 	}
 	m.sync()
 	return m
+}
+
+func (m *btModel) registerExitHandler(kind btExitKind, fn func(b dashBackend, deleteStorage bool)) {
+	if m.exitHandlers == nil {
+		m.exitHandlers = make(map[btExitKind]func(b dashBackend, deleteStorage bool))
+	}
+	m.exitHandlers[kind] = fn
 }
 
 // openModal opens a plugin modal on top of the active page.

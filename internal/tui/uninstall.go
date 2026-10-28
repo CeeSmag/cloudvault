@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+func init() {
+	RegisterExitHandler(ExitUninstall, func(b Backend, deleteStorage bool) {
+		current := b.Config()
+		runFullUninstall(&current, deleteStorage)
+	})
+}
+
 // runFullUninstall removes CloudVault, its service, links, settings and
 // Tailscale state (and, when deleteStorage is set, the stored files). It runs
 // in the normal terminal after the dashboard closed; the user confirmed it in

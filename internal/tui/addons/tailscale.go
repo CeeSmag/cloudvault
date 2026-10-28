@@ -119,7 +119,7 @@ func tsChrome(m *tui.Model) tui.PageChrome {
 	)
 	return tui.NewPageChrome(
 		"Remote Access (Tailscale)",
-		m.TSBadge(),
+		TSBadge(m),
 		"reach CloudVault from anywhere",
 		"LIVE 1s",
 		status,

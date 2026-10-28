@@ -67,9 +67,8 @@ func runBubbleDashboard(cfg *Config, initialView btView) {
 	if m.exitMsg != "" {
 		fmt.Println(m.exitMsg)
 	}
-	if m.exit == btExitUninstall {
-		current := b.Config()
-		runFullUninstall(&current, m.deleteStorage)
+	if fn := m.exitHandlers[m.exit]; fn != nil {
+		fn(b, m.deleteStorage)
 	}
 }
 
@@ -85,8 +84,17 @@ func RunWithBackend(ctx context.Context, b dashBackend, initialView btView) erro
 	if initialView != btViewDash {
 		m.setInitialView(initialView)
 	}
-	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	close(m.done)
+	if last, ok := final.(*btModel); ok && last != nil {
+		m = last
+	}
+	if m.exitMsg != "" {
+		fmt.Println(m.exitMsg)
+	}
+	if fn := m.exitHandlers[m.exit]; fn != nil {
+		fn(b, m.deleteStorage)
+	}
 	return err
 }
 

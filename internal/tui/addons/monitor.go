@@ -31,7 +31,7 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 			tui.LayoutAuto,
 			m.SectionsByID("cv_system", "ts_mesh"),
 			nil,
-			(*tui.Model).MonitorFallback,
+			CVMonitorFallback,
 		),
 		tui.NewPage(
 			tui.DashSetup,

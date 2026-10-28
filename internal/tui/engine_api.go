@@ -9,7 +9,6 @@ package tui
 // the add-on packages.
 
 import (
-	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -77,6 +76,12 @@ const (
 	ModalUploadWorkers = btModalUploadWorkers
 	ModalSectionGap    = btModalSectionGap
 	ModalNotice        = btModalKind(20)
+)
+
+// Exit kinds.
+const (
+	ExitNormal    = btExitNormal
+	ExitUninstall = btExitUninstall
 )
 
 // Flash duration and layout constants.
@@ -420,38 +425,6 @@ func (m *btModel) SectionsByID(ids ...string) func(*Model) []Section {
 	return m.sectionsByID(ids...)
 }
 
-func (m *btModel) MonitorFallback(cols, body int) []string {
-	sh := min(body, len(m.summaryLines(cols-4))+2)
-	return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
-}
-
-func (m *btModel) cvBadge() string {
-	if m.snap.CVOnline {
-		return stGreen.Render("● ONLINE")
-	}
-	return stRed.Render("● OFFLINE")
-}
-
-func (m *btModel) tsBadge() string {
-	if m.snap.TS.Connected {
-		return stGreen.Render("● CONNECTED")
-	}
-	return stRed.Render("● DISCONNECTED")
-}
-
-func (m *btModel) summaryLines(inner int) []string {
-	s := m.snap
-	mw := btMeterWidth(inner)
-	return []string{
-		btRow("CPU", fmt.Sprintf("%s  %5.1f%%", btMeter(s.CPUPct, mw), s.CPUPct)),
-		btRow("RAM", fmt.Sprintf("%s  %5.1f%%", btMeter(s.Met.MemPct, mw), s.Met.MemPct)),
-		btRow("Disk", fmt.Sprintf("%s  %5.1f%%", btMeter(s.Storage.Pct, mw), s.Storage.Pct)),
-		btRow("Net", fmt.Sprintf("%s %s   %s %s", stGreen.Render("▲"), btRate(s.TxRate),
-			stCyan.Render("▼"), btRate(s.RxRate))),
-		btRow("Remote", m.tsBadge()),
-	}
-}
-
 func (m *btModel) RegisterSectionBuilder(id string, fn func(*Model) Section) {
 	if m.sectionBuilders == nil {
 		m.sectionBuilders = make(map[string]func(*Model) Section)
@@ -508,6 +481,15 @@ func (m *btModel) RegisterDataHook(fn func(*Model)) {
 	m.dataHooks = append(m.dataHooks, fn)
 }
 
+func (m *btModel) RegisterExitHandler(kind ExitKind, fn func(b Backend, deleteStorage bool)) {
+	m.registerExitHandler(kind, fn)
+}
+
+// RegisterExitHandler registers a global exit handler invoked after the Bubble Tea dashboard quits.
+func RegisterExitHandler(kind ExitKind, fn func(b Backend, deleteStorage bool)) {
+	btRegisterExitHandler(kind, fn)
+}
+
 func (m *btModel) IsServiceOnline() bool {
 	return m.isServiceOnline()
 }
@@ -561,9 +543,15 @@ func (m *btModel) SectionGap() int       { return m.sectionGap() }
 func (m *btModel) SectionOptionGap() int { return m.sectionOptionGap() }
 func (m *btModel) StorageUsed() int64    { return m.storageUsed() }
 func (m *btModel) StorageRoom() int64    { return m.storageRoom() }
-func (m *btModel) CVBadge() string       { return m.cvBadge() }
-func (m *btModel) TSBadge() string       { return m.tsBadge() }
-func (m *btModel) NetSamples() []Sample  { return append([]Sample(nil), m.net...) }
+func (m *btModel) ExitKind() ExitKind    { return m.exit }
+func (m *btModel) DeleteStorage() bool   { return m.deleteStorage }
+func (m *btModel) ExitWith(kind ExitKind, msg string) tea.Cmd {
+	m.exit = kind
+	m.exitMsg = msg
+	m.quitting = true
+	return tea.Quit
+}
+func (m *btModel) NetSamples() []Sample { return append([]Sample(nil), m.net...) }
 
 // Engine actions.
 func (m *btModel) OpenModal(modal Modal) { m.openModal(modal) }

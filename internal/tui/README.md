@@ -81,7 +81,7 @@ Terminal Window (cols × rows)
 | `theme.go` | 24-bit color palette (`hexBorder`, `hexCyan`, `hexGreen`, etc.), Lipgloss styles (`stBorder`, `stTitle`, `stKey`, etc.), and gradient interpolation (`btGradient`) |
 | `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
 | `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
-| `run.go` | Entrypoint (`runBubbleDashboard`), alternate-scroll mode (`DEC 1007`), standard logger capture, and post-exit uninstall handoff |
+| `run.go` | Generic entrypoints (`runBubbleDashboard`, `RunWithBackend`), alternate-scroll mode (`DEC 1007`), standard logger capture, and decoupled post-exit lifecycle hook dispatch |
 | `backend.go` | `dashBackend` interface and `realBackend` implementation bridging `config`, `systemd`, `ufw`, `tailscale`, and diagnostics |
 | `browser.go`, `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `series.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, time-series buffers (`timeSeries`), browser detection, health checks, QR rendering (`renderQR`), self-healing, restart tracking, and system integration helpers |
 
@@ -533,11 +533,11 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 
 | Category | Key Functions / Methods |
 | :--- | :--- |
-| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterServiceOnlineChecker(fn)`, `m.RegisterDataHook(fn)`, `m.RegisterPage(pages...)`, `m.RegisterPageSection(page, sectionIDs...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
+| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterServiceOnlineChecker(fn)`, `m.RegisterDataHook(fn)`, `RegisterExitHandler(kind, fn)`, `m.RegisterExitHandler(kind, fn)`, `m.RegisterPage(pages...)`, `m.RegisterPageSection(page, sectionIDs...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
 | **Constructors & IDs** | `NewDashboardModel(b)`, `RunWithBackend(ctx, b, view)`, `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
-| **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
+| **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.ExitWith(kind, msg)`, `m.LeaveForUninstall(deleteStorage)`, `m.ExitKind()`, `m.DeleteStorage()` |
 | **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `RegisterBackendAction(action, fn)`, `m.RunTask(tag, pending, fn)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
-| **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.CVBadge()`, `m.TSBadge()`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
+| **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
 | **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)`, `Meter(pct, w)`, `MeterWidth(inner)`, `Braille(vals, scale, w, h)`, `Rate(bps)`, `RateShort(bps)`, `GraphScale(vals)`, `GraphRows(w, spare)`, `Resample(samples, end, window, n)`, `m.NetSamples()` |
 | **Styles (`theme.go`)** | `StBorder`, `StTitle`, `StCyan`, `StKey`, `StGreen`, `StMint`, `StAmber`, `StOrange`, `StRed`, `StMuted`, `StWhite`, `StTrack`, `StCursor` |
 
@@ -553,6 +553,9 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 - `guard_test.go`:
   - `TestBTEngineIsIndependentOfAddons`: Fails if any non-test file in `internal/tui` imports `internal/tui/addons`.
   - `TestBTUniversalAddonsAreProjectIndependent`: Fails if any file in `internal/tui/addons/universal` imports project-specific packages.
+  - `TestBTEngineCoreDoesNotImportDomainPackages`: Fails if any of the 16 core UI engine files import CloudVault domain packages (`config`, `storage`, `system`, `firewall`, `activity`, `logging`, `tailscale`, `diag`, `tray`).
+  - `TestBTEngineDoesNotCallUninstallerDirectly`: Fails if `run.go` directly calls the domain uninstaller instead of using `RegisterExitHandler`.
+  - `TestBTExitHandlerRegistrationAndDispatch`: Verifies that post-exit handlers are executed with the active Backend and flags upon termination.
   - `TestBTDoesNotUseTheOldEngine` & `TestBTRunsNoPrivilegedCommandsItself`: Enforces clean rendering and test isolation.
 - `render_test.go`:
   - `TestBTEveryModalFitsEverySize`: Verifies every page, sub-view, and modal renders cleanly down to `1×1` without panicking or overflowing frame bounds.

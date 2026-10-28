@@ -203,3 +203,37 @@ func TestBTRunsNoPrivilegedCommandsItself(t *testing.T) {
 		}
 	}
 }
+
+func TestBTEngineDoesNotCallUninstallerDirectly(t *testing.T) {
+	b, err := os.ReadFile("run.go")
+	if err != nil {
+		t.Fatalf("read run.go: %v", err)
+	}
+	if strings.Contains(string(b), "runFullUninstall") {
+		t.Errorf("run.go directly calls runFullUninstall; exit handling must be decoupled via RegisterExitHandler")
+	}
+}
+
+func TestBTExitHandlerRegistrationAndDispatch(t *testing.T) {
+	m, f := newBTTest(t, true)
+
+	var invokedWithBackend Backend
+	var invokedWithDelete bool
+	m.RegisterExitHandler(ExitUninstall, func(b Backend, deleteStorage bool) {
+		invokedWithBackend = b
+		invokedWithDelete = deleteStorage
+	})
+
+	m.LeaveForUninstall(true)
+	if m.exit != ExitUninstall || !m.quitting || !m.deleteStorage {
+		t.Fatalf("unexpected state: exit=%v, quitting=%v, deleteStorage=%v", m.exit, m.quitting, m.deleteStorage)
+	}
+	if fn := m.exitHandlers[m.exit]; fn != nil {
+		fn(f, m.deleteStorage)
+	} else {
+		t.Fatal("expected registered exit handler for ExitUninstall, got nil")
+	}
+	if invokedWithBackend != f || !invokedWithDelete {
+		t.Errorf("exit handler not called with expected args: backend=%v, delete=%v", invokedWithBackend, invokedWithDelete)
+	}
+}

@@ -375,8 +375,12 @@ func (m *btModel) renderSubScreen(cols, rows int, ch btPageChrome) []string {
 	status := btPanel(ch.title, ch.badge, ch.subtitle, cols, statusH, ch.status)
 	lines := btVStack(status, m.btMenuPanel(secs[0], 0, cols, menuH))
 
+	appTitle := m.windowTitle
+	if appTitle == "" {
+		appTitle = "Dashboard"
+	}
 	segs := []btSegment{
-		{text: stWhite.Render("CloudVault v" + Version), prio: 100},
+		{text: stWhite.Render(appTitle + " v" + Version), prio: 100},
 		{text: stTitle.Render(ch.title), prio: 90},
 		{text: stMuted.Render(m.clock()), prio: 40},
 	}
