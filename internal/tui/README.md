@@ -134,7 +134,7 @@ Terminal Window (cols × rows)
 
 ## 4. Current Dashboard Pages, Sections & Options
 
-The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/monitor.go`, with a matching fallback in `internal/tui/sections.go`):
+The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/monitor.go`):
 
 ### Page 1: `Monitor` (`btDashMonitor`)
 - **Layout**: `LayoutAuto` (spans full width on top for System, side-by-side for Mesh and Disk I/O; falls back to stacked/summary on narrow terminals)
@@ -279,7 +279,7 @@ func(m *tui.Model) tea.Cmd {
 
 ### Guide 2: Move Sections Between Pages or Reorder Pages
 
-All page-to-section assignments live in `CloudVaultPages(m)` in `internal/tui/addons/monitor.go` (with a matching default in `internal/tui/sections.go`):
+All page-to-section assignments live in `CloudVaultPages(m)` in `internal/tui/addons/monitor.go`:
 
 ```go
 func CloudVaultPages(m *tui.Model) []tui.Page {

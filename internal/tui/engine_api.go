@@ -9,6 +9,7 @@ package tui
 // the add-on packages.
 
 import (
+	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -344,6 +345,10 @@ func (s btSection) Items() []Item       { return s.items }
 func (s *btSection) SetOneCol(v bool)   { s.oneCol = v }
 func (s *btSection) SetBadge(b string)  { s.badge = b }
 func (s *btSection) SetItems(it []Item) { s.items = it }
+func (s *btSection) SetItemWord(singular, plural string) {
+	s.singular = singular
+	s.plural = plural
+}
 func (it btItem) Num() int              { return it.num }
 func (it btItem) Label() string         { return it.label }
 func (it btItem) Badge(m *Model) string { return it.badge(m) }
@@ -412,6 +417,33 @@ func (m *btModel) SectionsByID(ids ...string) func(*Model) []Section {
 func (m *btModel) MonitorFallback(cols, body int) []string {
 	sh := min(body, len(m.summaryLines(cols-4))+2)
 	return btPanel("CloudVault System", m.cvBadge(), "cloudvault.service", cols, sh, m.summaryLines(cols-4))
+}
+
+func (m *btModel) cvBadge() string {
+	if m.snap.CVOnline {
+		return stGreen.Render("● ONLINE")
+	}
+	return stRed.Render("● OFFLINE")
+}
+
+func (m *btModel) tsBadge() string {
+	if m.snap.TS.Connected {
+		return stGreen.Render("● CONNECTED")
+	}
+	return stRed.Render("● DISCONNECTED")
+}
+
+func (m *btModel) summaryLines(inner int) []string {
+	s := m.snap
+	mw := btMeterWidth(inner)
+	return []string{
+		btRow("CPU", fmt.Sprintf("%s  %5.1f%%", btMeter(s.CPUPct, mw), s.CPUPct)),
+		btRow("RAM", fmt.Sprintf("%s  %5.1f%%", btMeter(s.Met.MemPct, mw), s.Met.MemPct)),
+		btRow("Disk", fmt.Sprintf("%s  %5.1f%%", btMeter(s.Storage.Pct, mw), s.Storage.Pct)),
+		btRow("Net", fmt.Sprintf("%s %s   %s %s", stGreen.Render("▲"), btRate(s.TxRate),
+			stCyan.Render("▼"), btRate(s.RxRate))),
+		btRow("Remote", m.tsBadge()),
+	}
 }
 
 func (m *btModel) RegisterSectionBuilder(id string, fn func(*Model) Section) {

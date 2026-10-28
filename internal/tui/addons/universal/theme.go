@@ -24,7 +24,7 @@ func BuildThemeSection(_ *tui.Model) tui.Section {
 	if len(items) == 1 {
 		word = "option"
 	}
-	return tui.NewSection(
+	sec := tui.NewSection(
 		"theme",
 		"Theme",
 		tui.CountBadge(len(items), word),
@@ -32,6 +32,8 @@ func BuildThemeSection(_ *tui.Model) tui.Section {
 		true,
 		items...,
 	)
+	sec.SetItemWord("option", "options")
+	return sec
 }
 
 // ThemeOptions returns the universal options in the Theme section.

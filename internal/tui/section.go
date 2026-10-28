@@ -54,6 +54,8 @@ type btSection struct {
 	subtitle string
 	oneCol   bool // keep one item per row even where two columns would fit
 	items    []btItem
+	singular string
+	plural   string
 	// render draws a custom body of innerW x innerH cells when non-nil
 	// (used by live telemetry panels such as CloudVault System and Tailscale).
 	render func(m *btModel, innerW, innerH int) []string

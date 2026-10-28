@@ -276,7 +276,7 @@ func TestBTTooSmallSaysSo(t *testing.T) {
 
 func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	m, f := newBTTest(t, true)
-	sec := m.setupSection()
+	sec := m.section("setup")
 	if !strings.Contains(ansi.Strip(sec.badge), "6/6 ready") {
 		t.Errorf("healthy setup badge = %q, want 6/6 ready", ansi.Strip(sec.badge))
 	}
@@ -292,7 +292,7 @@ func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	f.snap.StoreErr = "folder missing"
 	f.cfg.MasterPassword = ""
 	m.sync()
-	sec = m.setupSection()
+	sec = m.section("setup")
 	if got := ansi.Strip(sec.items[0].badge(m)); got != "[✗ Not set]" {
 		t.Errorf("password step = %q", got)
 	}
@@ -305,7 +305,7 @@ func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	// A unit that is up but silent is a different problem from a stopped one.
 	f.snap.Sys.Active = true
 	m.sync()
-	sec = m.setupSection()
+	sec = m.section("setup")
 	if got := ansi.Strip(sec.items[2].badge(m)); got != "[⚠ Not responding]" {
 		t.Errorf("silent server step = %q", got)
 	}
@@ -313,7 +313,7 @@ func TestBTSetupStepsFollowTheSnapshot(t *testing.T) {
 	f.cfg.ListenAddr = "127.0.0.1:8080"
 	f.cfg.TailscaleEnabled = false
 	m.sync()
-	sec = m.setupSection()
+	sec = m.section("setup")
 	if !strings.HasPrefix(ansi.Strip(sec.items[4].badge(m)), "[○ ") || !strings.HasPrefix(ansi.Strip(sec.items[5].badge(m)), "[○ ") {
 		t.Errorf("optional steps = %q / %q", ansi.Strip(sec.items[4].badge(m)), ansi.Strip(sec.items[5].badge(m)))
 	}
@@ -621,7 +621,7 @@ func TestBTRegisterAddonExtendsSection(t *testing.T) {
 		},
 	})
 
-	sec := m.themeSection()
+	sec := m.section("theme")
 	if len(sec.items) != 2 {
 		t.Fatalf("themeSection items = %d, want 2", len(sec.items))
 	}

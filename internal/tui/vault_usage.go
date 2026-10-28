@@ -129,3 +129,24 @@ func fetchApplied(cfg *Config) appliedSettings {
 		IgnoreOSJunk: out.IgnoreOSJunk, HardwareAccel: out.HardwareAccel,
 		UploadWorkers: out.UploadWorkers, UploadWorkersMode: out.UploadWorkersMode}
 }
+
+// storageUsed is what the storage folder holds (files and trash), -1 while
+// the first walk is still running.
+func (m *btModel) storageUsed() int64 {
+	if !m.snap.Vault.Ready {
+		return -1
+	}
+	return m.snap.Vault.VaultBytes + m.snap.Vault.TrashBytes
+}
+
+// storageRoom is how much more CloudVault may store: the free disk space
+// above the reserve, or less when the storage limit is closer.
+func (m *btModel) storageRoom() int64 {
+	room := m.snap.Storage.FreeBytes - m.cfg.DiskReserveMB<<20
+	if m.cfg.StorageLimitMB > 0 {
+		if used := m.storageUsed(); used >= 0 {
+			room = min(room, m.cfg.StorageLimitMB<<20-used)
+		}
+	}
+	return max(room, 0)
+}

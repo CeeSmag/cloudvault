@@ -24,7 +24,7 @@ func init() {
 // BuildSettingsSection constructs the Settings section on Page 2.
 func BuildSettingsSection(_ *tui.Model) tui.Section {
 	items := SettingsOptions()
-	return tui.NewSection(
+	sec := tui.NewSection(
 		"settings",
 		"Settings",
 		tui.CountBadge(len(items), "options"),
@@ -32,6 +32,8 @@ func BuildSettingsSection(_ *tui.Model) tui.Section {
 		true,
 		items...,
 	)
+	sec.SetItemWord("option", "options")
+	return sec
 }
 
 // SettingsOptions returns the core options defined in settings.go.

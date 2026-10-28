@@ -23,7 +23,7 @@ func init() {
 // BuildActionsSection constructs the Quick Actions section on Page 2.
 func BuildActionsSection(_ *tui.Model) tui.Section {
 	items := QuickActionOptions()
-	return tui.NewSection(
+	sec := tui.NewSection(
 		"actions",
 		"Quick Actions",
 		tui.CountBadge(len(items), "tools"),
@@ -31,6 +31,8 @@ func BuildActionsSection(_ *tui.Model) tui.Section {
 		true,
 		items...,
 	)
+	sec.SetItemWord("tool", "tools")
+	return sec
 }
 
 // QuickActionOptions returns the core options in the Quick Actions section.
