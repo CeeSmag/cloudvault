@@ -38,6 +38,10 @@ func init() {
 func Install(m *tui.Model) {
 	m.SetWindowTitle("CloudVault")
 	m.RegisterHeaderBuilder(BuildCloudVaultHeader)
+	m.RegisterServiceOnlineChecker(func(m *tui.Model) bool {
+		s := m.Snap()
+		return s.CVOnline && s.Sys.Active
+	})
 	m.RegisterPage(CloudVaultPages(m)...)
 	m.RegisterCtrlQ(OpenStop)
 	m.RegisterInvalidKeyHint(InvalidHint)

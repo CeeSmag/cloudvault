@@ -155,6 +155,8 @@ type btModel struct {
 	registeredPageSections map[btDashPage][]string
 	tickHooks              []func(*btModel, time.Time) tea.Cmd
 	resultHooks            []func(*btModel, btResultMsg) (bool, tea.Cmd)
+	serviceOnlineChecker   func(*btModel) bool
+	dataHooks              []func(*btModel)
 	pluginState            map[string]any
 
 	snap dashSnapshot
@@ -250,6 +252,14 @@ func (m *btModel) modalBox(cols, rows int) []string {
 	return m.activeModal.Render(m, cols, rows)
 }
 
+// isServiceOnline reports whether the managed backend service is online.
+func (m *btModel) isServiceOnline() bool {
+	if m.serviceOnlineChecker != nil {
+		return m.serviceOnlineChecker(m)
+	}
+	return m.snap.CVOnline && m.snap.Sys.Active
+}
+
 // sync copies the latest data out of the backend. It is the only place the
 // model reads from it outside a command.
 func (m *btModel) sync() {
@@ -257,6 +267,9 @@ func (m *btModel) sync() {
 	m.diag = m.b.Diag()
 	m.net = m.b.NetSamples()
 	m.cfg = m.b.Config()
+	for _, hook := range m.dataHooks {
+		hook(m)
+	}
 	if m.cfg.TerminalPageGap != nil {
 		btTerminalPageGap = m.cfg.EffectiveTerminalPageGap()
 	}
@@ -330,7 +343,7 @@ func (m *btModel) View() tea.View {
 	v.MouseMode = tea.MouseModeNone
 	title := m.windowTitle
 	if title == "" {
-		title = "CloudVault"
+		title = "Dashboard"
 	}
 	v.WindowTitle = title
 	return v
@@ -418,9 +431,13 @@ func (m *btModel) dashHeader(cols int) string {
 	if m.headerBuilder != nil {
 		return m.header(cols, m.headerBuilder(m))
 	}
+	title := m.windowTitle
+	if title == "" {
+		title = "Dashboard"
+	}
 	met := m.snap.Met
 	segs := []btSegment{
-		{text: stWhite.Render("CloudVault v" + Version), prio: 100},
+		{text: stWhite.Render(title), prio: 100},
 		{text: stCyan.Render(met.Hostname), prio: 60},
 		{text: stMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.CloudThreads, 0))), prio: 20},
 		{text: stMuted.Render(fmt.Sprintf("Load: %.2f", met.Load1m)), prio: 40},
@@ -580,13 +597,17 @@ func (m *btModel) onResult(msg btResultMsg) tea.Cmd {
 	case msg.tag == actStopForExit:
 		m.exitMsg = msg.text
 		if msg.err != nil {
-			m.exitMsg = "CloudVault could not be stopped: " + btOneLine(msg.err.Error())
+			title := m.windowTitle
+			if title == "" {
+				title = "Service"
+			}
+			m.exitMsg = title + " could not be stopped: " + btOneLine(msg.err.Error())
 		}
 		m.quitting = true
 		return tea.Quit
 
 	case msg.kind == "set" && m.requiresRestartOnSave(msg.tag) && msg.err == nil:
-		if m.snap.CVOnline {
+		if m.isServiceOnline() {
 			m.pendingApply = btOneLine(msg.text)
 			return m.do(actRestart, "", m.pendingApply+" Restarting the server…")
 		}

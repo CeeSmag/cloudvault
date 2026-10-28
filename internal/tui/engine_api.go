@@ -500,6 +500,18 @@ func (m *btModel) RegisterResultHook(fn func(*Model, ResultMsg) (bool, tea.Cmd))
 	m.resultHooks = append(m.resultHooks, fn)
 }
 
+func (m *btModel) RegisterServiceOnlineChecker(fn func(*Model) bool) {
+	m.serviceOnlineChecker = fn
+}
+
+func (m *btModel) RegisterDataHook(fn func(*Model)) {
+	m.dataHooks = append(m.dataHooks, fn)
+}
+
+func (m *btModel) IsServiceOnline() bool {
+	return m.isServiceOnline()
+}
+
 func (m *btModel) SetPluginState(key string, val any) {
 	if m.pluginState == nil {
 		m.pluginState = make(map[string]any)
@@ -627,7 +639,7 @@ func (m *btModel) LeaveForUninstall(deleteStorage bool) tea.Cmd {
 }
 
 func (m *btModel) FollowJournal() tea.Cmd {
-	if !m.snap.Sys.Active {
+	if !m.isServiceOnline() {
 		m.setFlash("The service is not running, so it has no live log. [2] in Diagnostics shows the app's own log.", false, btFlashResult)
 		return nil
 	}
