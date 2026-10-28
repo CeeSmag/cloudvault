@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
+	"time"
 )
 
 // DesktopBrowserCheck contains the outcome of probing the host desktop session and browser launcher.
@@ -12,6 +16,26 @@ type DesktopBrowserCheck struct {
 	Opener    string
 	Args      []string
 	Reason    string
+}
+
+// openURLInBrowser opens url with the desktop's opener and reports failure
+// (it waits for xdg-open, which exits non-zero when nothing could open it).
+func openURLInBrowser(url string) error {
+	check := checkDesktopEnvironmentWithBrowser()
+	if !check.Available {
+		return errors.New(strings.SplitN(check.Reason, "\n", 2)[0])
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, check.Opener, append(append([]string{}, check.Args...), url)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // checkDesktopEnvironmentWithBrowser inspects the current session to verify if a graphical
