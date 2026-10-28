@@ -1478,7 +1478,7 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 	m, f := newBTTest(t, true)
 	btSize(t, m, 120, 32)
 
-	// Jump to [19] Section Gap on Page 4 (Theme)
+	// Jump to [19] Section Gap on Page 3 (Theme)
 	btGoto(t, m, "19")
 	if m.dashPage != btDashTheme {
 		t.Fatalf("typing 19 did not switch to Theme page, got %d", m.dashPage)

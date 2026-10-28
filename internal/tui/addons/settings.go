@@ -1,6 +1,6 @@
 package addons
 
-// Settings add-ons (Page 3, right section):
+// Settings add-ons (Page 2, bottom-right section):
 // [10] Storage Limits, [11] Keep Deleted Files, [13] Video Transcoding,
 // [14] Junk File Filter, [18] Upload Workers, [17] Reset All Settings,
 // [99] Uninstall CloudVault.
@@ -14,7 +14,7 @@ import (
 	"cloudvault/internal/tui"
 )
 
-// BuildSettingsSection constructs the Settings section on Page 3.
+// BuildSettingsSection constructs the Settings section on Page 2.
 func BuildSettingsSection(_ *tui.Model) tui.Section {
 	items := SettingsOptions()
 	return tui.NewSection(

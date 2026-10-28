@@ -155,24 +155,24 @@ func (m *btModel) tsMeshSection() btSection {
 	}
 }
 
-// --- Section builders for Page 2, 3, and 4 ---
+// --- Section builders for Page 2 and Page 3 ---
 
-// setupSection is the menu section for First-Time Setup (Page 2).
+// setupSection is the menu section for First-Time Setup (Page 2, top).
 func (m *btModel) setupSection() btSection {
 	return m.buildMenuSection("setup", "First-Time Setup", "steps in order • ↑↓ move • ↵ open", "", "")
 }
 
-// actionsSection is the menu section for Quick Actions (Page 3, left).
+// actionsSection is the menu section for Quick Actions (Page 2, bottom-left).
 func (m *btModel) actionsSection() btSection {
 	return m.buildMenuSection("actions", "Quick Actions", "↵ open • ←→ switch panel", "tool", "tools")
 }
 
-// settingsSection is the menu section for Settings (Page 3, right).
+// settingsSection is the menu section for Settings (Page 2, bottom-right).
 func (m *btModel) settingsSection() btSection {
 	return m.buildMenuSection("settings", "Settings", "↵ open • ←→ switch panel • [99] uninstall", "option", "options")
 }
 
-// themeSection is the menu section for Theme (Page 4).
+// themeSection is the menu section for Theme (Page 3).
 func (m *btModel) themeSection() btSection {
 	return m.buildMenuSection("theme", "Theme", "↑↓ move • ↵ open", "option", "options")
 }

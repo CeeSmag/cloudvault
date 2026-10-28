@@ -1,6 +1,6 @@
 package addons
 
-// Theme add-ons (Page 4):
+// Theme add-ons (Page 3):
 // [19] Layout & Section Gap option with 4 spacing layers and interactive sliders:
 //   1. Space Between Terminal and Page (0..6, default 0)
 //   2. Space Between Page and Section (0..6, default 0)
@@ -17,7 +17,7 @@ import (
 	"cloudvault/internal/tui"
 )
 
-// BuildThemeSection constructs the Theme section on Page 4.
+// BuildThemeSection constructs the Theme section on Page 3.
 func BuildThemeSection(_ *tui.Model) tui.Section {
 	items := ThemeOptions()
 	word := "options"

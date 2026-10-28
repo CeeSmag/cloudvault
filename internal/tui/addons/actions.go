@@ -1,6 +1,6 @@
 package addons
 
-// Quick Actions add-ons (Page 3, left section):
+// Quick Actions add-ons (Page 2, bottom-left section):
 // [7] Open Web App, [8] Restart Server, [9] Stop Server, [12] Trash, [16] Diagnostics & Logs.
 
 import (
@@ -9,7 +9,7 @@ import (
 	"cloudvault/internal/tui"
 )
 
-// BuildActionsSection constructs the Quick Actions section on Page 3.
+// BuildActionsSection constructs the Quick Actions section on Page 2.
 func BuildActionsSection(_ *tui.Model) tui.Section {
 	items := QuickActionOptions()
 	return tui.NewSection(
