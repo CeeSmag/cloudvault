@@ -72,15 +72,15 @@ Terminal Window (cols × rows)
 | `section.go` | `btSection` and `btItem` types, 4-directional Section-to-Option padding (`btMenuBody`), per-panel cursor management (`moveCursor`, `movePanel`), and multi-digit number jump (`typeDigit`, `findItemByPrefix`) |
 | `sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), section builder dispatch (`buildMenuSection`), and live telemetry panels (`cvSystemSection`, `tsMeshSection`) |
 | `keys.go` | Keyboard router (`onKey`, `dashKey`, `navKey`, `modalKey`, `pageKey`, `textPageKey`) and scroll key handling (`btScrollKey`) |
-| `layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btClipHeight`, `btVStack`, and `btHJoin` |
-| `panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) |
+| `layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btOverlay`, `btClipHeight`, `btFitSegments`, `btFitHints`, and `btTooSmallNotice` |
+| `panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) and block layout helpers (`btVStack`, `btHJoin`, `btBlank`) |
 | `widgets.go` | Progress meters (`btMeter`), braille sparklines (`btBraille`), modal choice rows (`btChoiceRows`), discrete sliders (`btSliderBar`), and rate formatters (`btRate`) |
 | `theme.go` | 24-bit color palette (`hexBorder`, `hexCyan`, `hexGreen`, etc.), Lipgloss styles (`stBorder`, `stTitle`, `stKey`, etc.), and gradient interpolation (`btGradient`) |
 | `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
 | `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
 | `run.go` | Entrypoint (`runBubbleDashboard`), alternate-scroll mode (`DEC 1007`), standard logger capture, and post-exit uninstall handoff |
 | `backend.go` | `dashBackend` interface and `realBackend` implementation bridging `config`, `systemd`, `ufw`, `tailscale`, and diagnostics |
-| `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, health checks, QR rendering (`renderQR`), self-healing, restart tracking, and system integration helpers |
+| `browser.go`, `data.go`, `diag.go`, `restart.go`, `selfheal.go`, `series.go`, `service.go`, `service_client.go`, `system_metrics.go`, `tailscale.go`, `tailscale_info.go`, `types.go`, `uninstall.go`, `vault_usage.go` | Telemetry collectors, time-series buffers (`timeSeries`), browser detection, health checks, QR rendering (`renderQR`), self-healing, restart tracking, and system integration helpers |
 
 ### Universal Add-ons (`internal/tui/addons/universal/`)
 
@@ -95,8 +95,8 @@ Terminal Window (cols × rows)
 | :--- | :--- |
 | `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, restart settings, section builders, sub-views, shortcuts, and hooks into the engine |
 | `monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
-| `setup.go` | `First-Time Setup` section builder (`"setup"`) and options `[1]`–`[6]` |
-| `actions.go` | `Quick Actions` section builder (`"actions"`), options `[7]`, `[8]`, `[9]`, `[12]`, `[16]`, and `s`/`o`/`r`/`x` shortcut handlers |
+| `setup.go` | `First-Time Setup` section builder (`"setup"`), options `[1]`–`[6]`, and `StartServer` (`s` shortcut handler) |
+| `actions.go` | `Quick Actions` section builder (`"actions"`), options `[7]`, `[8]`, `[9]`, `[12]`, `[16]`, and `o`/`r`/`x` shortcut handlers (`OpenWeb`, `RestartServer`, `StopServer`) |
 | `settings.go` | `Settings` section builder (`"settings"`) and options `[10]`, `[11]`, `[13]`, `[14]`, `[18]`, `[17]`, `[99]` |
 | `theme.go` | Re-exports `universal.BuildThemeSection`, `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
 | `prompts.go` | Re-exports `universal.EditModal`, `ConfirmModal`, `TypedModal`, and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
@@ -116,7 +116,7 @@ Terminal Window (cols × rows)
 | :--- | :--- |
 | `main_test.go` | `TestMain` sandbox setup (isolates `HOME`/`XDG_CONFIG_HOME` to a temp dir and blocks real `sudo`/`systemctl`/`ufw` calls) |
 | `addons_init_test.go` | Blank-imports `cloudvault/internal/tui/addons` so engine tests run with all add-ons registered |
-| `fake_test.go` | In-memory `fakeBackend` implementation and test driver helpers (`newBTTest`, `btPress`, `btGoto`, `btPlain`, `btFrameOf`) |
+| `fake_test.go` / `testing_helpers_test.go` | In-memory `fakeBackend` implementation, sandboxed config dir helper (`freshConfigDir`), and test driver helpers (`newBTTest`, `btPress`, `btGoto`, `btPlain`, `btFrameOf`) |
 | `guard_test.go` | Architectural boundary tests (`TestBTEngineIsIndependentOfAddons`, `TestBTUniversalAddonsAreProjectIndependent`, `TestBTRunsNoPrivilegedCommandsItself`) |
 | `flow_test.go` | End-to-end user flows, page/panel navigation, number jumping, modals, and `[19]` 4-directional spacing slider tests |
 | `render_test.go` | Frame geometry checks from `1×1` to `200×60`, 1–4 section layouts, badge alignment, and dynamic add-on registration tests |
@@ -177,7 +177,7 @@ All 4 spacing settings are persisted in `~/.config/couldvault-config.json` and t
 
 | # | Setting Name | Config JSON Key | `Set(...)` Key | Range | Default | Direction / Effect |
 | :-: | :--- | :--- | :--- | :-: | :-: | :--- |
-| `[1]` | **Space Between Terminal and Page** | `terminal_page_gap` | `SetTerminalPageGap` (`"terminal_page_gap"`) | `0..6` | `0` | **4 directions** (top, bottom, left, right) around the entire page inside the terminal (`dashboard.go:View()`) |
+| `[1]` | **Space Between Terminal and Page** | `terminal_page_gap` | `SetTerminalPageGap` (`"terminal_page_gap"`) | `0..6` | `0` | **4 directions** (top, bottom, left, right) around the entire page inside the terminal (`dashboard.go:dashScreen()`) |
 | `[2]` | **Space Between Page and Section** | `page_section_gap` | `SetPageSectionGap` (`"page_section_gap"`) | `0..6` | `0` | **4 directions** (top, bottom, left, right) between the page header/footer/edges and the section panels (`page.go:renderPage()`) |
 | `[3]` | **Space Between Sections** | `section_gap` | `SetSectionGap` (`"section_gap"`) | `0..10` | `2` | Horizontal space between adjacent side-by-side section panels (`page.go:renderPageSections()`) |
 | `[4]` | **Space Between Section and Option** | `section_option_gap` | `SetSectionOptionGap` (`"section_option_gap"`) | `0..6` | `0` | **4 directions** (top, bottom, left, right) inside each interactive section's border around its option rows (`section.go:btMenuBody()`) |
