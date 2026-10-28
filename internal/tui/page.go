@@ -80,7 +80,8 @@ func (m *btModel) interactiveSections(secs []btSection) []btSection {
 	return out
 }
 
-// renderPage renders a btPage into body rows of width cols.
+// renderPage renders a btPage into body rows of width cols, inset on all 4
+// sides (top, bottom, left, right) by m.pageSectionGap().
 func (m *btModel) renderPage(p btPage, cols, body int) []string {
 	if body <= 0 {
 		return nil
@@ -89,25 +90,43 @@ func (m *btModel) renderPage(p btPage, cols, body int) []string {
 	if len(secs) == 0 {
 		return nil
 	}
-	pad := m.pageSectionGap()
-	if cols-2*pad < btMinCols {
-		pad = max((cols-btMinCols)/2, 0)
+	hPad := m.pageSectionGap()
+	if cols-2*hPad < btMinCols {
+		hPad = max((cols-btMinCols)/2, 0)
 	}
-	secCols := cols - 2*pad
+	vPad := m.pageSectionGap()
+	if body-2*vPad < 5 {
+		vPad = max((body-5)/2, 0)
+	}
+	secCols := cols - 2*hPad
+	secBody := max(body-2*vPad, 1)
 
 	var lines []string
-	if p.fallback != nil && secCols < btTightCols && body < 2*btStatusPanelH {
-		lines = p.fallback(m, secCols, body)
-	} else if p.fallback != nil && body < 8 {
-		lines = p.fallback(m, secCols, body)
+	if p.fallback != nil && secCols < btTightCols && secBody < 2*btStatusPanelH {
+		lines = p.fallback(m, secCols, secBody)
+	} else if p.fallback != nil && secBody < 8 {
+		lines = p.fallback(m, secCols, secBody)
 	} else {
-		lines = m.renderPageSections(secs, p.layout, secCols, body)
+		lines = m.renderPageSections(secs, p.layout, secCols, secBody)
 	}
-	if pad > 0 {
-		margin := strings.Repeat(" ", pad)
+	lines = btFrame(lines, secCols, secBody)
+	if hPad > 0 {
+		margin := strings.Repeat(" ", hPad)
 		for i, line := range lines {
 			lines[i] = btFit(margin+btFit(line, secCols)+margin, cols)
 		}
+	}
+	if vPad > 0 {
+		blankRow := strings.Repeat(" ", max(cols, 0))
+		out := make([]string, 0, body)
+		for i := 0; i < vPad; i++ {
+			out = append(out, blankRow)
+		}
+		out = append(out, lines...)
+		for i := 0; i < vPad; i++ {
+			out = append(out, blankRow)
+		}
+		return out
 	}
 	return lines
 }

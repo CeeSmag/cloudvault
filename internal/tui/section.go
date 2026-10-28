@@ -289,29 +289,38 @@ func (m *btModel) btLabelText(label string, w int, selected bool) string {
 
 // btMenuBody lays a panel's items out as body rows: one item per row where
 // they all fit, two columns where that is the only way to show them all, and
-// a window around the cursor when even that is not enough.
+// a window around the cursor when even that is not enough. It insets the
+// options on all 4 sides (top, bottom, left, right) by m.sectionOptionGap().
 func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	items := sec.items
 	if len(items) == 0 || w <= 0 || h <= 0 {
 		return nil
 	}
-	pad := m.sectionOptionGap()
-	if w-2*pad < 16 {
-		pad = max((w-16)/2, 0)
+	hPad := m.sectionOptionGap()
+	if w-2*hPad < 16 {
+		hPad = max((w-16)/2, 0)
 	}
-	innerW := max(w-2*pad, 1)
-	padStr := strings.Repeat(" ", pad)
+	vPad := m.sectionOptionGap()
+	if h-2*vPad < 1 {
+		vPad = max((h-1)/2, 0)
+	}
+	innerW := max(w-2*hPad, 1)
+	innerH := max(h-2*vPad, 1)
+	padStr := strings.Repeat(" ", hPad)
+
+	topPad := make([]string, vPad)
 
 	numW := btNumTagWidth(items)
 	labelW := btLabelWidth(items)
 	selSect, selIdx := m.sect, m.cursorAt()
 	selected := func(i int) bool { return sectIdx == selSect && i == selIdx }
 
-	if !sec.oneCol && btTwoColumn(innerW) && len(items) > h && (len(items)+1)/2 <= h {
+	if !sec.oneCol && btTwoColumn(innerW) && len(items) > innerH && (len(items)+1)/2 <= innerH {
 		half := (len(items) + 1) / 2
 		colW := (innerW - btMenuGap) / 2
 		rightW := innerW - btMenuGap - colW
-		lines := make([]string, 0, half)
+		lines := make([]string, 0, vPad+half)
+		lines = append(lines, topPad...)
 		for r := 0; r < half; r++ {
 			left := m.btMenuRow(items[r], colW, numW, labelW, selected(r))
 			right := strings.Repeat(" ", max(rightW, 0))
@@ -324,13 +333,14 @@ func (m *btModel) btMenuBody(sec btSection, sectIdx, w, h int) []string {
 	}
 
 	start := 0
-	if len(items) > h {
+	if len(items) > innerH {
 		if sectIdx == selSect {
-			start = min(max(selIdx-h/2, 0), len(items)-h)
+			start = min(max(selIdx-innerH/2, 0), len(items)-innerH)
 		}
-		items = items[start : start+h]
+		items = items[start : start+innerH]
 	}
-	lines := make([]string, 0, len(items))
+	lines := make([]string, 0, vPad+len(items))
+	lines = append(lines, topPad...)
 	for i, it := range items {
 		lines = append(lines, btFit(padStr+m.btMenuRow(it, innerW, numW, labelW, selected(start+i)), w))
 	}

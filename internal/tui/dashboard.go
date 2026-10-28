@@ -350,29 +350,48 @@ func (m *btModel) screen(cols, rows int) []string {
 	return s
 }
 
-// dashScreen draws the active dashboard page with header, tab bar, body, and footer.
+// dashScreen draws the active dashboard page with header, tab bar, body, and footer,
+// inset on all 4 sides (top, bottom, left, right) by m.terminalPageGap().
 func (m *btModel) dashScreen(cols, rows int) []string {
-	pad := m.terminalPageGap()
-	if cols-2*pad < btMinCols {
-		pad = max((cols-btMinCols)/2, 0)
+	hPad := m.terminalPageGap()
+	if cols-2*hPad < btMinCols {
+		hPad = max((cols-btMinCols)/2, 0)
 	}
-	pageCols := cols - 2*pad
+	vPad := m.terminalPageGap()
+	if rows-2*vPad < btMinRows {
+		vPad = max((rows-btMinRows)/2, 0)
+	}
+	pageCols := cols - 2*hPad
+	pageRows := rows - 2*vPad
 
-	body := rows - 3 // 1 header, 1 tab bar, 1 footer
+	body := pageRows - 3 // 1 header, 1 tab bar, 1 footer
 	if body < 1 {
 		body = 1
 	}
 	tabBar := m.dashTabBar(pageCols)
 	lines := m.renderPage(m.currentDashPage(), pageCols, body)
-	out := append([]string{m.dashHeader(pageCols), tabBar}, btFrame(lines, pageCols, body)...)
-	out = append(out, m.dashFooter(pageCols))
-	if pad > 0 {
-		margin := strings.Repeat(" ", pad)
-		for i, line := range out {
-			out[i] = btFit(margin+btFit(line, pageCols)+margin, cols)
+	pageOut := append([]string{m.dashHeader(pageCols), tabBar}, btFrame(lines, pageCols, body)...)
+	pageOut = append(pageOut, m.dashFooter(pageCols))
+
+	if hPad > 0 {
+		margin := strings.Repeat(" ", hPad)
+		for i, line := range pageOut {
+			pageOut[i] = btFit(margin+btFit(line, pageCols)+margin, cols)
 		}
 	}
-	return out
+	if vPad > 0 {
+		blankRow := strings.Repeat(" ", max(cols, 0))
+		out := make([]string, 0, rows)
+		for i := 0; i < vPad; i++ {
+			out = append(out, blankRow)
+		}
+		out = append(out, pageOut...)
+		for i := 0; i < vPad; i++ {
+			out = append(out, blankRow)
+		}
+		return out
+	}
+	return pageOut
 }
 
 // header is the strip along the top of every page.

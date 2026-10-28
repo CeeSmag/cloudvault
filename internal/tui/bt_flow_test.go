@@ -1583,37 +1583,58 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 		t.Errorf("monitor page did not update to 4-space gap: %q", ansi.Strip(frameMon[2]))
 	}
 
-	// Test [1] Space Between Terminal and Page (0..6): set to 2 spaces
+	// Test [1] Space Between Terminal and Page (0..6, 4 directions): set to 2 spaces
 	btGoto(t, m, "19")
 	btPress(t, m, "enter", "1", "right", "right", "enter")
 	if !f.has("set:" + setTerminalPageGap + "=2") {
 		t.Fatalf("expected set:%s=2, got %v", setTerminalPageGap, f.calls)
 	}
-	frameTermGap := btFrameOf(t, m, 100, 20)
-	btAssertFrame(t, frameTermGap, 100, 20, "theme after saving terminal_page_gap 2")
-	if !strings.HasPrefix(ansi.Strip(frameTermGap[0]), "  ╭") {
-		t.Errorf("expected 2-space left terminal margin on header row, got %q", ansi.Strip(frameTermGap[0]))
+	frameTermGap := btFrameOf(t, m, 100, 30)
+	btAssertFrame(t, frameTermGap, 100, 30, "theme after saving terminal_page_gap 2")
+	// Top 2 rows and bottom 2 rows are blank (2 spaces from top and bottom)
+	if strings.TrimSpace(ansi.Strip(frameTermGap[0])) != "" || strings.TrimSpace(ansi.Strip(frameTermGap[1])) != "" {
+		t.Errorf("expected top 2 rows to be blank for terminal_page_gap=2, got %q / %q", ansi.Strip(frameTermGap[0]), ansi.Strip(frameTermGap[1]))
+	}
+	if strings.TrimSpace(ansi.Strip(frameTermGap[28])) != "" || strings.TrimSpace(ansi.Strip(frameTermGap[29])) != "" {
+		t.Errorf("expected bottom 2 rows to be blank for terminal_page_gap=2, got %q / %q", ansi.Strip(frameTermGap[28]), ansi.Strip(frameTermGap[29]))
+	}
+	// Row 2 is the header with 2 spaces on left and 2 spaces on right
+	if !strings.HasPrefix(ansi.Strip(frameTermGap[2]), "  ╭") || !strings.HasSuffix(ansi.Strip(frameTermGap[2]), "╮  ") {
+		t.Errorf("expected 2-space left and right terminal margin on header row 2, got %q", ansi.Strip(frameTermGap[2]))
 	}
 
-	// Test [2] Space Between Page and Section (0..6): set to 3 spaces
-	btPress(t, m, "enter", "2", "3", "enter")
-	if !f.has("set:" + setPageSectionGap + "=3") {
-		t.Fatalf("expected set:%s=3, got %v", setPageSectionGap, f.calls)
+	// Test [2] Space Between Page and Section (0..6, 4 directions): set to 2 spaces
+	btPress(t, m, "enter", "2", "2", "enter")
+	if !f.has("set:" + setPageSectionGap + "=2") {
+		t.Fatalf("expected set:%s=2, got %v", setPageSectionGap, f.calls)
 	}
-	framePageSecGap := btFrameOf(t, m, 100, 20)
-	btAssertFrame(t, framePageSecGap, 100, 20, "theme after saving page_section_gap 3")
-	if !strings.HasPrefix(ansi.Strip(framePageSecGap[2]), "     ╭") { // 2 terminal margin + 3 page-section inset = 5 spaces
-		t.Errorf("expected 5-space total left inset on section row, got %q", ansi.Strip(framePageSecGap[2]))
+	framePageSecGap := btFrameOf(t, m, 100, 30)
+	btAssertFrame(t, framePageSecGap, 100, 30, "theme after saving page_section_gap 2")
+	// Rows 0..1: terminal top margin (2), Row 2: header, Row 3: tabBar, Rows 4..5: page-to-section top gap (2), Row 6: section top border
+	if strings.TrimSpace(ansi.Strip(framePageSecGap[4])) != "" || strings.TrimSpace(ansi.Strip(framePageSecGap[5])) != "" {
+		t.Errorf("expected rows 4..5 to be blank for page_section_gap=2 top padding, got %q / %q", ansi.Strip(framePageSecGap[4]), ansi.Strip(framePageSecGap[5]))
+	}
+	// Row 27 is footer; rows 25..26 are page-to-section bottom gap (2)
+	if strings.TrimSpace(ansi.Strip(framePageSecGap[25])) != "" || strings.TrimSpace(ansi.Strip(framePageSecGap[26])) != "" {
+		t.Errorf("expected rows 25..26 to be blank for page_section_gap=2 bottom padding, got %q / %q", ansi.Strip(framePageSecGap[25]), ansi.Strip(framePageSecGap[26]))
+	}
+	// Row 6 is section top border: 2 terminal left + 2 page-section left = 4 spaces on left and right
+	if !strings.HasPrefix(ansi.Strip(framePageSecGap[6]), "    ╭") || !strings.HasSuffix(ansi.Strip(framePageSecGap[6]), "╮    ") {
+		t.Errorf("expected 4-space total left and right inset on section row 6, got %q", ansi.Strip(framePageSecGap[6]))
 	}
 
-	// Test [4] Space Between Section and Option (0..6): set to 4 spaces
-	btPress(t, m, "enter", "4", "4", "enter")
-	if !f.has("set:" + setSectionOptionGap + "=4") {
-		t.Fatalf("expected set:%s=4, got %v", setSectionOptionGap, f.calls)
+	// Test [4] Space Between Section and Option (0..6, 4 directions): set to 2 spaces
+	btPress(t, m, "enter", "4", "2", "enter")
+	if !f.has("set:" + setSectionOptionGap + "=2") {
+		t.Fatalf("expected set:%s=2, got %v", setSectionOptionGap, f.calls)
 	}
-	frameOptGap := btFrameOf(t, m, 100, 20)
-	btAssertFrame(t, frameOptGap, 100, 20, "theme after saving section_option_gap 4")
-	if !strings.Contains(ansi.Strip(frameOptGap[3]), "│     ❯ [19]") { // 1 panel space + 4 option spaces = 5 spaces before ❯
-		t.Errorf("expected 4 extra spaces between section border and option [19], got %q", ansi.Strip(frameOptGap[3]))
+	frameOptGap := btFrameOf(t, m, 100, 30)
+	btAssertFrame(t, frameOptGap, 100, 30, "theme after saving section_option_gap 2")
+	// Row 6 is section top border; rows 7..8 have 2 blank lines inside the section; row 9 has option [19] indented by 2 extra spaces
+	if strings.Contains(ansi.Strip(frameOptGap[7]), "[19]") || strings.Contains(ansi.Strip(frameOptGap[8]), "[19]") {
+		t.Errorf("expected 2 blank rows inside section top before [19], got %q / %q", ansi.Strip(frameOptGap[7]), ansi.Strip(frameOptGap[8]))
+	}
+	if !strings.Contains(ansi.Strip(frameOptGap[9]), "│   ❯ [19]") { // 1 panel space + 2 option spaces = 3 spaces before ❯
+		t.Errorf("expected 2 extra spaces from top and left inside section on row 9, got %q", ansi.Strip(frameOptGap[9]))
 	}
 }

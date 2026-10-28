@@ -83,8 +83,8 @@ var themeSpacingSpecs = [4]spacingSpec{
 	{
 		num:         1,
 		title:       "Space Between Terminal and Page",
-		detail:      "Horizontal margin between the terminal edge and the dashboard page (0–6)",
-		description: "Adjusts the outer horizontal space between the terminal window edge and the dashboard page (header, tab bar, sections, and footer).",
+		detail:      "Top, bottom, left, and right margin between terminal and page (0–6)",
+		description: "Adjusts the space on all 4 sides (top, bottom, left, right) between the terminal window edge and the dashboard page.",
 		minVal:      tui.TerminalPageGapMin,
 		maxVal:      tui.TerminalPageGapMax,
 		defVal:      tui.TerminalPageGapDefault,
@@ -93,14 +93,14 @@ var themeSpacingSpecs = [4]spacingSpec{
 		set:         (*tui.Model).SetTerminalPageGap,
 		preview: func(val int) string {
 			dots := strings.Repeat("·", val)
-			return tui.StMuted.Render("║") + dots + tui.StBorder.Render("╭─ Page ─╮") + dots + tui.StMuted.Render("║")
+			return tui.StMuted.Render("║") + dots + tui.StBorder.Render("╭─ Page ─╮") + dots + tui.StMuted.Render("║") + tui.StMuted.Render(fmt.Sprintf(" (↕↔ %d)", val))
 		},
 	},
 	{
 		num:         2,
 		title:       "Space Between Page and Section",
-		detail:      "Horizontal inset between the page boundary and its section panels (0–6)",
-		description: "Adjusts the horizontal space between the page boundary and the section panels inside the page.",
+		detail:      "Top, bottom, left, and right inset between page and sections (0–6)",
+		description: "Adjusts the space on all 4 sides (top, bottom, left, right) between the page boundary and the section panels inside it.",
 		minVal:      tui.PageSectionGapMin,
 		maxVal:      tui.PageSectionGapMax,
 		defVal:      tui.PageSectionGapDefault,
@@ -109,7 +109,7 @@ var themeSpacingSpecs = [4]spacingSpec{
 		set:         (*tui.Model).SetPageSectionGap,
 		preview: func(val int) string {
 			dots := strings.Repeat("·", val)
-			return tui.StMuted.Render("│Page│") + dots + tui.StBorder.Render("╭─ Section ─╮") + dots + tui.StMuted.Render("│")
+			return tui.StMuted.Render("│Page│") + dots + tui.StBorder.Render("╭─ Section ─╮") + dots + tui.StMuted.Render("│") + tui.StMuted.Render(fmt.Sprintf(" (↕↔ %d)", val))
 		},
 	},
 	{
@@ -130,8 +130,8 @@ var themeSpacingSpecs = [4]spacingSpec{
 	{
 		num:         4,
 		title:       "Space Between Section and Option",
-		detail:      "Inner padding between a section border and its options/add-ons (0–6)",
-		description: "Adjusts the inner horizontal space between a section panel's border and the options/add-ons inside it.",
+		detail:      "Top, bottom, left, and right padding between section and options (0–6)",
+		description: "Adjusts the inner space on all 4 sides (top, bottom, left, right) between a section panel's border and the options/add-ons inside it.",
 		minVal:      tui.SectionOptionGapMin,
 		maxVal:      tui.SectionOptionGapMax,
 		defVal:      tui.SectionOptionGapDefault,
@@ -139,7 +139,7 @@ var themeSpacingSpecs = [4]spacingSpec{
 		get:         (*tui.Model).SectionOptionGap,
 		set:         (*tui.Model).SetSectionOptionGap,
 		preview: func(val int) string {
-			return tui.StBorder.Render("│ ") + strings.Repeat("·", val) + tui.StKey.Render("❯ [1]") + " Option"
+			return tui.StBorder.Render("│ ") + strings.Repeat("·", val) + tui.StKey.Render("❯ [1]") + " Option" + tui.StMuted.Render(fmt.Sprintf(" (↕↔ %d)", val))
 		},
 	},
 }
