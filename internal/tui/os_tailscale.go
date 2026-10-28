@@ -229,7 +229,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	}
 
 	// Check tailscale serve status
-	serveOut, err := exec.Command("tailscale", "serve", "status").Output()
+	serveOut, err := exec.CommandContext(ctx, "tailscale", "serve", "status").Output()
 	if err == nil && strings.Contains(string(serveOut), "proxy") {
 		info.ServeActive = true
 		lines := strings.Split(string(serveOut), "\n")

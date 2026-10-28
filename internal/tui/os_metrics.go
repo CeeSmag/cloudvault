@@ -34,6 +34,9 @@ func getStorageStats(path string) StorageStats {
 
 	totalBytes := stat.Blocks * uint64(stat.Bsize)
 	freeBytes := stat.Bavail * uint64(stat.Bsize)
+	if freeBytes > totalBytes {
+		freeBytes = totalBytes
+	}
 	usedBytes := totalBytes - freeBytes
 
 	totalGB := float64(totalBytes) / (1024 * 1024 * 1024)

@@ -125,7 +125,8 @@ func sampleDiskIOTick(_ *tui.Model, now time.Time) tea.Cmd {
 	// Append to rolling sparkline history (capped at 120 seconds)
 	combinedRate := diskMon.readRate + diskMon.writeRate
 	if len(diskMon.readHistory) >= 120 {
-		diskMon.readHistory = append(diskMon.readHistory[1:], combinedRate)
+		copy(diskMon.readHistory, diskMon.readHistory[1:])
+		diskMon.readHistory[len(diskMon.readHistory)-1] = combinedRate
 	} else {
 		diskMon.readHistory = append(diskMon.readHistory, combinedRate)
 	}

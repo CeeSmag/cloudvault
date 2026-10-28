@@ -83,15 +83,26 @@ func GenerateDiagnosticReport(cfg *Config) string {
 	} else if cfg != nil {
 		b.WriteString(fmt.Sprintf("Video Transcode:  %s\n", describeHardwareAccelFull(cfg.HardwareAccel)))
 	}
-	b.WriteString(fmt.Sprintf("Goroutines:       %v\n", report.Metrics["goroutines"]))
-	b.WriteString(fmt.Sprintf("Heap Allocated:   %.2f MB\n", report.Metrics["heap_alloc_mb"]))
-	b.WriteString(fmt.Sprintf("System RAM Used:  %.2f MB\n", report.Metrics["sys_ram_mb"]))
-	b.WriteString(fmt.Sprintf("Garbage Collects: %v cycles\n", report.Metrics["num_gc"]))
-	if tot, ok := report.Metrics["disk_total_gb"]; ok {
+	if g, ok := report.Metrics["goroutines"]; ok && g != nil {
+		b.WriteString(fmt.Sprintf("Goroutines:       %v\n", g))
+	}
+	if h, ok := report.Metrics["heap_alloc_mb"]; ok && h != nil {
+		b.WriteString(fmt.Sprintf("Heap Allocated:   %.2f MB\n", h))
+	}
+	if m, ok := report.Metrics["sys_ram_mb"]; ok && m != nil {
+		b.WriteString(fmt.Sprintf("System RAM Used:  %.2f MB\n", m))
+	}
+	if gc, ok := report.Metrics["num_gc"]; ok && gc != nil {
+		b.WriteString(fmt.Sprintf("Garbage Collects: %v cycles\n", gc))
+	}
+	if tot, ok := report.Metrics["disk_total_gb"]; ok && tot != nil {
 		b.WriteString(fmt.Sprintf("Disk Total Space: %.2f GB (Free: %.2f GB)\n", tot, report.Metrics["disk_free_gb"]))
 	}
-	if in, ok := report.Metrics["inodes_total"]; ok {
+	if in, ok := report.Metrics["inodes_total"]; ok && in != nil {
 		b.WriteString(fmt.Sprintf("Inodes Total:     %v (Free: %v)\n", in, report.Metrics["inodes_free"]))
+	}
+	if logCount, ok := report.Metrics["log_buffer_count"]; ok && logCount != nil {
+		b.WriteString(fmt.Sprintf("Log Buffer Items: %v\n", logCount))
 	}
 
 	b.WriteString("\n--------------------------------------------------------------------------------\n")

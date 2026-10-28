@@ -216,7 +216,7 @@ func (m *btModel) scrollSurface() (btScroll, bool) {
 // was used.
 func (m *btModel) btScrollKey(key string) bool {
 	s, ok := m.scrollSurface()
-	if !ok {
+	if !ok || s.at == nil {
 		return false
 	}
 	step := func(lines int) {
