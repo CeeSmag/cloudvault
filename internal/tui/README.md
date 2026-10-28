@@ -510,7 +510,10 @@ Because Tier 1 (Engine) and Tier 2 (`addons/universal`) are decoupled from Cloud
        )
    }
    ```
-3. **Implement the `dashBackend` interface** for your new application's config and actions.
+3. **Implement the `Backend` interface** for your new application's config and actions, and run via:
+   ```go
+   err := tui.RunWithBackend(ctx, myBackend, tui.ViewDash)
+   ```
 
 ---
 
@@ -531,7 +534,7 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 | Category | Key Functions / Methods |
 | :--- | :--- |
 | **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterPage(pages...)`, `m.RegisterPageSection(page, sectionIDs...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
-| **Constructors & IDs** | `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
+| **Constructors & IDs** | `NewDashboardModel(b)`, `RunWithBackend(ctx, b, view)`, `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
 | **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
 | **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `RegisterBackendAction(action, fn)`, `m.RunTask(tag, pending, fn)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
 | **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.CVBadge()`, `m.TSBadge()`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |

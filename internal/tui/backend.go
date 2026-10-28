@@ -44,7 +44,7 @@ type dashBackend interface {
 	SetConfig(key, value string) (string, error)
 	// SpaceFacts measures the disk the storage folder is on, for checking
 	// the storage settings against it.
-	SpaceFacts() (config.SpaceFacts, error)
+	SpaceFacts() (SpaceFacts, error)
 
 	// Actions. Those for which NeedsSudo is true run `sudo -n`; the UI makes
 	// sure credentials are cached first (SudoReady / SudoAuth, the only

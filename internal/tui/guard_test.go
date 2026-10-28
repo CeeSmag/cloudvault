@@ -80,6 +80,52 @@ func TestBTEngineIsIndependentOfAddons(t *testing.T) {
 	}
 }
 
+func TestBTEngineCoreDoesNotImportDomainPackages(t *testing.T) {
+	// The 16 core UI engine files must remain 100% pure Bubble Tea/Charm and
+	// never import CloudVault's private domain packages.
+	coreEngineFiles := []string{
+		"dashboard.go",
+		"engine_api.go",
+		"page.go",
+		"section.go",
+		"sections.go",
+		"layout.go",
+		"panel.go",
+		"widgets.go",
+		"theme.go",
+		"text.go",
+		"ansi.go",
+		"keys.go",
+		"msgs.go",
+		"exec.go",
+		"run.go",
+		"series.go",
+	}
+	forbidden := []string{
+		`"cloudvault/internal/config"`,
+		`"cloudvault/internal/storage"`,
+		`"cloudvault/internal/system"`,
+		`"cloudvault/internal/firewall"`,
+		`"cloudvault/internal/activity"`,
+		`"cloudvault/internal/logging"`,
+		`"cloudvault/internal/tailscale"`,
+		`"cloudvault/internal/diag"`,
+		`"cloudvault/internal/tray"`,
+	}
+	for _, p := range coreEngineFiles {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		src := string(b)
+		for _, bad := range forbidden {
+			if strings.Contains(src, bad) {
+				t.Errorf("core engine file %s imports domain package %s; engine core must remain pure", p, bad)
+			}
+		}
+	}
+}
+
 func TestBTUniversalAddonsAreProjectIndependent(t *testing.T) {
 	entries, err := filepath.Glob(filepath.Join("addons", "universal", "*.go"))
 	if err != nil {

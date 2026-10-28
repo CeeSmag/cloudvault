@@ -18,6 +18,8 @@ import (
 )
 
 type Config = config.Config
+type SpaceFacts = config.SpaceFacts
+type RangeError = config.RangeError
 type LogEntry = diag.LogEntry
 type LogLevel = diag.LogLevel
 type DoctorReport = diag.DoctorReport

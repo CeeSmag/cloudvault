@@ -73,6 +73,23 @@ func runBubbleDashboard(cfg *Config, initialView btView) {
 	}
 }
 
+// RunWithBackend runs the Bubble Tea dashboard on an injected Backend implementation.
+// This allows any project to use the dashboard engine by supplying its own backend.
+func RunWithBackend(ctx context.Context, b dashBackend, initialView btView) error {
+	b.Start(ctx)
+
+	restoreScroll := btEnableAltScroll(os.Stdout)
+	defer restoreScroll()
+
+	m := newBTModel(b)
+	if initialView != btViewDash {
+		m.setInitialView(initialView)
+	}
+	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	close(m.done)
+	return err
+}
+
 // btEnableAltScroll asks the terminal to translate wheel notches into arrow
 // keys while the alternate screen is up (DEC private mode 1007), after saving
 // whatever the terminal had set, and returns a function that puts the setting

@@ -14,13 +14,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-
-	"cloudvault/internal/config"
 )
 
 // Type aliases for add-on plugins.
 type (
 	Model           = btModel
+	Backend         = dashBackend
 	View            = btView
 	DashPage        = btDashPage
 	ModalKind       = btModalKind
@@ -223,28 +222,30 @@ func NewDashPageID(id int) DashPage { return DashPage(id) }
 func NewViewID(id int) View         { return View(id) }
 func NewModalKind(id int) ModalKind { return ModalKind(id) }
 
+func intPtr(v int) *int { return &v }
+
 // SetTerminalPageGap updates the model's config and runtime terminal-to-page gap.
 func (m *btModel) SetTerminalPageGap(val int) {
-	m.cfg.TerminalPageGap = config.IntPtr(val)
+	m.cfg.TerminalPageGap = intPtr(val)
 	btTerminalPageGap = val
 }
 
 // SetPageSectionGap updates the model's config and runtime page-to-section gap.
 func (m *btModel) SetPageSectionGap(val int) {
-	m.cfg.PageSectionGap = config.IntPtr(val)
+	m.cfg.PageSectionGap = intPtr(val)
 	btPageSectionGap = val
 }
 
 // SetSectionGap updates the model's config and runtime section padding and gap variables.
 func (m *btModel) SetSectionGap(val int) {
-	m.cfg.SectionGap = config.IntPtr(val)
+	m.cfg.SectionGap = intPtr(val)
 	btSectionPadding = val
 	btSectionGap = val
 }
 
 // SetSectionOptionGap updates the model's config and runtime section-to-option gap.
 func (m *btModel) SetSectionOptionGap(val int) {
-	m.cfg.SectionOptionGap = config.IntPtr(val)
+	m.cfg.SectionOptionGap = intPtr(val)
 	btSectionOptionGap = val
 }
 
@@ -301,6 +302,11 @@ func (e exportResult) Size() int    { return e.size }
 func (e exportResult) Err() error   { return e.err }
 
 // Constructors for Section, Item, PageChrome, Hint, Segment, Scroll.
+
+// NewDashboardModel constructs an initialized Bubble Tea dashboard model on any Backend.
+func NewDashboardModel(b Backend) *Model {
+	return newBTModel(b)
+}
 
 func NewItem(num int, label string, badge func(*Model) string, run func(*Model) tea.Cmd) Item {
 	return btItem{num: num, label: label, badge: badge, run: run}
@@ -635,7 +641,7 @@ func (m *btModel) CanOpenBrowser() bool {
 	return m.b.CanOpenBrowser()
 }
 
-func (m *btModel) SpaceFacts() (config.SpaceFacts, error) {
+func (m *btModel) SpaceFacts() (SpaceFacts, error) {
 	return m.b.SpaceFacts()
 }
 
