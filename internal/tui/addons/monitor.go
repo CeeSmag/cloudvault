@@ -28,7 +28,7 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 			"Monitor",
 			"",
 			"",
-			tui.LayoutColumns,
+			tui.LayoutAuto,
 			m.SectionsByID("cv_system", "ts_mesh"),
 			nil,
 			(*tui.Model).MonitorFallback,

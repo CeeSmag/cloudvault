@@ -141,20 +141,21 @@ type btModel struct {
 	pageCur  map[btDashPage][]int
 
 	// Plugin registries populated by add-ons (or tests).
-	windowTitle     string
-	headerBuilder   func(*btModel) []btSegment
-	pages           []btPage
-	sectionBuilders map[string]func(*btModel) btSection
-	tabBadges       map[string]func(*btModel) string
-	addons          map[string][]btItem
-	subViews        map[btView]SubView
-	shortcuts       map[string]func(*btModel) tea.Cmd
-	restartSettings map[string]bool
-	ctrlQHandler    func(*btModel) tea.Cmd
-	invalidKeyHint  func(*btModel, string) string
-	tickHooks       []func(*btModel, time.Time) tea.Cmd
-	resultHooks     []func(*btModel, btResultMsg) (bool, tea.Cmd)
-	pluginState     map[string]any
+	windowTitle            string
+	headerBuilder          func(*btModel) []btSegment
+	pages                  []btPage
+	sectionBuilders        map[string]func(*btModel) btSection
+	tabBadges              map[string]func(*btModel) string
+	addons                 map[string][]btItem
+	subViews               map[btView]SubView
+	shortcuts              map[string]func(*btModel) tea.Cmd
+	restartSettings        map[string]bool
+	ctrlQHandler           func(*btModel) tea.Cmd
+	invalidKeyHint         func(*btModel, string) string
+	registeredPageSections map[btDashPage][]string
+	tickHooks              []func(*btModel, time.Time) tea.Cmd
+	resultHooks            []func(*btModel, btResultMsg) (bool, tea.Cmd)
+	pluginState            map[string]any
 
 	snap dashSnapshot
 	diag diagSnapshot
@@ -195,21 +196,22 @@ type btModel struct {
 // newBTModel builds the dashboard on a backend and runs any registered plugin installers.
 func newBTModel(b dashBackend) *btModel {
 	m := &btModel{
-		b:               b,
-		now:             time.Now,
-		done:            make(chan struct{}),
-		exec:            btRealHandover,
-		ticker:          btTickCmd,
-		cur:             []int{0, 0},
-		pageSect:        make(map[btDashPage]int),
-		pageCur:         make(map[btDashPage][]int),
-		sectionBuilders: make(map[string]func(*btModel) btSection),
-		tabBadges:       make(map[string]func(*btModel) string),
-		addons:          make(map[string][]btItem),
-		subViews:        make(map[btView]SubView),
-		shortcuts:       make(map[string]func(*btModel) tea.Cmd),
-		restartSettings: make(map[string]bool),
-		pluginState:     make(map[string]any),
+		b:                      b,
+		now:                    time.Now,
+		done:                   make(chan struct{}),
+		exec:                   btRealHandover,
+		ticker:                 btTickCmd,
+		cur:                    []int{0, 0},
+		pageSect:               make(map[btDashPage]int),
+		pageCur:                make(map[btDashPage][]int),
+		sectionBuilders:        make(map[string]func(*btModel) btSection),
+		tabBadges:              make(map[string]func(*btModel) string),
+		addons:                 make(map[string][]btItem),
+		subViews:               make(map[btView]SubView),
+		shortcuts:              make(map[string]func(*btModel) tea.Cmd),
+		restartSettings:        make(map[string]bool),
+		registeredPageSections: make(map[btDashPage][]string),
+		pluginState:            make(map[string]any),
 	}
 	pluginInstallersMu.RLock()
 	installers := append([]func(*btModel){}, pluginInstallers...)
@@ -500,7 +502,7 @@ func (m *btModel) dashFooter(cols int) string {
 
 // autoPageHints builds the footer hint strip automatically from a page's sections.
 func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
-	secs := p.sections(m)
+	secs := m.pageSections(p)
 	inter := m.interactiveSections(secs)
 	var hints []btHint
 	if len(inter) >= 1 {
@@ -742,7 +744,7 @@ func (m *btModel) sections() []btSection {
 		}
 		return nil
 	}
-	return m.interactiveSections(m.currentDashPage().sections(m))
+	return m.interactiveSections(m.pageSections(m.currentDashPage()))
 }
 
 // dashPageIndex returns the 0-based position of page in m.dashPages(), or -1 if not found.

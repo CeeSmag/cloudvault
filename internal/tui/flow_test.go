@@ -1591,8 +1591,8 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 	m.dashPage = btDashMonitor
 	frameMon := btFrameOf(t, m, 100, 20)
 	btAssertFrame(t, frameMon, 100, 20, "monitor after saving gap 4")
-	if !strings.Contains(ansi.Strip(frameMon[2]), "╮    ╭") {
-		t.Errorf("monitor page did not update to 4-space gap: %q", ansi.Strip(frameMon[2]))
+	if plain := ansi.Strip(strings.Join(frameMon, "\n")); !strings.Contains(plain, "╮    ╭") {
+		t.Errorf("monitor page did not update to 4-space gap:\n%s", plain)
 	}
 
 	// Test [1] Space Between Terminal and Page (0..6, 4 directions): set to 2 spaces

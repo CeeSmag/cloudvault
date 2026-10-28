@@ -110,6 +110,7 @@ Terminal Window (cols × rows)
 | `transcode.go` | Self-contained add-on: registers option `[13] Video Transcoding` in Settings, restart setting (`SetHardwareAccel`), and `HwAccelModal` |
 | `junk.go` | Self-contained add-on: registers option `[14] Junk File Filter` in Settings, restart setting (`SetIgnoreJunk`), and `JunkFilterModal` |
 | `workers.go` | Self-contained add-on: registers option `[18] Upload Workers` in Settings, restart setting (`SetUploadWorkers`), and `UploadWorkersModal` |
+| `disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and Braille sparkline |
 | `diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
 | `danger.go` | Self-contained add-on: registers options `[17] Reset All Settings` and `[99] Uninstall CloudVault` in Settings, plus post-reset hook (`HandleDangerResult`) |
 
@@ -134,10 +135,11 @@ Terminal Window (cols × rows)
 The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/monitor.go`, with a matching fallback in `internal/tui/sections.go`):
 
 ### Page 1: `Monitor` (`btDashMonitor`)
-- **Layout**: `LayoutColumns` (2 side-by-side live telemetry panels; falls back to stacked/summary on narrow terminals)
+- **Layout**: `LayoutAuto` (spans full width on top for System, side-by-side for Mesh and Disk I/O; falls back to stacked/summary on narrow terminals)
 - **Sections**:
   1. `CloudVault System` (`m.cvSystemSection()`): CPU, RAM, Disk, Storage, Network sparkline, Daemon status, Uptime
   2. `Tailscale Mesh & Proxy` (`m.tsMeshSection()`): IP, Endpoint, Proxy, Peers, SSL Cert, Traffic, Peer list
+  3. `Disk I/O Activity` (`disk_io`, built by `addons.BuildDiskIOSection`): Read/Write rate, IOPS, physical disk names, and live Braille throughput sparkline
 
 ### Page 2: `First-Time Setup` (`btDashSetup`, aliased by `btDashActions`)
 - **Layout**: `LayoutAuto` (`Layout1Top2Bottom` for 3 sections: Section 1 spans full width on top; Sections 2 and 3 sit side-by-side on the bottom)
@@ -326,7 +328,7 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 
 ---
 
-### Guide 3: Create a Brand-New Section
+### Guide 3: Create a Brand-New Menu Section
 
 1. **In `internal/tui/addons/`**, write a builder function and register it in `Install(m *tui.Model)` (`addons/install.go`):
    ```go
@@ -358,7 +360,52 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 
 ---
 
-### Guide 4: Create a New Dashboard Page
+### Guide 4: Create a Self-Contained Widget / Telemetry Section
+
+To create a live telemetry panel (like `disk_io.go` or `CloudVault System`) in a single self-contained file with **zero edits to existing files**:
+
+```go
+package addons
+
+import (
+    "fmt"
+    tea "charm.land/bubbletea/v2"
+    "cloudvault/internal/tui"
+)
+
+func init() {
+    RegisterAddonInstaller(func(m *tui.Model) {
+        // 1. Register the custom section builder
+        m.RegisterSectionBuilder("disk_io", BuildDiskIOSection)
+        // 2. Attach it to Page 1 (Monitor) dynamically
+        m.RegisterPageSection(tui.DashMonitor, "disk_io")
+        // 3. Register a 1-second tick hook to update data
+        m.RegisterTickHook(sampleDiskIOTick)
+    })
+}
+
+func BuildDiskIOSection(m *tui.Model) tui.Section {
+    return tui.NewCustomSection(
+        "disk_io",
+        "Disk I/O Activity",
+        diskIOBadge(),
+        "storage read & write throughput",
+        11,
+        renderDiskIO,
+    )
+}
+
+func renderDiskIO(m *tui.Model, innerW, innerH int) []string {
+    return []string{
+        tui.Row("Read", fmt.Sprintf("%s 12.4 MB/s", tui.StGreen.Render("▲"))),
+        tui.Row("Write", fmt.Sprintf("%s 3.1 MB/s", tui.StCyan.Render("▼"))),
+    }
+}
+```
+
+---
+
+### Guide 5: Create a New Dashboard Page
 
 Define a page ID with `tui.NewDashPageID(10)` and register the page in `addons/monitor.go` / `addons/install.go` without touching engine files:
 ```go
@@ -379,7 +426,7 @@ Because `pageSect` and `pageCur` use `map[btDashPage]` and `nextDashPage` / `aut
 
 ---
 
-### Guide 5: Create a Custom Pop-up Modal
+### Guide 6: Create a Custom Pop-up Modal
 
 A pop-up modal implements `tui.Modal` (and optionally `tui.ScrollableModal` or `tui.ResultModal`):
 
@@ -413,7 +460,7 @@ type ResultModal interface {
 
 ---
 
-### Guide 6: Create a Full-Screen Sub-View
+### Guide 7: Create a Full-Screen Sub-View
 
 A full-screen drill-down page (like `[5] Local Network Access`, `[6] Remote Access (Tailscale)`, or `[16] Diagnostics & Logs`) implements `tui.SubView`:
 
@@ -436,7 +483,7 @@ Embed `tui.MenuSubView` to inherit default `HandleKey`, `ScrollSurface`, and `On
 
 ---
 
-### Guide 7: How to Copy & Reuse This Engine in Another Project
+### Guide 8: How to Copy & Reuse This Engine in Another Project
 
 Because Tier 1 (Engine) and Tier 2 (`addons/universal`) are decoupled from CloudVault's domain logic, you can reuse them in another Go project in 3 steps:
 
@@ -465,7 +512,7 @@ Because Tier 1 (Engine) and Tier 2 (`addons/universal`) are decoupled from Cloud
 
 ---
 
-### Guide 8: Add a New Persisted Setting or Backend Action
+### Guide 9: Add a New Persisted Setting or Backend Action
 
 When a new option needs to save a setting to `~/.config/couldvault-config.json` or run a system action:
 
@@ -481,12 +528,12 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 
 | Category | Key Functions / Methods |
 | :--- | :--- |
-| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterPage(pages...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
+| **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterPage(pages...)`, `m.RegisterPageSection(page, sectionIDs...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
 | **Constructors & IDs** | `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
 | **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
 | **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `RegisterBackendAction(action, fn)`, `m.RunTask(tag, pending, fn)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
 | **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
-| **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)` |
+| **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)`, `Meter(pct, w)`, `MeterWidth(inner)`, `Braille(vals, scale, w, h)`, `Rate(bps)`, `RateShort(bps)`, `GraphScale(vals)` |
 | **Styles (`theme.go`)** | `StBorder`, `StTitle`, `StCyan`, `StKey`, `StGreen`, `StMint`, `StAmber`, `StOrange`, `StRed`, `StMuted`, `StWhite`, `StTrack`, `StCursor` |
 
 ---

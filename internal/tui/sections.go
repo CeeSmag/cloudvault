@@ -129,7 +129,7 @@ func (m *btModel) currentDashPage() btPage {
 func (m *btModel) dashSections() []btSection {
 	var out []btSection
 	for _, p := range m.dashPages() {
-		out = append(out, m.interactiveSections(p.sections(m))...)
+		out = append(out, m.interactiveSections(m.pageSections(p))...)
 	}
 	return out
 }

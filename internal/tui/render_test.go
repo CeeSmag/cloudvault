@@ -472,13 +472,13 @@ func TestBTSectionPaddingControlsGapBetweenPanels(t *testing.T) {
 	framePadded := btFrameOf(t, m, 100, 20)
 	btAssertFrame(t, framePadded, 100, 20, "dash monitor gap 4")
 
-	plainDef := ansi.Strip(frameDefault[2])
-	plainPad := ansi.Strip(framePadded[2])
+	plainDef := ansi.Strip(strings.Join(frameDefault, "\n"))
+	plainPad := ansi.Strip(strings.Join(framePadded, "\n"))
 	if !strings.Contains(plainDef, "╮  ╭") {
-		t.Errorf("default frame line 2 expected '╮  ╭' (2 spaces), got: %q", plainDef)
+		t.Errorf("default frame expected '╮  ╭' (2 spaces), got:\n%s", plainDef)
 	}
 	if !strings.Contains(plainPad, "╮    ╭") {
-		t.Errorf("padded frame line 2 expected '╮    ╭' (4 spaces), got: %q", plainPad)
+		t.Errorf("padded frame expected '╮    ╭' (4 spaces), got:\n%s", plainPad)
 	}
 
 	// Verify btSectionGap works as well when btSectionPadding is left at default (2).
@@ -486,9 +486,9 @@ func TestBTSectionPaddingControlsGapBetweenPanels(t *testing.T) {
 	btSectionGap = 0
 	frameZero := btFrameOf(t, m, 100, 20)
 	btAssertFrame(t, frameZero, 100, 20, "dash monitor gap 0")
-	plainZero := ansi.Strip(frameZero[2])
+	plainZero := ansi.Strip(strings.Join(frameZero, "\n"))
 	if !strings.Contains(plainZero, "╮╭") {
-		t.Errorf("zero-gap frame line 2 expected '╮╭' (0 spaces), got: %q", plainZero)
+		t.Errorf("zero-gap frame expected '╮╭' (0 spaces), got:\n%s", plainZero)
 	}
 
 	// Verify Page 2 (First-Time Setup + Quick Actions & Settings) also respects the gap between Quick Actions and Settings.

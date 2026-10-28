@@ -80,13 +80,30 @@ func (m *btModel) interactiveSections(secs []btSection) []btSection {
 	return out
 }
 
+// pageSections returns the full slice of sections for p on m, including
+// any sections dynamically attached via m.RegisterPageSection.
+func (m *btModel) pageSections(p btPage) []btSection {
+	var base []btSection
+	if p.sections != nil {
+		base = p.sections(m)
+	}
+	if len(m.registeredPageSections) > 0 && len(m.registeredPageSections[p.id]) > 0 {
+		out := append([]btSection(nil), base...)
+		for _, id := range m.registeredPageSections[p.id] {
+			out = append(out, m.section(id))
+		}
+		return out
+	}
+	return base
+}
+
 // renderPage renders a btPage into body rows of width cols, inset on all 4
 // sides (top, bottom, left, right) by m.pageSectionGap().
 func (m *btModel) renderPage(p btPage, cols, body int) []string {
 	if body <= 0 {
 		return nil
 	}
-	secs := p.sections(m)
+	secs := m.pageSections(p)
 	if len(secs) == 0 {
 		return nil
 	}

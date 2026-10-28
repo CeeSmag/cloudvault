@@ -39,3 +39,41 @@ func TestNoticeModal(t *testing.T) {
 		t.Errorf("notice.Kind() = %v, want 20", notice.Kind())
 	}
 }
+
+func TestDiskIOMonitor(t *testing.T) {
+	// Test physical disk filtering
+	cases := map[string]bool{
+		"nvme0n1":   true,
+		"nvme0n1p1": false,
+		"sda":       true,
+		"sda1":      false,
+		"vda":       true,
+		"vda2":      false,
+		"loop0":     false,
+		"zram0":     false,
+		"sr0":       false,
+		"dm-0":      false,
+	}
+	for name, want := range cases {
+		if got := isPhysicalWholeDisk(name); got != want {
+			t.Errorf("isPhysicalWholeDisk(%q) = %v, want %v", name, got, want)
+		}
+	}
+
+	// Test section builder and rendering at normal and minimal bounds
+	sec := BuildDiskIOSection(nil)
+	if sec.Items() != nil {
+		t.Error("telemetry section should not have interactive items")
+	}
+
+	lines := renderDiskIO(nil, 50, 10)
+	if len(lines) == 0 {
+		t.Fatal("renderDiskIO returned 0 lines")
+	}
+
+	// Test boundary safety down to 1x1
+	tiny := renderDiskIO(nil, 1, 1)
+	if len(tiny) == 0 {
+		t.Fatal("renderDiskIO at 1x1 returned 0 lines")
+	}
+}

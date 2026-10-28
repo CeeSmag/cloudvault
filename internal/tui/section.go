@@ -236,7 +236,7 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 
 	// Then walk every registered dashboard page and its interactive sections.
 	for _, page := range m.dashPages() {
-		for si, sec := range m.interactiveSections(page.sections(m)) {
+		for si, sec := range m.interactiveSections(m.pageSections(page)) {
 			for ii, it := range sec.items {
 				if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
 					return page.id, si, ii, true

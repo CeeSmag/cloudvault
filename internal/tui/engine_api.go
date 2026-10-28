@@ -189,6 +189,13 @@ var (
 	Row        = btRow
 	ChoiceRows = btChoiceRows
 	SliderBar  = btSliderBar
+	Meter      = btMeter
+	MeterWidth = btMeterWidth
+	Braille    = btBraille
+	Rate       = btRate
+	RateShort  = btRateShort
+	GraphScale = btGraphScale
+	Resample   = btResample
 )
 
 // MenuSubView is an embeddable base struct for menu-driven SubView implementations
@@ -372,6 +379,13 @@ func (m *btModel) RegisterHeaderBuilder(fn func(*Model) []Segment) {
 
 func (m *btModel) RegisterPage(pages ...Page) {
 	m.pages = append(m.pages, pages...)
+}
+
+func (m *btModel) RegisterPageSection(page DashPage, sectionIDs ...string) {
+	if m.registeredPageSections == nil {
+		m.registeredPageSections = make(map[btDashPage][]string)
+	}
+	m.registeredPageSections[page] = append(m.registeredPageSections[page], sectionIDs...)
 }
 
 func (m *btModel) RegisterRestartSettings(keys ...string) {
