@@ -412,3 +412,139 @@ func TestBTSectionPaddingControlsGapBetweenPanels(t *testing.T) {
 		t.Errorf("actions frame line 2 expected '╮    ╭' (4 spaces), got: %q", plainAct)
 	}
 }
+
+func TestBTPageSectionLayouts1To4(t *testing.T) {
+	origPad, origGap := btSectionPadding, btSectionGap
+	t.Cleanup(func() {
+		btSectionPadding = origPad
+		btSectionGap = origGap
+	})
+	btSectionPadding = 2
+	btSectionGap = 2
+
+	m, _ := newBTTest(t, true)
+	makeSec := func(id, title string, num int) btSection {
+		return btSection{
+			id:    id,
+			title: title,
+			items: []btItem{
+				{num: num, label: "Opt " + title, badge: func(*btModel) string { return "[ok]" }},
+			},
+		}
+	}
+
+	s1 := makeSec("s1", "SecAlpha", 1)
+	s2 := makeSec("s2", "SecBeta", 2)
+	s3 := makeSec("s3", "SecGamma", 3)
+	s4 := makeSec("s4", "SecDelta", 4)
+
+	// 1 section: full width
+	lines1 := m.renderPageSections([]btSection{s1}, LayoutAuto, 100, 16)
+	btAssertFrame(t, lines1, 100, 16, "1 section")
+	if !strings.Contains(ansi.Strip(strings.Join(lines1, "\n")), "SecAlpha") {
+		t.Fatal("expected SecAlpha in 1-section render")
+	}
+
+	// 2 sections: side-by-side vs stacked rows
+	lines2Cols := m.renderPageSections([]btSection{s1, s2}, LayoutColumns, 100, 16)
+	btAssertFrame(t, lines2Cols, 100, 16, "2 sections columns")
+	top2Cols := ansi.Strip(lines2Cols[0])
+	if !strings.Contains(top2Cols, "SecAlpha") || !strings.Contains(top2Cols, "SecBeta") {
+		t.Fatalf("expected both SecAlpha and SecBeta on top border in LayoutColumns, got: %q", top2Cols)
+	}
+
+	lines2Rows := m.renderPageSections([]btSection{s1, s2}, LayoutRows, 100, 16)
+	btAssertFrame(t, lines2Rows, 100, 16, "2 sections rows")
+	top2Rows := ansi.Strip(lines2Rows[0])
+	if !strings.Contains(top2Rows, "SecAlpha") || strings.Contains(top2Rows, "SecBeta") {
+		t.Fatalf("expected only SecAlpha on top border in LayoutRows, got: %q", top2Rows)
+	}
+
+	// 3 sections: LayoutColumns (3 side-by-side), LayoutRows (3 stacked), Layout1Top2Bottom, Layout2Top1Bottom
+	secs3 := []btSection{s1, s2, s3}
+
+	lines3Cols := m.renderPageSections(secs3, LayoutColumns, 120, 16)
+	btAssertFrame(t, lines3Cols, 120, 16, "3 sections columns")
+	top3Cols := ansi.Strip(lines3Cols[0])
+	if !strings.Contains(top3Cols, "SecAlpha") || !strings.Contains(top3Cols, "SecBeta") || !strings.Contains(top3Cols, "SecGamma") {
+		t.Fatalf("expected all 3 sections on top border in 3-col layout, got: %q", top3Cols)
+	}
+
+	lines3Rows := m.renderPageSections(secs3, LayoutRows, 120, 18)
+	btAssertFrame(t, lines3Rows, 120, 18, "3 sections rows")
+	top3Rows := ansi.Strip(lines3Rows[0])
+	if !strings.Contains(top3Rows, "SecAlpha") || strings.Contains(top3Rows, "SecBeta") {
+		t.Fatalf("expected only SecAlpha on row 0 in 3-row layout, got: %q", top3Rows)
+	}
+
+	lines3Top1Bot2 := m.renderPageSections(secs3, Layout1Top2Bottom, 100, 16)
+	btAssertFrame(t, lines3Top1Bot2, 100, 16, "3 sections 1-top 2-bottom")
+	top1Bot2Row0 := ansi.Strip(lines3Top1Bot2[0])
+	if !strings.Contains(top1Bot2Row0, "SecAlpha") || strings.Contains(top1Bot2Row0, "SecBeta") {
+		t.Fatalf("expected only SecAlpha on top border in Layout1Top2Bottom, got: %q", top1Bot2Row0)
+	}
+	joined1Top2Bot := ansi.Strip(strings.Join(lines3Top1Bot2, "\n"))
+	if !strings.Contains(joined1Top2Bot, "SecBeta") || !strings.Contains(joined1Top2Bot, "SecGamma") {
+		t.Fatalf("expected SecBeta and SecGamma in Layout1Top2Bottom")
+	}
+
+	lines3Top2Bot1 := m.renderPageSections(secs3, Layout2Top1Bottom, 100, 16)
+	btAssertFrame(t, lines3Top2Bot1, 100, 16, "3 sections 2-top 1-bottom")
+	top2Bot1Row0 := ansi.Strip(lines3Top2Bot1[0])
+	if !strings.Contains(top2Bot1Row0, "SecAlpha") || !strings.Contains(top2Bot1Row0, "SecBeta") || strings.Contains(top2Bot1Row0, "SecGamma") {
+		t.Fatalf("expected SecAlpha and SecBeta (not SecGamma) on top border in Layout2Top1Bottom, got: %q", top2Bot1Row0)
+	}
+
+	// 4 sections: LayoutGrid2x2, LayoutColumns, LayoutRows
+	secs4 := []btSection{s1, s2, s3, s4}
+
+	lines4Grid := m.renderPageSections(secs4, LayoutGrid2x2, 100, 16)
+	btAssertFrame(t, lines4Grid, 100, 16, "4 sections 2x2 grid")
+	gridRow0 := ansi.Strip(lines4Grid[0])
+	if !strings.Contains(gridRow0, "SecAlpha") || !strings.Contains(gridRow0, "SecBeta") || strings.Contains(gridRow0, "SecGamma") {
+		t.Fatalf("expected SecAlpha and SecBeta on top row of 2x2 grid, got: %q", gridRow0)
+	}
+
+	lines4Cols := m.renderPageSections(secs4, LayoutColumns, 120, 16)
+	btAssertFrame(t, lines4Cols, 120, 16, "4 sections columns")
+	cols4Row0 := ansi.Strip(lines4Cols[0])
+	for _, name := range []string{"SecAlpha", "SecBeta", "SecGamma", "SecDelta"} {
+		if !strings.Contains(cols4Row0, name) {
+			t.Fatalf("expected %s on row 0 in 4-col layout, got: %q", name, cols4Row0)
+		}
+	}
+
+	lines4Rows := m.renderPageSections(secs4, LayoutRows, 100, 20)
+	btAssertFrame(t, lines4Rows, 100, 20, "4 sections rows")
+}
+
+func TestBTRegisterAddonExtendsSection(t *testing.T) {
+	m, _ := newBTTest(t, true)
+	triggered := false
+	m.registerAddon("theme", btItem{
+		num:   20,
+		label: "Custom Accent Plugin",
+		badge: func(*btModel) string { return stGreen.Render("[Plugin]") },
+		run: func(m *btModel) tea.Cmd {
+			triggered = true
+			return nil
+		},
+	})
+
+	sec := m.themeSection()
+	if len(sec.items) != 2 {
+		t.Fatalf("themeSection items = %d, want 2", len(sec.items))
+	}
+	if !strings.Contains(ansi.Strip(sec.badge), "[2 options]") {
+		t.Fatalf("themeSection badge = %q, want [2 options]", ansi.Strip(sec.badge))
+	}
+
+	// Typing "20" then Enter from anywhere on the dashboard jumps to Theme and activates the add-on.
+	btPress(t, m, "2", "0", "enter")
+	if m.dashPage != btDashTheme {
+		t.Fatalf("dashPage = %v, want btDashTheme", m.dashPage)
+	}
+	if !triggered {
+		t.Fatal("expected add-on option [20] run callback to be triggered on Enter")
+	}
+}

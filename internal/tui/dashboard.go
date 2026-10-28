@@ -1,22 +1,25 @@
 package tui
 
-// The dashboard model.
+// Top-level dashboard shell and Bubble Tea model.
 //
-// One Bubble Tea model drives every page: it holds the last snapshot the
-// collectors published, which page is open, where the cursor is, which pop-up
-// is up, and what should happen after the program exits. Rendering is a pure
-// function of that state (see screen), so a frame can be produced in a test
-// without a terminal.
+// Hierarchy:
+//   dashboard.go -> top-level shell, header, tab bar, footer, and Bubble Tea loop
+//   page.go      -> page abstraction and 1-to-4 section layout engine
+//   section.go   -> section model, menu rendering, and cursor/panel navigation
+//   sections.go  -> concrete page & section registry and telemetry builders
+//   options.go   -> section options, add-ons/extensions, badges, actions, and modals
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-// btView is one full-screen page.
+// btView is one full-screen view (the main dashboard or a sub-screen).
 type btView int
 
 const (
@@ -28,7 +31,7 @@ const (
 	btViewStreams
 )
 
-// btDashPage is one tab/page of the main dashboard.
+// btDashPage identifies a page in the main dashboard tab bar.
 type btDashPage int
 
 const (
@@ -76,24 +79,7 @@ const (
 	btFlashResult = 6 * time.Second
 )
 
-// btItem is one entry in a page's menu.
-type btItem struct {
-	num   int                    // the number that selects it: 1-14, 99
-	label string                 // what it is called
-	badge func(*btModel) string  // its current state, already styled
-	run   func(*btModel) tea.Cmd // what pressing Enter does
-}
-
-// btSection is a menu panel: a group of items under one title.
-type btSection struct {
-	title    string
-	badge    string
-	subtitle string
-	oneCol   bool // keep one item per row even where two columns would fit
-	items    []btItem
-}
-
-// btModel is the whole dashboard.
+// btModel is the whole dashboard state.
 type btModel struct {
 	b      dashBackend
 	now    func() time.Time
@@ -104,10 +90,13 @@ type btModel struct {
 	cols, rows int
 
 	view     btView
-	stack    []btView // pages to come back to
+	stack    []btView // views to come back to
 	dashPage btDashPage
 	pageSect [btDashPageCount]int
 	pageCur  [btDashPageCount][]int
+
+	// addons holds dynamically registered options/plugins/extensions keyed by section id.
+	addons map[string][]btItem
 
 	snap dashSnapshot
 	diag diagSnapshot
@@ -116,8 +105,8 @@ type btModel struct {
 
 	ticks int // wake-ups so far, for the spinner
 
-	sect   int    // which menu panel has the cursor
-	cur    []int  // cursor row per menu panel
+	sect   int    // which interactive section has the cursor
+	cur    []int  // cursor row per interactive section
 	digits string // the number typed so far, e.g. "1" waiting for "0"
 
 	scroll      int // scroll offset of the open page
@@ -255,7 +244,7 @@ func (m *btModel) render(cols, rows int) string {
 	return strings.Join(btFrame(m.screen(cols, rows), cols, rows), "\n")
 }
 
-// screen builds the page and, when one is open, the pop-up over it.
+// screen builds the active page and, when one is open, the pop-up over it.
 func (m *btModel) screen(cols, rows int) []string {
 	if cols < btMinCols || rows < btMinRows {
 		return btTooSmallNotice(cols, rows)
@@ -275,6 +264,102 @@ func (m *btModel) screen(cols, rows int) []string {
 		return btOverlay(btFrame(s, cols, rows), m.modalBox(cols, rows), cols, rows)
 	}
 	return s
+}
+
+// dashScreen draws the active dashboard page with header, tab bar, body, and footer.
+func (m *btModel) dashScreen(cols, rows int) []string {
+	body := rows - 3 // 1 header, 1 tab bar, 1 footer
+	if body < 1 {
+		body = 1
+	}
+	tabBar := m.dashTabBar(cols)
+	lines := m.renderPage(m.currentDashPage(), cols, body)
+	out := append([]string{m.dashHeader(cols), tabBar}, btFrame(lines, cols, body)...)
+	return append(out, m.dashFooter(cols))
+}
+
+// header is the strip along the top of every page.
+func (m *btModel) header(cols int, segs []btSegment) string {
+	return btPanelTop("", btFitSegments(segs, cols-8), cols)
+}
+
+// dashHeader names the program, the machine and the time, dropping the least
+// useful part first when the terminal narrows.
+func (m *btModel) dashHeader(cols int) string {
+	met := m.snap.Met
+	segs := []btSegment{
+		{text: stWhite.Render("CloudVault v" + Version), prio: 100},
+		{text: stCyan.Render(met.Hostname), prio: 60},
+		{text: stMuted.Render(fmt.Sprintf("%s (%d Cores)", met.OSName, max(met.CloudThreads, 0))), prio: 20},
+		{text: stMuted.Render(fmt.Sprintf("Load: %.2f", met.Load1m)), prio: 40},
+		{text: stGreen.Render(m.clock()), prio: 80},
+	}
+	return m.header(cols, segs)
+}
+
+// dashTabBar renders the tab navigation bar across the top of the dashboard pages.
+func (m *btModel) dashTabBar(cols int) string {
+	pages := m.dashPages()
+	active := m.dashPage
+
+	parts := make([]string, 0, len(pages))
+	for i, p := range pages {
+		num := strconv.Itoa(i + 1)
+		label := p.tabLabel(m, cols, p.id == active)
+		if p.id == active {
+			parts = append(parts, stBorder.Render("[")+stWhite.Render(num)+" "+stGreen.Render("●")+" "+stTitle.Render(label)+stBorder.Render("]"))
+		} else {
+			parts = append(parts, stMuted.Render(num+" "+label))
+		}
+	}
+
+	sep := stBorder.Render(" │ ")
+	tabs := " " + strings.Join(parts, sep)
+	hint := stKey.Render("[Tab]") + " " + stMuted.Render("Next Page") + " "
+
+	if btWidth(tabs)+btWidth(hint)+2 <= cols {
+		return btPad(tabs, cols-btWidth(hint)) + hint
+	}
+	hint = stKey.Render("[Tab]") + " "
+	if btWidth(tabs)+btWidth(hint)+1 <= cols {
+		return btPad(tabs, cols-btWidth(hint)) + hint
+	}
+	return btFit(tabs, cols)
+}
+
+// footer is the bottom row: a live spinner, the key hints (or the latest
+// result, which takes their place), and the number being typed.
+func (m *btModel) footer(cols int, mode string, hints []btHint) string {
+	left := " " + stGreen.Render(btSpinner(m.ticks)) + " " + stWhite.Render(mode)
+	right := ""
+	if m.digits != "" {
+		right = stKey.Render("#"+m.digits) + " "
+	}
+	budget := cols - btWidth(left) - btWidth(right) - 3
+	body := btFitHints(hints, budget)
+	if m.flash != "" {
+		style := stMint
+		if m.flashBad {
+			style = stAmber
+		}
+		body = style.Render(btTrunc(m.flash, max(budget, 0)))
+	}
+	row := left + stBorder.Render(" │ ") + body
+	return btFit(btPad(row, cols-btWidth(right))+right, cols)
+}
+
+// dashFooter is the dashboard's hint bar. Quit has the highest priority, so
+// it is the one hint that never disappears.
+func (m *btModel) dashFooter(cols int) string {
+	pages := m.dashPages()
+	cur := m.currentDashPage()
+	nextNum := (int(cur.id)+1)%len(pages) + 1
+	nextLabel := fmt.Sprintf("Page %d/%d", nextNum, len(pages))
+	var hints []btHint
+	if cur.hints != nil {
+		hints = cur.hints(m, nextLabel)
+	}
+	return m.footer(cols, "LIVE 1s", hints)
 }
 
 // onTick advances everything that moves on its own.
@@ -477,7 +562,7 @@ func (m *btModel) setInitialView(v btView) {
 	m.gotoView(v)
 }
 
-// sections is the current page's menu, panel by panel.
+// sections returns the current view's interactive menu sections, panel by panel.
 func (m *btModel) sections() []btSection {
 	switch m.view {
 	case btViewNet:
@@ -489,22 +574,11 @@ func (m *btModel) sections() []btSection {
 	case btViewLogs, btViewStreams:
 		return nil
 	default:
-		switch m.dashPage {
-		case btDashMonitor:
-			return nil
-		case btDashSetup:
-			return []btSection{m.setupSection()}
-		case btDashActions:
-			return []btSection{m.actionsSection(), m.settingsSection()}
-		case btDashTheme:
-			return []btSection{m.themeSection()}
-		default:
-			return m.dashSections()
-		}
+		return m.interactiveSections(m.currentDashPage().sections(m))
 	}
 }
 
-// nextDashPage cycles between the dashboard pages (Monitor -> Setup -> Quick Actions & Settings).
+// nextDashPage cycles between the dashboard pages.
 func (m *btModel) nextDashPage(delta int) {
 	m.digits = ""
 	oldPage := m.dashPage
@@ -556,5 +630,5 @@ func btOneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// btClock is the time in the header.
+// clock is the time in the header.
 func (m *btModel) clock() string { return m.now().Format("15:04:05") }

@@ -1,12 +1,11 @@
 package tui
 
-// Menus: the cursor, the number shortcuts and how a menu panel is drawn.
+// Section: one panel on a page.
 //
-// Unlike the dashboard this replaces, there is a visible cursor. A row is
-// highlighted, the arrow keys (or j/k) move it, Enter opens it, and Tab moves
-// between panels. Typing a number moves the cursor to that item instead of
-// acting at once, which is what lets [1] and [10]-[13] coexist without the
-// old guess-the-next-keystroke timer.
+// A section can be an interactive menu of options/add-ons (items) or a live
+// status/telemetry panel (render), or both. The cursor and number-shortcut
+// navigation operate uniformly across all interactive sections on the active
+// page.
 
 import (
 	"fmt"
@@ -18,6 +17,51 @@ import (
 
 // btMenuGap is the space between the two columns of a wide menu.
 const btMenuGap = 3
+
+// btSection is one panel on a page: either a group of interactive options
+// under one title, or a custom-rendered telemetry/status panel.
+type btSection struct {
+	id       string
+	title    string
+	badge    string
+	subtitle string
+	oneCol   bool // keep one item per row even where two columns would fit
+	items    []btItem
+	// render draws a custom body of innerW x innerH cells when non-nil
+	// (used by live telemetry panels such as CloudVault System and Tailscale).
+	render func(m *btModel, innerW, innerH int) []string
+	// minH is the preferred minimum height (including borders) when stacked.
+	minH int
+}
+
+// isInteractive reports whether the section holds selectable menu items.
+func (s btSection) isInteractive() bool {
+	return len(s.items) > 0
+}
+
+// renderPanel renders the section as a bordered panel of w x h cells.
+func (m *btModel) renderSectionPanel(sec btSection, sectIdx, w, h int) []string {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	if sec.render != nil {
+		return btPanel(sec.title, sec.badge, sec.subtitle, w, h, sec.render(m, max(w-4, 0), max(h-2, 0)))
+	}
+	return m.btMenuPanel(sec, sectIdx, w, h)
+}
+
+// sectionRows returns how many rows a section needs to show all its content
+// at width w (including the 2 border rows).
+func (m *btModel) sectionRows(sec btSection, w int) int {
+	if sec.minH > 0 {
+		return sec.minH
+	}
+	if sec.render != nil {
+		lines := sec.render(m, max(w-4, 0), 0)
+		return max(len(lines)+2, 3)
+	}
+	return btMenuRows(sec, w)
+}
 
 // items is the menu panel the cursor is in.
 func (m *btModel) items() []btItem {
@@ -59,19 +103,23 @@ func (m *btModel) moveCursor(delta int) {
 	m.setCursor(m.sect, m.cursorAt()+delta)
 }
 
-// movePanel moves the cursor to the next menu panel, keeping each panel's own
-// row, so Tab between the panels returns where it was.
+// movePanel moves the cursor to the next interactive menu panel on the page,
+// keeping each panel's own row so switching back returns where it was.
 func (m *btModel) movePanel(delta int) {
 	secs := m.sections()
 	if len(secs) < 2 {
 		return
 	}
 	m.digits = ""
-	m.sect = (m.sect + delta) % len(secs)
-	if m.sect < 0 {
-		m.sect += len(secs)
+	n := len(secs)
+	for step := 1; step <= n; step++ {
+		cand := ((m.sect+delta*step)%n + n) % n
+		if len(secs[cand].items) > 0 {
+			m.sect = cand
+			m.setCursor(m.sect, m.cursorAt())
+			return
+		}
 	}
-	m.setCursor(m.sect, m.cursorAt())
 }
 
 // activate opens the highlighted item.
@@ -114,7 +162,8 @@ func (m *btModel) typeDigit(d rune) tea.Cmd {
 	return nil
 }
 
-// findItemByPrefix finds the first item whose number begins with prefix across views and dashboard pages.
+// findItemByPrefix finds the first item whose number begins with prefix across
+// views and all registered dashboard pages and their sections.
 func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 	if m.view != btViewDash {
 		for si, sec := range m.sections() {
@@ -127,7 +176,7 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 		return 0, 0, 0, false
 	}
 
-	// On dashboard: check active page's sections first
+	// On dashboard: check active page's interactive sections first.
 	for si, sec := range m.sections() {
 		for ii, it := range sec.items {
 			if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
@@ -136,33 +185,14 @@ func (m *btModel) findItemByPrefix(prefix string) (btDashPage, int, int, bool) {
 		}
 	}
 
-	// Then check all pages:
-	// Page 2: Setup (items 1-6)
-	setupSec := m.setupSection()
-	for ii, it := range setupSec.items {
-		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
-			return btDashSetup, 0, ii, true
-		}
-	}
-	// Page 3: Quick Actions (items 7-9, 12, 16)
-	actionsSec := m.actionsSection()
-	for ii, it := range actionsSec.items {
-		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
-			return btDashActions, 0, ii, true
-		}
-	}
-	// Page 3: Settings (items 10, 11, 13, 14, 18, 17, 99)
-	settingsSec := m.settingsSection()
-	for ii, it := range settingsSec.items {
-		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
-			return btDashActions, 1, ii, true
-		}
-	}
-	// Page 4: Theme (item 19)
-	themeSec := m.themeSection()
-	for ii, it := range themeSec.items {
-		if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
-			return btDashTheme, 0, ii, true
+	// Then walk every registered dashboard page and its interactive sections.
+	for _, page := range m.dashPages() {
+		for si, sec := range m.interactiveSections(page.sections(m)) {
+			for ii, it := range sec.items {
+				if strings.HasPrefix(strconv.Itoa(it.num), prefix) {
+					return page.id, si, ii, true
+				}
+			}
 		}
 	}
 	return 0, 0, 0, false

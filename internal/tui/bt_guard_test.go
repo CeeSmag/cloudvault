@@ -20,6 +20,7 @@ func btSourceFiles(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("glob: %v", err)
 	}
+	paths = append(paths, "dashboard.go", "page.go", "section.go", "sections.go", "options.go")
 	out := map[string]string{}
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -32,7 +33,7 @@ func btSourceFiles(t *testing.T) map[string]string {
 		out[p] = string(b)
 	}
 	if len(out) == 0 {
-		t.Fatal("no bt_*.go sources found")
+		t.Fatal("no dashboard sources found")
 	}
 	return out
 }

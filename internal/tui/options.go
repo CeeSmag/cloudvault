@@ -1,15 +1,16 @@
 package tui
 
-// Pop-ups.
+// Options, Add-ons, Plugins, Extensions, and the pop-ups they open.
 //
-// Everything that needs an answer happens in a pop-up over the dashboard
-// rather than in a prompt below it: a one-line editor, a yes/no confirmation,
-// a type-the-word confirmation for the dangerous things, the stop-and-exit
-// question, and the read-only report viewers. One is open at a time, and
-// Ctrl+Q gets through all of them.
+// Everything below a section is an option (btItem / btOption). Options can be
+// declared directly inside a section or attached dynamically to any section ID
+// via sectionAddons. When activated, an option either triggers an immediate
+// backend command, navigates to a sub-page, or opens a pop-up modal (editor,
+// confirmation, typed-word prompt, slider, or multi-choice selector).
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,249 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/system"
 )
+
+// btItem is one selectable option, add-on, plugin, or extension entry in a
+// section's menu.
+type btItem struct {
+	num   int                    // the number that selects it: 1-19, 99, etc.
+	label string                 // what it is called
+	badge func(*btModel) string  // its current state, already styled
+	run   func(*btModel) tea.Cmd // what pressing Enter does
+}
+
+// btOption is an alias for btItem for declarative option / plugin builders.
+type btOption = btItem
+
+// withSectionAddons appends any registered add-on/plugin options for sec.id.
+func (m *btModel) withSectionAddons(sec btSection) btSection {
+	if len(m.addons) == 0 || sec.id == "" {
+		return sec
+	}
+	if extra := m.addons[sec.id]; len(extra) > 0 {
+		sec.items = append(append([]btItem(nil), sec.items...), extra...)
+	}
+	return sec
+}
+
+// registerAddon attaches an option / add-on / plugin to the section with the
+// given sectionID (e.g. "setup", "actions", "settings", "theme").
+func (m *btModel) registerAddon(sectionID string, item btOption) {
+	if m.addons == nil {
+		m.addons = make(map[string][]btItem)
+	}
+	m.addons[sectionID] = append(m.addons[sectionID], item)
+}
+
+// --- Built-in Option Lists per Section ---
+
+// setupOptions returns the options for the First-Time Setup section.
+func (m *btModel) setupOptions(steps []btStep) []btItem {
+	openers := []func(*btModel) tea.Cmd{
+		func(m *btModel) tea.Cmd { return m.openPasswordEdit() },
+		func(m *btModel) tea.Cmd { return m.openStorageEdit() },
+		func(m *btModel) tea.Cmd { return m.startServer() },
+		func(m *btModel) tea.Cmd { return m.toggleStartup() },
+		func(m *btModel) tea.Cmd { m.setView(btViewNet); return nil },
+		func(m *btModel) tea.Cmd { m.setView(btViewTS); return nil },
+	}
+	items := make([]btItem, 0, len(steps))
+	for i, step := range steps {
+		badge := step.badge()
+		items = append(items, btItem{
+			num:   i + 1,
+			label: step.label,
+			badge: func(*btModel) string { return badge },
+			run:   openers[i],
+		})
+	}
+	return items
+}
+
+// quickActionOptions returns the options for the Quick Actions section.
+func (m *btModel) quickActionOptions() []btItem {
+	return []btItem{
+		{num: 7, label: "Open Web App", badge: (*btModel).webBadge, run: (*btModel).openWeb},
+		{num: 8, label: "Restart Server", badge: (*btModel).restartBadge, run: (*btModel).restartServer},
+		{num: 9, label: "Stop Server", badge: (*btModel).stopBadge, run: (*btModel).stopServer},
+		{num: 12, label: "Trash", badge: (*btModel).trashSizeBadge, run: (*btModel).openTrash},
+		{num: 16, label: "Diagnostics & Logs", badge: (*btModel).debugBadge,
+			run: func(m *btModel) tea.Cmd { m.setView(btViewDiag); return nil }},
+	}
+}
+
+// settingsOptions returns the options for the Settings section.
+func (m *btModel) settingsOptions() []btItem {
+	return []btItem{
+		{num: 10, label: "Storage Limits", badge: func(m *btModel) string {
+			return m.withNotApplied(m.storageBadge(), setStorageLimit, setDiskReserve)
+		}, run: (*btModel).openStorageSettings},
+		{num: 11, label: "Keep Deleted Files", badge: (*btModel).trashBadge, run: (*btModel).openTrashEdit},
+		{num: 13, label: "Video Transcoding", badge: func(m *btModel) string {
+			return m.withNotApplied(m.hwAccelBadge(), setHardwareAccel)
+		}, run: (*btModel).openHwAccel},
+		{num: 14, label: "Junk File Filter", badge: func(m *btModel) string {
+			return m.withNotApplied(m.junkBadge(), setIgnoreJunk)
+		}, run: (*btModel).openJunkFilter},
+		{num: 18, label: "Upload Workers", badge: func(m *btModel) string {
+			return m.withNotApplied(m.uploadWorkersBadge(), setUploadWorkers)
+		}, run: (*btModel).openUploadWorkers},
+		{num: 17, label: "Reset All Settings", badge: func(*btModel) string { return stAmber.Render("[Caution]") },
+			run: (*btModel).openResetAll},
+		{num: 99, label: "Uninstall CloudVault", badge: func(*btModel) string { return stRed.Render("[Danger]") },
+			run: (*btModel).openUninstall},
+	}
+}
+
+// themeOptions returns the options for the Theme section.
+func (m *btModel) themeOptions() []btItem {
+	return []btItem{
+		{num: 19, label: "Section Gap", badge: (*btModel).sectionGapBadge, run: (*btModel).openSectionGap},
+	}
+}
+
+// --- Option Badges & Direct Actions ---
+
+// sectionGapBadge shows the configured horizontal padding between adjacent sections.
+func (m *btModel) sectionGapBadge() string {
+	gap := m.sectionGap()
+	if gap == 1 {
+		return stWhite.Render("[1 space]")
+	}
+	return stWhite.Render(fmt.Sprintf("[%d spaces]", gap))
+}
+
+// webBadge shows the shortcut, or why the web app cannot be opened.
+func (m *btModel) webBadge() string {
+	if !m.snap.CVOnline {
+		return stMuted.Render("[server stopped]")
+	}
+	return stCyan.Render("[o]")
+}
+
+// stopBadge shows the shortcut, or that there is nothing to stop.
+func (m *btModel) stopBadge() string {
+	if !m.snap.CVOnline && !m.snap.Sys.Active {
+		return stMuted.Render("[already stopped]")
+	}
+	return stAmber.Render("[x]")
+}
+
+// trashBadge is how long deleted files are kept.
+func (m *btModel) trashBadge() string {
+	return stWhite.Render(fmt.Sprintf("[%d days]", m.cfg.TrashTTLDays))
+}
+
+// hwAccelBadge shows the video transcoding mode and the short GPU/CPU name in green.
+func (m *btModel) hwAccelBadge() string {
+	mode := normalizeHardwareAccel(m.cfg.HardwareAccel)
+	name := hardwareAccelShortName(mode)
+	prefix := "Auto"
+	if mode != "auto" {
+		prefix = "Manual"
+	}
+	return stWhite.Render("["+prefix+" - ") + stGreen.Render(name) + stWhite.Render("]")
+}
+
+// junkBadge says whether desktop junk files are filtered.
+func (m *btModel) junkBadge() string {
+	if m.cfg.IgnoreOSJunk {
+		return stGreen.Render("[ON]")
+	}
+	return stMuted.Render("[OFF]")
+}
+
+// debugBadge says whether verbose logging is on.
+func (m *btModel) debugBadge() string {
+	if m.cfg.Debug || IsVerboseDebug() {
+		return stGreen.Render("[d · debug log ON]")
+	}
+	return stMuted.Render("[d · debug log OFF]")
+}
+
+// uploadWorkersBadge shows the parallel upload worker count and system CPU threads.
+func (m *btModel) uploadWorkersBadge() string {
+	threads := max(runtime.NumCPU(), 1)
+	val := normalizeUploadWorkers(m.cfg.UploadWorkers)
+	mode := config.NormalizeUploadWorkersMode(m.cfg.UploadWorkersMode)
+	if mode == config.UploadWorkersModeAuto {
+		return stWhite.Render("[Auto - ") + stGreen.Render(fmt.Sprintf("%d", val)) + stWhite.Render(fmt.Sprintf(" / %d threads]", threads))
+	}
+	return stWhite.Render(fmt.Sprintf("[%d / %d threads]", val, threads))
+}
+
+// openPasswordEdit asks for a new master password.
+func (m *btModel) openPasswordEdit() tea.Cmd {
+	return m.openEdit(&btEdit{
+		key:    setPassword,
+		title:  "Set Master Password",
+		secret: true,
+		help:   "The password for the web app (any length, not empty). The running server uses it after a restart ([8] Restart Server).",
+	})
+}
+
+// openStorageEdit asks where the files should live.
+func (m *btModel) openStorageEdit() tea.Cmd {
+	return m.openEdit(&btEdit{
+		key:     setStorage,
+		title:   "Choose Storage Folder",
+		current: m.cfg.StorageDir,
+		help:    "Folder where CloudVault keeps the files, e.g. ~/VaultStorage. Existing files are not moved.",
+	})
+}
+
+// startServer starts the service, or explains that it is already up.
+func (m *btModel) startServer() tea.Cmd {
+	if m.snap.CVOnline {
+		m.setFlash("The server is already running. [8] restarts it, [9] stops it.", false, btFlashHint)
+		return nil
+	}
+	return m.do(actStart, "", "Starting CloudVault…")
+}
+
+// toggleStartup turns start-at-boot on or off.
+func (m *btModel) toggleStartup() tea.Cmd {
+	return m.do(actStartup, "", "Changing start at boot…")
+}
+
+// openWeb opens the web app in the desktop browser.
+func (m *btModel) openWeb() tea.Cmd {
+	return m.do(actOpenWeb, "", "Opening the web app…")
+}
+
+// restartServer restarts the service.
+func (m *btModel) restartServer() tea.Cmd {
+	return m.do(actRestart, "", "Restarting CloudVault…")
+}
+
+// stopServer stops the service but leaves the dashboard open.
+func (m *btModel) stopServer() tea.Cmd {
+	return m.do(actStop, "", "Stopping CloudVault…")
+}
+
+// openTrashEdit asks how long deleted files are kept.
+func (m *btModel) openTrashEdit() tea.Cmd {
+	return m.openEdit(&btEdit{
+		key:     setTrashTTL,
+		title:   "Keep Deleted Files (days)",
+		current: strconv.Itoa(m.cfg.TrashTTLDays),
+		help:    "Deleted files stay in the trash this many days, then they are removed for good.",
+	})
+}
+
+// followJournal hands the terminal to the live service log until the user
+// quits it.
+func (m *btModel) followJournal() tea.Cmd {
+	if !m.snap.Sys.Active {
+		m.setFlash("The service is not running, so it has no live log. [2] in Diagnostics shows the app's own log.", false, btFlashResult)
+		return nil
+	}
+	return m.exec("journal", func() error {
+		m.b.FollowJournal()
+		return nil
+	}, func(error) tea.Msg { return btJournalMsg{} })
+}
+
+// --- Pop-up Modals ---
 
 // Input limits: a password or a path can be long, a confirmation word cannot.
 const (
