@@ -24,8 +24,8 @@ cmd/cloudvault/main.go
      - `universal/prompts.go`: Reusable `EditModal` (text/password input), `ConfirmModal` (Y/N confirmation), `TypedModal` (type-phrase confirmation), and `NoticeModal` (scrollable read-only report/card pop-up).
    - **Zero project-specific imports**: Enforced automatically by `TestBTUniversalAddonsAreProjectIndependent` in `guard_test.go`.
 3. **Tier 3 — Project Add-ons (`internal/tui/addons`)**:
-   - Owns CloudVault's window title, top header (`monitor.go`), dashboard pages (`CloudVaultPages`), interactive options (`[1]`–`[19]` and `[99]`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
-   - **100% Self-Contained Add-on Architecture**: Every option file in `internal/tui/addons/` (`storage.go`, `trash.go`, `transcode.go`, `junk.go`, `workers.go`, `diagnostics.go`, `danger.go`, `network.go`, `tailscale.go`, etc.) is fully self-contained. It registers its own option items, shortcuts, sub-views, restart settings, and lifecycle hooks via `RegisterAddonInstaller` in its `init()` function:
+   - Owns CloudVault's window title, top header (`page_monitor.go`), dashboard pages (`CloudVaultPages`), interactive options (`[1]`–`[19]` and `[99]`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
+   - **100% Self-Contained Add-on Architecture**: Every option file in `internal/tui/addons/` (`opt_storage.go`, `opt_trash.go`, `opt_transcode.go`, `opt_junk.go`, `opt_workers.go`, `opt_danger.go`, `page_diagnostics.go`, `page_network.go`, `page_tailscale.go`, etc.) is fully self-contained. It registers its own option items, shortcuts, sub-views, restart settings, and lifecycle hooks via `RegisterAddonInstaller` in its `init()` function:
      ```go
      func init() {
          RegisterAddonInstaller(func(m *tui.Model) {
@@ -94,27 +94,33 @@ Terminal Window (cols × rows)
 
 ### Project Add-ons (`internal/tui/addons/`)
 
+Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
+- `page_*.go`: Full dashboard pages (tabs)
+- `sec_*.go`: Telemetry & menu section panels
+- `opt_*.go`: Individual menu option add-ons
+- `template_*.go.example`: Copy-paste starter templates for new options and widgets
+
 | File | Purpose |
 | :--- | :--- |
 | `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, and global handlers, and executes all self-contained add-on installers registered via `RegisterAddonInstaller` |
-| `monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
-| `setup.go` | `First-Time Setup` section builder (`"setup"`), steps `[1]`–`[4]`, `StartServer` (`s` shortcut handler), and `RegisterSetupStep` registry |
-| `actions.go` | `Quick Actions` section builder (`"actions"`), core options `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, and `o`/`r`/`x` shortcut handlers |
-| `settings.go` | `Settings` section builder (`"settings"`) and option `[11] Keep Deleted Files` |
-| `theme.go` | Self-contained add-on: registers `universal.BuildThemeSection` and re-exports `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
 | `prompts.go` | Re-exports universal modals (`EditModal`, `ConfirmModal`, `TypedModal`, `NoticeModal`), and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
-| `network.go` | Self-contained add-on: registers setup step `[5] Local Network Access` and `NetSubView` (`ViewNet`) |
-| `tailscale.go` | Self-contained add-on: registers setup step `[6] Remote Access (Tailscale)`, `TSSubView` (`ViewTS`), `"t"` shortcut, `TrackLogin` tick hook, and `LoginModal` |
-| `storage.go` | Self-contained add-on: registers option `[10] Storage Limits` in Settings, restart settings (`SetStorageLimit`, `SetDiskReserve`), and `StorageModal` |
-| `trash.go` | Self-contained add-on: registers option `[12] Trash` in Quick Actions and `TrashModal` |
-| `transcode.go` | Self-contained add-on: registers option `[13] Video Transcoding` in Settings, restart setting (`SetHardwareAccel`), and `HwAccelModal` |
-| `junk.go` | Self-contained add-on: registers option `[14] Junk File Filter` in Settings, restart setting (`SetIgnoreJunk`), and `JunkFilterModal` |
-| `workers.go` | Self-contained add-on: registers option `[18] Upload Workers` in Settings, restart setting (`SetUploadWorkers`), and `UploadWorkersModal` |
-| `cv_system.go` | Self-contained widget add-on: registers `cv_system` (`CloudVault System`) live telemetry section into Page 1 (`Monitor`), CPU/RAM/Disk meters, disk storage breakdown, daemon status, and uptime |
-| `ts_mesh.go` | Self-contained widget add-on: registers `ts_mesh` (`Tailscale Mesh & Proxy`) live telemetry section into Page 1 (`Monitor`), WireGuard IP/MagicDNS, peers, SSL cert, and 120s traffic Braille sparkline |
-| `disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and Braille sparkline |
-| `diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
-| `danger.go` | Self-contained add-on: registers options `[17] Reset All Settings` and `[99] Uninstall CloudVault` in Settings, plus post-reset hook (`HandleDangerResult`) |
+| `theme.go` | Self-contained add-on: registers `universal.BuildThemeSection` and re-exports `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
+| `page_monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
+| `page_setup.go` | `First-Time Setup` section builder (`"setup"`), steps `[1]`–`[4]`, `StartServer` (`s` shortcut handler), and `RegisterSetupStep` registry |
+| `page_network.go` | Self-contained add-on: registers setup step `[5] Local Network Access` and `NetSubView` (`ViewNet`) |
+| `page_tailscale.go` | Self-contained add-on: registers setup step `[6] Remote Access (Tailscale)`, `TSSubView` (`ViewTS`), `"t"` shortcut, `TrackLogin` tick hook, and `LoginModal` |
+| `page_diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
+| `sec_cv_system.go` | Self-contained widget add-on: registers `cv_system` (`CloudVault System`) live telemetry section into Page 1 (`Monitor`), CPU/RAM/Disk meters, disk storage breakdown, daemon status, and uptime |
+| `sec_ts_mesh.go` | Self-contained widget add-on: registers `ts_mesh` (`Tailscale Mesh & Proxy`) live telemetry section into Page 1 (`Monitor`), WireGuard IP/MagicDNS, peers, SSL cert, and 120s traffic Braille sparkline |
+| `sec_disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and Braille sparkline |
+| `sec_actions.go` | `Quick Actions` section builder (`"actions"`), core options `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, and `o`/`r`/`x` shortcut handlers |
+| `sec_settings.go` | `Settings` section builder (`"settings"`) and option `[11] Keep Deleted Files` |
+| `opt_storage.go` | Self-contained add-on: registers option `[10] Storage Limits` in Settings, restart settings (`SetStorageLimit`, `SetDiskReserve`), and `StorageModal` |
+| `opt_trash.go` | Self-contained add-on: registers option `[12] Trash` in Quick Actions and `TrashModal` |
+| `opt_transcode.go` | Self-contained add-on: registers option `[13] Video Transcoding` in Settings, restart setting (`SetHardwareAccel`), and `HwAccelModal` |
+| `opt_junk.go` | Self-contained add-on: registers option `[14] Junk File Filter` in Settings, restart setting (`SetIgnoreJunk`), and `JunkFilterModal` |
+| `opt_workers.go` | Self-contained add-on: registers option `[18] Upload Workers` in Settings, restart setting (`SetUploadWorkers`), and `UploadWorkersModal` |
+| `opt_danger.go` | Self-contained add-on: registers options `[17] Reset All Settings` and `[99] Uninstall CloudVault` in Settings, plus post-reset hook (`HandleDangerResult`) |
 
 ### Test Suite Files (`internal/tui/*_test.go` & `addons/*_test.go`)
 
@@ -134,7 +140,7 @@ Terminal Window (cols × rows)
 
 ## 4. Current Dashboard Pages, Sections & Options
 
-The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/monitor.go`):
+The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/page_monitor.go`):
 
 ### Page 1: `Monitor` (`btDashMonitor`)
 - **Layout**: `LayoutAuto` (spans full width on top for System, side-by-side for Mesh and Disk I/O; falls back to stacked/summary on narrow terminals)
@@ -279,7 +285,7 @@ func(m *tui.Model) tea.Cmd {
 
 ### Guide 2: Move Sections Between Pages or Reorder Pages
 
-All page-to-section assignments live in `CloudVaultPages(m)` in `internal/tui/addons/monitor.go`:
+All page-to-section assignments live in `CloudVaultPages(m)` in `internal/tui/addons/page_monitor.go`:
 
 ```go
 func CloudVaultPages(m *tui.Model) []tui.Page {
@@ -289,10 +295,10 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 			"Monitor",
 			"",
 			"",
-			tui.LayoutColumns,
-			m.SectionsByID("cv_system", "ts_mesh"),
+			tui.LayoutAuto,
+			m.SectionsByID("cv_system", "ts_mesh", "disk_io"),
 			nil,
-			(*tui.Model).MonitorFallback,
+			CVMonitorFallback,
 		),
 		tui.NewPage(
 			tui.DashSetup,
@@ -358,13 +364,13 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
    ```go
    m.RegisterSectionBuilder("backup", BuildBackupSection)
    ```
-2. **Add `"backup"` to any page's `m.SectionsByID(...)` list** in `addons/monitor.go`!
+2. **Add `"backup"` to any page's `m.SectionsByID(...)` list** in `addons/page_monitor.go`!
 
 ---
 
 ### Guide 4: Create a Self-Contained Widget / Telemetry Section
 
-To create a live telemetry panel (like `disk_io.go` or `CloudVault System`) in a single self-contained file with **zero edits to existing files**:
+To create a live telemetry panel (like `sec_disk_io.go` or `sec_cv_system.go`) in a single self-contained file with **zero edits to existing files**:
 
 ```go
 package addons
@@ -409,7 +415,7 @@ func renderDiskIO(m *tui.Model, innerW, innerH int) []string {
 
 ### Guide 5: Create a New Dashboard Page
 
-Define a page ID with `tui.NewDashPageID(10)` and register the page in `addons/monitor.go` / `addons/install.go` without touching engine files:
+Define a page ID with `tui.NewDashPageID(10)` and register the page in `addons/page_monitor.go` / `addons/install.go` without touching engine files:
 ```go
 var DashBackups = tui.NewDashPageID(10)
 
@@ -455,7 +461,7 @@ type ResultModal interface {
   - `OpenConfirm(m, &ConfirmModal{Title: "...", Lines: []string{"..."}, Accept: "Confirm", Action: func(m *tui.Model) tea.Cmd { ... }})`
   - `OpenTyped(m, &TypedModal{Title: "...", Lines: []string{"..."}, Word: "RESET", Prompt: "...", Action: func(m *tui.Model) tea.Cmd { ... }})`
   - `OpenNotice(m, &NoticeModal{Title: "...", Badge: "...", Lines: []string{"..."}})` (scrollable read-only report pop-up)
-- **For a custom interactive modal** (like `SectionGapModal` in `addons/universal/theme.go` or `UploadWorkersModal` in `addons/workers.go`):
+- **For a custom interactive modal** (like `SectionGapModal` in `addons/universal/theme.go` or `UploadWorkersModal` in `addons/opt_workers.go`):
   1. Define a modal kind ID with `var ModalMyPopup = tui.NewModalKind(100)` (no need to edit `dashboard.go`).
   2. Implement `Kind()`, `HandleKey(m, msg)`, and `Render(m, cols, rows)` in `internal/tui/addons/`, using `tui.ChoiceRows(...)` for numbered option lists or `tui.SliderBar(...)` for discrete sliders.
   3. Open it from any option's `run` callback via `m.OpenModal(&MyModal{...})` and close it via `m.CloseModal()`.

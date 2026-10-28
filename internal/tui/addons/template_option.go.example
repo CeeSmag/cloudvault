@@ -1,0 +1,76 @@
+//go:build ignore
+// +build ignore
+
+package addons
+
+// TEMPLATE: How to create a new Menu Option Add-on.
+//
+// To use this template:
+// 1. Copy this file to `addons/opt_<your_feature>.go` (remove the `//go:build ignore` line).
+// 2. Change the option number, label, badge, and modal details.
+// 3. Save the file — it registers automatically via init() with ZERO edits to existing files!
+
+import (
+	tea "charm.land/bubbletea/v2"
+
+	"cloudvault/internal/tui"
+)
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		// Register your option into "settings" or "actions"
+		m.RegisterAddon(
+			"settings",
+			tui.NewItem(
+				25,                        // Option number (e.g. [25])
+				"My Feature Setting",       // Menu label
+				MyFeatureBadge,            // Badge function: func(*tui.Model) string
+				OpenMyFeatureModal,        // Action on Enter: func(*tui.Model) tea.Cmd
+			).WithOrder(50),               // Optional display ordering
+		)
+
+		// If changing this setting requires restarting the server, register it here:
+		// m.RegisterRestartSettings("my_setting_key")
+	})
+}
+
+// MyFeatureBadge returns the small state badge displayed next to the menu option.
+func MyFeatureBadge(m *tui.Model) string {
+	if m == nil {
+		return ""
+	}
+	// Example: render ON / OFF or custom state
+	// return tui.OnOff(m.Cfg().MyFeatureEnabled)
+	return tui.StGreen.Render("[Active]")
+}
+
+// OpenMyFeatureModal opens an interactive confirmation or edit modal when Enter is pressed.
+func OpenMyFeatureModal(m *tui.Model) tea.Cmd {
+	// Option A: Simple Y/N Confirmation Modal
+	return OpenConfirm(m, &ConfirmModal{
+		Title: "Toggle My Feature",
+		Lines: []string{
+			"Do you want to enable or disable this feature?",
+			"",
+			tui.StMuted.Render("Changes take effect immediately upon confirmation."),
+		},
+		Accept: "Enable Feature",
+		Action: func(m *tui.Model) tea.Cmd {
+			// Save setting via backend and show result flash:
+			// return m.Set("my_setting_key", "new_value")
+			m.SetFlash("Feature toggled successfully!", false, tui.FlashResult)
+			return nil
+		},
+	})
+
+	// Option B: Text / Password Input Modal (OpenEdit)
+	// return OpenEdit(m, &EditModal{
+	// 	Key:    "my_setting_key",
+	// 	Title:  "Configure My Feature",
+	// 	Prompt: "Value:",
+	// 	Help:   "Enter the custom value for this setting.",
+	// 	Submit: func(m *tui.Model, val string) tea.Cmd {
+	// 		return m.Set("my_setting_key", val)
+	// 	},
+	// })
+}

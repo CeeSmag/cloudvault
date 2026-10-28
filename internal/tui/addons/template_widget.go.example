@@ -1,0 +1,77 @@
+//go:build ignore
+// +build ignore
+
+package addons
+
+// TEMPLATE: How to create a new Live Telemetry Widget Add-on.
+//
+// To use this template:
+// 1. Copy this file to `addons/sec_<your_widget>.go` (remove the `//go:build ignore` line).
+// 2. Customize the section builder, badge, and custom render function.
+// 3. Save the file — it registers automatically via init() with ZERO edits to existing files!
+
+import (
+	"fmt"
+
+	"cloudvault/internal/tui"
+)
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		// 1. Register the section builder
+		m.RegisterSectionBuilder("my_widget", BuildMyWidgetSection)
+
+		// 2. Add the section to Page 1 (Monitor) or any other page
+		m.RegisterPageSection(tui.DashMonitor, "my_widget")
+
+		// 3. Optional: Register a custom 1-second tick hook to sample data periodically
+		// m.RegisterTickHook(func(m *tui.Model, now time.Time) tea.Cmd {
+		// 	sampleData()
+		// 	return nil
+		// })
+	})
+}
+
+// BuildMyWidgetSection builds the custom telemetry section panel.
+func BuildMyWidgetSection(m *tui.Model) tui.Section {
+	return tui.NewCustomSection(
+		"my_widget",             // Section ID
+		"My Telemetry Section", // Header title
+		MyWidgetBadge(m),       // Top-right status badge
+		"live metrics",         // Bottom-border subtitle
+		tui.StatusPanelH,       // Default height (e.g. 10 lines)
+		renderMyWidgetContent,  // Content render callback
+	)
+}
+
+// MyWidgetBadge returns the badge displayed on the section header.
+func MyWidgetBadge(m *tui.Model) string {
+	if m == nil {
+		return tui.StMuted.Render("● IDLE")
+	}
+	return tui.StGreen.Render("● ACTIVE")
+}
+
+// renderMyWidgetContent renders the inner content lines for the panel.
+func renderMyWidgetContent(m *tui.Model, innerW, innerH int) []string {
+	if m == nil {
+		return nil
+	}
+
+	meterW := tui.MeterWidth(innerW)
+	rows := []string{
+		tui.Row("Status", tui.StGreen.Render("Operational")),
+		tui.Row("Usage", fmt.Sprintf("%s  %5.1f%%", tui.Meter(45.2, meterW), 45.2)),
+		tui.Row("Throughput", fmt.Sprintf("%s %s   %s %s",
+			tui.StGreen.Render("▲"), tui.Rate(1024*1024),
+			tui.StCyan.Render("▼"), tui.Rate(2048*1024))),
+	}
+
+	// Add more rows if the terminal window provides extra vertical space:
+	extra := max(innerH+2-tui.StatusPanelH, 0)
+	if extra >= 1 {
+		rows = append(rows, tui.Row("Detail", tui.StMuted.Render("Extended telemetry info")))
+	}
+
+	return rows
+}
