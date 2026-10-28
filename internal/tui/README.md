@@ -65,23 +65,24 @@ Terminal Window (cols × rows)
 
 ## 3. File Map
 
-### Engine (`internal/tui/`)
+### Dashboard Engine (`de_*.go`)
 
 | File | Purpose |
 | :--- | :--- |
-| `dashboard.go` | Core `btModel` struct, `Init`/`Update`/`View` loop, header/footer rendering, automatic footer hint generation (`autoPageHints`), dynamic page navigation (`nextDashPage`, `setDashPage`), and modal overlay compositing |
-| `engine_api.go` | Complete public API exported for `internal/tui/addons` (types, constants, styles, constructors, registration hooks, state accessors, and backend command triggers) |
-| `page.go` | `btPage` definition, `SectionLayoutMode` constants, 4-directional Page-to-Section padding (`renderPage`), and 1/2/3/4+ section panel layout algorithms (`renderPageSections`) |
-| `section.go` | `btSection` and `btItem` types, 4-directional Section-to-Option padding (`btMenuBody`), per-panel cursor management (`moveCursor`, `movePanel`), and multi-digit number jump (`typeDigit`, `findItemByPrefix`) |
-| `sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), and section builder dispatch (`buildMenuSection`) |
-| `keys.go` | Keyboard router (`onKey`, `dashKey`, `navKey`, `modalKey`, `pageKey`, `textPageKey`) and scroll key handling (`btScrollKey`) |
-| `layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btOverlay`, `btClipHeight`, `btFitSegments`, `btFitHints`, and `btTooSmallNotice` |
-| `panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) and block layout helpers (`btVStack`, `btHJoin`, `btBlank`) |
-| `widgets.go` | Progress meters (`btMeter`), braille sparklines (`btBraille`), modal choice rows (`btChoiceRows`), discrete sliders (`btSliderBar`), and rate formatters (`btRate`) |
-| `theme.go` | 24-bit color palette (`hexBorder`, `hexCyan`, `hexGreen`, etc.), Lipgloss styles (`stBorder`, `stTitle`, `stKey`, etc.), and gradient interpolation (`btGradient`) |
-| `text.go` / `ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
-| `msgs.go` / `exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
-| `run.go` | Generic entrypoints (`runBubbleDashboard`, `RunWithBackend`), alternate-scroll mode (`DEC 1007`), standard logger capture, and decoupled post-exit lifecycle hook dispatch |
+| `de_dashboard.go` | Core `btModel` struct, `Init`/`Update`/`View` loop, header/footer rendering, automatic footer hint generation (`autoPageHints`), dynamic page navigation (`nextDashPage`, `setDashPage`), and modal overlay compositing |
+| `de_api.go` | Complete public API exported for `internal/tui/addons` (types, constants, styles, constructors, registration hooks, state accessors, and backend command triggers) |
+| `de_page.go` | `btPage` definition, `SectionLayoutMode` constants, 4-directional Page-to-Section padding (`renderPage`), and 1/2/3/4+ section panel layout algorithms (`renderPageSections`) |
+| `de_section.go` | `btSection` and `btItem` types, 4-directional Section-to-Option padding (`btMenuBody`), per-panel cursor management (`moveCursor`, `movePanel`), and multi-digit number jump (`typeDigit`, `findItemByPrefix`) |
+| `de_sections.go` | Declarative dashboard page lookup (`dashPages()`, `section(id)`, `sectionsByID(ids...)`), and section builder dispatch (`buildMenuSection`) |
+| `de_keys.go` | Keyboard router (`onKey`, `dashKey`, `navKey`, `modalKey`, `pageKey`, `textPageKey`) and scroll key handling (`btScrollKey`) |
+| `de_layout.go` | Frame dimension constants, 4-layer spacing min/max/default constants and runtime variables, `btFrame`, `btOverlay`, `btClipHeight`, `btFitSegments`, `btFitHints`, and `btTooSmallNotice` |
+| `de_panel.go` | Bordered panel renderer (`btPanel`, `btPanelRule`, `btDivider`) and block layout helpers (`btVStack`, `btHJoin`, `btBlank`) |
+| `de_widgets.go` | Progress meters (`btMeter`), braille sparklines (`btBraille`), modal choice rows (`btChoiceRows`), discrete sliders (`btSliderBar`), and rate formatters (`btRate`) |
+| `de_theme.go` | 24-bit color palette (`hexBorder`, `hexCyan`, `hexGreen`, etc.), Lipgloss styles (`stBorder`, `stTitle`, `stKey`, etc.), and gradient interpolation (`btGradient`) |
+| `de_text.go` / `de_ansi.go` | ANSI-aware string width (`btWidth`), truncation (`btTrunc`), padding (`btPad`, `btFit`, `btCenter`), word wrapping (`btWrap`), byte formatting (`btBytes`), and modal backdrop splicing (`btSlice`) |
+| `de_msgs.go` / `de_exec.go` | Bubble Tea message types (`btTickMsg`, `btDataMsg`, `btResultMsg`, `btSudoMsg`) and interactive terminal command execution (`sudo`, `journalctl`) |
+| `de_run.go` | Generic entrypoints (`runBubbleDashboard`, `RunWithBackend`), alternate-scroll mode (`DEC 1007`), standard logger capture, and decoupled post-exit lifecycle hook dispatch |
+| `de_series.go` | Circular ring buffer for time-series charts (`timeSeries`) |
 
 ### CloudVault Application Domain (`cv_*.go`)
 
@@ -147,14 +148,9 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | File | Purpose |
 | :--- | :--- |
 | `main_test.go` | `TestMain` sandbox setup (isolates `HOME`/`XDG_CONFIG_HOME` to a temp dir and blocks real `sudo`/`systemctl`/`ufw` calls) |
-| `addons_init_test.go` | Blank-imports `cloudvault/internal/tui/addons` so engine tests run with all add-ons registered |
-| `fake_test.go` / `testing_helpers_test.go` | In-memory `fakeBackend` implementation, sandboxed config dir helper (`freshConfigDir`), and test driver helpers (`newBTTest`, `btPress`, `btGoto`, `btPlain`, `btFrameOf`) |
-| `guard_test.go` | Architectural boundary tests (`TestBTEngineIsIndependentOfAddons`, `TestBTUniversalAddonsAreProjectIndependent`, `TestBTRunsNoPrivilegedCommandsItself`) |
-| `flow_test.go` | End-to-end user flows, page/panel navigation, number jumping, modals, and `[19]` 4-directional spacing slider tests |
-| `render_test.go` | Frame geometry checks from `1×1` to `200×60`, 1–4 section layouts, badge alignment, and dynamic add-on registration tests |
-| `widgets_test.go` | Unit tests for meters (`btMeter`), braille graphs (`btBraille`), choice rows (`btChoiceRows`), sliders (`btSliderBar`), and log wrapping (`btLogRows`) |
-| `cv_*_test.go` (`cv_storage_test.go`, `cv_trash_test.go`, `cv_junk_test.go`, `cv_restart_test.go`, `cv_selfheal_test.go`, `cv_backend_test.go`) | Domain-specific CloudVault modal, self-healing, restart, and backend unit tests |
-| `os_*_test.go` (`os_browser_test.go`, `os_service_test.go`) | Operating system host integration tests (browser detection, systemd service client) |
+| `de_*_test.go` | Dashboard engine test suites (`de_guard_test.go`, `de_flow_test.go`, `de_render_test.go`, `de_widgets_test.go`, `de_fake_test.go`, `de_run_test.go`, `de_helpers_test.go`, `de_addons_init_test.go`) |
+| `cv_*_test.go` | Domain-specific CloudVault unit tests (`cv_backend_test.go`, `cv_restart_test.go`, `cv_selfheal_test.go`, `cv_storage_test.go`, `cv_trash_test.go`, `cv_junk_test.go`) |
+| `os_*_test.go` | Operating system host integration tests (`os_browser_test.go`, `os_service_test.go`) |
 | `addons/addons_test.go` | Direct unit tests for the `internal/tui/addons` package |
 
 ---

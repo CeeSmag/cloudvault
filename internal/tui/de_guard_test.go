@@ -19,20 +19,20 @@ import (
 func btSourceFiles(t *testing.T) map[string]string {
 	t.Helper()
 	engineFiles := []string{
-		"dashboard.go",
-		"page.go",
-		"section.go",
-		"sections.go",
-		"layout.go",
-		"panel.go",
-		"widgets.go",
-		"theme.go",
-		"text.go",
-		"keys.go",
-		"msgs.go",
-		"exec.go",
-		"run.go",
-		"engine_api.go",
+		"de_dashboard.go",
+		"de_page.go",
+		"de_section.go",
+		"de_sections.go",
+		"de_layout.go",
+		"de_panel.go",
+		"de_widgets.go",
+		"de_theme.go",
+		"de_text.go",
+		"de_keys.go",
+		"de_msgs.go",
+		"de_exec.go",
+		"de_run.go",
+		"de_api.go",
 	}
 	addonPaths, err := filepath.Glob(filepath.Join("addons", "*.go"))
 	if err != nil {
@@ -84,22 +84,22 @@ func TestBTEngineCoreDoesNotImportDomainPackages(t *testing.T) {
 	// The 16 core UI engine files must remain 100% pure Bubble Tea/Charm and
 	// never import CloudVault's private domain packages.
 	coreEngineFiles := []string{
-		"dashboard.go",
-		"engine_api.go",
-		"page.go",
-		"section.go",
-		"sections.go",
-		"layout.go",
-		"panel.go",
-		"widgets.go",
-		"theme.go",
-		"text.go",
-		"ansi.go",
-		"keys.go",
-		"msgs.go",
-		"exec.go",
-		"run.go",
-		"series.go",
+		"de_dashboard.go",
+		"de_api.go",
+		"de_page.go",
+		"de_section.go",
+		"de_sections.go",
+		"de_layout.go",
+		"de_panel.go",
+		"de_widgets.go",
+		"de_theme.go",
+		"de_text.go",
+		"de_ansi.go",
+		"de_keys.go",
+		"de_msgs.go",
+		"de_exec.go",
+		"de_run.go",
+		"de_series.go",
 	}
 	forbidden := []string{
 		`"cloudvault/internal/config"`,
@@ -205,12 +205,12 @@ func TestBTRunsNoPrivilegedCommandsItself(t *testing.T) {
 }
 
 func TestBTEngineDoesNotCallUninstallerDirectly(t *testing.T) {
-	b, err := os.ReadFile("run.go")
+	b, err := os.ReadFile("de_run.go")
 	if err != nil {
-		t.Fatalf("read run.go: %v", err)
+		t.Fatalf("read de_run.go: %v", err)
 	}
 	if strings.Contains(string(b), "runFullUninstall") {
-		t.Errorf("run.go directly calls runFullUninstall; exit handling must be decoupled via RegisterExitHandler")
+		t.Errorf("de_run.go directly calls runFullUninstall; exit handling must be decoupled via RegisterExitHandler")
 	}
 }
 
