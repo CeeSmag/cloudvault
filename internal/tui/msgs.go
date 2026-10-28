@@ -76,6 +76,14 @@ func btDoCmd(b dashBackend, token int, action, arg string) tea.Cmd {
 	}
 }
 
+// btTaskCmd runs an ad-hoc background task function with a snapshot of the current Config.
+func btTaskCmd(b dashBackend, token int, tag string, fn func(Config) (string, error)) tea.Cmd {
+	return func() tea.Msg {
+		text, err := fn(b.Config())
+		return btResultMsg{token: token, kind: "do", tag: tag, text: text, err: err}
+	}
+}
+
 // btSetCmd saves one setting.
 func btSetCmd(b dashBackend, token int, key, value string) tea.Cmd {
 	return func() tea.Msg {

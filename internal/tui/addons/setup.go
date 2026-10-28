@@ -1,12 +1,17 @@
 package addons
 
-// First-Time Setup add-on: the six steps a new install needs, in the order
-// they are best done, each reporting its own state from the latest snapshot.
+// First-Time Setup section ("setup") and core steps [1]–[4].
+// Steps [5] (Local Network Access) and [6] (Remote Access / Tailscale) are
+// registered from their own self-contained files (network.go and tailscale.go)
+// via RegisterSetupStep.
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -45,6 +50,58 @@ func (s Step) Badge() string {
 	}
 }
 
+// SetupStepSpec describes a self-registered step in the First-Time Setup section.
+type SetupStepSpec struct {
+	Num   int
+	Check func(*tui.Model) Step
+	Run   func(*tui.Model) tea.Cmd
+}
+
+var (
+	setupStepSpecsMu sync.RWMutex
+	setupStepSpecs   []SetupStepSpec
+)
+
+// RegisterSetupStep registers a setup step (by its option number) into First-Time Setup.
+func RegisterSetupStep(spec SetupStepSpec) {
+	setupStepSpecsMu.Lock()
+	defer setupStepSpecsMu.Unlock()
+	for i, existing := range setupStepSpecs {
+		if existing.Num == spec.Num {
+			setupStepSpecs[i] = spec
+			return
+		}
+	}
+	setupStepSpecs = append(setupStepSpecs, spec)
+	slices.SortStableFunc(setupStepSpecs, func(a, b SetupStepSpec) int {
+		return cmp.Compare(a.Num, b.Num)
+	})
+}
+
+func sortedSetupStepSpecs() []SetupStepSpec {
+	setupStepSpecsMu.RLock()
+	defer setupStepSpecsMu.RUnlock()
+	return append([]SetupStepSpec(nil), setupStepSpecs...)
+}
+
+func init() {
+	RegisterSetupStep(SetupStepSpec{Num: 1, Check: checkPasswordStep, Run: OpenPasswordEdit})
+	RegisterSetupStep(SetupStepSpec{Num: 2, Check: checkStorageStep, Run: OpenStorageEdit})
+	RegisterSetupStep(SetupStepSpec{Num: 3, Check: checkServerStep, Run: StartServer})
+	RegisterSetupStep(SetupStepSpec{Num: 4, Check: checkBootStep, Run: ToggleStartup})
+
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterTabBadge("setup", func(m *tui.Model) string {
+			if steps := SetupSteps(m); steps != nil {
+				return SetupBadge(steps)
+			}
+			return ""
+		})
+		m.RegisterSectionBuilder("setup", BuildSetupSection)
+		m.RegisterShortcut("s", StartServer)
+	})
+}
+
 // BuildSetupSection constructs the First-Time Setup section on Page 2.
 func BuildSetupSection(m *tui.Model) tui.Section {
 	steps := SetupSteps(m)
@@ -60,32 +117,40 @@ func BuildSetupSection(m *tui.Model) tui.Section {
 
 // SetupOptions returns the [1]–[6] options for First-Time Setup.
 func SetupOptions(steps []Step) []tui.Item {
-	openers := []func(*tui.Model) tea.Cmd{
-		OpenPasswordEdit,
-		OpenStorageEdit,
-		StartServer,
-		ToggleStartup,
-		func(m *tui.Model) tea.Cmd { m.SetView(tui.ViewNet); return nil },
-		func(m *tui.Model) tea.Cmd { m.SetView(tui.ViewTS); return nil },
-	}
+	specs := sortedSetupStepSpecs()
 	items := make([]tui.Item, 0, len(steps))
 	for i, step := range steps {
 		badge := step.Badge()
+		num := i + 1
+		var run func(*tui.Model) tea.Cmd
+		if i < len(specs) {
+			num = specs[i].Num
+			run = specs[i].Run
+		}
 		items = append(items, tui.NewItem(
-			i+1,
+			num,
 			step.Label,
 			func(*tui.Model) string { return badge },
-			openers[i],
+			run,
 		))
 	}
 	return items
 }
 
-// SetupSteps reads the six steps out of the snapshot and the config.
+// SetupSteps evaluates all registered setup steps against the current snapshot and config.
 func SetupSteps(m *tui.Model) []Step {
-	s, cfg := m.Snap(), m.Cfg()
-	port := tui.ListenPort(cfg.ListenAddr)
+	specs := sortedSetupStepSpecs()
+	steps := make([]Step, 0, len(specs))
+	for _, spec := range specs {
+		if spec.Check != nil {
+			steps = append(steps, spec.Check(m))
+		}
+	}
+	return steps
+}
 
+func checkPasswordStep(m *tui.Model) Step {
+	s, cfg := m.Snap(), m.Cfg()
 	password := Step{Label: "Set Master Password", State: StepDone, Detail: "Set"}
 	switch {
 	case cfg.MasterPassword == "":
@@ -93,7 +158,11 @@ func SetupSteps(m *tui.Model) []Step {
 	case s.TSSErr == tui.ErrStalePasswordText():
 		password.State, password.Detail = StepWrong, "Server uses old one · [8]"
 	}
+	return password
+}
 
+func checkStorageStep(m *tui.Model) Step {
+	s, cfg := m.Snap(), m.Cfg()
 	storage := Step{Label: "Choose Storage Folder", State: StepDone, Detail: ShortPath(cfg.StorageDir, 18)}
 	switch s.StoreErr {
 	case "":
@@ -102,7 +171,11 @@ func SetupSteps(m *tui.Model) []Step {
 	default:
 		storage.State, storage.Detail = StepWrong, capitalize(s.StoreErr)
 	}
+	return storage
+}
 
+func checkServerStep(m *tui.Model) Step {
+	s := m.Snap()
 	server := Step{Label: "Start the Server", State: StepTodo, Detail: "Stopped"}
 	switch {
 	case s.CVOnline:
@@ -110,35 +183,15 @@ func SetupSteps(m *tui.Model) []Step {
 	case s.Sys.Active:
 		server.State, server.Detail = StepWrong, "Not responding"
 	}
+	return server
+}
 
+func checkBootStep(m *tui.Model) Step {
 	boot := Step{Label: "Start Automatically at Boot", State: StepTodo, Detail: "Off"}
-	if s.Sys.Enabled {
+	if m.Snap().Sys.Enabled {
 		boot.State, boot.Detail = StepDone, "On"
 	}
-
-	lan := Step{Label: "Local Network Access", State: StepDone, Detail: "Port " + port + " open"}
-	switch {
-	case !tui.ListensOnNetwork(cfg.ListenAddr):
-		lan.State, lan.Detail = StepOptional, "This PC only"
-	case s.FW.Installed && s.FW.Enabled && len(s.FW.Allowed) == 0:
-		lan.State, lan.Detail = StepWrong, "Firewall blocks "+port
-	}
-
-	remote := Step{Label: "Remote Access (Tailscale)", State: StepDone, Detail: "Connected"}
-	switch {
-	case !cfg.TailscaleEnabled:
-		remote.State, remote.Detail = StepOptional, "Off · optional"
-	case s.TSSErr != "" && !s.CVOnline:
-		remote.State, remote.Detail = StepTodo, "Start server first"
-	case s.TSS.LoginActive || s.TSS.AuthURL != "":
-		remote.State, remote.Detail = StepTodo, "Approve login"
-	case !s.TSS.LoggedIn() && !s.TS.Connected:
-		remote.State, remote.Detail = StepTodo, "Log in needed"
-	case cfg.TailscaleHTTPS && !s.TS.ServeActive:
-		remote.State, remote.Detail = StepWrong, "HTTPS not active"
-	}
-
-	return []Step{password, storage, server, boot, lan, remote}
+	return boot
 }
 
 // SetupProgress counts the steps that need no further attention.
@@ -202,14 +255,14 @@ func OpenStorageEdit(m *tui.Model) tea.Cmd {
 		Key:     tui.SetStorage,
 		Title:   "Choose Storage Folder",
 		Current: m.Cfg().StorageDir,
-		Help:    "Folder where CloudVault keeps the files, e.g. ~/VaultStorage. Existing files are not moved.",
+		Help:    "Where your uploaded files are kept. It is created if it does not exist. Restart the server ([8]) after changing it.",
 	})
 }
 
-// StartServer starts the service, or explains that it is already up ([3]).
+// StartServer starts (or repairs and starts) the service ([3]).
 func StartServer(m *tui.Model) tea.Cmd {
 	if m.Snap().CVOnline {
-		m.SetFlash("The server is already running. [8] restarts it, [9] stops it.", false, tui.FlashHint)
+		m.SetFlash("CloudVault is already running. Use [8] Restart Server to restart it.", false, tui.FlashHint)
 		return nil
 	}
 	return m.Do(tui.ActStart, "", "Starting CloudVault…")
@@ -217,5 +270,9 @@ func StartServer(m *tui.Model) tea.Cmd {
 
 // ToggleStartup turns start-at-boot on or off ([4]).
 func ToggleStartup(m *tui.Model) tea.Cmd {
-	return m.Do(tui.ActStartup, "", "Changing start at boot…")
+	msg := "Turning on start at boot…"
+	if m.Snap().Sys.Enabled {
+		msg = "Turning off start at boot…"
+	}
+	return m.Do(tui.ActStartup, "", msg)
 }

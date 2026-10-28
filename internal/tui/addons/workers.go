@@ -1,6 +1,7 @@
 package addons
 
-// [18] Upload Workers add-on and 3-choice Hardware Evaluation modal.
+// [18] Upload Workers self-contained add-on: registers option [18] in Settings,
+// restart-required setting key, and 3-choice Hardware Evaluation modal.
 
 import (
 	"fmt"
@@ -14,6 +15,15 @@ import (
 	"cloudvault/internal/system"
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterRestartSettings(tui.SetUploadWorkers)
+		m.RegisterAddon("settings", tui.NewItem(18, "Upload Workers", func(m *tui.Model) string {
+			return m.WithNotApplied(UploadWorkersBadge(m), tui.SetUploadWorkers)
+		}, OpenUploadWorkers))
+	})
+}
 
 // UploadWorkersModal is the pop-up for [18] Upload Workers.
 type UploadWorkersModal struct {

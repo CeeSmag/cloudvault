@@ -638,3 +638,52 @@ func TestBTRegisterAddonExtendsSection(t *testing.T) {
 		t.Fatal("expected add-on option [20] run callback to be triggered on Enter")
 	}
 }
+
+func TestBTRunTaskAndDynamicBackendActions(t *testing.T) {
+	m, _ := newBTTest(t, true)
+
+	// Test RegisterBackendAction
+	actionRan := false
+	RegisterBackendAction("custom_check", func(cfg *Config, arg string) (string, error) {
+		actionRan = true
+		return "Found 42 items in storage.", nil
+	})
+
+	// Invoke via m.DoDirect
+	cmd := m.DoDirect("custom_check", "")
+	if cmd == nil {
+		t.Fatal("DoDirect returned nil cmd")
+	}
+	msg := cmd()
+	res, ok := msg.(btResultMsg)
+	if !ok {
+		t.Fatalf("cmd returned %T, want btResultMsg", msg)
+	}
+	if !actionRan {
+		t.Fatal("custom action handler was not executed")
+	}
+	if res.text != "Found 42 items in storage." {
+		t.Errorf("res.text = %q, want 'Found 42 items in storage.'", res.text)
+	}
+
+	// Test RunTask
+	taskRan := false
+	taskCmd := m.RunTask("task_check", "Analyzing files…", func(cfg Config) (string, error) {
+		taskRan = true
+		return "Task complete: 100% healthy", nil
+	})
+	if taskCmd == nil {
+		t.Fatal("RunTask returned nil cmd")
+	}
+	taskMsg := taskCmd()
+	taskRes, ok := taskMsg.(btResultMsg)
+	if !ok {
+		t.Fatalf("taskCmd returned %T, want btResultMsg", taskMsg)
+	}
+	if !taskRan {
+		t.Fatal("task function was not executed")
+	}
+	if taskRes.text != "Task complete: 100% healthy" {
+		t.Errorf("taskRes.text = %q, want %q", taskRes.text, "Task complete: 100% healthy")
+	}
+}

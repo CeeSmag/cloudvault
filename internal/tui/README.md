@@ -21,17 +21,20 @@ cmd/cloudvault/main.go
 2. **Tier 2 — Universal Add-ons (`internal/tui/addons/universal`)**:
    - Project-independent add-ons that work in **any** project using the Engine:
      - `universal/theme.go`: Option `[19] Section Gap` and `SectionGapModal` (the 4-directional spacing sliders for Terminal-to-Page, Page-to-Section, Section-to-Section, and Section-to-Option).
-     - `universal/prompts.go`: Reusable `EditModal` (text/password input), `ConfirmModal` (Y/N confirmation), and `TypedModal` (type-phrase confirmation).
+     - `universal/prompts.go`: Reusable `EditModal` (text/password input), `ConfirmModal` (Y/N confirmation), `TypedModal` (type-phrase confirmation), and `NoticeModal` (scrollable read-only report/card pop-up).
    - **Zero project-specific imports**: Enforced automatically by `TestBTUniversalAddonsAreProjectIndependent` in `guard_test.go`.
 3. **Tier 3 — Project Add-ons (`internal/tui/addons`)**:
-   - Owns CloudVault's window title, top header (`monitor.go`), dashboard pages (`CloudVaultPages`), interactive options (`[1]`–`[18]` and `[99]`), section builders (`setup`, `actions`, `settings`, `theme`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
-   - Registers itself with the engine at startup via `init()` in `addons/install.go`:
+   - Owns CloudVault's window title, top header (`monitor.go`), dashboard pages (`CloudVaultPages`), interactive options (`[1]`–`[19]` and `[99]`), pop-up modals (`Modal`), full-screen sub-views (`SubView`), keyboard shortcuts, and lifecycle hooks.
+   - **100% Self-Contained Add-on Architecture**: Every option file in `internal/tui/addons/` (`storage.go`, `trash.go`, `transcode.go`, `junk.go`, `workers.go`, `diagnostics.go`, `danger.go`, `network.go`, `tailscale.go`, etc.) is fully self-contained. It registers its own option items, shortcuts, sub-views, restart settings, and lifecycle hooks via `RegisterAddonInstaller` in its `init()` function:
      ```go
      func init() {
-         tui.RegisterPluginInstaller(Install)
+         RegisterAddonInstaller(func(m *tui.Model) {
+             m.RegisterRestartSettings(tui.SetStorageLimit, tui.SetDiskReserve)
+             m.RegisterAddon("settings", tui.NewItem(10, "Storage Limits", ...))
+         })
      }
      ```
-   - Whenever `newBTModel(b)` constructs a dashboard model, it runs all registered `PluginInstaller` functions on the new `*tui.Model`.
+   - Adding a new add-on or modifying an existing one never requires editing central registries or engine files.
 
 ---
 
@@ -87,28 +90,28 @@ Terminal Window (cols × rows)
 | File | Purpose |
 | :--- | :--- |
 | `universal/theme.go` | Project-independent `Theme` section builder (`"theme"`), option `[19] Section Gap`, and `SectionGapModal` (4-option spacing menu + interactive slider) |
-| `universal/prompts.go` | Project-independent `EditModal` (single-line text/password input), `ConfirmModal` (Y/N confirmation), and `TypedModal` (type-phrase confirmation) |
+| `universal/prompts.go` | Project-independent `EditModal` (single-line text/password input), `ConfirmModal` (Y/N confirmation), `TypedModal` (type-phrase confirmation), and `NoticeModal` (scrollable read-only report/card pop-up) |
 
 ### Project Add-ons (`internal/tui/addons/`)
 
 | File | Purpose |
 | :--- | :--- |
-| `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, restart settings, section builders, sub-views, shortcuts, and hooks into the engine |
+| `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, and global handlers, and executes all self-contained add-on installers registered via `RegisterAddonInstaller` |
 | `monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
-| `setup.go` | `First-Time Setup` section builder (`"setup"`), options `[1]`–`[6]`, and `StartServer` (`s` shortcut handler) |
-| `actions.go` | `Quick Actions` section builder (`"actions"`), options `[7]`, `[8]`, `[9]`, `[12]`, `[16]`, and `o`/`r`/`x` shortcut handlers (`OpenWeb`, `RestartServer`, `StopServer`) |
-| `settings.go` | `Settings` section builder (`"settings"`) and options `[10]`, `[11]`, `[13]`, `[14]`, `[18]`, `[17]`, `[99]` |
-| `theme.go` | Re-exports `universal.BuildThemeSection`, `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
-| `prompts.go` | Re-exports `universal.EditModal`, `ConfirmModal`, `TypedModal`, and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
-| `network.go` | Option `[5] Local Network Access` sub-view (`NetSubView`) |
-| `tailscale.go` | Option `[6] Remote Access (Tailscale)` sub-view (`TSSubView`) and `LoginModal` |
-| `storage.go` | Option `[10] Storage Limits` modal (`StorageModal`) |
-| `trash.go` | Option `[12] Trash` modal (`TrashModal`) |
-| `transcode.go` | Option `[13] Video Transcoding` modal (`HwAccelModal`) |
-| `junk.go` | Option `[14] Junk File Filter` modal (`JunkFilterModal`) |
-| `workers.go` | Option `[18] Upload Workers` modal (`UploadWorkersModal`) |
-| `diagnostics.go` | Option `[16] Diagnostics & Logs` sub-view (`DiagSubView`), live logs/streams sub-view (`TextPageSubView`), `InfoModal` (`ModalDoctor`, `ModalErrors`, `ModalExport`) |
-| `danger.go` | Options `[17] Reset All Settings` and `[99] Uninstall CloudVault` + post-reset hook (`HandleDangerResult`) |
+| `setup.go` | `First-Time Setup` section builder (`"setup"`), steps `[1]`–`[4]`, `StartServer` (`s` shortcut handler), and `RegisterSetupStep` registry |
+| `actions.go` | `Quick Actions` section builder (`"actions"`), core options `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, and `o`/`r`/`x` shortcut handlers |
+| `settings.go` | `Settings` section builder (`"settings"`) and option `[11] Keep Deleted Files` |
+| `theme.go` | Self-contained add-on: registers `universal.BuildThemeSection` and re-exports `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
+| `prompts.go` | Re-exports universal modals (`EditModal`, `ConfirmModal`, `TypedModal`, `NoticeModal`), and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
+| `network.go` | Self-contained add-on: registers setup step `[5] Local Network Access` and `NetSubView` (`ViewNet`) |
+| `tailscale.go` | Self-contained add-on: registers setup step `[6] Remote Access (Tailscale)`, `TSSubView` (`ViewTS`), `"t"` shortcut, `TrackLogin` tick hook, and `LoginModal` |
+| `storage.go` | Self-contained add-on: registers option `[10] Storage Limits` in Settings, restart settings (`SetStorageLimit`, `SetDiskReserve`), and `StorageModal` |
+| `trash.go` | Self-contained add-on: registers option `[12] Trash` in Quick Actions and `TrashModal` |
+| `transcode.go` | Self-contained add-on: registers option `[13] Video Transcoding` in Settings, restart setting (`SetHardwareAccel`), and `HwAccelModal` |
+| `junk.go` | Self-contained add-on: registers option `[14] Junk File Filter` in Settings, restart setting (`SetIgnoreJunk`), and `JunkFilterModal` |
+| `workers.go` | Self-contained add-on: registers option `[18] Upload Workers` in Settings, restart setting (`SetUploadWorkers`), and `UploadWorkersModal` |
+| `diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
+| `danger.go` | Self-contained add-on: registers options `[17] Reset All Settings` and `[99] Uninstall CloudVault` in Settings, plus post-reset hook (`HandleDangerResult`) |
 
 ### Test Suite Files (`internal/tui/*_test.go` & `addons/*_test.go`)
 
@@ -207,33 +210,59 @@ Each page in `dashPages()` specifies a `layout` field that controls how `renderP
 
 Every option is created with `tui.NewItem(num, label, badgeFn, runFn)`.
 
-#### Approach A — Add to the built-in section list in `internal/tui/addons/`
-Open the target section file (`addons/setup.go`, `addons/actions.go`, `addons/settings.go`, or `addons/theme.go`) and append a `tui.NewItem(...)`:
+#### Approach A — Create a 1-file Self-Contained Add-on (Recommended)
+Create a new file in `internal/tui/addons/` (e.g., `addons/my_feature.go`) and register it in `init()`. You never need to touch any other file:
 
 ```go
-tui.NewItem(
-    20,
-    "Compact Header",
-    func(m *tui.Model) string {
-        return tui.OnOff(true) // right-aligned badge, e.g. [ON ✓] or [OFF ✗]
-    },
-    func(m *tui.Model) tea.Cmd {
-        m.SetFlash("✓ Toggled Compact Header", false, tui.FlashResult)
-        return nil
-    },
+package addons
+
+import (
+    tea "charm.land/bubbletea/v2"
+    "cloudvault/internal/tui"
 )
+
+func init() {
+    RegisterAddonInstaller(func(m *tui.Model) {
+        m.RegisterAddon("actions", tui.NewItem(
+            20,
+            "Storage File Count",
+            func(m *tui.Model) string {
+                v := m.Snap().Vault
+                if !v.Ready {
+                    return tui.StateBadge("measuring…")
+                }
+                return tui.CountBadge(v.FileCount, "files")
+            },
+            func(m *tui.Model) tea.Cmd {
+                v := m.Snap().Vault
+                return OpenNotice(m, &NoticeModal{
+                    Title: "Storage File Count",
+                    Badge: tui.CountBadge(v.FileCount, "files"),
+                    Lines: []string{
+                        tui.Row("Files", fmt.Sprintf("%d", v.FileCount)),
+                        tui.Row("Folders", fmt.Sprintf("%d", v.DirCount)),
+                        tui.Row("Size", tui.Bytes(v.VaultBytes)),
+                    },
+                })
+            },
+        ))
+    })
+}
 ```
 
-#### Approach B — Register dynamically from `Install()` (`addons/install.go`)
-You can attach extra options to any section by its ID (`"setup"`, `"actions"`, `"settings"`, `"theme"`) without editing the section file:
+#### Approach B — Add directly to an existing section builder
+Open the target section file (`addons/actions.go`, `addons/settings.go`, or `addons/theme.go`) and add a `tui.NewItem(...)`.
+
+#### Approach C — Run an ad-hoc background task without engine modification
+Use `m.RunTask` to run an async job with live footer feedback:
 
 ```go
-m.RegisterAddon("theme", tui.NewItem(
-    20,
-    "Compact Header",
-    func(m *tui.Model) string { return tui.StateBadge("default") },
-    func(m *tui.Model) tea.Cmd { return nil },
-))
+func(m *tui.Model) tea.Cmd {
+    return m.RunTask("my_check", "Analyzing files…", func(cfg tui.Config) (string, error) {
+        // Run background work here
+        return "Analysis complete: all good", nil
+    })
+}
 ```
 
 **What the engine handles automatically when you add an option:**
@@ -372,10 +401,11 @@ type ResultModal interface {
 }
 ```
 
-- **For simple text/password input, Y/N confirmation, or typed phrase confirmation**, reuse the universal modals in `addons/universal/prompts.go` (re-exported in `addons/prompts.go`):
+- **For simple text/password input, Y/N confirmation, typed phrase confirmation, or scrollable info cards**, reuse the universal modals in `addons/universal/prompts.go` (re-exported in `addons/prompts.go`):
   - `OpenEdit(m, &EditModal{Key: tui.SetListen, Title: "...", Current: "...", Help: "...", Secret: false})`
   - `OpenConfirm(m, &ConfirmModal{Title: "...", Lines: []string{"..."}, Accept: "Confirm", Action: func(m *tui.Model) tea.Cmd { ... }})`
   - `OpenTyped(m, &TypedModal{Title: "...", Lines: []string{"..."}, Word: "RESET", Prompt: "...", Action: func(m *tui.Model) tea.Cmd { ... }})`
+  - `OpenNotice(m, &NoticeModal{Title: "...", Badge: "...", Lines: []string{"..."}})` (scrollable read-only report pop-up)
 - **For a custom interactive modal** (like `SectionGapModal` in `addons/universal/theme.go` or `UploadWorkersModal` in `addons/workers.go`):
   1. Define a modal kind ID with `var ModalMyPopup = tui.NewModalKind(100)` (no need to edit `dashboard.go`).
   2. Implement `Kind()`, `HandleKey(m, msg)`, and `Render(m, cols, rows)` in `internal/tui/addons/`, using `tui.ChoiceRows(...)` for numbered option lists or `tui.SliderBar(...)` for discrete sliders.
@@ -454,7 +484,7 @@ When a new option needs to save a setting to `~/.config/couldvault-config.json` 
 | **Plugin Registration** | `RegisterPluginInstaller(fn)`, `m.SetWindowTitle(title)`, `m.RegisterHeaderBuilder(fn)`, `m.RegisterPage(pages...)`, `m.RegisterSectionBuilder(id, fn)`, `m.RegisterAddon(sectionID, items...)`, `m.RegisterTabBadge(id, fn)`, `m.RegisterSubView(view, sv)`, `m.RegisterShortcut(key, fn)`, `m.RegisterRestartSettings(keys...)`, `m.RegisterCtrlQ(fn)`, `m.RegisterInvalidKeyHint(fn)`, `m.RegisterTickHook(fn)`, `m.RegisterResultHook(fn)` |
 | **Constructors & IDs** | `NewPage(...)`, `NewSection(...)`, `NewCustomSection(...)`, `NewItem(...)`, `NewPageChrome(...)`, `NewHint(...)`, `NewSegment(...)`, `NewDashPageID(int)`, `NewViewID(int)`, `NewModalKind(int)`, `m.SectionsByID(ids...)` |
 | **Navigation & Overlays** | `m.OpenModal(modal)`, `m.CloseModal()`, `m.SetView(view)`, `m.Back()`, `m.Quit()`, `m.LeaveForUninstall(deleteStorage)` |
-| **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
+| **Backend Commands** | `m.Set(key, value)`, `m.Do(action, arg, pending)`, `m.DoDirect(action, arg)`, `RegisterBackendAction(action, fn)`, `m.RunTask(tag, pending, fn)`, `m.Refresh()`, `m.OpenURL(url)`, `m.ExportReport()`, `m.FollowJournal()` |
 | **Feedback & Badges** | `m.SetFlash(text, bad, duration)`, `m.FlashResult(text, err)`, `OnOff(bool)`, `StateBadge(text)`, `CountBadge(n, what)`, `m.WithNotApplied(badge, keys...)`, `m.RestartBadge()` |
 | **Layout & Widgets** | `Panel(title, badge, sub, w, h, body)`, `Popup(title, badge, w, body)`, `ChoiceRows(num, label, badge, detail, inner, selected)`, `SliderBar(val, min, max, maxW)`, `ModalWidth(cols, want)`, `VStack(blocks...)`, `HJoin(gap, left, right...)`, `Frame(lines, cols, rows)`, `Wrap(text, width)`, `Row(label, value)` |
 | **Styles (`theme.go`)** | `StBorder`, `StTitle`, `StCyan`, `StKey`, `StGreen`, `StMint`, `StAmber`, `StOrange`, `StRed`, `StMuted`, `StWhite`, `StTrack`, `StCursor` |

@@ -1,6 +1,6 @@
 package addons
 
-// [5] Local Network Access sub-page add-on and firewall options.
+// [5] Local Network Access self-contained add-on (setup step + sub-page + firewall options).
 
 import (
 	"fmt"
@@ -11,6 +11,37 @@ import (
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterSetupStep(SetupStepSpec{
+		Num:   5,
+		Check: CheckNetworkStep,
+		Run:   OpenNetworkView,
+	})
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterSubView(tui.ViewNet, NetSubView{})
+	})
+}
+
+// CheckNetworkStep evaluates setup step [5] Local Network Access.
+func CheckNetworkStep(m *tui.Model) Step {
+	s, cfg := m.Snap(), m.Cfg()
+	port := tui.ListenPort(cfg.ListenAddr)
+	lan := Step{Label: "Local Network Access", State: StepDone, Detail: "Port " + port + " open"}
+	switch {
+	case !tui.ListensOnNetwork(cfg.ListenAddr):
+		lan.State, lan.Detail = StepOptional, "This PC only"
+	case s.FW.Installed && s.FW.Enabled && len(s.FW.Allowed) == 0:
+		lan.State, lan.Detail = StepWrong, "Firewall blocks "+port
+	}
+	return lan
+}
+
+// OpenNetworkView opens the [5] Local Network Access sub-view.
+func OpenNetworkView(m *tui.Model) tea.Cmd {
+	m.SetView(tui.ViewNet)
+	return nil
+}
 
 // NetSubView implements tui.SubView for [5] Local Network Access.
 type NetSubView struct {

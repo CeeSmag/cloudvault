@@ -1,7 +1,7 @@
 package addons
 
-// [12] Trash add-on: a pop-up that says what is in the trash and offers to
-// delete it for good.
+// [12] Trash self-contained add-on: registers option [12] in Quick Actions and
+// opens a pop-up that says what is in the trash and offers to delete it for good.
 
 import (
 	"fmt"
@@ -10,6 +10,12 @@ import (
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterAddon("actions", tui.NewItem(12, "Trash", TrashSizeBadge, OpenTrash))
+	})
+}
 
 // TrashModal is the Trash pop-up.
 type TrashModal struct {

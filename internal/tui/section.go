@@ -8,7 +8,9 @@ package tui
 // page.
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,9 +23,23 @@ const btMenuGap = 3
 // btItem is one selectable option, add-on, plugin, or extension in a section.
 type btItem struct {
 	num   int                    // the number that selects it: 1-19, 99, etc.
+	order int                    // optional sort key within the section (0 = use num)
 	label string                 // what it is called
 	badge func(*btModel) string  // its current state, already styled
 	run   func(*btModel) tea.Cmd // what pressing Enter does
+}
+
+func (it btItem) effectiveOrder() int {
+	if it.order != 0 {
+		return it.order
+	}
+	return it.num
+}
+
+// WithOrder returns a copy of the item with an explicit sort order inside its section.
+func (it btItem) WithOrder(order int) btItem {
+	it.order = order
+	return it
 }
 
 // btOption is an alias for btItem representing a section option/add-on.
@@ -50,10 +66,15 @@ func (s btSection) isInteractive() bool {
 	return len(s.items) > 0
 }
 
-// withSectionAddons appends any dynamically registered add-ons/plugins for sec.id.
+// withSectionAddons appends any dynamically registered add-ons/plugins for sec.id
+// and orders items deterministically by their effective order.
 func (m *btModel) withSectionAddons(sec btSection) btSection {
 	if m.addons != nil && len(m.addons[sec.id]) > 0 {
-		sec.items = append(append([]btItem(nil), sec.items...), m.addons[sec.id]...)
+		merged := append(append([]btItem(nil), sec.items...), m.addons[sec.id]...)
+		slices.SortStableFunc(merged, func(a, b btItem) int {
+			return cmp.Compare(a.effectiveOrder(), b.effectiveOrder())
+		})
+		sec.items = merged
 	}
 	return sec
 }

@@ -2,69 +2,50 @@ package addons
 
 // Built-in CloudVault add-ons, options, modals, and sub-pages for the TUI engine.
 //
-// Importing cloudvault/internal/tui/addons registers Install with the TUI
-// engine so every dashboard model receives all setup steps, quick actions,
-// settings, universal theme controls, pop-up modals, and sub-views without the
-// engine in internal/tui depending on this package.
+// Each option/feature file in internal/tui/addons is self-contained and
+// registers its own options, modals, sub-views, shortcuts, restart settings,
+// and lifecycle hooks via RegisterAddonInstaller in its init() function.
 
-import "cloudvault/internal/tui"
+import (
+	"sync"
+
+	"cloudvault/internal/tui"
+)
+
+var (
+	addonInstallersMu sync.RWMutex
+	addonInstallers   []func(*tui.Model)
+)
+
+// RegisterAddonInstaller registers a self-contained add-on installer to run
+// whenever Install attaches add-ons to a dashboard Model.
+func RegisterAddonInstaller(fn func(*tui.Model)) {
+	if fn == nil {
+		return
+	}
+	addonInstallersMu.Lock()
+	defer addonInstallersMu.Unlock()
+	addonInstallers = append(addonInstallers, fn)
+}
 
 func init() {
 	tui.RegisterPluginInstaller(Install)
 }
 
-// Install attaches all CloudVault pages, add-ons, section builders, sub-views,
-// keyboard shortcuts, and lifecycle hooks to m.
+// Install attaches the CloudVault dashboard shell (window title, header, pages,
+// global Ctrl+Q / invalid-key handlers) and runs every self-contained add-on
+// installer registered by the files in this package.
 func Install(m *tui.Model) {
-	// Application window title & top header
 	m.SetWindowTitle("CloudVault")
 	m.RegisterHeaderBuilder(BuildCloudVaultHeader)
-
-	// Settings that require restarting a running server on save
-	m.RegisterRestartSettings(
-		tui.SetStorageLimit,
-		tui.SetDiskReserve,
-		tui.SetIgnoreJunk,
-		tui.SetHardwareAccel,
-		tui.SetUploadWorkers,
-	)
-
-	// Dashboard sections
-	m.RegisterTabBadge("setup", func(m *tui.Model) string {
-		if steps := SetupSteps(m); steps != nil {
-			return SetupBadge(steps)
-		}
-		return ""
-	})
-	m.RegisterSectionBuilder("setup", BuildSetupSection)
-	m.RegisterSectionBuilder("actions", BuildActionsSection)
-	m.RegisterSectionBuilder("settings", BuildSettingsSection)
-	m.RegisterSectionBuilder("theme", BuildThemeSection)
-
-	// Dashboard pages
 	m.RegisterPage(CloudVaultPages(m)...)
-
-	// Sub-page views
-	m.RegisterSubView(tui.ViewNet, NetSubView{})
-	m.RegisterSubView(tui.ViewTS, TSSubView{})
-	m.RegisterSubView(tui.ViewDiag, DiagSubView{})
-	m.RegisterSubView(tui.ViewLogs, TextPageSubView{})
-	m.RegisterSubView(tui.ViewStreams, TextPageSubView{})
-
-	// Global Ctrl+Q and invalid-key hint
 	m.RegisterCtrlQ(OpenStop)
 	m.RegisterInvalidKeyHint(InvalidHint)
 
-	// Dashboard letter shortcuts
-	m.RegisterShortcut("s", StartServer)
-	m.RegisterShortcut("t", func(m *tui.Model) Cmd { m.SetView(tui.ViewTS); return nil })
-	m.RegisterShortcut("o", OpenWeb)
-	m.RegisterShortcut("r", RestartServer)
-	m.RegisterShortcut("x", StopServer)
-	m.RegisterShortcut("d", func(m *tui.Model) Cmd { m.SetView(tui.ViewDiag); return nil })
-	m.RegisterShortcut("l", func(m *tui.Model) Cmd { return m.FollowJournal() })
-
-	// Background tick and post-result hooks
-	m.RegisterTickHook(TrackLogin)
-	m.RegisterResultHook(HandleDangerResult)
+	addonInstallersMu.RLock()
+	list := append(([]func(*tui.Model))(nil), addonInstallers...)
+	addonInstallersMu.RUnlock()
+	for _, fn := range list {
+		fn(m)
+	}
 }

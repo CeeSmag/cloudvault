@@ -1,12 +1,22 @@
 package addons
 
-// [14] Junk File Filter add-on and two-choice selector modal.
+// [14] Junk File Filter self-contained add-on: registers option [14] in Settings,
+// restart-required setting key, and two-choice selector modal.
 
 import (
 	tea "charm.land/bubbletea/v2"
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterRestartSettings(tui.SetIgnoreJunk)
+		m.RegisterAddon("settings", tui.NewItem(14, "Junk File Filter", func(m *tui.Model) string {
+			return m.WithNotApplied(JunkBadge(m), tui.SetIgnoreJunk)
+		}, OpenJunkFilter))
+	})
+}
 
 // JunkFilterModal is the Junk File Filter pop-up: ON or OFF.
 type JunkFilterModal struct {

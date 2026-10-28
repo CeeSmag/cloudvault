@@ -1,6 +1,7 @@
 package addons
 
-// [13] Video Transcoding (HwAccel) add-on and two-step selector modal.
+// [13] Video Transcoding (HwAccel) self-contained add-on: registers option [13]
+// in Settings, restart-required setting key, and two-step selector modal.
 
 import (
 	"strings"
@@ -9,6 +10,15 @@ import (
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterRestartSettings(tui.SetHardwareAccel)
+		m.RegisterAddon("settings", tui.NewItem(13, "Video Transcoding", func(m *tui.Model) string {
+			return m.WithNotApplied(HwAccelBadge(m), tui.SetHardwareAccel)
+		}, OpenHwAccel))
+	})
+}
 
 // HwAccelModal is the two-step Video Transcoding (HLS) selector pop-up:
 // step 0 chooses Automatic vs Manual; step 1 chooses from available manual encoders.

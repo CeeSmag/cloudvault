@@ -20,12 +20,14 @@ type (
 	EditModal    = universal.EditModal
 	ConfirmModal = universal.ConfirmModal
 	TypedModal   = universal.TypedModal
+	NoticeModal  = universal.NoticeModal
 )
 
 var (
 	OpenEdit    = universal.OpenEdit
 	OpenConfirm = universal.OpenConfirm
 	OpenTyped   = universal.OpenTyped
+	OpenNotice  = universal.OpenNotice
 )
 
 // StopModal is the Ctrl+Q Stop & Exit confirmation pop-up.

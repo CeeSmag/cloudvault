@@ -193,6 +193,10 @@ func (f *btFake) Do(action, arg string) (string, error) {
 	if msg, ok := f.doMsg[action]; ok {
 		return msg, nil
 	}
+	cfg := f.Config()
+	if msg, err, ok := runCustomBackendAction(&cfg, action, arg); ok {
+		return msg, err
+	}
 	return "Did " + action + ".", nil
 }
 

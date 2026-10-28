@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"cloudvault/internal/config"
@@ -262,15 +263,39 @@ var backendActions = map[string]func(b *realBackend, cfg *Config, arg string) (s
 	actDebug:        (*realBackend).doDebug,
 }
 
+var (
+	customBackendActionsMu sync.RWMutex
+	customBackendActions   = map[string]func(cfg *Config, arg string) (string, error){}
+)
+
+func registerBackendAction(action string, fn func(cfg *Config, arg string) (string, error)) {
+	customBackendActionsMu.Lock()
+	defer customBackendActionsMu.Unlock()
+	customBackendActions[action] = fn
+}
+
+func runCustomBackendAction(cfg *Config, action, arg string) (string, error, bool) {
+	customBackendActionsMu.RLock()
+	fn, ok := customBackendActions[action]
+	customBackendActionsMu.RUnlock()
+	if ok && fn != nil {
+		msg, err := fn(cfg, arg)
+		return msg, err, true
+	}
+	return "", nil, false
+}
+
 // Do runs one action and returns a message for the footer.
 func (b *realBackend) Do(action, arg string) (string, error) {
 	defer b.Refresh()
 	cfg := b.Config()
-	run, ok := backendActions[action]
-	if !ok {
-		return "", fmt.Errorf("unknown action %q", action)
+	if run, ok := backendActions[action]; ok {
+		return run(b, &cfg, arg)
 	}
-	return run(b, &cfg, arg)
+	if msg, err, ok := runCustomBackendAction(&cfg, action, arg); ok {
+		return msg, err
+	}
+	return "", fmt.Errorf("unknown action %q", action)
 }
 
 // The actions, one method each (see backendActions). cfg is a copy of the

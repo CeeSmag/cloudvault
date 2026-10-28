@@ -75,6 +75,7 @@ const (
 	ModalStorage       = btModalStorage
 	ModalUploadWorkers = btModalUploadWorkers
 	ModalSectionGap    = btModalSectionGap
+	ModalNotice        = btModalKind(20)
 )
 
 // Flash duration and layout constants.
@@ -505,6 +506,23 @@ func (m *btModel) Do(action, arg, pending string) tea.Cmd {
 func (m *btModel) DoDirect(action, arg string) tea.Cmd {
 	m.token++
 	return btDoCmd(m.b, m.token, action, arg)
+}
+
+// RegisterBackendAction registers a custom backend action handler so self-contained
+// add-on files can define their own actions without modifying backend.go.
+func RegisterBackendAction(action string, fn func(cfg *Config, arg string) (string, error)) {
+	registerBackendAction(action, fn)
+}
+
+// RunTask executes fn asynchronously with the current Config, showing pending
+// in the footer while running and reporting the returned message (or error)
+// when complete.
+func (m *btModel) RunTask(tag, pending string, fn func(cfg Config) (string, error)) tea.Cmd {
+	if pending != "" {
+		m.setFlash(pending, false, 30*time.Second)
+	}
+	m.token++
+	return btTaskCmd(m.b, m.token, tag, fn)
 }
 
 func (m *btModel) Set(key, value string) tea.Cmd {

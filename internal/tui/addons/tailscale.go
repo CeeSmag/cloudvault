@@ -1,6 +1,6 @@
 package addons
 
-// [6] Remote Access (Tailscale) sub-page add-on, options, and QR login modal.
+// [6] Remote Access (Tailscale) self-contained add-on (setup step + sub-page + QR login modal + shortcut + tick hook).
 
 import (
 	"strconv"
@@ -11,6 +11,44 @@ import (
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterSetupStep(SetupStepSpec{
+		Num:   6,
+		Check: CheckTailscaleStep,
+		Run:   OpenTailscaleView,
+	})
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterSubView(tui.ViewTS, TSSubView{})
+		m.RegisterShortcut("t", OpenTailscaleView)
+		m.RegisterTickHook(TrackLogin)
+	})
+}
+
+// CheckTailscaleStep evaluates setup step [6] Remote Access (Tailscale).
+func CheckTailscaleStep(m *tui.Model) Step {
+	s, cfg := m.Snap(), m.Cfg()
+	remote := Step{Label: "Remote Access (Tailscale)", State: StepDone, Detail: "Connected"}
+	switch {
+	case !cfg.TailscaleEnabled:
+		remote.State, remote.Detail = StepOptional, "Off · optional"
+	case s.TSSErr != "" && !s.CVOnline:
+		remote.State, remote.Detail = StepTodo, "Start server first"
+	case s.TSS.LoginActive || s.TSS.AuthURL != "":
+		remote.State, remote.Detail = StepTodo, "Approve login"
+	case !s.TSS.LoggedIn() && !s.TS.Connected:
+		remote.State, remote.Detail = StepTodo, "Log in needed"
+	case cfg.TailscaleHTTPS && !s.TS.ServeActive:
+		remote.State, remote.Detail = StepWrong, "HTTPS not active"
+	}
+	return remote
+}
+
+// OpenTailscaleView opens the [6] Remote Access (Tailscale) sub-view.
+func OpenTailscaleView(m *tui.Model) tea.Cmd {
+	m.SetView(tui.ViewTS)
+	return nil
+}
 
 const loginHold = 2 * time.Second
 

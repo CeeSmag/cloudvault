@@ -18,6 +18,8 @@ import (
 type vaultUsage struct {
 	Ready      bool  // a walk has finished at least once
 	VaultBytes int64 // stored files, without the trash and the cache
+	FileCount  int   // stored files count, without the trash and the cache
+	DirCount   int   // stored folders count, without the trash and the cache
 	TrashBytes int64
 	TrashCount int
 }
@@ -42,12 +44,18 @@ func measureVault(cfg *Config) (vaultUsage, error) {
 	if err != nil {
 		return vaultUsage{}, err
 	}
-	vault, _, _ := st.VaultTotals()
+	vault, files, dirs := st.VaultTotals()
 	items, err := st.ListTrash()
 	if err != nil {
 		return vaultUsage{}, fmt.Errorf("listing the trash: %w", err)
 	}
-	u := vaultUsage{Ready: true, VaultBytes: vault, TrashCount: len(items)}
+	u := vaultUsage{
+		Ready:      true,
+		VaultBytes: vault,
+		FileCount:  files,
+		DirCount:   dirs,
+		TrashCount: len(items),
+	}
 	for _, it := range items {
 		u.TrashBytes += it.SizeBytes
 	}

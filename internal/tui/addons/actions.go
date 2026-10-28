@@ -1,13 +1,24 @@
 package addons
 
-// Quick Actions add-ons (Page 2, bottom-left section):
-// [7] Open Web App, [8] Restart Server, [9] Stop Server, [12] Trash, [16] Diagnostics & Logs.
+// Quick Actions section ("actions") and core server actions:
+// [7] Open Web App, [8] Restart Server, [9] Stop Server.
+// Additional Quick Actions ([12] Trash and [16] Diagnostics & Logs) are
+// registered from their own self-contained files (trash.go and diagnostics.go).
 
 import (
 	tea "charm.land/bubbletea/v2"
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterSectionBuilder("actions", BuildActionsSection)
+		m.RegisterShortcut("o", OpenWeb)
+		m.RegisterShortcut("r", RestartServer)
+		m.RegisterShortcut("x", StopServer)
+	})
+}
 
 // BuildActionsSection constructs the Quick Actions section on Page 2.
 func BuildActionsSection(_ *tui.Model) tui.Section {
@@ -22,17 +33,12 @@ func BuildActionsSection(_ *tui.Model) tui.Section {
 	)
 }
 
-// QuickActionOptions returns the options in the Quick Actions section.
+// QuickActionOptions returns the core options in the Quick Actions section.
 func QuickActionOptions() []tui.Item {
 	return []tui.Item{
 		tui.NewItem(7, "Open Web App", WebBadge, OpenWeb),
 		tui.NewItem(8, "Restart Server", RestartBadge, RestartServer),
 		tui.NewItem(9, "Stop Server", StopBadge, StopServer),
-		tui.NewItem(12, "Trash", TrashSizeBadge, OpenTrash),
-		tui.NewItem(16, "Diagnostics & Logs", DebugBadge, func(m *tui.Model) tea.Cmd {
-			m.SetView(tui.ViewDiag)
-			return nil
-		}),
 	}
 }
 
@@ -56,14 +62,6 @@ func StopBadge(m *tui.Model) string {
 		return tui.StMuted.Render("[already stopped]")
 	}
 	return tui.StAmber.Render("[x]")
-}
-
-// DebugBadge says whether verbose logging is on.
-func DebugBadge(m *tui.Model) string {
-	if m.Cfg().Debug || tui.IsVerboseDebug() {
-		return tui.StGreen.Render("[d · debug log ON]")
-	}
-	return tui.StMuted.Render("[d · debug log OFF]")
 }
 
 // OpenWeb opens the web app in the desktop browser ([7]).

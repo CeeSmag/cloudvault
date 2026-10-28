@@ -1,9 +1,10 @@
 package addons
 
-// Settings add-ons (Page 2, bottom-right section):
-// [10] Storage Limits, [11] Keep Deleted Files, [13] Video Transcoding,
-// [14] Junk File Filter, [18] Upload Workers, [17] Reset All Settings,
-// [99] Uninstall CloudVault.
+// Settings section ("settings") and [11] Keep Deleted Files add-on.
+// Other Settings options ([10] Storage Limits, [13] Video Transcoding,
+// [14] Junk File Filter, [18] Upload Workers, [17] Reset All Settings, and
+// [99] Uninstall CloudVault) are registered from their own self-contained files
+// (storage.go, transcode.go, junk.go, workers.go, danger.go).
 
 import (
 	"fmt"
@@ -13,6 +14,12 @@ import (
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterSectionBuilder("settings", BuildSettingsSection)
+	})
+}
 
 // BuildSettingsSection constructs the Settings section on Page 2.
 func BuildSettingsSection(_ *tui.Model) tui.Section {
@@ -27,28 +34,10 @@ func BuildSettingsSection(_ *tui.Model) tui.Section {
 	)
 }
 
-// SettingsOptions returns the options in the Settings section.
+// SettingsOptions returns the core options defined in settings.go.
 func SettingsOptions() []tui.Item {
 	return []tui.Item{
-		tui.NewItem(10, "Storage Limits", func(m *tui.Model) string {
-			return m.WithNotApplied(StorageBadge(m), tui.SetStorageLimit, tui.SetDiskReserve)
-		}, OpenStorageSettings),
 		tui.NewItem(11, "Keep Deleted Files", TrashRetentionBadge, OpenTrashEdit),
-		tui.NewItem(13, "Video Transcoding", func(m *tui.Model) string {
-			return m.WithNotApplied(HwAccelBadge(m), tui.SetHardwareAccel)
-		}, OpenHwAccel),
-		tui.NewItem(14, "Junk File Filter", func(m *tui.Model) string {
-			return m.WithNotApplied(JunkBadge(m), tui.SetIgnoreJunk)
-		}, OpenJunkFilter),
-		tui.NewItem(18, "Upload Workers", func(m *tui.Model) string {
-			return m.WithNotApplied(UploadWorkersBadge(m), tui.SetUploadWorkers)
-		}, OpenUploadWorkers),
-		tui.NewItem(17, "Reset All Settings", func(*tui.Model) string {
-			return tui.StAmber.Render("[Caution]")
-		}, OpenResetAll),
-		tui.NewItem(99, "Uninstall CloudVault", func(*tui.Model) string {
-			return tui.StRed.Render("[Danger]")
-		}, OpenUninstall),
 	}
 }
 

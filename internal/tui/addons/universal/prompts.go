@@ -4,11 +4,13 @@ package universal
 //   - EditModal:    single-line text or masked password editor
 //   - ConfirmModal: yes/no confirmation prompt
 //   - TypedModal:   type-phrase confirmation prompt for destructive actions
+//   - NoticeModal:  read-only scrollable information/report pop-up
 //
 // This package is completely project-independent and can be reused with the
 // TUI engine in any Go project.
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -234,5 +236,88 @@ func (t *TypedModal) Render(_ *tui.Model, cols, rows int) []string {
 func OpenTyped(m *tui.Model, t *TypedModal) tea.Cmd {
 	t.Input = newInput("", typedLimit, false)
 	m.OpenModal(t)
+	return nil
+}
+
+// NoticeModal is a universal read-only, scrollable pop-up viewer.
+// Supply either static Title/Badge/Lines or a dynamic Content callback.
+type NoticeModal struct {
+	ModalKind tui.ModalKind
+	Width     int
+	Title     string
+	Badge     string
+	Lines     []string
+	Content   func(m *tui.Model, inner int) (title, badge string, lines []string)
+}
+
+func (n *NoticeModal) Kind() tui.ModalKind {
+	if n.ModalKind != tui.ModalNone {
+		return n.ModalKind
+	}
+	return tui.ModalNotice
+}
+
+func (n *NoticeModal) content(m *tui.Model, cols int) (string, string, []string, int) {
+	want := n.Width
+	if want <= 0 {
+		if n.Content != nil {
+			want = 96
+		} else {
+			want = 68
+		}
+	}
+	w := tui.ModalWidth(cols, want)
+	inner := max(w-4, 1)
+	if n.Content != nil {
+		title, badge, lines := n.Content(m, inner)
+		return title, badge, lines, w
+	}
+	var lines []string
+	for _, line := range n.Lines {
+		if line == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, tui.Wrap(line, inner)...)
+	}
+	return n.Title, n.Badge, lines, w
+}
+
+func (n *NoticeModal) ScrollMax(m *tui.Model, cols, rows int) int {
+	if cols <= 4 || rows <= 4 {
+		return 0
+	}
+	_, _, lines, _ := n.content(m, cols)
+	h := min(len(lines)+2, max(rows-2, 3))
+	return max(len(lines)-max(h-2, 1), 0)
+}
+
+func (n *NoticeModal) HandleKey(m *tui.Model, msg tea.KeyPressMsg) tea.Cmd {
+	switch tui.KeyName(msg) {
+	case "esc", "q", "b", "enter", "space":
+		m.CloseModal()
+	}
+	return nil
+}
+
+func (n *NoticeModal) Render(m *tui.Model, cols, rows int) []string {
+	title, badge, lines, w := n.content(m, cols)
+	h := min(len(lines)+2, max(rows-2, 3))
+	visible := max(h-2, 1)
+	scroll := min(m.ModalScrollOffset(), max(len(lines)-visible, 0))
+	window := lines
+	if len(window) > visible {
+		window = window[scroll : scroll+visible]
+	}
+	sub := "press [↵], [b] or [q] to return"
+	if len(lines) > visible {
+		sub = fmt.Sprintf("↑↓ scroll • %d more • [↵] return", len(lines)-scroll-visible)
+	}
+	return tui.Panel(title, badge, sub, w, h, window)
+}
+
+// OpenNotice opens a read-only scrollable notice/info pop-up.
+func OpenNotice(m *tui.Model, n *NoticeModal) tea.Cmd {
+	m.OpenModal(n)
 	return nil
 }

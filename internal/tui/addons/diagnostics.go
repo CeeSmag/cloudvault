@@ -1,7 +1,8 @@
 package addons
 
-// [16] Diagnostics & Logs sub-page add-on, scrolling viewers (Live Logs,
-// Active Streams), and read-only report modals (Health Check, Recent Errors,
+// [16] Diagnostics & Logs self-contained add-on: registers option [16] in
+// Quick Actions, shortcuts "d" and "l", sub-views (ViewDiag, ViewLogs,
+// ViewStreams), and read-only report modals (Health Check, Recent Errors,
 // Diagnostic Report Export).
 
 import (
@@ -15,6 +16,31 @@ import (
 )
 
 const diagPanelH = 6
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterAddon("actions", tui.NewItem(16, "Diagnostics & Logs", DebugBadge, OpenDiagnostics))
+		m.RegisterSubView(tui.ViewDiag, DiagSubView{})
+		m.RegisterSubView(tui.ViewLogs, TextPageSubView{})
+		m.RegisterSubView(tui.ViewStreams, TextPageSubView{})
+		m.RegisterShortcut("d", OpenDiagnostics)
+		m.RegisterShortcut("l", func(m *tui.Model) tea.Cmd { return m.FollowJournal() })
+	})
+}
+
+// OpenDiagnostics opens the [16] Diagnostics & Logs sub-view.
+func OpenDiagnostics(m *tui.Model) tea.Cmd {
+	m.SetView(tui.ViewDiag)
+	return nil
+}
+
+// DebugBadge says whether verbose logging is on.
+func DebugBadge(m *tui.Model) string {
+	if m.Cfg().Debug || tui.IsVerboseDebug() {
+		return tui.StGreen.Render("[d · debug log ON]")
+	}
+	return tui.StMuted.Render("[d · debug log OFF]")
+}
 
 // DiagSubView implements tui.SubView for [16] Diagnostics & Logs.
 type DiagSubView struct {
@@ -395,73 +421,30 @@ func baseName(path string) string {
 
 // --- Read-Only Report Viewers (ModalDoctor, ModalErrors, ModalExport) ---
 
-// InfoModal is a read-only scrollable diagnostic pop-up viewer.
-type InfoModal struct {
-	ModalKind tui.ModalKind
-}
+// InfoModal aliases universal NoticeModal for read-only diagnostic pop-ups.
+type InfoModal = NoticeModal
 
-func (im *InfoModal) Kind() tui.ModalKind { return im.ModalKind }
-
-// OpenInfoModal opens one of the read-only diagnostic viewers.
+// OpenInfoModal opens one of the read-only diagnostic viewers using universal NoticeModal.
 func OpenInfoModal(m *tui.Model, kind tui.ModalKind) tea.Cmd {
-	m.OpenModal(&InfoModal{ModalKind: kind})
+	var bodyFn func(*tui.Model, int) (string, string, []string)
+	switch kind {
+	case tui.ModalDoctor:
+		bodyFn = doctorBody
+	case tui.ModalErrors:
+		bodyFn = errorsBody
+	default:
+		bodyFn = exportBody
+	}
+	OpenNotice(m, &NoticeModal{
+		ModalKind: kind,
+		Width:     96,
+		Content:   bodyFn,
+	})
 	if kind == tui.ModalExport {
 		m.SetExportState(tui.ExportResult{})
 		return m.ExportReport()
 	}
 	return nil
-}
-
-func (im *InfoModal) ScrollMax(m *tui.Model, cols, rows int) int {
-	if cols <= 4 || rows <= 4 {
-		return 0
-	}
-	_, _, lines, _ := im.content(m, cols)
-	h := min(len(lines)+2, max(rows-2, 3))
-	return max(len(lines)-max(h-2, 1), 0)
-}
-
-func (im *InfoModal) HandleKey(m *tui.Model, msg tea.KeyPressMsg) tea.Cmd {
-	switch tui.KeyName(msg) {
-	case "esc", "q", "b", "enter", "space":
-		m.CloseModal()
-	}
-	return nil
-}
-
-func (im *InfoModal) Render(m *tui.Model, cols, rows int) []string {
-	title, badge, lines, w := im.content(m, cols)
-	h := min(len(lines)+2, max(rows-2, 3))
-	visible := max(h-2, 1)
-	scroll := min(m.ModalScrollOffset(), max(len(lines)-visible, 0))
-	window := lines
-	if len(window) > visible {
-		window = window[scroll : scroll+visible]
-	}
-	sub := "press [↵], [b] or [q] to return"
-	if len(lines) > visible {
-		sub = fmt.Sprintf("↑↓ scroll • %d more • [↵] return", len(lines)-scroll-visible)
-	}
-	return tui.Panel(title, badge, sub, w, h, window)
-}
-
-func (im *InfoModal) content(m *tui.Model, cols int) (string, string, []string, int) {
-	w := min(cols-4, 96)
-	if w < 30 {
-		w = cols
-	}
-	inner := w - 4
-	switch im.ModalKind {
-	case tui.ModalDoctor:
-		title, badge, lines := doctorBody(m, inner)
-		return title, badge, lines, w
-	case tui.ModalErrors:
-		title, badge, lines := errorsBody(m, inner)
-		return title, badge, lines, w
-	default:
-		title, badge, lines := exportBody(m, inner)
-		return title, badge, lines, w
-	}
 }
 
 func doctorBody(m *tui.Model, inner int) (string, string, []string) {

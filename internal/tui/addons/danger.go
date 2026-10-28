@@ -1,12 +1,28 @@
 package addons
 
-// [17] Reset All Settings and [99] Uninstall CloudVault add-ons.
+// [17] Reset All Settings and [99] Uninstall CloudVault self-contained add-on:
+// registers options [17] and [99] in Settings and the post-reset result hook.
 
 import (
 	tea "charm.land/bubbletea/v2"
 
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterResultHook(HandleDangerResult)
+		m.RegisterAddon(
+			"settings",
+			tui.NewItem(17, "Reset All Settings", func(*tui.Model) string {
+				return tui.StAmber.Render("[Caution]")
+			}, OpenResetAll).WithOrder(98),
+			tui.NewItem(99, "Uninstall CloudVault", func(*tui.Model) string {
+				return tui.StRed.Render("[Danger]")
+			}, OpenUninstall),
+		)
+	})
+}
 
 // OpenResetAll asks before clearing every setting ([17]).
 func OpenResetAll(m *tui.Model) tea.Cmd {

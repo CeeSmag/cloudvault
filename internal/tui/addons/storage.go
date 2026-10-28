@@ -1,6 +1,7 @@
 package addons
 
-// [10] Storage Limits add-on: how much of the disk CloudVault may fill.
+// [10] Storage Limits self-contained add-on: registers option [10] in Settings,
+// restart-required keys, and the StorageModal pop-up.
 
 import (
 	"errors"
@@ -12,6 +13,15 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/tui"
 )
+
+func init() {
+	RegisterAddonInstaller(func(m *tui.Model) {
+		m.RegisterRestartSettings(tui.SetStorageLimit, tui.SetDiskReserve)
+		m.RegisterAddon("settings", tui.NewItem(10, "Storage Limits", func(m *tui.Model) string {
+			return m.WithNotApplied(StorageBadge(m), tui.SetStorageLimit, tui.SetDiskReserve)
+		}, OpenStorageSettings))
+	})
+}
 
 // StorageModal is the Storage Limits pop-up.
 type StorageModal struct {

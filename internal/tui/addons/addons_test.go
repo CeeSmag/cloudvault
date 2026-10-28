@@ -23,3 +23,19 @@ func TestSetupStepsAndProgress(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticeModal(t *testing.T) {
+	notice := &NoticeModal{
+		Title: "Storage File Inspection",
+		Badge: "[Ready]",
+		Lines: []string{
+			"File 1: report.pdf",
+			"File 2: presentation.mp4",
+			"File 3: backup.tar.gz",
+		},
+	}
+
+	if notice.Kind() != 20 { // ModalNotice = 20
+		t.Errorf("notice.Kind() = %v, want 20", notice.Kind())
+	}
+}
