@@ -13,6 +13,20 @@ func init() {
 	})
 }
 
+var (
+	// tsWaveform renders single-channel WireGuard Mesh telemetry with btop-inspired
+	// range optimization (headroom multiplier, deadband hysteresis, and debounced downscaling).
+	// Typed as SingleStreamVisualizer so it can easily be swapped with other visualizer components.
+	tsWaveform SingleStreamVisualizer = NewSingleWaveform(SingleWaveformOpts{
+		Label:       "Traffic",
+		SubLabel:    "WireGuard Mesh",
+		Capacity:    120,
+		MinScale:    1000.0, // 1 KB/s floor
+		Headroom:    1.25,   // 25% headroom
+		UseGradient: true,
+	})
+)
+
 // BuildTSMeshSection builds the Tailscale Mesh & Proxy live telemetry panel.
 func BuildTSMeshSection(m *tui.Model) tui.Section {
 	return tui.NewCustomSection(
@@ -79,35 +93,16 @@ func tsLines(m *tui.Model, inner, graphRows int) []string {
 		tui.Row("SSL Cert", cert),
 	}
 	if graphRows >= 2 {
-		vals, scale := trafficWindow(m, inner)
-		rows = append(rows, tui.Row("Traffic", tui.StMuted.Render("≤"+tui.RateShort(scale)+" · 120s (WireGuard Mesh)")))
-		rows = append(rows, tui.Braille(vals, scale, inner, graphRows)...)
+		tsWaveform.UpdateFromTimeSeries(m.NetSamples(), m.Now(), tui.GraphWindow, inner)
+		rows = append(rows, tui.Row("Traffic", tsWaveform.HeaderTag()))
+		rows = append(rows, tsWaveform.Render(inner, graphRows)...)
 	} else {
-		approxLabelW := 12
-		cells := max(inner-tui.LabelW-approxLabelW-4, 4)
-		vals, scale := trafficWindow(m, cells)
-		label := "≤" + tui.RateShort(scale) + " · 120s"
-		actualCells := max(inner-tui.LabelW-tui.Width(label)-4, 4)
-		if actualCells != cells {
-			cells = actualCells
-			vals, scale = trafficWindow(m, cells)
-			label = "≤" + tui.RateShort(scale) + " · 120s"
-		}
-		spark := tui.Braille(vals, scale, cells, 1)
-		sparkWidget := ""
-		if len(spark) > 0 {
-			sparkWidget = tui.StBorder.Render("[") + spark[0] + tui.StBorder.Render("]")
-		}
-		rows = append(rows, tui.Row("Traffic", sparkWidget+" "+tui.StMuted.Render(label)))
+		spark, tag := tsWaveform.RenderSparklineRow(m.NetSamples(), m.Now(), tui.GraphWindow, inner)
+		rows = append(rows, tui.Row("Traffic", spark+" "+tag))
 	}
 	return append(rows, tui.Row("Status", status))
 }
 
 func isHostname(s string) bool {
 	return s != "" && strings.Contains(s, ".") && !strings.ContainsAny(s, " \t[]")
-}
-
-func trafficWindow(m *tui.Model, cells int) ([]float64, float64) {
-	vals := tui.Resample(m.NetSamples(), m.Now(), tui.GraphWindow, max(cells, 1)*2)
-	return vals, tui.GraphScale(vals)
 }

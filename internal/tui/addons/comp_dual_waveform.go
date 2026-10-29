@@ -15,6 +15,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
@@ -37,6 +38,7 @@ type DualWaveformOpts struct {
 	BottomLabel string         // Label for bottom stream (e.g. "Write" or "TX")
 	Capacity    int            // Rolling window sample capacity (defaults to 120)
 	MinScale    float64        // Minimum peak scale floor in bytes/sec (defaults to 1MB/s)
+	Headroom    float64        // Headroom multiplier (defaults to 1.25)
 	TopStyle    lipgloss.Style // Style for top waveform (defaults to tui.StGreen)
 	BottomStyle lipgloss.Style // Style for bottom waveform (defaults to tui.StCyan)
 	AxisStyle   lipgloss.Style // Style for baseline divider (defaults to tui.StBorder)
@@ -48,6 +50,7 @@ type DualWaveform struct {
 	opts          DualWaveformOpts
 	topHistory    []float64
 	bottomHistory []float64
+	scaler        *WaveScaler
 }
 
 // NewDualWaveform creates a new mirrored dual-stream Braille visualizer.
@@ -57,6 +60,9 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 	}
 	if opts.MinScale <= 0 {
 		opts.MinScale = 1024 * 1024 // 1 MB/s
+	}
+	if opts.Headroom <= 1.0 {
+		opts.Headroom = 1.25
 	}
 	if opts.TopLabel == "" {
 		opts.TopLabel = "Read"
@@ -73,10 +79,15 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 	if opts.AxisStyle.GetForeground() == nil {
 		opts.AxisStyle = tui.StBorder
 	}
+	scaler := NewWaveScaler(WaveScalerOpts{
+		MinScale: opts.MinScale,
+		Headroom: opts.Headroom,
+	})
 	return &DualWaveform{
 		opts:          opts,
 		topHistory:    make([]float64, 0, opts.Capacity),
 		bottomHistory: make([]float64, 0, opts.Capacity),
+		scaler:        scaler,
 	}
 }
 
@@ -101,12 +112,13 @@ func (w *DualWaveform) Push(top, bottom float64) {
 	}
 }
 
-// Reset clears the rolling history buffers.
+// Reset clears the rolling history buffers and resets the scaler.
 func (w *DualWaveform) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.topHistory = w.topHistory[:0]
 	w.bottomHistory = w.bottomHistory[:0]
+	w.scaler.Reset()
 }
 
 // Latest returns the most recent sample pair pushed into the waveform.
@@ -130,7 +142,7 @@ func (w *DualWaveform) Scale() float64 {
 }
 
 func (w *DualWaveform) computeScale() float64 {
-	peak := w.opts.MinScale
+	peak := 0.0
 	for _, v := range w.topHistory {
 		if !math.IsNaN(v) && v > peak {
 			peak = v
@@ -141,11 +153,7 @@ func (w *DualWaveform) computeScale() float64 {
 			peak = v
 		}
 	}
-	scaled := tui.GraphScale([]float64{peak})
-	if scaled < w.opts.MinScale {
-		return w.opts.MinScale
-	}
-	return scaled
+	return w.scaler.Update(peak, time.Now())
 }
 
 // sampleHistory extracts and right-aligns the newest 2*w samples, padding the left with 0.

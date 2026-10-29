@@ -13,6 +13,14 @@ All notable changes to this project are documented here. The format follows
 - **Copy onto an existing folder is `409 destination_exists`** (was: merged, overwriting same-named files inside without a trace). A copy onto an existing file replaces it and trashes the old file (`safe-replace`). `POST /api/fs/copy` with `paths` now answers `failed` for items that could not be copied (they were skipped silently), and `CutMultiple`'s `move_failed` no longer carries the raw OS error text.
 
 ### Added
+- **Single-Stream Waveform Component & btop Range Optimization**:
+  - Refactored Tailscale Mesh traffic telemetry in `sec_ts_mesh.go` into a modular, self-contained `SingleWaveform` visualizer component (`comp_single_waveform.go`).
+  - Implemented `SingleStreamVisualizer` interface supporting both multi-row Braille waveforms and compact inline bracketed sparkline rows (`[⡀⣀⠤⠒⠂] ≤1K/s · 120s`) with automatic cell width calculation and time-series resampling.
+  - Implemented `WaveScaler` (`wave_scaler.go`) providing `btop`-inspired adaptive range optimization:
+    - **Headroom Multiplier (1.25x)**: leaves 20–25% visual headroom so peak wave crests never collide with top borders or divider baselines.
+    - **Deadband Hysteresis**: suppresses vertical jitter and breathing during steady workloads between 20% and 100% of the active scale.
+    - **Debounced Downscale Decay**: prevents sudden single-frame scale drops ("scale pop") when high-throughput bursts subside, requiring 5 consecutive cycles of low throughput before stepping down conservatively.
+  - Applied adaptive range optimization to both `SingleWaveform` (Tailscale Mesh traffic) and `DualWaveform` (Disk Read/Write activity).
 - **Dashboard Theme Page & Section Gap Slider**:
   - Added Dashboard Page 4 (**`4 Theme`**) reachable via `Tab` / `Shift+Tab` or by typing `19`.
   - Added **`[19] Section Gap`** (`section_gap` in configuration) controlling the horizontal padding (`btSectionGap` / `btSectionPadding`) between side-by-side panels on **Monitor** and **Quick Actions & Settings**.
