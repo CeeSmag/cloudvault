@@ -354,21 +354,20 @@ func btGraphRows(w, spare int) int {
 type btWaveScalerOpts struct {
 	MinScale  float64 // Minimum scale floor in units/sec (defaults to NetMinScaleFloor)
 	MaxScale  float64 // Optional maximum scale ceiling (0 = unbounded)
-	Headroom  float64 // Headroom multiplier above peak (defaults to 1.25)
-	DownRatio float64 // Downscale threshold ratio (defaults to 0.20 = 20% of current scale)
-	DownLimit int     // Consecutive low-traffic cycles before downscaling (defaults to 5)
+	Headroom  float64 // Headroom multiplier above peak (defaults to 1.30, matching btop)
+	DownRatio float64 // Downscale threshold ratio (defaults to 0.10 = 10% of current scale, matching btop)
+	DownLimit int     // Consecutive low-traffic cycles before downscaling (defaults to 5, matching btop)
 }
 
 // btWaveScaler manages adaptive range optimization with hysteresis.
 //
-// Key principles from btop:
-//  1. Headroom Multiplier: Peak values are scaled by a headroom factor (default 1.25x = +25%)
-//     so wave crests never smash into top borders or divider baselines.
-//  2. Deadband: Values between DownRatio (e.g. 20%) and 100% of current scale do not
-//     change scale, eliminating vertical bouncing/jitter during steady workloads.
-//  3. Fast Upscale: Bursts that exceed current scale immediately trigger an upscale.
-//  4. Debounced Downscale: Scaling down requires DownLimit (default 5) consecutive low-traffic
-//     cycles, stepping down conservatively rather than collapsing in 1 frame.
+// Key principles from btop (linux/btop_collect.cpp):
+//  1. Headroom Multiplier: Peak values scaled by 1.3x on upscale so wave crests don't smash into borders.
+//  2. Wide Deadband: Values between 10% (graph_max / 10) and 100% of current scale do not trigger rescaling,
+//     eliminating vertical bouncing/jitter during normal traffic fluctuations.
+//  3. Dual-Counter Model: Tracks max_count[0] (upscale candidate) and max_count[1] (downscale candidate).
+//  4. 5-Sample Average: When rescaling triggers (count >= 5), scale is calculated from the rolling
+//     average of the last 5 samples (avg * 1.3 on upscale, avg * 3.0 on downscale).
 type btWaveScaler struct {
 	mu           sync.RWMutex
 	currentScale float64
@@ -377,7 +376,10 @@ type btWaveScaler struct {
 	headroom     float64
 	downRatio    float64
 	downLimit    int
+	upCount      int
 	downCount    int
+	last5        [5]float64
+	sampleCount  int
 	lastTick     time.Time
 }
 
@@ -387,13 +389,13 @@ func btNewWaveScaler(opts btWaveScalerOpts) *btWaveScaler {
 		opts.MinScale = NetMinScaleFloor
 	}
 	if opts.Headroom <= 1.0 {
-		opts.Headroom = 1.25
+		opts.Headroom = 1.30 // btop default: 1.3
 	}
 	if opts.DownRatio <= 0 || opts.DownRatio >= 1.0 {
-		opts.DownRatio = 0.20
+		opts.DownRatio = 0.10 // btop default: 1/10th (10% threshold)
 	}
 	if opts.DownLimit <= 0 {
-		opts.DownLimit = 5
+		opts.DownLimit = 5 // btop default: 5 consecutive counts
 	}
 	return &btWaveScaler{
 		minScale:     opts.MinScale,
@@ -419,6 +421,17 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 		s.currentScale = s.minScale
 	}
 
+	// Record sample in rolling 5-sample window
+	s.last5[s.sampleCount%5] = peak
+	s.sampleCount++
+
+	n := min(s.sampleCount, 5)
+	sum := 0.0
+	for i := 0; i < n; i++ {
+		sum += s.last5[i]
+	}
+	avg5 := sum / float64(n)
+
 	// 1. Fast Upscale: Burst exceeds current scale (with headroom)
 	needed := peak * s.headroom
 	if needed > s.currentScale {
@@ -432,12 +445,14 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 		if target > s.currentScale {
 			s.currentScale = target
 			s.downCount = 0
-			s.lastTick = now
+			if !now.IsZero() {
+				s.lastTick = now
+			}
 			return s.currentScale
 		}
 	}
 
-	// 2. Debounce tick evaluation for downscaling (at least 40ms between checks)
+	// 2. Debounce tick evaluation for downscaling (at least 40ms between downscale checks)
 	if !now.IsZero() && !s.lastTick.IsZero() && now.Sub(s.lastTick) < 40*time.Millisecond {
 		return s.currentScale
 	}
@@ -445,28 +460,36 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 		s.lastTick = now
 	}
 
-	// 3. Downscale evaluation: peak dropped below threshold (e.g. 20% of scale)
-	threshold := s.currentScale * s.downRatio
-	if peak < threshold && s.currentScale > s.minScale {
+	// 3. Downscale evaluation matching btop:
+	if s.currentScale > s.minScale && peak < s.currentScale*s.downRatio {
 		s.downCount++
-		if s.downCount >= s.downLimit {
-			decayTarget := btNiceCeil(math.Max(peak*1.5, s.minScale))
-			if decayTarget < s.minScale {
-				decayTarget = s.minScale
-			}
-			if s.maxScale > 0 && decayTarget > s.maxScale {
-				decayTarget = s.maxScale
-			}
-			if decayTarget < s.currentScale {
-				s.currentScale = decayTarget
-			}
-			s.downCount = 0
+		if s.upCount > 0 {
+			s.upCount--
 		}
 	} else {
-		// Inside deadband (20% .. 100%): stable, decrement counter
+		// Inside 10% .. 100% deadband: stable, decay counters towards 0
+		if s.upCount > 0 {
+			s.upCount--
+		}
 		if s.downCount > 0 {
 			s.downCount--
 		}
+	}
+
+	if s.downCount >= s.downLimit {
+		// Downscale: 5 consecutive low-traffic samples (< 10% of scale), decays to avg5 * 3.0
+		decayTarget := btNiceCeil(avg5 * 3.0)
+		if decayTarget < s.minScale {
+			decayTarget = s.minScale
+		}
+		if s.maxScale > 0 && decayTarget > s.maxScale {
+			decayTarget = s.maxScale
+		}
+		if decayTarget < s.currentScale {
+			s.currentScale = decayTarget
+		}
+		s.upCount = 0
+		s.downCount = 0
 	}
 
 	if s.currentScale < s.minScale {
@@ -493,6 +516,9 @@ func (s *btWaveScaler) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.currentScale = s.minScale
+	s.upCount = 0
 	s.downCount = 0
+	s.sampleCount = 0
+	s.last5 = [5]float64{}
 	s.lastTick = time.Time{}
 }

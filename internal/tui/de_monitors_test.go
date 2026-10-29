@@ -31,22 +31,22 @@ func TestWaveScaler_HeadroomAndUpscale(t *testing.T) {
 func TestWaveScaler_DeadbandHysteresis(t *testing.T) {
 	scaler := btNewWaveScaler(btWaveScalerOpts{
 		MinScale:  1000.0,
-		Headroom:  1.25,
-		DownRatio: 0.20, // 20%
+		Headroom:  1.30,
+		DownRatio: 0.10, // 10% btop threshold
 		DownLimit: 5,
 	})
 
 	now := time.Now()
-	// Set initial high scale: 50,000 B/s
-	scaler.Update(40000, now)
+	// Set initial scale to 100,000 B/s (70,000 * 1.30 headroom = 91,000 -> NiceCeil = 100,000)
+	scaler.Update(70000, now)
 
-	// Traffic fluctuates within deadband (between 20% = 10,000 and 100% = 50,000)
-	// E.g. drops to 25,000 B/s -> scale should remain firmly at 50,000
+	// Traffic fluctuates within deadband (between 10% = 10,000 and 100% = 100,000)
+	// E.g. drops to 25,000 B/s -> scale should remain firmly at 100,000
 	for i := 0; i < 10; i++ {
 		now = now.Add(time.Second)
 		scale := scaler.Update(25000, now)
-		if scale != 50000.0 {
-			t.Fatalf("iteration %d: scale should remain stable at 50000 inside deadband, got %v", i, scale)
+		if scale != 100000.0 {
+			t.Fatalf("iteration %d: scale should remain stable at 100000 inside deadband, got %v", i, scale)
 		}
 	}
 }
@@ -54,31 +54,31 @@ func TestWaveScaler_DeadbandHysteresis(t *testing.T) {
 func TestWaveScaler_DebouncedDownscale(t *testing.T) {
 	scaler := btNewWaveScaler(btWaveScalerOpts{
 		MinScale:  1000.0,
-		Headroom:  1.25,
-		DownRatio: 0.20, // 20%
+		Headroom:  1.30,
+		DownRatio: 0.10, // 10% btop threshold
 		DownLimit: 5,
 	})
 
 	now := time.Now()
-	// Set initial scale to 50,000 B/s
-	scaler.Update(40000, now)
+	// Set initial scale to 100,000 B/s (70,000 * 1.30 headroom = 91,000 -> NiceCeil = 100,000)
+	scaler.Update(70000, now)
 
 	// Throughput collapses to 1,000 B/s (< 10,000 threshold)
-	// For ticks 1 to 4, scale should still be held at 50,000
+	// For ticks 1 to 4, scale should still be held at 100,000
 	for i := 1; i <= 4; i++ {
 		now = now.Add(time.Second)
 		scale := scaler.Update(1000, now)
-		if scale != 50000.0 {
-			t.Fatalf("tick %d: scale should hold at 50000 during debounce, got %v", i, scale)
+		if scale != 100000.0 {
+			t.Fatalf("tick %d: scale should hold at 100000 during debounce, got %v", i, scale)
 		}
 	}
 
 	// Tick 5: downscale triggers!
-	// 1000 * 1.5 = 1500 -> NiceCeil = 2000
+	// btop downscale: avg5 * 3.0 = 1000 * 3.0 = 3000 -> NiceCeil = 5000
 	now = now.Add(time.Second)
 	scale := scaler.Update(1000, now)
-	if scale != 2000.0 {
-		t.Fatalf("tick 5: scale should downscale to 2000, got %v", scale)
+	if scale != 5000.0 {
+		t.Fatalf("tick 5: scale should downscale to 5000, got %v", scale)
 	}
 }
 

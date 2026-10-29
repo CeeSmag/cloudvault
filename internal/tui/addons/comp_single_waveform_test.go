@@ -3,34 +3,30 @@ package addons
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"cloudvault/internal/tui"
 )
 
 func TestSingleWaveform_Basic(t *testing.T) {
 	wf := NewSingleWaveform(SingleWaveformOpts{
-		Label:      "Traffic",
-		SubLabel:   "WireGuard Mesh",
-		Capacity:   120,
-		MinScale:   1000.0,
-		Headroom:   1.25,
-		WindowDesc: "120s",
+		Label:    "Traffic",
+		SubLabel: "WireGuard Mesh",
+		Capacity: 120,
+		MinScale: 1000.0,
+		Headroom: 1.30,
 	})
 
 	if wf.Scale() != 1000.0 {
 		t.Fatalf("expected initial scale 1000, got %v", wf.Scale())
 	}
 
-	// Push non-zero activity
-	wf.Push(2000.0)
-	if wf.Latest() != 2000.0 {
-		t.Fatalf("expected latest 2000, got %v", wf.Latest())
+	// Push burst > 2x current scale triggers immediate upscale
+	wf.Push(2500.0)
+	if wf.Latest() != 2500.0 {
+		t.Fatalf("expected latest 2500, got %v", wf.Latest())
 	}
 
-	// 2000 * 1.25 = 2500 -> NiceCeil = 5000
+	// 2500 * 1.30 = 3250 -> NiceCeil = 5000
 	if wf.Scale() != 5000.0 {
 		t.Fatalf("expected scale with headroom to be 5000, got %v", wf.Scale())
 	}
@@ -93,31 +89,32 @@ func TestSingleWaveform_RenderMultiRow(t *testing.T) {
 	}
 }
 
-func TestSingleWaveform_UpdateFromTimeSeries(t *testing.T) {
+func TestSingleWaveform_StreamingAndReset(t *testing.T) {
 	wf := NewSingleWaveform(SingleWaveformOpts{
+		Capacity: 5,
 		MinScale: 1000.0,
 	})
 
-	now := time.Now()
-	samples := []tui.Sample{
-		{T: now.Add(-10 * time.Second), V: 500.0},
-		{T: now.Add(-5 * time.Second), V: 3000.0},
-		{T: now, V: 1500.0},
+	for i := 1; i <= 10; i++ {
+		wf.Push(float64(i * 100))
 	}
 
-	wf.UpdateFromTimeSeries(samples, now, 120*time.Second, 10)
-	// Peak is 3000. With 1.25x headroom = 3750 -> NiceCeil = 5000
-	if wf.Scale() != 5000.0 {
-		t.Fatalf("expected scale 5000, got %v", wf.Scale())
+	if wf.Latest() != 1000.0 {
+		t.Fatalf("expected latest 1000, got %v", wf.Latest())
 	}
 
-	spark, tag := wf.RenderSparklineRow(samples, now, 120*time.Second, 40)
-	cleanSpark := ansi.Strip(spark)
-	cleanTag := ansi.Strip(tag)
-	if !strings.HasPrefix(cleanSpark, "[") {
-		t.Fatalf("expected bracketed sparkline, got: %s", cleanSpark)
+	wf.mu.RLock()
+	histLen := len(wf.history)
+	wf.mu.RUnlock()
+	if histLen != 5 {
+		t.Fatalf("expected ring buffer size clamped to capacity 5, got %d", histLen)
 	}
-	if !strings.Contains(cleanTag, "≤5K/s") {
-		t.Fatalf("expected tag with ≤5K/s, got: %s", cleanTag)
+
+	wf.Reset()
+	if wf.Latest() != 0 {
+		t.Fatalf("after Reset(), Latest() = %v, want 0", wf.Latest())
+	}
+	if wf.Scale() != 1000.0 {
+		t.Fatalf("after Reset(), Scale() = %v, want 1000", wf.Scale())
 	}
 }

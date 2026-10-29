@@ -6,8 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **btop-Aligned Network Traffic Waveform Component (`comp_single_waveform.go`)**:
+  - Completely rewrote `comp_single_waveform.go` into a high-frequency streaming ring buffer visualizer matching `btop`'s network monitor architecture (`btop_collect.cpp` & `btop_draw.cpp`).
+  - Removed legacy wall-clock bucket resamplers (`UpdateFromTimeSeries`, `LoadSamples`, `RenderSparklineRow`) in favor of direct rate streaming (`Push(rate)`) sized to `2 * width` points.
+  - Aligned scaling optimizer defaults to `btop`: 1.30x upscale headroom, 10% downscale threshold ratio (`DownRatio = 0.10`), 5-cycle debounce counter (`DownLimit = 5`), and 3.0x downscale decay margin.
+  - Retained `SingleStreamVisualizer` interface with multi-row Braille rendering and bracketed single-row sparkline widget (`RenderSparklineWidget`).
 - **Unified Telemetry & Graph Engine (`de_monitors.go`)**:
   - Centralized all system telemetry, waveform math, meters, and adaptive scaling into `internal/tui/de_monitors.go` as the master engine for Page 1 (`Monitor`).
+  - Implemented `btop` dual-counter auto-scaler model (`max_count[0]` & `max_count[1]`) with rolling 5-sample average (`avg5`), deadband hysteresis (10% to 100%), and fast upscale vs debounced decay.
   - Unified metric floors and ceilings (`NetMinScaleFloor = 100 KB/s`, `DiskMinScaleFloor = 1 MB/s`, `DefaultMaxScale`) so all monitors reference a single source of truth.
   - Promoted `WaveScaler` (headroom, deadband hysteresis, debounced decay) and bidirectional Braille primitives (`BrailleUpCell`, `BrailleDownCell`, `SampleHistory`, `TotalWaveDots`, `ClampDots`) to the core TUI engine, eliminating duplicate math in `comp_single_waveform.go` and `comp_dual_waveform.go`.
   - Cleansed `de_widgets.go` to focus strictly on interactive UI chrome (`ChoiceRows`, `SliderBar`, `Spinner`), removing overlapping telemetry code.

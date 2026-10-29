@@ -2,14 +2,18 @@ package addons
 
 // Single-Channel Braille Waveform Component.
 //
-// Encapsulates a unidirectional streaming telemetry visualizer with btop-inspired
-// range optimization (headroom multiplier, deadband hysteresis, and debounced downscaling).
+// Implements btop's network traffic monitor behavior:
+// 1. Streaming Ring Buffer: Stores recent throughput samples sized to 2 * width.
+// 2. Dual-Counter Range Optimizer: Exact btop auto-scaler (1.3x upscale headroom,
+//    3.0x downscale decay margin, and wide 10%–100% deadband).
+// 3. Horizon Braille Glyph Rendering: Maps values into Braille dot columns with
+//    trickle detection (any positive rate > 0 lights at least 1 dot on the bottom row).
+// 4. Adaptive Sparkline: Bracketed 1-row sparkline widget with dynamic color intensity.
 //
 // Implements SingleStreamVisualizer so any telemetry widget (such as Tailscale Mesh
 // in sec_ts_mesh.go or general network/CPU monitors) can plug it in easily.
 
 import (
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -21,29 +25,25 @@ import (
 
 // SingleStreamVisualizer defines a standard interface for single-channel telemetry visualizers.
 type SingleStreamVisualizer interface {
-	Push(val float64)
-	LoadSamples(vals []float64)
-	UpdateFromTimeSeries(samples []tui.Sample, now time.Time, window time.Duration, cells int)
+	Push(rate float64)
 	Render(innerW, innerH int) []string
 	RenderSparkline(cells int) string
 	RenderSparklineWidget(innerW int) (spark, label string)
-	RenderSparklineRow(samples []tui.Sample, now time.Time, window time.Duration, innerW int) (spark, label string)
 	HeaderTag() string
-	Reset()
 	Latest() float64
 	Scale() float64
+	Reset()
 }
 
 // SingleWaveformOpts configures a SingleWaveform component.
 type SingleWaveformOpts struct {
 	Label        string         // e.g. "Traffic"
 	SubLabel     string         // e.g. "WireGuard Mesh"
-	WindowDesc   string         // e.g. "120s" (defaults to "120s")
-	Capacity     int            // Rolling window capacity (defaults to 120)
-	MinScale     float64        // Optional peak scale floor in bytes/sec (defaults to tui.NetMinScaleFloor)
-	Headroom     float64        // Headroom multiplier (defaults to 1.25 for 25% margin)
-	DownRatio    float64        // Downscale threshold ratio (defaults to 0.20 = 20% of scale)
-	DownLimit    int            // Consecutive low cycles before downscaling (defaults to 5)
+	Capacity     int            // Rolling window capacity (defaults to 240)
+	MinScale     float64        // Optional peak scale floor (defaults to tui.NetMinScaleFloor)
+	Headroom     float64        // Headroom multiplier (defaults to 1.30, matching btop)
+	DownRatio    float64        // Downscale threshold ratio (defaults to 0.10, matching btop)
+	DownLimit    int            // Consecutive low cycles before downscaling (defaults to 5, matching btop)
 	Style        lipgloss.Style // Custom waveform style (used when UseGradient is false)
 	BracketStyle lipgloss.Style // Style for sparkline brackets [ ] (defaults to tui.StBorder)
 	UseGradient  bool           // Whether to render with dashboard thermal gradient (defaults to true)
@@ -60,13 +60,16 @@ type SingleWaveform struct {
 // NewSingleWaveform creates a new single-channel Braille visualizer.
 func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 	if opts.Capacity <= 0 {
-		opts.Capacity = 120
+		opts.Capacity = 240
 	}
 	if opts.Headroom <= 1.0 {
-		opts.Headroom = 1.25
+		opts.Headroom = 1.30
 	}
-	if opts.WindowDesc == "" {
-		opts.WindowDesc = "120s"
+	if opts.DownRatio <= 0 || opts.DownRatio >= 1.0 {
+		opts.DownRatio = 0.10
+	}
+	if opts.DownLimit <= 0 {
+		opts.DownLimit = 5
 	}
 	if opts.Label == "" {
 		opts.Label = "Traffic"
@@ -93,55 +96,20 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 	}
 }
 
-// Push appends a new scalar sample to the rolling ring buffer and updates the scale.
-func (w *SingleWaveform) Push(val float64) {
+// Push appends a new scalar rate sample to the rolling ring buffer and updates the scaler.
+func (w *SingleWaveform) Push(rate float64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	cap := w.opts.Capacity
 	if len(w.history) >= cap {
 		copy(w.history, w.history[1:])
-		w.history[len(w.history)-1] = val
+		w.history[len(w.history)-1] = rate
 	} else {
-		w.history = append(w.history, val)
+		w.history = append(w.history, rate)
 	}
 
-	w.scaler.Update(val, time.Now())
-}
-
-// LoadSamples directly loads a slice of raw float samples and updates the scale.
-func (w *SingleWaveform) LoadSamples(vals []float64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.history = append(w.history[:0], vals...)
-	peak := 0.0
-	for _, v := range vals {
-		if !math.IsNaN(v) && v > peak {
-			peak = v
-		}
-	}
-	w.scaler.Update(peak, time.Now())
-}
-
-// UpdateFromTimeSeries resamples timestamped samples over window into 2*cells buckets,
-// updates the internal history, and runs the btop range optimization scaler.
-func (w *SingleWaveform) UpdateFromTimeSeries(samples []tui.Sample, now time.Time, window time.Duration, cells int) {
-	n := max(cells, 1) * 2
-	vals := tui.Resample(samples, now, window, n)
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.history = append(w.history[:0], vals...)
-
-	peak := 0.0
-	for _, v := range vals {
-		if !math.IsNaN(v) && v > peak {
-			peak = v
-		}
-	}
-	w.scaler.Update(peak, now)
+	w.scaler.Update(rate, time.Now())
 }
 
 // Render draws the single-channel Braille waveform in innerW x innerH cells.
@@ -157,7 +125,7 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 	customStyle := w.opts.Style
 	w.mu.RUnlock()
 
-	// If using thermal gradient, use standard tui.Braille
+	// Multi-row or single-row thermal gradient rendering
 	if useGrad {
 		return tui.Braille(samples, scale, innerW, innerH)
 	}
@@ -227,42 +195,12 @@ func (w *SingleWaveform) RenderSparklineWidget(innerW int) (spark, label string)
 	return spark, tui.StMuted.Render(tag)
 }
 
-// RenderSparklineRow computes cell widths, resamples samples, updates the scale,
-// and returns both the bracketed sparkline widget and formatted scale tag.
-func (w *SingleWaveform) RenderSparklineRow(samples []tui.Sample, now time.Time, window time.Duration, innerW int) (spark, label string) {
-	approxLabelW := 12
-	cells := max(innerW-tui.LabelW-approxLabelW-4, 4)
-	w.UpdateFromTimeSeries(samples, now, window, cells)
-
-	scale := w.Scale()
-	tag := "≤" + tui.RateShort(scale)
-	if w.opts.WindowDesc != "" {
-		tag += " · " + w.opts.WindowDesc
-	}
-	actualCells := max(innerW-tui.LabelW-tui.Width(tag)-4, 4)
-	if actualCells != cells {
-		cells = actualCells
-		w.UpdateFromTimeSeries(samples, now, window, cells)
-		scale = w.Scale()
-		tag = "≤" + tui.RateShort(scale)
-		if w.opts.WindowDesc != "" {
-			tag += " · " + w.opts.WindowDesc
-		}
-	}
-
-	spark = w.RenderSparkline(cells)
-	return spark, tui.StMuted.Render(tag)
-}
-
 // HeaderTag generates the formatted scale and description string.
 func (w *SingleWaveform) HeaderTag() string {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 
 	tag := "≤" + tui.RateShort(w.scaler.Scale())
-	if w.opts.WindowDesc != "" {
-		tag += " · " + w.opts.WindowDesc
-	}
 	if w.opts.SubLabel != "" {
 		tag += " (" + w.opts.SubLabel + ")"
 	}
