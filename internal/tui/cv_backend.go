@@ -124,6 +124,7 @@ const (
 	setPageSectionGap   = "page_section_gap"
 	setSectionGap       = "section_gap"
 	setSectionOptionGap = "section_option_gap"
+	setColorPalette     = "color_palette"
 )
 
 // ---------------------------------------------------------------------------
@@ -511,6 +512,7 @@ var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value st
 	setPageSectionGap:   (*realBackend).applyPageSectionGap,
 	setSectionGap:       (*realBackend).applySectionGap,
 	setSectionOptionGap: (*realBackend).applySectionOptionGap,
+	setColorPalette:     (*realBackend).applyColorPalette,
 }
 
 // SetConfig validates, saves and applies one setting.
@@ -803,6 +805,17 @@ func (b *realBackend) applySectionOptionGap(cfg *Config, _, value string) (strin
 		return "Section-to-option space set to 1 space.", nil
 	}
 	return fmt.Sprintf("Section-to-option space set to %d spaces.", n), nil
+}
+
+func (b *realBackend) applyColorPalette(cfg *Config, _, value string) (string, error) {
+	norm := config.NormalizeColorPalette(value)
+	cfg.ColorPalette = norm
+	if err := saveSettings(cfg); err != nil {
+		return "", err
+	}
+	p := btLookupPalette(norm)
+	btApplyPalette(p)
+	return fmt.Sprintf("Color theme set to %s.", p.Name), nil
 }
 
 // ---------------------------------------------------------------------------

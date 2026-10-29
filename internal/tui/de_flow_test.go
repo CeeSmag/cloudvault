@@ -273,6 +273,7 @@ func TestBTEnterOnEveryAction(t *testing.T) {
 		"17": {modal: btModalTyped},
 		"18": {modal: btModalUploadWorkers},
 		"19": {modal: btModalSectionGap},
+		"20": {modal: btModalColorTheme},
 		"99": {modal: btModalTyped},
 	}
 	for num, exp := range cases {
@@ -1498,7 +1499,7 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 		t.Fatalf("typing 19 landed on [%d], want [19]", got)
 	}
 	plainTheme := btPlain(t, m, 120, 32)
-	for _, want := range []string{"Theme", "Section Gap", "[19]", "[2 spaces]", "[1 option]"} {
+	for _, want := range []string{"Theme", "Section Gap", "[19]", "[2 spaces]", "[2 options]", "Color Theme", "[20]"} {
 		if !strings.Contains(plainTheme, want) {
 			t.Errorf("theme page missing %q: %s", want, plainTheme)
 		}
@@ -1648,5 +1649,87 @@ func TestBTThemePageAndSectionGapSlider(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(frameOptGap[9]), "│   ❯ [19]") { // 1 panel space + 2 option spaces = 3 spaces before ❯
 		t.Errorf("expected 2 extra spaces from top and left inside section on row 9, got %q", ansi.Strip(frameOptGap[9]))
+	}
+}
+
+func TestBTThemePageAndColorThemeModal(t *testing.T) {
+	m, f := newBTTest(t, true)
+	t.Cleanup(func() {
+		m.SetColorPalette("default")
+	})
+	btSize(t, m, 120, 32)
+
+	// Jump to [20] Color Theme on Page 3 (Theme)
+	btGoto(t, m, "20")
+	if m.dashPage != btDashTheme {
+		t.Fatalf("typing 20 did not switch to Theme page, got %d", m.dashPage)
+	}
+	if got := btCurrent(m).num; got != 20 {
+		t.Fatalf("typing 20 landed on [%d], want [20]", got)
+	}
+
+	// Press Enter to open the Color Theme modal
+	btPress(t, m, "enter")
+	if m.modal != btModalColorTheme || m.activeModal == nil {
+		t.Fatalf("enter on [20] did not open color theme modal, got %d", m.modal)
+	}
+
+	modalTxt := btModalText(m, 120, 32)
+	for _, want := range []string{
+		"Color Theme & Palette",
+		"Catppuccin Mocha",
+		"Dracula",
+		"Nord",
+		"CloudVault Teal",
+	} {
+		if !strings.Contains(modalTxt, want) {
+			t.Errorf("color theme modal missing %q: %s", want, modalTxt)
+		}
+	}
+
+	// Test Esc cancellation: modal closes without changing setting
+	btPress(t, m, "esc")
+	if m.modal != btModalNone {
+		t.Fatalf("esc did not close modal: %d", m.modal)
+	}
+
+	// Reopen [20] and press 2 to select Dracula
+	btGoto(t, m, "20")
+	btPress(t, m, "enter", "2")
+	if m.modal != btModalNone {
+		t.Fatalf("pressing 2 did not close modal: %d", m.modal)
+	}
+	if !f.has("set:" + setColorPalette + "=dracula") {
+		t.Fatalf("expected set:%s=dracula call, calls = %v", setColorPalette, f.calls)
+	}
+	if got := m.ColorPalette(); got != "dracula" {
+		t.Errorf("m.ColorPalette() = %q, want 'dracula'", got)
+	}
+	if !strings.Contains(btPlain(t, m, 120, 32), "[Dracula]") {
+		t.Errorf("theme badge did not update to [Dracula]")
+	}
+
+	// Reopen [20] and press 3 to select Nord
+	btPress(t, m, "enter", "3")
+	if !f.has("set:" + setColorPalette + "=nord") {
+		t.Fatalf("expected set:%s=nord call, calls = %v", setColorPalette, f.calls)
+	}
+	if got := m.ColorPalette(); got != "nord" {
+		t.Errorf("m.ColorPalette() = %q, want 'nord'", got)
+	}
+	if !strings.Contains(btPlain(t, m, 120, 32), "[Nord]") {
+		t.Errorf("theme badge did not update to [Nord]")
+	}
+
+	// Reopen [20] and press 1 to select Catppuccin Mocha
+	btPress(t, m, "enter", "1")
+	if !f.has("set:" + setColorPalette + "=catppuccin") {
+		t.Fatalf("expected set:%s=catppuccin call, calls = %v", setColorPalette, f.calls)
+	}
+	if got := m.ColorPalette(); got != "catppuccin" {
+		t.Errorf("m.ColorPalette() = %q, want 'catppuccin'", got)
+	}
+	if !strings.Contains(btPlain(t, m, 120, 32), "[Catppuccin Mocha]") {
+		t.Errorf("theme badge did not update to [Catppuccin Mocha]")
 	}
 }

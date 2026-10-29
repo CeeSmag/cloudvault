@@ -192,6 +192,10 @@ func TestBTEveryModalFitsEverySize(t *testing.T) {
 			btGoto(t, m, "19")
 			btPress(t, m, "enter", "3")
 		},
+		"color-theme": func(m *btModel) {
+			btGoto(t, m, "20")
+			btPress(t, m, "enter")
+		},
 	}
 	for name, open := range openers {
 		for _, populated := range []bool{false, true} {
@@ -612,7 +616,7 @@ func TestBTRegisterAddonExtendsSection(t *testing.T) {
 	m, _ := newBTTest(t, true)
 	triggered := false
 	m.registerAddon("theme", btItem{
-		num:   20,
+		num:   21,
 		label: "Custom Accent Plugin",
 		badge: func(*btModel) string { return stGreen.Render("[Plugin]") },
 		run: func(m *btModel) tea.Cmd {
@@ -622,20 +626,20 @@ func TestBTRegisterAddonExtendsSection(t *testing.T) {
 	})
 
 	sec := m.section("theme")
-	if len(sec.items) != 2 {
-		t.Fatalf("themeSection items = %d, want 2", len(sec.items))
+	if len(sec.items) != 3 {
+		t.Fatalf("themeSection items = %d, want 3", len(sec.items))
 	}
-	if !strings.Contains(ansi.Strip(sec.badge), "[2 options]") {
-		t.Fatalf("themeSection badge = %q, want [2 options]", ansi.Strip(sec.badge))
+	if !strings.Contains(ansi.Strip(sec.badge), "[3 options]") {
+		t.Fatalf("themeSection badge = %q, want [3 options]", ansi.Strip(sec.badge))
 	}
 
-	// Typing "20" then Enter from anywhere on the dashboard jumps to Theme and activates the add-on.
-	btPress(t, m, "2", "0", "enter")
+	// Typing "21" then Enter from anywhere on the dashboard jumps to Theme and activates the add-on.
+	btPress(t, m, "2", "1", "enter")
 	if m.dashPage != btDashTheme {
 		t.Fatalf("dashPage = %v, want btDashTheme", m.dashPage)
 	}
 	if !triggered {
-		t.Fatal("expected add-on option [20] run callback to be triggered on Enter")
+		t.Fatal("expected add-on option [21] run callback to be triggered on Enter")
 	}
 }
 

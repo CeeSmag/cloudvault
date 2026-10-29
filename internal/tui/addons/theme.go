@@ -14,11 +14,16 @@ func init() {
 	})
 }
 
-type SectionGapModal = universal.SectionGapModal
+type (
+	SectionGapModal = universal.SectionGapModal
+	ColorThemeModal = universal.ColorThemeModal
+)
 
 var (
 	BuildThemeSection = universal.BuildThemeSection
 	ThemeOptions      = universal.ThemeOptions
 	SectionGapBadge   = universal.SectionGapBadge
 	OpenSectionGap    = universal.OpenSectionGap
+	ColorThemeBadge   = universal.ColorThemeBadge
+	OpenColorTheme    = universal.OpenColorTheme
 )

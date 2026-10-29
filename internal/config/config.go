@@ -122,10 +122,40 @@ type Config struct {
 	SectionGap *int `json:"section_gap,omitempty"`
 	// SectionOptionGap is the horizontal space between a section border and its options/add-ons (0..6, default 0).
 	SectionOptionGap *int `json:"section_option_gap,omitempty"`
+	// ColorPalette is the color theme for the dashboard ("default", "catppuccin", "dracula", "nord").
+	ColorPalette string `json:"color_palette,omitempty"`
 }
 
 // DefaultRescanMinutes is the default of Config.RescanMinutes.
 const DefaultRescanMinutes = 5
+
+// Dashboard color theme constants.
+const (
+	DefaultColorPalette = "default"
+	PaletteDefault      = "default"
+	PaletteCatppuccin   = "catppuccin"
+	PaletteDracula      = "dracula"
+	PaletteNord         = "nord"
+)
+
+// NormalizeColorPalette returns a valid palette identifier, defaulting to "default".
+func NormalizeColorPalette(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case PaletteCatppuccin, "mocha", "catppuccin-mocha":
+		return PaletteCatppuccin
+	case PaletteDracula:
+		return PaletteDracula
+	case PaletteNord:
+		return PaletteNord
+	default:
+		return PaletteDefault
+	}
+}
+
+// EffectiveColorPalette returns the configured color palette.
+func (c Config) EffectiveColorPalette() string {
+	return NormalizeColorPalette(c.ColorPalette)
+}
 
 // Theme spacing bounds and defaults for the dashboard.
 const (

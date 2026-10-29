@@ -38,6 +38,7 @@ type (
 	DiagSnapshot    = diagSnapshot
 	TSServiceStatus = tsServiceStatus
 	Sample          = tsSample
+	ColorPalette    = btColorPalette
 )
 
 // View constants.
@@ -75,6 +76,7 @@ const (
 	ModalStorage       = btModalStorage
 	ModalUploadWorkers = btModalUploadWorkers
 	ModalSectionGap    = btModalSectionGap
+	ModalColorTheme    = btModalColorTheme
 	ModalNotice        = btModalKind(20)
 )
 
@@ -144,6 +146,7 @@ const (
 	SetPageSectionGap   = setPageSectionGap
 	SetSectionGap       = setSectionGap
 	SetSectionOptionGap = setSectionOptionGap
+	SetColorPalette     = setColorPalette
 	SetTSKey            = setTSKey
 	SetTSKeyReplace     = setTSKeyReplace
 	SetTSHostname       = setTSHostname
@@ -252,6 +255,41 @@ func (m *btModel) SetSectionGap(val int) {
 func (m *btModel) SetSectionOptionGap(val int) {
 	m.cfg.SectionOptionGap = intPtr(val)
 	btSectionOptionGap = val
+}
+
+// ColorPalettes returns all registered terminal color palettes.
+func ColorPalettes() []ColorPalette {
+	return append([]ColorPalette(nil), btAllPalettes...)
+}
+
+// LookupColorPalette resolves a palette ID to its definition, defaulting to CloudVault Teal.
+func LookupColorPalette(id string) ColorPalette {
+	return btLookupPalette(id)
+}
+
+// ApplyColorPalette applies a palette globally by ID.
+func ApplyColorPalette(id string) {
+	btApplyPalette(btLookupPalette(id))
+}
+
+// PaletteSwatch renders a bracketed preview swatch of a palette.
+func PaletteSwatch(p ColorPalette) string {
+	return btPaletteSwatch(p)
+}
+
+// ColorPalette returns the active color palette ID.
+func (m *btModel) ColorPalette() string {
+	if m.cfg.ColorPalette == "" {
+		return btPaletteDefault.ID
+	}
+	return m.cfg.ColorPalette
+}
+
+// SetColorPalette updates the model's configured palette and applies it immediately.
+func (m *btModel) SetColorPalette(id string) {
+	p := btLookupPalette(id)
+	m.cfg.ColorPalette = p.ID
+	btApplyPalette(p)
 }
 
 // ModalWidth picks a pop-up width up to want that fits inside cols with a margin.

@@ -58,6 +58,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		setTSKey:         "tskey-auth-example",
 		setListen:        "127.0.0.1:2",
 		setSectionGap:    "4",
+		setColorPalette:  "dracula",
 	}
 	for key, value := range ok {
 		msg, err := b.SetConfig(key, value)
@@ -68,7 +69,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 	got := loadConfig()
 	if got.MasterPassword != "a" || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
 		got.TailscaleHostname != "cloudvault-office-pc" || got.TailscaleAuthKey != "tskey-auth-example" || !got.TailscaleEnabled ||
-		got.ListenAddr != "127.0.0.1:2" {
+		got.ListenAddr != "127.0.0.1:2" || got.ColorPalette != "dracula" {
 		t.Fatalf("saved: %+v", got)
 	}
 	if b.Config().TailscaleHostname != "cloudvault-office-pc" {

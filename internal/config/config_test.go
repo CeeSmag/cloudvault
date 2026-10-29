@@ -237,3 +237,29 @@ func TestSectionGapDefaultAndPersistence(t *testing.T) {
 		t.Fatalf("section_gap: 99 clamped to %d, want %d", got, MaxSectionGap)
 	}
 }
+
+func TestColorPaletteNormalizeAndEffective(t *testing.T) {
+	cases := map[string]string{
+		"":                 PaletteDefault,
+		"  ":               PaletteDefault,
+		"unknown":          PaletteDefault,
+		"catppuccin":       PaletteCatppuccin,
+		"mocha":            PaletteCatppuccin,
+		"catppuccin-mocha": PaletteCatppuccin,
+		"Catppuccin":       PaletteCatppuccin,
+		"dracula":          PaletteDracula,
+		"DRACULA":          PaletteDracula,
+		"nord":             PaletteNord,
+		"Nord":             PaletteNord,
+	}
+	for in, want := range cases {
+		if got := NormalizeColorPalette(in); got != want {
+			t.Errorf("NormalizeColorPalette(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	cfg := Config{ColorPalette: "Dracula"}
+	if got := cfg.EffectiveColorPalette(); got != PaletteDracula {
+		t.Errorf("EffectiveColorPalette() = %q, want %q", got, PaletteDracula)
+	}
+}

@@ -177,6 +177,12 @@ func (f *btFake) SetConfig(key, value string) (string, error) {
 			f.mu.Unlock()
 			btSectionOptionGap = n
 		}
+	case setColorPalette:
+		norm := config.NormalizeColorPalette(value)
+		f.mu.Lock()
+		f.cfg.ColorPalette = norm
+		f.mu.Unlock()
+		btApplyPalette(btLookupPalette(norm))
 	}
 	return "Saved " + key + ".", nil
 }

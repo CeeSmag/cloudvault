@@ -40,7 +40,15 @@ func BuildThemeSection(_ *tui.Model) tui.Section {
 func ThemeOptions() []tui.Item {
 	return []tui.Item{
 		tui.NewItem(19, "Section Gap", SectionGapBadge, OpenSectionGap),
+		tui.NewItem(20, "Color Theme", ColorThemeBadge, OpenColorTheme),
 	}
+}
+
+// ColorThemeBadge shows the active color palette name on the Theme page.
+func ColorThemeBadge(m *tui.Model) string {
+	paletteID := m.ColorPalette()
+	p := tui.LookupColorPalette(paletteID)
+	return tui.StWhite.Render("[" + p.Name + "]")
 }
 
 func formatSpaceCount(n int) string {
@@ -285,4 +293,92 @@ func (s *SectionGapModal) Render(m *tui.Model, cols, rows int) []string {
 	defHint := fmt.Sprintf("Default (%d)", spec.defVal)
 	body = append(body, "", tui.Trunc(tui.StMuted.Render("←→")+" Slide    "+tui.StMuted.Render("r")+" "+defHint+"    "+tui.StMuted.Render("Enter")+" Save    "+tui.StMuted.Render("b")+" Back    "+tui.StMuted.Render("Esc")+" Cancel", inner))
 	return tui.ClipHeight(tui.Popup(spec.title, topBadge, w, body), rows)
+}
+
+// ColorThemeModal is the pop-up modal for [20] Color Theme:
+// lets the user select from popular terminal color palettes (Catppuccin Mocha, Dracula, Nord, CloudVault Teal).
+type ColorThemeModal struct {
+	Cursor int // index into tui.ColorPalettes()
+}
+
+func (c *ColorThemeModal) Kind() tui.ModalKind { return tui.ModalColorTheme }
+
+// OpenColorTheme opens the [20] Color Theme pop-up modal.
+func OpenColorTheme(m *tui.Model) tea.Cmd {
+	palettes := tui.ColorPalettes()
+	cur := 0
+	activeID := m.ColorPalette()
+	for i, p := range palettes {
+		if p.ID == activeID {
+			cur = i
+			break
+		}
+	}
+	m.OpenModal(&ColorThemeModal{Cursor: cur})
+	return nil
+}
+
+// HandleKey handles keyboard selection in the Color Theme modal.
+func (c *ColorThemeModal) HandleKey(m *tui.Model, msg tea.KeyPressMsg) tea.Cmd {
+	key := tui.KeyName(msg)
+	palettes := tui.ColorPalettes()
+	n := len(palettes)
+	if n == 0 {
+		m.CloseModal()
+		return nil
+	}
+
+	applyChoice := func(idx int) tea.Cmd {
+		idx = min(max(idx, 0), n-1)
+		chosen := palettes[idx]
+		m.CloseModal()
+		m.SetColorPalette(chosen.ID)
+		return m.Set(tui.SetColorPalette, chosen.ID)
+	}
+
+	switch key {
+	case "up", "k", "shift+tab":
+		c.Cursor = (c.Cursor - 1 + n) % n
+	case "down", "j", "tab":
+		c.Cursor = (c.Cursor + 1) % n
+	case "1", "2", "3", "4":
+		idx := int(key[0] - '1')
+		if idx >= 0 && idx < n {
+			return applyChoice(idx)
+		}
+	case "enter", "space":
+		return applyChoice(c.Cursor)
+	case "esc", "q":
+		m.CloseModal()
+	}
+	return nil
+}
+
+// Render renders the Color Theme pop-up with color swatches and vibe descriptions.
+func (c *ColorThemeModal) Render(m *tui.Model, cols, rows int) []string {
+	w := tui.ModalWidth(cols, 74)
+	inner := max(w-4, 1)
+
+	palettes := tui.ColorPalettes()
+	activeID := m.ColorPalette()
+	activePalette := tui.LookupColorPalette(activeID)
+
+	topBadge := tui.StGreen.Render(activePalette.Name)
+	body := tui.Wrap("Choose a terminal color palette for the dashboard (updates immediately):", inner)
+	body = append(body, "")
+
+	for i, p := range palettes {
+		swatch := tui.PaletteSwatch(p)
+		badge := swatch
+		if p.ID == activeID {
+			badge += " " + tui.StGreen.Render("[Active]")
+		}
+		body = append(body, tui.ChoiceRows(i+1, p.Name, badge, p.Vibe, inner, i == c.Cursor)...)
+		if i < len(palettes)-1 {
+			body = append(body, "")
+		}
+	}
+
+	body = append(body, "", tui.Trunc(tui.StMuted.Render("↑↓")+" Move    "+tui.StMuted.Render("1-4/Enter")+" Apply Theme    "+tui.StMuted.Render("Esc")+" Cancel", inner))
+	return tui.ClipHeight(tui.Popup("Color Theme & Palette", topBadge, w, body), rows)
 }

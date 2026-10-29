@@ -139,3 +139,26 @@ func TestTSMeshSparklineBounds(t *testing.T) {
 		t.Errorf("Braille(..., 1, 1) returned %d rows, want 1", len(spark))
 	}
 }
+
+func TestThemeOptionsIncludesColorTheme(t *testing.T) {
+	opts := ThemeOptions()
+	if len(opts) != 2 {
+		t.Fatalf("expected 2 theme options, got %d", len(opts))
+	}
+	hasColorTheme := false
+	for _, it := range opts {
+		if it.Num() == 20 && it.Label() == "Color Theme" {
+			hasColorTheme = true
+		}
+	}
+	if !hasColorTheme {
+		t.Error("option [20] Color Theme not found in ThemeOptions()")
+	}
+}
+
+func TestColorThemeModalKind(t *testing.T) {
+	modal := &ColorThemeModal{Cursor: 0}
+	if modal.Kind() != tui.ModalColorTheme {
+		t.Errorf("modal.Kind() = %v, want ModalColorTheme", modal.Kind())
+	}
+}

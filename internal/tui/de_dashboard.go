@@ -63,6 +63,7 @@ const (
 	btModalStorage
 	btModalUploadWorkers
 	btModalSectionGap
+	btModalColorTheme
 )
 
 // btExitKind is what the caller should do once the program has quit.
@@ -311,6 +312,9 @@ func (m *btModel) sync() {
 	}
 	if m.cfg.SectionOptionGap != nil {
 		btSectionOptionGap = m.cfg.EffectiveSectionOptionGap()
+	}
+	if m.cfg.ColorPalette != "" {
+		btApplyPalette(btLookupPalette(m.cfg.ColorPalette))
 	}
 }
 
