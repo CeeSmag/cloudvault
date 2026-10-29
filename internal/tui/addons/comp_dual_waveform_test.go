@@ -5,6 +5,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"cloudvault/internal/tui"
 )
 
 func TestDualWaveformPushAndCapacity(t *testing.T) {
@@ -75,9 +77,9 @@ func TestBrailleDownCell(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		got := brailleDownCell(c.l, c.r)
+		got := tui.BrailleDownCell(c.l, c.r)
 		if got != c.want {
-			t.Errorf("brailleDownCell(%d, %d) = %U (%c), want %U (%c)",
+			t.Errorf("BrailleDownCell(%d, %d) = %U (%c), want %U (%c)",
 				c.l, c.r, got, got, c.want, c.want)
 		}
 	}

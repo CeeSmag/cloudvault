@@ -37,7 +37,7 @@ type DualWaveformOpts struct {
 	TopLabel    string         // Label for top stream (e.g. "Read" or "RX")
 	BottomLabel string         // Label for bottom stream (e.g. "Write" or "TX")
 	Capacity    int            // Rolling window sample capacity (defaults to 120)
-	MinScale    float64        // Minimum peak scale floor in bytes/sec (defaults to 1MB/s)
+	MinScale    float64        // Minimum peak scale floor in bytes/sec (defaults to tui.DiskMinScaleFloor = 1MB/s)
 	Headroom    float64        // Headroom multiplier (defaults to 1.25)
 	TopStyle    lipgloss.Style // Style for top waveform (defaults to tui.StGreen)
 	BottomStyle lipgloss.Style // Style for bottom waveform (defaults to tui.StCyan)
@@ -50,7 +50,7 @@ type DualWaveform struct {
 	opts          DualWaveformOpts
 	topHistory    []float64
 	bottomHistory []float64
-	scaler        *WaveScaler
+	scaler        *tui.WaveScaler
 }
 
 // NewDualWaveform creates a new mirrored dual-stream Braille visualizer.
@@ -59,7 +59,7 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 		opts.Capacity = 120
 	}
 	if opts.MinScale <= 0 {
-		opts.MinScale = 1024 * 1024 // 1 MB/s
+		opts.MinScale = tui.DiskMinScaleFloor
 	}
 	if opts.Headroom <= 1.0 {
 		opts.Headroom = 1.25
@@ -79,7 +79,7 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 	if opts.AxisStyle.GetForeground() == nil {
 		opts.AxisStyle = tui.StBorder
 	}
-	scaler := NewWaveScaler(WaveScalerOpts{
+	scaler := tui.NewWaveScaler(tui.WaveScalerOpts{
 		MinScale: opts.MinScale,
 		Headroom: opts.Headroom,
 	})
@@ -156,64 +156,6 @@ func (w *DualWaveform) computeScale() float64 {
 	return w.scaler.Update(peak, time.Now())
 }
 
-// sampleHistory extracts and right-aligns the newest 2*w samples, padding the left with 0.
-func sampleHistory(hist []float64, count int) []float64 {
-	out := make([]float64, count)
-	if len(hist) == 0 || count <= 0 {
-		return out
-	}
-	if len(hist) >= count {
-		copy(out, hist[len(hist)-count:])
-	} else {
-		copy(out[count-len(hist):], hist)
-	}
-	return out
-}
-
-// totalDots maps a value v onto totalAvailableDots (1 dot minimum for non-zero values).
-func totalWaveDots(v, scale float64, totalAvailableDots int) int {
-	if math.IsNaN(v) || v <= 0 || scale <= 0 || totalAvailableDots <= 0 {
-		return 0
-	}
-	frac := math.Min(1, v/scale)
-	d := int(frac*float64(totalAvailableDots) + 0.5)
-	if d < 1 && v > 0 {
-		d = 1
-	}
-	return min(d, totalAvailableDots)
-}
-
-func clampDots(n int) int {
-	if n < 0 {
-		return 0
-	}
-	if n > 4 {
-		return 4
-	}
-	return n
-}
-
-// brailleDownCell returns the braille rune for a pair of columns filled from top downwards:
-// left gets l dots (0..4), right gets r dots (0..4).
-func brailleDownCell(l, r int) rune {
-	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows 0..3 (top to bottom)
-	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows 0..3 (top to bottom)
-
-	cl := clampDots(l)
-	cr := clampDots(r)
-	if cl == 0 && cr == 0 {
-		return ' '
-	}
-	var mask rune
-	for i := 0; i < cl; i++ {
-		mask |= leftBits[i]
-	}
-	for i := 0; i < cr; i++ {
-		mask |= rightBits[i]
-	}
-	return 0x2800 + mask
-}
-
 // buildDivider constructs a centered baseline divider row of exact visual width w.
 func buildDivider(w int, topLabel, bottomLabel string, scale float64, topSt, bottomSt, axisSt lipgloss.Style) string {
 	topTag := "▲ " + topLabel
@@ -262,8 +204,8 @@ func (w *DualWaveform) Render(innerW, innerH int) []string {
 
 	w.mu.RLock()
 	scale := w.computeScale()
-	topSamples := sampleHistory(w.topHistory, 2*innerW)
-	bottomSamples := sampleHistory(w.bottomHistory, 2*innerW)
+	topSamples := tui.SampleHistory(w.topHistory, 2*innerW)
+	bottomSamples := tui.SampleHistory(w.bottomHistory, 2*innerW)
 	w.mu.RUnlock()
 
 	// Single row fallback
@@ -298,7 +240,7 @@ func (w *DualWaveform) Render(innerW, innerH int) []string {
 func (w *DualWaveform) renderTopChannel(samples []float64, scale float64, width, height int) []string {
 	dots := make([]int, len(samples))
 	for i, v := range samples {
-		dots[i] = totalWaveDots(v, scale, height*4)
+		dots[i] = tui.TotalWaveDots(v, scale, height*4)
 	}
 
 	rows := make([]string, 0, height)
@@ -306,8 +248,8 @@ func (w *DualWaveform) renderTopChannel(samples []float64, scale float64, width,
 		dotsBelow := (height - 1 - row) * 4
 		var sb strings.Builder
 		for col := 0; col < width; col++ {
-			l := clampDots(dots[2*col] - dotsBelow)
-			r := clampDots(dots[2*col+1] - dotsBelow)
+			l := tui.ClampDots(dots[2*col] - dotsBelow)
+			r := tui.ClampDots(dots[2*col+1] - dotsBelow)
 			sb.WriteRune(tui.BrailleCell(l, r))
 		}
 		rows = append(rows, w.opts.TopStyle.Render(sb.String()))
@@ -319,7 +261,7 @@ func (w *DualWaveform) renderTopChannel(samples []float64, scale float64, width,
 func (w *DualWaveform) renderBottomChannel(samples []float64, scale float64, width, height int) []string {
 	dots := make([]int, len(samples))
 	for i, v := range samples {
-		dots[i] = totalWaveDots(v, scale, height*4)
+		dots[i] = tui.TotalWaveDots(v, scale, height*4)
 	}
 
 	rows := make([]string, 0, height)
@@ -327,9 +269,9 @@ func (w *DualWaveform) renderBottomChannel(samples []float64, scale float64, wid
 		dotsAbove := row * 4
 		var sb strings.Builder
 		for col := 0; col < width; col++ {
-			l := clampDots(dots[2*col] - dotsAbove)
-			r := clampDots(dots[2*col+1] - dotsAbove)
-			sb.WriteRune(brailleDownCell(l, r))
+			l := tui.ClampDots(dots[2*col] - dotsAbove)
+			r := tui.ClampDots(dots[2*col+1] - dotsAbove)
+			sb.WriteRune(tui.BrailleDownCell(l, r))
 		}
 		rows = append(rows, w.opts.BottomStyle.Render(sb.String()))
 	}

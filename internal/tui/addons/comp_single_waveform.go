@@ -40,7 +40,7 @@ type SingleWaveformOpts struct {
 	SubLabel     string         // e.g. "WireGuard Mesh"
 	WindowDesc   string         // e.g. "120s" (defaults to "120s")
 	Capacity     int            // Rolling window capacity (defaults to 120)
-	MinScale     float64        // Minimum peak scale floor in bytes/sec (defaults to 1000.0)
+	MinScale     float64        // Minimum peak scale floor in bytes/sec (defaults to tui.NetMinScaleFloor = 1000.0)
 	Headroom     float64        // Headroom multiplier (defaults to 1.25 for 25% margin)
 	DownRatio    float64        // Downscale threshold ratio (defaults to 0.20 = 20% of scale)
 	DownLimit    int            // Consecutive low cycles before downscaling (defaults to 5)
@@ -54,16 +54,13 @@ type SingleWaveform struct {
 	mu      sync.RWMutex
 	opts    SingleWaveformOpts
 	history []float64
-	scaler  *WaveScaler
+	scaler  *tui.WaveScaler
 }
 
 // NewSingleWaveform creates a new single-channel Braille visualizer.
 func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 	if opts.Capacity <= 0 {
 		opts.Capacity = 120
-	}
-	if opts.MinScale <= 0 {
-		opts.MinScale = 1000.0
 	}
 	if opts.Headroom <= 1.0 {
 		opts.Headroom = 1.25
@@ -82,7 +79,7 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 		opts.UseGradient = true
 	}
 
-	scaler := NewWaveScaler(WaveScalerOpts{
+	scaler := tui.NewWaveScaler(tui.WaveScalerOpts{
 		MinScale:  opts.MinScale,
 		Headroom:  opts.Headroom,
 		DownRatio: opts.DownRatio,
@@ -154,7 +151,7 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 	}
 
 	w.mu.RLock()
-	samples := sampleHistory(w.history, 2*innerW)
+	samples := tui.SampleHistory(w.history, 2*innerW)
 	scale := w.scaler.Scale()
 	useGrad := w.opts.UseGradient
 	customStyle := w.opts.Style
@@ -180,7 +177,7 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 	// Multi-row solid color rendering
 	dots := make([]int, len(samples))
 	for i, v := range samples {
-		dots[i] = totalWaveDots(v, scale, innerH*4)
+		dots[i] = tui.TotalWaveDots(v, scale, innerH*4)
 	}
 
 	rows := make([]string, 0, innerH)
@@ -188,8 +185,8 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 		dotsBelow := (innerH - 1 - row) * 4
 		var sb strings.Builder
 		for col := 0; col < innerW; col++ {
-			l := clampDots(dots[2*col] - dotsBelow)
-			r := clampDots(dots[2*col+1] - dotsBelow)
+			l := tui.ClampDots(dots[2*col] - dotsBelow)
+			r := tui.ClampDots(dots[2*col+1] - dotsBelow)
 			sb.WriteRune(tui.BrailleCell(l, r))
 		}
 		rows = append(rows, customStyle.Render(sb.String()))
@@ -204,7 +201,7 @@ func (w *SingleWaveform) RenderSparkline(cells int) string {
 	}
 
 	w.mu.RLock()
-	samples := sampleHistory(w.history, 2*cells)
+	samples := tui.SampleHistory(w.history, 2*cells)
 	scale := w.scaler.Scale()
 	bracketSt := w.opts.BracketStyle
 	w.mu.RUnlock()

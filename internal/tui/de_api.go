@@ -39,6 +39,8 @@ type (
 	TSServiceStatus = tsServiceStatus
 	Sample          = tsSample
 	ColorPalette    = btColorPalette
+	WaveScaler      = btWaveScaler
+	WaveScalerOpts  = btWaveScalerOpts
 )
 
 // View constants.
@@ -176,39 +178,45 @@ var (
 
 // Exported text, panel, and widget helpers.
 var (
-	Width       = btWidth
-	Trunc       = btTrunc
-	Pad         = btPad
-	Fit         = btFit
-	Center      = btCenter
-	Wrap        = btWrap
-	Slice       = btSlice
-	LogRows     = btLogRows
-	Panel       = btPanel
-	PanelRule   = btPanelRule
-	Divider     = btDivider
-	VStack      = btVStack
-	HJoin       = btHJoin
-	Frame       = btFrame
-	ClipHeight  = btClipHeight
-	Bytes       = btBytes
-	KeyName     = btKeyName
-	OneLine     = btOneLine
-	OnOff       = btOnOff
-	StateBadge  = btState
-	CountBadge  = btCount
-	Row         = btRow
-	ChoiceRows  = btChoiceRows
-	SliderBar   = btSliderBar
-	Meter       = btMeter
-	MeterWidth  = btMeterWidth
-	Braille     = btBraille
-	BrailleCell = btBrailleCell
-	Rate        = btRate
-	RateShort   = btRateShort
-	GraphScale  = btGraphScale
-	Resample    = btResample
-	GraphRows   = btGraphRows
+	Width           = btWidth
+	Trunc           = btTrunc
+	Pad             = btPad
+	Fit             = btFit
+	Center          = btCenter
+	Wrap            = btWrap
+	Slice           = btSlice
+	LogRows         = btLogRows
+	Panel           = btPanel
+	PanelRule       = btPanelRule
+	Divider         = btDivider
+	VStack          = btVStack
+	HJoin           = btHJoin
+	Frame           = btFrame
+	ClipHeight      = btClipHeight
+	Bytes           = btBytes
+	KeyName         = btKeyName
+	OneLine         = btOneLine
+	OnOff           = btOnOff
+	StateBadge      = btState
+	CountBadge      = btCount
+	Row             = btRow
+	ChoiceRows      = btChoiceRows
+	SliderBar       = btSliderBar
+	Meter           = btMeter
+	MeterWidth      = btMeterWidth
+	Braille         = btBraille
+	BrailleCell     = btBrailleCell
+	BrailleUpCell   = btBrailleCell
+	BrailleDownCell = btBrailleDownCell
+	ClampDots       = btClampDots
+	TotalWaveDots   = btTotalWaveDots
+	SampleHistory   = btSampleHistory
+	Rate            = btRate
+	RateShort       = btRateShort
+	GraphScale      = btGraphScale
+	Resample        = btResample
+	GraphRows       = btGraphRows
+	NewWaveScaler   = btNewWaveScaler
 )
 
 // MenuSubView is an embeddable base struct for menu-driven SubView implementations

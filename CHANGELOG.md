@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Unified Telemetry & Graph Engine (`de_monitors.go`)**:
+  - Centralized all system telemetry, waveform math, meters, and adaptive scaling into `internal/tui/de_monitors.go` as the master engine for Page 1 (`Monitor`).
+  - Unified metric floors and ceilings (`NetMinScaleFloor = 1000.0`, `DiskMinScaleFloor = 1024 * 1024`, `DefaultMaxScale`) so all monitors reference a single source of truth.
+  - Promoted `WaveScaler` (headroom, deadband hysteresis, debounced decay) and bidirectional Braille primitives (`BrailleUpCell`, `BrailleDownCell`, `SampleHistory`, `TotalWaveDots`, `ClampDots`) to the core TUI engine, eliminating duplicate math in `comp_single_waveform.go` and `comp_dual_waveform.go`.
+  - Cleansed `de_widgets.go` to focus strictly on interactive UI chrome (`ChoiceRows`, `SliderBar`, `Spinner`), removing overlapping telemetry code.
 - **Tailscale Mesh Traffic Wave Synchronization**:
   - Synchronized `sec_ts_mesh.go` Traffic waveform directly with the dashboard universal refresh rate (`RegisterTickHook`), pushing real-time bandwidth (`RxRate + TxRate`) on every tick matching the `sec_disk_io.go` streaming architecture.
   - Replaced the 120-second historical resampler with streaming ring buffer rendering via `tsWaveform.Render` and `tsWaveform.RenderSparklineWidget`.

@@ -1,0 +1,169 @@
+package tui
+
+import (
+	"testing"
+	"time"
+)
+
+func TestWaveScaler_HeadroomAndUpscale(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale: 1000.0,
+		Headroom: 1.25,
+	})
+
+	if got := scaler.Scale(); got != 1000.0 {
+		t.Fatalf("expected initial scale 1000, got %v", got)
+	}
+
+	// Peak of 1,800 B/s. With 1.25x headroom: 1800 * 1.25 = 2250 -> NiceCeil = 5000
+	scale := scaler.Update(1800, time.Time{})
+	if scale != 5000.0 {
+		t.Errorf("expected upscale to 5000 B/s with headroom, got %v", scale)
+	}
+
+	// Peak of 40,000 B/s. With 1.25x headroom: 40000 * 1.25 = 50000 -> NiceCeil = 50000
+	scale = scaler.Update(40000, time.Time{})
+	if scale != 50000.0 {
+		t.Errorf("expected upscale to 50000 B/s, got %v", scale)
+	}
+}
+
+func TestWaveScaler_DeadbandHysteresis(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale:  1000.0,
+		Headroom:  1.25,
+		DownRatio: 0.20, // 20%
+		DownLimit: 5,
+	})
+
+	now := time.Now()
+	// Set initial high scale: 50,000 B/s
+	scaler.Update(40000, now)
+
+	// Traffic fluctuates within deadband (between 20% = 10,000 and 100% = 50,000)
+	// E.g. drops to 25,000 B/s -> scale should remain firmly at 50,000
+	for i := 0; i < 10; i++ {
+		now = now.Add(time.Second)
+		scale := scaler.Update(25000, now)
+		if scale != 50000.0 {
+			t.Fatalf("iteration %d: scale should remain stable at 50000 inside deadband, got %v", i, scale)
+		}
+	}
+}
+
+func TestWaveScaler_DebouncedDownscale(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale:  1000.0,
+		Headroom:  1.25,
+		DownRatio: 0.20, // 20%
+		DownLimit: 5,
+	})
+
+	now := time.Now()
+	// Set initial scale to 50,000 B/s
+	scaler.Update(40000, now)
+
+	// Throughput collapses to 1,000 B/s (< 10,000 threshold)
+	// For ticks 1 to 4, scale should still be held at 50,000
+	for i := 1; i <= 4; i++ {
+		now = now.Add(time.Second)
+		scale := scaler.Update(1000, now)
+		if scale != 50000.0 {
+			t.Fatalf("tick %d: scale should hold at 50000 during debounce, got %v", i, scale)
+		}
+	}
+
+	// Tick 5: downscale triggers!
+	// 1000 * 1.5 = 1500 -> NiceCeil = 2000
+	now = now.Add(time.Second)
+	scale := scaler.Update(1000, now)
+	if scale != 2000.0 {
+		t.Fatalf("tick 5: scale should downscale to 2000, got %v", scale)
+	}
+}
+
+func TestWaveScaler_MaxScaleCeiling(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale: 1000.0,
+		MaxScale: 20000.0, // 20 KB/s ceiling clamp
+		Headroom: 1.25,
+	})
+
+	// Burst of 100,000 B/s -> should be clamped to 20,000
+	scale := scaler.Update(100000, time.Time{})
+	if scale != 20000.0 {
+		t.Fatalf("expected scale clamped to MaxScale 20000, got %v", scale)
+	}
+}
+
+func TestWaveScaler_Reset(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{MinScale: 1000.0})
+	scaler.Update(50000, time.Time{})
+	if scaler.Scale() <= 1000.0 {
+		t.Fatal("expected scale > 1000")
+	}
+
+	scaler.Reset()
+	if got := scaler.Scale(); got != 1000.0 {
+		t.Fatalf("expected reset to 1000, got %v", got)
+	}
+}
+
+func TestBrailleDownCell(t *testing.T) {
+	cases := []struct {
+		l, r int
+		want rune
+	}{
+		{0, 0, ' '},
+		{1, 0, '\u2801'}, // dot 1
+		{2, 0, '\u2803'}, // dots 1, 2
+		{3, 0, '\u2807'}, // dots 1, 2, 3
+		{4, 0, '\u2847'}, // dots 1, 2, 3, 7
+		{0, 1, '\u2808'}, // dot 4
+		{0, 2, '\u2818'}, // dots 4, 5
+		{0, 3, '\u2838'}, // dots 4, 5, 6
+		{0, 4, '\u28b8'}, // dots 4, 5, 6, 8
+		{4, 4, '\u28ff'}, // full cell (all 8 dots)
+	}
+	for _, tc := range cases {
+		got := btBrailleDownCell(tc.l, tc.r)
+		if got != tc.want {
+			t.Errorf("btBrailleDownCell(%d, %d) = %q, want %q", tc.l, tc.r, got, tc.want)
+		}
+	}
+}
+
+func TestSampleHistory(t *testing.T) {
+	// Pad left with 0
+	hist := []float64{10, 20}
+	got := btSampleHistory(hist, 5)
+	if len(got) != 5 || got[0] != 0 || got[1] != 0 || got[2] != 0 || got[3] != 10 || got[4] != 20 {
+		t.Fatalf("expected left-zero padded [0 0 0 10 20], got %v", got)
+	}
+
+	// Trim oldest
+	hist2 := []float64{1, 2, 3, 4, 5, 6}
+	got2 := btSampleHistory(hist2, 3)
+	if len(got2) != 3 || got2[0] != 4 || got2[1] != 5 || got2[2] != 6 {
+		t.Fatalf("expected rightmost [4 5 6], got %v", got2)
+	}
+}
+
+func TestTotalWaveDots(t *testing.T) {
+	// Zero/negative gives 0
+	if got := btTotalWaveDots(0, 1000, 8); got != 0 {
+		t.Errorf("expected 0 dots for 0 value, got %d", got)
+	}
+	// Tiny positive gives at least 1 dot (trickle floor)
+	if got := btTotalWaveDots(0.01, 1000, 8); got != 1 {
+		t.Errorf("expected 1 dot minimum for tiny value, got %d", got)
+	}
+	// Full scale gives max dots
+	if got := btTotalWaveDots(1000, 1000, 8); got != 8 {
+		t.Errorf("expected 8 dots for full scale, got %d", got)
+	}
+	// Overscale clamps to max dots
+	if got := btTotalWaveDots(2000, 1000, 8); got != 8 {
+		t.Errorf("expected clamp to 8 dots for overscale, got %d", got)
+	}
+}
