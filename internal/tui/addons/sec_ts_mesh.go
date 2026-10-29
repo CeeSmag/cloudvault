@@ -25,7 +25,7 @@ var (
 		Label:       "Traffic",
 		SubLabel:    "WireGuard Mesh",
 		Capacity:    120,
-		MinScale:    tui.NetMinScaleFloor, // 1 KB/s floor
+		MinScale:    tui.NetMinScaleFloor, // 100 KB/s floor
 		Headroom:    1.25,                 // 25% headroom
 		UseGradient: true,
 	})

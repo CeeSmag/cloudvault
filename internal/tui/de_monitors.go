@@ -24,9 +24,9 @@ import (
 
 // Metric scale floors and ceilings across all system monitors.
 const (
-	// NetMinScaleFloor floors network and WireGuard traffic at 1 KB/s
+	// NetMinScaleFloor floors network and WireGuard traffic at 100 KB/s
 	// so an idle link draws a flat baseline instead of magnifying byte-level keep-alives.
-	NetMinScaleFloor = 1000.0
+	NetMinScaleFloor = 100 * 1000.0
 
 	// MinGraphScale is an alias to NetMinScaleFloor for backward compatibility.
 	MinGraphScale   = NetMinScaleFloor
@@ -352,7 +352,7 @@ func btGraphRows(w, spare int) int {
 
 // btWaveScalerOpts configures a WaveScaler.
 type btWaveScalerOpts struct {
-	MinScale  float64 // Minimum scale floor in units/sec (defaults to NetMinScaleFloor = 1000.0)
+	MinScale  float64 // Minimum scale floor in units/sec (defaults to NetMinScaleFloor = 100 KB/s)
 	MaxScale  float64 // Optional maximum scale ceiling (0 = unbounded)
 	Headroom  float64 // Headroom multiplier above peak (defaults to 1.25)
 	DownRatio float64 // Downscale threshold ratio (defaults to 0.20 = 20% of current scale)
@@ -422,7 +422,10 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 	// 1. Fast Upscale: Burst exceeds current scale (with headroom)
 	needed := peak * s.headroom
 	if needed > s.currentScale {
-		target := btGraphScale([]float64{needed})
+		target := btNiceCeil(needed)
+		if target < s.minScale {
+			target = s.minScale
+		}
 		if s.maxScale > 0 && target > s.maxScale {
 			target = s.maxScale
 		}
@@ -447,7 +450,10 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 	if peak < threshold && s.currentScale > s.minScale {
 		s.downCount++
 		if s.downCount >= s.downLimit {
-			decayTarget := btGraphScale([]float64{math.Max(peak*1.5, s.minScale)})
+			decayTarget := btNiceCeil(math.Max(peak*1.5, s.minScale))
+			if decayTarget < s.minScale {
+				decayTarget = s.minScale
+			}
 			if s.maxScale > 0 && decayTarget > s.maxScale {
 				decayTarget = s.maxScale
 			}
