@@ -38,14 +38,20 @@ type diskMonitorState struct {
 	totalRead    int64
 	totalWritten int64
 	devNames     []string
-	readHistory  []float64
-	writeHistory []float64
 }
 
-var diskMon = &diskMonitorState{
-	readHistory:  make([]float64, 0, 120),
-	writeHistory: make([]float64, 0, 120),
-}
+var (
+	diskMon = &diskMonitorState{}
+
+	// diskWaveform renders bi-directional Read/Write mirrored Braille waveforms.
+	// Typed as DualStreamVisualizer so it can be swapped with other visualizer components.
+	diskWaveform DualStreamVisualizer = NewDualWaveform(DualWaveformOpts{
+		TopLabel:    "Read",
+		BottomLabel: "Write",
+		Capacity:    120,
+		MinScale:    1024 * 1024,
+	})
+)
 
 func init() {
 	RegisterAddonInstaller(func(m *tui.Model) {
@@ -122,14 +128,8 @@ func sampleDiskIOTick(_ *tui.Model, now time.Time) tea.Cmd {
 	diskMon.lastSampled = now
 	diskMon.prevTotals = sample
 
-	// Append to rolling sparkline history (capped at 120 seconds)
-	combinedRate := diskMon.readRate + diskMon.writeRate
-	if len(diskMon.readHistory) >= 120 {
-		copy(diskMon.readHistory, diskMon.readHistory[1:])
-		diskMon.readHistory[len(diskMon.readHistory)-1] = combinedRate
-	} else {
-		diskMon.readHistory = append(diskMon.readHistory, combinedRate)
-	}
+	// Push samples to the decoupled dual-stream visualizer component
+	diskWaveform.Push(diskMon.readRate, diskMon.writeRate)
 	return nil
 }
 
@@ -143,7 +143,6 @@ func renderDiskIO(_ *tui.Model, innerW, innerH int) []string {
 	totR := diskMon.totalRead
 	totW := diskMon.totalWritten
 	devs := append([]string(nil), diskMon.devNames...)
-	history := append([]float64(nil), diskMon.readHistory...)
 	diskMon.mu.RUnlock()
 
 	if !avail {
@@ -169,15 +168,12 @@ func renderDiskIO(_ *tui.Model, innerW, innerH int) []string {
 		tui.Row("Disk", tui.StWhite.Render(devStr)+" "+tui.StMuted.Render(fmt.Sprintf("(%d physical)", max(len(devs), 1)))),
 	}
 
-	// Draw sparkline if vertical height allows
-	if innerH >= 7 && innerW >= 10 {
-		sparkH := min(max(innerH-len(rows)-1, 1), 3)
-		scale := tui.GraphScale(history)
-		if scale < 1024*1024 {
-			scale = 1024 * 1024 // at least 1 MB/s scale ceiling
+	// Draw dual-stream mirrored waveform if vertical height allows
+	if innerH >= 6 && innerW >= 10 {
+		remH := innerH - len(rows)
+		if remH >= 2 {
+			rows = append(rows, diskWaveform.Render(innerW, remH)...)
 		}
-		rows = append(rows, tui.Row("Traffic", tui.StMuted.Render("≤"+tui.RateShort(scale)+" · I/O activity")))
-		rows = append(rows, tui.Braille(history, scale, innerW, sparkH)...)
 	}
 
 	return rows

@@ -13,6 +13,7 @@ All files in this directory belong to `package addons`. To make navigating the c
 | `page_*.go` | **Dashboard Pages** | `page_monitor.go`, `page_setup.go`, `page_diagnostics.go` | Full tabs/screens reachable via `Tab` / `Shift+Tab`. |
 | `sec_*.go` | **Section Panels** | `sec_cv_system.go`, `sec_ts_mesh.go`, `sec_disk_io.go` | Telemetry or menu boxes rendered on a page. |
 | `opt_*.go` | **Menu Options** | `opt_storage.go`, `opt_trash.go`, `opt_danger.go` | Numbered items in menus (`[10]`, `[12]`, `[99]`). |
+| `comp_*.go` | **Components** | `comp_dual_waveform.go` | Swappable visualizer and graph components. |
 | *(core)* | **Registries & Base** | `install.go`, `prompts.go`, `theme.go` | Bootstrap setup and modal re-exports. |
 
 ---

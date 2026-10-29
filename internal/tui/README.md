@@ -119,6 +119,7 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 - `page_*.go`: Full dashboard pages (tabs)
 - `sec_*.go`: Telemetry & menu section panels
 - `opt_*.go`: Individual menu option add-ons
+- `comp_*.go`: Reusable visualization & UI components
 - `template_*.go.example`: Copy-paste starter templates for new options and widgets
 
 | File | Purpose |
@@ -127,6 +128,7 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | `prompts.go` | Re-exports universal modals (`EditModal`, `ConfirmModal`, `TypedModal`, `NoticeModal`), and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
 | `theme.go` | Self-contained add-on: registers `universal.BuildThemeSection` and re-exports `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
 | `opt_color_theme.go` | Self-contained add-on: registers terminal color palettes (Catppuccin Mocha, Dracula, Nord, CloudVault Teal) into the engine's theme registry and attaches option `[20] Color Theme` to section `"theme"` with an interactive popup selector modal |
+| `comp_dual_waveform.go` | Reusable visualizer component: `DualWaveform` mirrored bi-directional Braille waveform with center divider axis, implementing `DualStreamVisualizer` |
 | `page_monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
 | `page_setup.go` | `First-Time Setup` section builder (`"setup"`), steps `[1]`–`[4]`, `StartServer` (`s` shortcut handler), and `RegisterSetupStep` registry |
 | `page_network.go` | Self-contained add-on: registers setup step `[5] Local Network Access` and `NetSubView` (`ViewNet`) |
@@ -134,7 +136,7 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | `page_diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
 | `sec_cv_system.go` | Self-contained widget add-on: registers `cv_system` (`CloudVault System`) live telemetry section into Page 1 (`Monitor`), CPU/RAM/Disk meters, disk storage breakdown, daemon status, and uptime |
 | `sec_ts_mesh.go` | Self-contained widget add-on: registers `ts_mesh` (`Tailscale Mesh & Proxy`) live telemetry section into Page 1 (`Monitor`), WireGuard IP/MagicDNS, peers, SSL cert, and 120s traffic Braille sparkline |
-| `sec_disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and Braille sparkline |
+| `sec_disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and `DualStreamVisualizer` mirrored waveform |
 | `sec_actions.go` | `Quick Actions` section builder (`"actions"`), core options `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, and `o`/`r`/`x` shortcut handlers |
 | `sec_settings.go` | `Settings` section builder (`"settings"`) and option `[11] Keep Deleted Files` |
 | `opt_storage.go` | Self-contained add-on: registers option `[10] Storage Limits` in Settings, restart settings (`SetStorageLimit`, `SetDiskReserve`), and `StorageModal` |
