@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows
 - **Unified Telemetry & Graph Engine (`de_monitors.go`)**:
   - Centralized all system telemetry, waveform math, meters, and adaptive scaling into `internal/tui/de_monitors.go` as the master engine for Page 1 (`Monitor`).
   - Implemented `btop` dual-counter auto-scaler model (`max_count[0]` & `max_count[1]`) with rolling 5-sample average (`avg5`), deadband hysteresis (10% to 100%), and fast upscale vs debounced decay.
+  - Replaced coarse 1-2-5 decade snapping (`btNiceCeil`) in `WaveScaler` with tight proportional scaling (`btRoundScale`) matching `btop`: a 16 MB/s transfer now scales to 21 MB/s (1.30x headroom) instead of blowing up to 50 MB/s. Added `UpdateSync` to synchronize dual-stream auto-scaling to the dominant direction matching `btop`'s `net_sync` mode.
   - Unified metric floors and ceilings (`NetMinScaleFloor = 100 KB/s`, `DiskMinScaleFloor = 1 MB/s`, `DefaultMaxScale`) so all monitors reference a single source of truth.
   - Promoted `WaveScaler` (headroom, deadband hysteresis, debounced decay) and bidirectional Braille primitives (`BrailleUpCell`, `BrailleDownCell`, `SampleHistory`, `TotalWaveDots`, `ClampDots`) to the core TUI engine, eliminating duplicate math in `comp_single_waveform.go` and `comp_dual_waveform.go`.
   - Cleansed `de_widgets.go` to focus strictly on interactive UI chrome (`ChoiceRows`, `SliderBar`, `Spinner`), removing overlapping telemetry code.

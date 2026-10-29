@@ -29,13 +29,13 @@ func TestSingleWaveform_Basic(t *testing.T) {
 		t.Fatalf("expected latest 2500, got %v", wf.Latest())
 	}
 
-	// 2500 * 1.30 = 3250 -> NiceCeil = 5000
-	if wf.Scale() != 5000.0 {
-		t.Fatalf("expected scale with headroom to be 5000, got %v", wf.Scale())
+	// 2500 * 1.30 = 3250 -> RoundScale = 3300
+	if wf.Scale() != 3300.0 {
+		t.Fatalf("expected scale with headroom to be 3300, got %v", wf.Scale())
 	}
 
 	header := wf.HeaderTag()
-	if !strings.Contains(header, "5K/s") || !strings.Contains(header, "WireGuard Mesh") {
+	if !strings.Contains(header, "3.3K/s") || !strings.Contains(header, "WireGuard Mesh") {
 		t.Fatalf("unexpected header tag: %s", header)
 	}
 }

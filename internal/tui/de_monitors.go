@@ -281,6 +281,21 @@ func btNiceCeil(v float64) float64 {
 	}
 }
 
+// btRoundScale rounds a target scale to 2 significant figures
+// (e.g. 20.8 MB/s -> 21 MB/s, 1.34 MB/s -> 1.4 MB/s, 3250 -> 3300)
+// matching btop's tight 1.30x proportional headroom without coarse 1-2-5 decade jumps.
+func btRoundScale(v float64) float64 {
+	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	exp := math.Floor(math.Log10(v))
+	unit := math.Pow(10, exp-1)
+	if unit <= 0 {
+		return v
+	}
+	return math.Ceil(v/unit) * unit
+}
+
 // btGraphScale is the top of the traffic graph: the window's peak rounded up
 // to a nice number, never below btMinGraphScale.
 func btGraphScale(vals []float64) float64 {
@@ -435,7 +450,7 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 	// 1. Fast Upscale: Burst exceeds current scale (with headroom)
 	needed := peak * s.headroom
 	if needed > s.currentScale {
-		target := btNiceCeil(needed)
+		target := btRoundScale(needed)
 		if target < s.minScale {
 			target = s.minScale
 		}
@@ -478,7 +493,7 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 
 	if s.downCount >= s.downLimit {
 		// Downscale: 5 consecutive low-traffic samples (< 10% of scale), decays to avg5 * 3.0
-		decayTarget := btNiceCeil(avg5 * 3.0)
+		decayTarget := btRoundScale(avg5 * 3.0)
 		if decayTarget < s.minScale {
 			decayTarget = s.minScale
 		}
@@ -499,6 +514,17 @@ func (s *btWaveScaler) Update(peak float64, now time.Time) float64 {
 		s.currentScale = s.maxScale
 	}
 	return s.currentScale
+}
+
+// UpdateSync updates the scaler with two concurrent streams (e.g. download and upload),
+// matching btop's net_sync mode: only the dominant stream drives auto-scaling,
+// and the resulting scale ceiling is synchronized across both directions.
+func (s *btWaveScaler) UpdateSync(rx, tx float64, now time.Time) float64 {
+	dominant := rx
+	if tx > dominant {
+		dominant = tx
+	}
+	return s.Update(dominant, now)
 }
 
 // Scale returns the active scale ceiling without modifying state.

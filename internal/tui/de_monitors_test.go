@@ -15,13 +15,13 @@ func TestWaveScaler_HeadroomAndUpscale(t *testing.T) {
 		t.Fatalf("expected initial scale 1000, got %v", got)
 	}
 
-	// Peak of 1,800 B/s. With 1.25x headroom: 1800 * 1.25 = 2250 -> NiceCeil = 5000
+	// Peak of 1,800 B/s. With 1.25x headroom: 1800 * 1.25 = 2250 -> RoundScale = 2300
 	scale := scaler.Update(1800, time.Time{})
-	if scale != 5000.0 {
-		t.Errorf("expected upscale to 5000 B/s with headroom, got %v", scale)
+	if scale != 2300.0 {
+		t.Errorf("expected upscale to 2300 B/s with headroom, got %v", scale)
 	}
 
-	// Peak of 40,000 B/s. With 1.25x headroom: 40000 * 1.25 = 50000 -> NiceCeil = 50000
+	// Peak of 40,000 B/s. With 1.25x headroom: 40000 * 1.25 = 50000 -> RoundScale = 50000
 	scale = scaler.Update(40000, time.Time{})
 	if scale != 50000.0 {
 		t.Errorf("expected upscale to 50000 B/s, got %v", scale)
@@ -37,16 +37,16 @@ func TestWaveScaler_DeadbandHysteresis(t *testing.T) {
 	})
 
 	now := time.Now()
-	// Set initial scale to 100,000 B/s (70,000 * 1.30 headroom = 91,000 -> NiceCeil = 100,000)
+	// Set initial scale to 91,000 B/s (70,000 * 1.30 headroom = 91,000 -> RoundScale = 91,000)
 	scaler.Update(70000, now)
 
-	// Traffic fluctuates within deadband (between 10% = 10,000 and 100% = 100,000)
-	// E.g. drops to 25,000 B/s -> scale should remain firmly at 100,000
+	// Traffic fluctuates within deadband (between 10% = 9,100 and 100% = 91,000)
+	// E.g. drops to 25,000 B/s -> scale should remain firmly at 91,000
 	for i := 0; i < 10; i++ {
 		now = now.Add(time.Second)
 		scale := scaler.Update(25000, now)
-		if scale != 100000.0 {
-			t.Fatalf("iteration %d: scale should remain stable at 100000 inside deadband, got %v", i, scale)
+		if scale != 91000.0 {
+			t.Fatalf("iteration %d: scale should remain stable at 91000 inside deadband, got %v", i, scale)
 		}
 	}
 }
@@ -60,25 +60,25 @@ func TestWaveScaler_DebouncedDownscale(t *testing.T) {
 	})
 
 	now := time.Now()
-	// Set initial scale to 100,000 B/s (70,000 * 1.30 headroom = 91,000 -> NiceCeil = 100,000)
+	// Set initial scale to 91,000 B/s (70,000 * 1.30 headroom = 91,000 -> RoundScale = 91,000)
 	scaler.Update(70000, now)
 
-	// Throughput collapses to 1,000 B/s (< 10,000 threshold)
-	// For ticks 1 to 4, scale should still be held at 100,000
+	// Throughput collapses to 1,000 B/s (< 9,100 threshold)
+	// For ticks 1 to 4, scale should still be held at 91,000
 	for i := 1; i <= 4; i++ {
 		now = now.Add(time.Second)
 		scale := scaler.Update(1000, now)
-		if scale != 100000.0 {
-			t.Fatalf("tick %d: scale should hold at 100000 during debounce, got %v", i, scale)
+		if scale != 91000.0 {
+			t.Fatalf("tick %d: scale should hold at 91000 during debounce, got %v", i, scale)
 		}
 	}
 
 	// Tick 5: downscale triggers!
-	// btop downscale: avg5 * 3.0 = 1000 * 3.0 = 3000 -> NiceCeil = 5000
+	// btop downscale: avg5 * 3.0 = 1000 * 3.0 = 3000 -> RoundScale = 3000
 	now = now.Add(time.Second)
 	scale := scaler.Update(1000, now)
-	if scale != 5000.0 {
-		t.Fatalf("tick 5: scale should downscale to 5000, got %v", scale)
+	if scale != 3000.0 {
+		t.Fatalf("tick 5: scale should downscale to 3000, got %v", scale)
 	}
 }
 
@@ -106,6 +106,44 @@ func TestWaveScaler_Reset(t *testing.T) {
 	scaler.Reset()
 	if got := scaler.Scale(); got != 1000.0 {
 		t.Fatalf("expected reset to 1000, got %v", got)
+	}
+}
+
+func TestWaveScaler_SixteenMegaByteUpscale(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale: NetMinScaleFloor,
+		Headroom: 1.30,
+	})
+
+	// 16 MB/s upload: 16 * 10^6 B/s
+	burst := 16.0 * 1000 * 1000
+	scale := scaler.Update(burst, time.Time{})
+
+	// 16 MB * 1.30 = 20.8 MB -> RoundScale = 21 MB (not 50 MB)
+	want := 21.0 * 1000 * 1000
+	if scale != want {
+		t.Fatalf("16MB upload scale = %v (%s), want %v (21M/s)", scale, btRateShort(scale), want)
+	}
+	if tag := btRateShort(scale); tag != "21M/s" {
+		t.Fatalf("rate tag = %s, want 21M/s", tag)
+	}
+}
+
+func TestWaveScaler_SyncMode(t *testing.T) {
+	scaler := btNewWaveScaler(btWaveScalerOpts{
+		MinScale: NetMinScaleFloor,
+		Headroom: 1.30,
+	})
+
+	// Dominant stream is upload (16 MB/s), while download is idle (10 KB/s)
+	rx := 10.0 * 1000        // 10 KB/s
+	tx := 16.0 * 1000 * 1000 // 16 MB/s
+	scale := scaler.UpdateSync(rx, tx, time.Time{})
+
+	// Dominant 16 MB drives scale to 21 MB
+	want := 21.0 * 1000 * 1000
+	if scale != want {
+		t.Fatalf("UpdateSync scale = %v, want %v", scale, want)
 	}
 }
 
