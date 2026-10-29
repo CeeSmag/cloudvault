@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - **btop-Aligned Network Traffic Waveform Component (`comp_single_waveform.go`)**:
   - Completely rewrote `comp_single_waveform.go` into a high-frequency streaming ring buffer visualizer matching `btop`'s network monitor architecture (`btop_collect.cpp` & `btop_draw.cpp`).
+  - Anchored scale ceiling calculations to active visible samples (`computeScaleLocked` over `2 * width` visible window), preventing premature downscale drops while high-throughput wave crests are still scrolling across the screen. Downscaling now begins strictly after the wave finishes scrolling off the visible screen.
   - Removed legacy wall-clock bucket resamplers (`UpdateFromTimeSeries`, `LoadSamples`, `RenderSparklineRow`) in favor of direct rate streaming (`Push(rate)`) sized to `2 * width` points.
   - Aligned scaling optimizer defaults to `btop`: 1.30x upscale headroom, 10% downscale threshold ratio (`DownRatio = 0.10`), 5-cycle debounce counter (`DownLimit = 5`), and 3.0x downscale decay margin.
   - Retained `SingleStreamVisualizer` interface with multi-row Braille rendering and bracketed single-row sparkline widget (`RenderSparklineWidget`).

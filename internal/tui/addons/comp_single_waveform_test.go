@@ -3,8 +3,11 @@ package addons
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"cloudvault/internal/tui"
 )
 
 func TestSingleWaveform_Basic(t *testing.T) {
@@ -116,5 +119,65 @@ func TestSingleWaveform_StreamingAndReset(t *testing.T) {
 	}
 	if wf.Scale() != 1000.0 {
 		t.Fatalf("after Reset(), Scale() = %v, want 1000", wf.Scale())
+	}
+}
+
+func TestSingleWaveform_VisibleScaleHoldAndDecay(t *testing.T) {
+	// Screen width 10 cells -> 20 visible samples
+	cols := 10
+
+	wf := NewSingleWaveform(SingleWaveformOpts{
+		Capacity:  60,
+		MinScale:  tui.NetMinScaleFloor, // 100 KB/s
+		Headroom:  1.30,
+		DownLimit: 5,
+	})
+
+	// Initial render sets visible window
+	wf.Render(cols, 2)
+	if wf.Scale() != tui.NetMinScaleFloor {
+		t.Fatalf("expected initial scale %v, got %v", tui.NetMinScaleFloor, wf.Scale())
+	}
+
+	// 1. A burst of 500 KB/s arrives
+	burst := 500 * 1000.0
+	wf.Push(burst)
+	wf.Render(cols, 2)
+
+	highScale := wf.Scale()
+	if highScale <= burst {
+		t.Fatalf("scale should upscale above burst with headroom, got %v", highScale)
+	}
+
+	// 2. Traffic immediately drops to 0 (idle <= 100 KB/s).
+	// Push 10 ticks of 0 (well beyond the 5-sample DownLimit).
+	// Because the burst is still visible in the 20-sample window (at index 10 from right),
+	// the scale MUST hold high and NOT collapse back to 100 KB/s.
+	for i := 0; i < 10; i++ {
+		time.Sleep(45 * time.Millisecond) // exceeds 40ms debounce
+		wf.Push(0)
+		wf.Render(cols, 2)
+		if wf.Scale() != highScale {
+			t.Fatalf("tick %d: scale collapsed to %v while wave is still visible; want %v", i, wf.Scale(), highScale)
+		}
+	}
+
+	// 3. Push remaining zeros so the burst reaches the edge and scrolls completely off the 20-sample visible window.
+	// Total zeros pushed so far: 10. Need at least 11 more zeros to push the burst past the 20th position.
+	for i := 0; i < 12; i++ {
+		time.Sleep(45 * time.Millisecond)
+		wf.Push(0)
+		wf.Render(cols, 2)
+	}
+
+	// Now that the burst is off-screen, wait for the 5-sample debounce to downscale back to NetMinScaleFloor
+	for i := 0; i < 6; i++ {
+		time.Sleep(45 * time.Millisecond)
+		wf.Push(0)
+		wf.Render(cols, 2)
+	}
+
+	if wf.Scale() != tui.NetMinScaleFloor {
+		t.Fatalf("expected scale to decay back to %v after wave finished; got %v", tui.NetMinScaleFloor, wf.Scale())
 	}
 }
