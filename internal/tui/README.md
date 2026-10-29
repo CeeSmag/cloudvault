@@ -126,6 +126,7 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | `install.go` | `Install(m *tui.Model)` — wires CloudVault's title, header, pages, and global handlers, and executes all self-contained add-on installers registered via `RegisterAddonInstaller` |
 | `prompts.go` | Re-exports universal modals (`EditModal`, `ConfirmModal`, `TypedModal`, `NoticeModal`), and defines CloudVault's `StopModal` (`Ctrl+Q`) and `InvalidHint` |
 | `theme.go` | Self-contained add-on: registers `universal.BuildThemeSection` and re-exports `ThemeOptions`, `SectionGapBadge`, `OpenSectionGap`, and `SectionGapModal` |
+| `opt_color_theme.go` | Self-contained add-on: registers terminal color palettes (Catppuccin Mocha, Dracula, Nord, CloudVault Teal) into the engine's theme registry and attaches option `[20] Color Theme` to section `"theme"` with an interactive popup selector modal |
 | `page_monitor.go` | `BuildCloudVaultHeader` and `CloudVaultPages` (registers Page 1 `Monitor`, Page 2 `First-Time Setup`, Page 3 `Theme`) |
 | `page_setup.go` | `First-Time Setup` section builder (`"setup"`), steps `[1]`–`[4]`, `StartServer` (`s` shortcut handler), and `RegisterSetupStep` registry |
 | `page_network.go` | Self-contained add-on: registers setup step `[5] Local Network Access` and `NetSubView` (`ViewNet`) |

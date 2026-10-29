@@ -140,19 +140,37 @@ func TestTSMeshSparklineBounds(t *testing.T) {
 	}
 }
 
-func TestThemeOptionsIncludesColorTheme(t *testing.T) {
+func TestUniversalThemeOptions(t *testing.T) {
 	opts := ThemeOptions()
-	if len(opts) != 2 {
-		t.Fatalf("expected 2 theme options, got %d", len(opts))
+	if len(opts) != 1 {
+		t.Fatalf("expected 1 universal theme option, got %d", len(opts))
 	}
-	hasColorTheme := false
-	for _, it := range opts {
-		if it.Num() == 20 && it.Label() == "Color Theme" {
-			hasColorTheme = true
+	if opts[0].Num() != 19 || opts[0].Label() != "Section Gap" {
+		t.Errorf("expected option [19] Section Gap, got [%d] %s", opts[0].Num(), opts[0].Label())
+	}
+}
+
+func TestColorThemeAddonRegistration(t *testing.T) {
+	palettes := tui.ColorPalettes()
+	if len(palettes) != 4 {
+		t.Fatalf("expected 4 palettes, got %d", len(palettes))
+	}
+	expected := map[string]bool{
+		"catppuccin": false,
+		"dracula":    false,
+		"nord":       false,
+		"default":    false,
+	}
+	for _, p := range palettes {
+		if _, ok := expected[p.ID]; !ok {
+			t.Errorf("unexpected palette ID %q", p.ID)
 		}
+		expected[p.ID] = true
 	}
-	if !hasColorTheme {
-		t.Error("option [20] Color Theme not found in ThemeOptions()")
+	for id, found := range expected {
+		if !found {
+			t.Errorf("palette %q was not found in ColorPalettes()", id)
+		}
 	}
 }
 

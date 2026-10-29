@@ -9,6 +9,7 @@ package tui
 import (
 	"image/color"
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 )
@@ -60,72 +61,10 @@ var (
 		GradPeak: [3]uint8{239, 68, 68},
 	}
 
-	btPaletteCatppuccin = btColorPalette{
-		ID:       "catppuccin",
-		Name:     "Catppuccin Mocha",
-		Vibe:     "Soothing pastel dark aesthetic with soft accents",
-		Border:   "#89B4FA",
-		Cyan:     "#89DCEB",
-		Green:    "#A6E3A1",
-		Mint:     "#94E2D5",
-		Amber:    "#F9E2AF",
-		Orange:   "#FAB387",
-		Red:      "#F38BA8",
-		Muted:    "#7F849C",
-		White:    "#CDD6F4",
-		Track:    "#313244",
-		GradLow:  [3]uint8{137, 220, 235},
-		GradMid:  [3]uint8{166, 227, 161},
-		GradWarn: [3]uint8{249, 226, 175},
-		GradPeak: [3]uint8{243, 139, 168},
-	}
-
-	btPaletteDracula = btColorPalette{
-		ID:       "dracula",
-		Name:     "Dracula",
-		Vibe:     "Vibrant high-contrast gothic dark theme",
-		Border:   "#BD93F9",
-		Cyan:     "#8BE9FD",
-		Green:    "#50FA7B",
-		Mint:     "#69FF94",
-		Amber:    "#F1FA8C",
-		Orange:   "#FFB86C",
-		Red:      "#FF5555",
-		Muted:    "#6272A4",
-		White:    "#F8F8F2",
-		Track:    "#44475A",
-		GradLow:  [3]uint8{139, 233, 253},
-		GradMid:  [3]uint8{80, 250, 123},
-		GradWarn: [3]uint8{241, 250, 140},
-		GradPeak: [3]uint8{255, 85, 85},
-	}
-
-	btPaletteNord = btColorPalette{
-		ID:       "nord",
-		Name:     "Nord",
-		Vibe:     "Arctic minimalist palette of cool frost blues",
-		Border:   "#81A1C1",
-		Cyan:     "#88C0D0",
-		Green:    "#A3BE8C",
-		Mint:     "#8FBCBB",
-		Amber:    "#EBCB8B",
-		Orange:   "#D08770",
-		Red:      "#BF616A",
-		Muted:    "#616E88",
-		White:    "#ECEFF4",
-		Track:    "#3B4252",
-		GradLow:  [3]uint8{136, 192, 208},
-		GradMid:  [3]uint8{163, 190, 140},
-		GradWarn: [3]uint8{235, 203, 139},
-		GradPeak: [3]uint8{191, 97, 106},
-	}
-
-	btAllPalettes = []btColorPalette{
-		btPaletteCatppuccin,
-		btPaletteDracula,
-		btPaletteNord,
-		btPaletteDefault,
-	}
+	paletteRegistryMu      sync.RWMutex
+	paletteRegistry        = map[string]btColorPalette{"default": btPaletteDefault}
+	paletteOrder           = []string{"default"}
+	paletteOrderCustomized bool
 
 	currentPalette = btPaletteDefault
 
@@ -144,17 +83,71 @@ var (
 	stCursor = lipgloss.NewStyle().Foreground(lipgloss.Color(btPaletteDefault.White)).Bold(true)
 )
 
-func btLookupPalette(id string) btColorPalette {
-	switch strings.ToLower(strings.TrimSpace(id)) {
-	case "catppuccin", "mocha", "catppuccin-mocha":
-		return btPaletteCatppuccin
-	case "dracula":
-		return btPaletteDracula
-	case "nord":
-		return btPaletteNord
-	default:
-		return btPaletteDefault
+// btRegisterPalette registers one or more color palettes into the engine's theme registry.
+func btRegisterPalette(palettes ...btColorPalette) {
+	paletteRegistryMu.Lock()
+	defer paletteRegistryMu.Unlock()
+	for _, p := range palettes {
+		clean := strings.ToLower(strings.TrimSpace(p.ID))
+		if clean == "" {
+			continue
+		}
+		p.ID = clean
+		if !paletteOrderCustomized {
+			paletteOrder = nil
+			paletteOrderCustomized = true
+		}
+		found := false
+		for _, id := range paletteOrder {
+			if id == clean {
+				found = true
+				break
+			}
+		}
+		if !found {
+			paletteOrder = append(paletteOrder, clean)
+		}
+		paletteRegistry[clean] = p
 	}
+	if _, ok := paletteRegistry["default"]; !ok {
+		paletteRegistry["default"] = btPaletteDefault
+		paletteOrder = append(paletteOrder, "default")
+	}
+}
+
+// btLookupPalette resolves a palette ID, falling back to btPaletteDefault if not found.
+func btLookupPalette(id string) btColorPalette {
+	paletteRegistryMu.RLock()
+	defer paletteRegistryMu.RUnlock()
+	clean := strings.ToLower(strings.TrimSpace(id))
+	if p, ok := paletteRegistry[clean]; ok {
+		return p
+	}
+	return btPaletteDefault
+}
+
+// btAllPalettes returns all registered color palettes in their registered order.
+func btAllPalettes() []btColorPalette {
+	paletteRegistryMu.RLock()
+	defer paletteRegistryMu.RUnlock()
+	out := make([]btColorPalette, 0, len(paletteOrder))
+	for _, id := range paletteOrder {
+		if p, ok := paletteRegistry[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// btResetPaletteRegistry resets the palette registry to the default state (used in tests).
+func btResetPaletteRegistry() {
+	paletteRegistryMu.Lock()
+	defer paletteRegistryMu.Unlock()
+	paletteRegistry = map[string]btColorPalette{"default": btPaletteDefault}
+	paletteOrder = []string{"default"}
+	paletteOrderCustomized = false
+	currentPalette = btPaletteDefault
+	btApplyPalette(btPaletteDefault)
 }
 
 // btApplyPalette reconfigures the active Lipgloss styles and gradient stops.
@@ -224,11 +217,12 @@ func btGradient(v float64) lipgloss.Style {
 
 // btPaletteSwatch renders a bracketed 6-color preview swatch of a palette.
 func btPaletteSwatch(p btColorPalette) string {
+	borderSt := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Border))
 	b := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Border)).Render("■")
 	c := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Cyan)).Render("■")
 	g := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Green)).Render("■")
 	a := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Amber)).Render("■")
 	r := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Red)).Render("■")
 	w := lipgloss.NewStyle().Foreground(lipgloss.Color(p.White)).Render("■")
-	return stBorder.Render("[") + b + c + g + a + r + w + stBorder.Render("]")
+	return borderSt.Render("[") + b + c + g + a + r + w + borderSt.Render("]")
 }

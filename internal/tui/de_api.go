@@ -257,9 +257,19 @@ func (m *btModel) SetSectionOptionGap(val int) {
 	btSectionOptionGap = val
 }
 
+// RegisterPalette registers one or more color palettes globally in the theme registry.
+func RegisterPalette(palettes ...ColorPalette) {
+	btRegisterPalette(palettes...)
+}
+
+// RegisterPalette registers one or more color palettes on the model.
+func (m *btModel) RegisterPalette(palettes ...ColorPalette) {
+	btRegisterPalette(palettes...)
+}
+
 // ColorPalettes returns all registered terminal color palettes.
 func ColorPalettes() []ColorPalette {
-	return append([]ColorPalette(nil), btAllPalettes...)
+	return btAllPalettes()
 }
 
 // LookupColorPalette resolves a palette ID to its definition, defaulting to CloudVault Teal.

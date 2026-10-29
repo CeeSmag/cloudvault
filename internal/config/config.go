@@ -132,24 +132,15 @@ const DefaultRescanMinutes = 5
 // Dashboard color theme constants.
 const (
 	DefaultColorPalette = "default"
-	PaletteDefault      = "default"
-	PaletteCatppuccin   = "catppuccin"
-	PaletteDracula      = "dracula"
-	PaletteNord         = "nord"
 )
 
-// NormalizeColorPalette returns a valid palette identifier, defaulting to "default".
+// NormalizeColorPalette returns a clean palette identifier, defaulting to "default" when empty.
 func NormalizeColorPalette(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case PaletteCatppuccin, "mocha", "catppuccin-mocha":
-		return PaletteCatppuccin
-	case PaletteDracula:
-		return PaletteDracula
-	case PaletteNord:
-		return PaletteNord
-	default:
-		return PaletteDefault
+	clean := strings.ToLower(strings.TrimSpace(name))
+	if clean == "" {
+		return DefaultColorPalette
 	}
+	return clean
 }
 
 // EffectiveColorPalette returns the configured color palette.

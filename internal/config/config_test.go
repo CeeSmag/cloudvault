@@ -240,17 +240,15 @@ func TestSectionGapDefaultAndPersistence(t *testing.T) {
 
 func TestColorPaletteNormalizeAndEffective(t *testing.T) {
 	cases := map[string]string{
-		"":                 PaletteDefault,
-		"  ":               PaletteDefault,
-		"unknown":          PaletteDefault,
-		"catppuccin":       PaletteCatppuccin,
-		"mocha":            PaletteCatppuccin,
-		"catppuccin-mocha": PaletteCatppuccin,
-		"Catppuccin":       PaletteCatppuccin,
-		"dracula":          PaletteDracula,
-		"DRACULA":          PaletteDracula,
-		"nord":             PaletteNord,
-		"Nord":             PaletteNord,
+		"":           DefaultColorPalette,
+		"  ":         DefaultColorPalette,
+		"catppuccin": "catppuccin",
+		"Catppuccin": "catppuccin",
+		"dracula":    "dracula",
+		"DRACULA":    "dracula",
+		"nord":       "nord",
+		"tokyonight": "tokyonight",
+		"custom":     "custom",
 	}
 	for in, want := range cases {
 		if got := NormalizeColorPalette(in); got != want {
@@ -259,7 +257,7 @@ func TestColorPaletteNormalizeAndEffective(t *testing.T) {
 	}
 
 	cfg := Config{ColorPalette: "Dracula"}
-	if got := cfg.EffectiveColorPalette(); got != PaletteDracula {
-		t.Errorf("EffectiveColorPalette() = %q, want %q", got, PaletteDracula)
+	if got := cfg.EffectiveColorPalette(); got != "dracula" {
+		t.Errorf("EffectiveColorPalette() = %q, want %q", got, "dracula")
 	}
 }

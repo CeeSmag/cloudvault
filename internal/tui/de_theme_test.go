@@ -112,3 +112,42 @@ func TestModelColorPalette(t *testing.T) {
 		t.Errorf("after SetColorPalette('nord'), got %q, want 'nord'", got)
 	}
 }
+
+func TestPaletteRegistryDynamicRegistration(t *testing.T) {
+	custom := ColorPalette{
+		ID:       "custom-theme",
+		Name:     "Custom Test Theme",
+		Vibe:     "A custom theme for testing",
+		Border:   "#123456",
+		Cyan:     "#234567",
+		Green:    "#345678",
+		Mint:     "#456789",
+		Amber:    "#567890",
+		Orange:   "#678901",
+		Red:      "#789012",
+		Muted:    "#890123",
+		White:    "#901234",
+		Track:    "#012345",
+		GradLow:  [3]uint8{10, 20, 30},
+		GradMid:  [3]uint8{40, 50, 60},
+		GradWarn: [3]uint8{70, 80, 90},
+		GradPeak: [3]uint8{100, 110, 120},
+	}
+	RegisterPalette(custom)
+	got := LookupColorPalette("custom-theme")
+	if got.ID != "custom-theme" || got.Name != "Custom Test Theme" {
+		t.Errorf("LookupColorPalette('custom-theme') = %+v, want %+v", got, custom)
+	}
+
+	// Case insensitivity
+	gotUpper := LookupColorPalette("CUSTOM-THEME")
+	if gotUpper.ID != "custom-theme" {
+		t.Errorf("LookupColorPalette('CUSTOM-THEME') = %+v, want ID 'custom-theme'", gotUpper)
+	}
+
+	// Fallback to default for non-existent
+	fallback := LookupColorPalette("non-existent-palette-xyz")
+	if fallback.ID != "default" {
+		t.Errorf("LookupColorPalette('non-existent-palette-xyz') = %q, want 'default'", fallback.ID)
+	}
+}
