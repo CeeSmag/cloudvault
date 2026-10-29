@@ -3,6 +3,9 @@ package addons
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"cloudvault/internal/tui"
 )
@@ -10,12 +13,13 @@ import (
 func init() {
 	RegisterAddonInstaller(func(m *tui.Model) {
 		m.RegisterSectionBuilder("ts_mesh", BuildTSMeshSection)
+		m.RegisterTickHook(sampleTSMeshTick)
 	})
 }
 
 var (
 	// tsWaveform renders single-channel WireGuard Mesh telemetry with btop-inspired
-	// range optimization (headroom multiplier, deadband hysteresis, and debounced downscaling).
+	// range optimization, synchronized to the dashboard universal refresh rate.
 	// Typed as SingleStreamVisualizer so it can easily be swapped with other visualizer components.
 	tsWaveform SingleStreamVisualizer = NewSingleWaveform(SingleWaveformOpts{
 		Label:       "Traffic",
@@ -26,6 +30,15 @@ var (
 		UseGradient: true,
 	})
 )
+
+func sampleTSMeshTick(m *tui.Model, _ time.Time) tea.Cmd {
+	if m == nil {
+		return nil
+	}
+	s := m.Snap()
+	tsWaveform.Push(s.RxRate + s.TxRate)
+	return nil
+}
 
 // BuildTSMeshSection builds the Tailscale Mesh & Proxy live telemetry panel.
 func BuildTSMeshSection(m *tui.Model) tui.Section {
@@ -93,11 +106,10 @@ func tsLines(m *tui.Model, inner, graphRows int) []string {
 		tui.Row("SSL Cert", cert),
 	}
 	if graphRows >= 2 {
-		tsWaveform.UpdateFromTimeSeries(m.NetSamples(), m.Now(), tui.GraphWindow, inner)
 		rows = append(rows, tui.Row("Traffic", tsWaveform.HeaderTag()))
 		rows = append(rows, tsWaveform.Render(inner, graphRows)...)
 	} else {
-		spark, tag := tsWaveform.RenderSparklineRow(m.NetSamples(), m.Now(), tui.GraphWindow, inner)
+		spark, tag := tsWaveform.RenderSparklineWidget(inner)
 		rows = append(rows, tui.Row("Traffic", spark+" "+tag))
 	}
 	return append(rows, tui.Row("Status", status))

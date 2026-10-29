@@ -26,6 +26,7 @@ type SingleStreamVisualizer interface {
 	UpdateFromTimeSeries(samples []tui.Sample, now time.Time, window time.Duration, cells int)
 	Render(innerW, innerH int) []string
 	RenderSparkline(cells int) string
+	RenderSparklineWidget(innerW int) (spark, label string)
 	RenderSparklineRow(samples []tui.Sample, now time.Time, window time.Duration, innerW int) (spark, label string)
 	HeaderTag() string
 	Reset()
@@ -215,6 +216,20 @@ func (w *SingleWaveform) RenderSparkline(cells int) string {
 	return bracketSt.Render("[") + spark[0] + bracketSt.Render("]")
 }
 
+// RenderSparklineWidget computes cell widths from innerW, renders the bracketed sparkline
+// from streaming history, and returns both the sparkline widget and formatted scale tag.
+func (w *SingleWaveform) RenderSparklineWidget(innerW int) (spark, label string) {
+	w.mu.RLock()
+	scale := w.scaler.Scale()
+	w.mu.RUnlock()
+
+	tag := "≤" + tui.RateShort(scale)
+	approxTagW := len([]rune(tag))
+	cells := max(innerW-tui.LabelW-approxTagW-4, 4)
+	spark = w.RenderSparkline(cells)
+	return spark, tui.StMuted.Render(tag)
+}
+
 // RenderSparklineRow computes cell widths, resamples samples, updates the scale,
 // and returns both the bracketed sparkline widget and formatted scale tag.
 func (w *SingleWaveform) RenderSparklineRow(samples []tui.Sample, now time.Time, window time.Duration, innerW int) (spark, label string) {
@@ -223,25 +238,34 @@ func (w *SingleWaveform) RenderSparklineRow(samples []tui.Sample, now time.Time,
 	w.UpdateFromTimeSeries(samples, now, window, cells)
 
 	scale := w.Scale()
-	tag := "≤" + tui.RateShort(scale) + " · " + w.opts.WindowDesc
+	tag := "≤" + tui.RateShort(scale)
+	if w.opts.WindowDesc != "" {
+		tag += " · " + w.opts.WindowDesc
+	}
 	actualCells := max(innerW-tui.LabelW-tui.Width(tag)-4, 4)
 	if actualCells != cells {
 		cells = actualCells
 		w.UpdateFromTimeSeries(samples, now, window, cells)
 		scale = w.Scale()
-		tag = "≤" + tui.RateShort(scale) + " · " + w.opts.WindowDesc
+		tag = "≤" + tui.RateShort(scale)
+		if w.opts.WindowDesc != "" {
+			tag += " · " + w.opts.WindowDesc
+		}
 	}
 
 	spark = w.RenderSparkline(cells)
 	return spark, tui.StMuted.Render(tag)
 }
 
-// HeaderTag generates the formatted scale and time window description string.
+// HeaderTag generates the formatted scale and description string.
 func (w *SingleWaveform) HeaderTag() string {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 
-	tag := "≤" + tui.RateShort(w.scaler.Scale()) + " · " + w.opts.WindowDesc
+	tag := "≤" + tui.RateShort(w.scaler.Scale())
+	if w.opts.WindowDesc != "" {
+		tag += " · " + w.opts.WindowDesc
+	}
 	if w.opts.SubLabel != "" {
 		tag += " (" + w.opts.SubLabel + ")"
 	}

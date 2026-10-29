@@ -58,6 +58,17 @@ func TestSingleWaveform_RenderSparkline(t *testing.T) {
 	if len([]rune(clean)) != 12 { // 10 cells + 2 brackets
 		t.Fatalf("expected 12 runes, got %d in %q", len([]rune(clean)), clean)
 	}
+
+	// RenderSparklineWidget calculates cell widths from innerW
+	sparkWidget, label := wf.RenderSparklineWidget(40)
+	cleanWidget := ansi.Strip(sparkWidget)
+	cleanLabel := ansi.Strip(label)
+	if !strings.HasPrefix(cleanWidget, "[") || !strings.HasSuffix(cleanWidget, "]") {
+		t.Fatalf("widget should be enclosed in brackets, got: %q", cleanWidget)
+	}
+	if !strings.HasPrefix(cleanLabel, "≤") {
+		t.Fatalf("label should start with ≤, got: %q", cleanLabel)
+	}
 }
 
 func TestSingleWaveform_RenderMultiRow(t *testing.T) {

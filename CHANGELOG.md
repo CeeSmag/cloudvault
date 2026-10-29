@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Tailscale Mesh Traffic Wave Synchronization**:
+  - Synchronized `sec_ts_mesh.go` Traffic waveform directly with the dashboard universal refresh rate (`RegisterTickHook`), pushing real-time bandwidth (`RxRate + TxRate`) on every tick matching the `sec_disk_io.go` streaming architecture.
+  - Replaced the 120-second historical resampler with streaming ring buffer rendering via `tsWaveform.Render` and `tsWaveform.RenderSparklineWidget`.
 - **Dashboard Refresh Rate Smoothness & Dynamic Fast Loop**:
   - Eliminated UI stuttering and ticker cascade when adjusting refresh rate: removed redundant ticker rescheduling and heavy disk rescanning from `changeRefreshRate`.
   - Added dynamic fast sampling to `dashData.fastLoop`: network throughput (`/proc/net/dev`) and CPU metrics now sample dynamically at the active refresh rate (100ms, 250ms, 500ms, 1s, etc.) so Traffic waveforms update continuously without latency.
