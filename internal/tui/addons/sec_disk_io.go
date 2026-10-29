@@ -140,8 +140,6 @@ func renderDiskIO(_ *tui.Model, innerW, innerH int) []string {
 	wRate := diskMon.writeRate
 	rIOPS := diskMon.readIOPS
 	wIOPS := diskMon.writeIOPS
-	totR := diskMon.totalRead
-	totW := diskMon.totalWritten
 	devs := append([]string(nil), diskMon.devNames...)
 	diskMon.mu.RUnlock()
 
@@ -164,12 +162,11 @@ func renderDiskIO(_ *tui.Model, innerW, innerH int) []string {
 	rows := []string{
 		tui.Row("Read", fmt.Sprintf("%s %-10s %s", tui.StGreen.Render("▲"), tui.Rate(rRate), tui.StMuted.Render(fmt.Sprintf("(%d IOPS)", rIOPS)))),
 		tui.Row("Write", fmt.Sprintf("%s %-10s %s", tui.StCyan.Render("▼"), tui.Rate(wRate), tui.StMuted.Render(fmt.Sprintf("(%d IOPS)", wIOPS)))),
-		tui.Row("Total", fmt.Sprintf("%s %s %s %s", tui.StGreen.Render(tui.Bytes(totR)), tui.StMuted.Render("in"), tui.StBorder.Render("│"), tui.StCyan.Render(tui.Bytes(totW))+" "+tui.StMuted.Render("out"))),
 		tui.Row("Disk", tui.StWhite.Render(devStr)+" "+tui.StMuted.Render(fmt.Sprintf("(%d physical)", max(len(devs), 1)))),
 	}
 
 	// Draw dual-stream mirrored waveform if vertical height allows
-	if innerH >= 6 && innerW >= 10 {
+	if innerH >= 5 && innerW >= 10 {
 		remH := innerH - len(rows)
 		if remH >= 2 {
 			rows = append(rows, diskWaveform.Render(innerW, remH)...)
