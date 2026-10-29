@@ -17,6 +17,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -73,17 +74,91 @@ func btMeter(pct float64, w int) string {
 	return sb.String()
 }
 
-// btBrailleCell returns the braille rune for a pair of columns filled from
+var (
+	ttyOverrideMu  sync.RWMutex
+	isTTYOverride  bool
+	hasTTYOverride bool
+
+	// btop-matching 5x5 CP437 console shading tables for TTY mode:
+	// maps (left dots: 0..4, right dots: 0..4) onto standard VGA console characters
+	// (' ', '░', '▒', '█') that exist in 100% of VGA/EGA and Linux console fonts.
+	ttyUpTable = [25]rune{
+		' ', '░', '░', '▒', '▒',
+		'░', '░', '▒', '▒', '█',
+		'░', '▒', '▒', '▒', '█',
+		'▒', '▒', '▒', '█', '█',
+		'▒', '█', '█', '█', '█',
+	}
+
+	ttyDownTable = [25]rune{
+		' ', '░', '░', '▒', '▒',
+		'░', '░', '▒', '▒', '█',
+		'░', '▒', '▒', '▒', '█',
+		'▒', '▒', '▒', '█', '█',
+		'▒', '█', '█', '█', '█',
+	}
+)
+
+// btSetTTYMode manually sets or overrides TTY mode (useful for testing or manual flag).
+func btSetTTYMode(enabled bool) {
+	ttyOverrideMu.Lock()
+	defer ttyOverrideMu.Unlock()
+	isTTYOverride = enabled
+	hasTTYOverride = true
+}
+
+// btResetTTYMode clears any manual TTY override.
+func btResetTTYMode() {
+	ttyOverrideMu.Lock()
+	defer ttyOverrideMu.Unlock()
+	isTTYOverride = false
+	hasTTYOverride = false
+}
+
+// btIsTTY detects whether CloudVault is running in a Linux virtual console (TTY)
+// or an environment lacking Unicode Braille font support.
+func btIsTTY() bool {
+	ttyOverrideMu.RLock()
+	if hasTTYOverride {
+		defer ttyOverrideMu.RUnlock()
+		return isTTYOverride
+	}
+	ttyOverrideMu.RUnlock()
+
+	if os.Getenv("CLOUDVAULT_TTY") == "1" || strings.ToLower(os.Getenv("CLOUDVAULT_TTY")) == "true" {
+		return true
+	}
+	term := strings.ToLower(os.Getenv("TERM"))
+	if term == "linux" {
+		return true
+	}
+	// Check if stdin or stdout points to a real Linux virtual console (/dev/tty1..6)
+	// matching btop's configure_tty_mode (Term::current_tty.starts_with("/dev/tty")).
+	for _, fd := range []string{"/proc/self/fd/0", "/proc/self/fd/1"} {
+		if target, err := os.Readlink(fd); err == nil {
+			if strings.HasPrefix(target, "/dev/tty") && !strings.HasPrefix(target, "/dev/pts/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// btBrailleCell returns the braille rune (or CP437 shade glyph in TTY mode) for a pair of columns filled from
 // the bottom up (e.g. RX or Read): left gets l dots, right gets r dots, each 0..4.
-// The rune is built from the braille dot bits rather than a lookup table.
+// In standard terminals, the rune is built from the braille dot bits.
+// In TTY mode, it maps to btop-compatible CP437 shading characters (' ', '░', '▒', '█').
 func btBrailleCell(l, r int) rune {
-	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows top..bottom, left column
-	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows top..bottom, right column
 	cl := btClampDots(l)
 	cr := btClampDots(r)
 	if cl == 0 && cr == 0 {
 		return ' '
 	}
+	if btIsTTY() {
+		return ttyUpTable[cl*5+cr]
+	}
+	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows top..bottom, left column
+	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows top..bottom, right column
 	var mask rune
 	for i := 0; i < cl; i++ {
 		mask |= leftBits[3-i]
@@ -94,18 +169,22 @@ func btBrailleCell(l, r int) rune {
 	return 0x2800 + mask
 }
 
-// btBrailleDownCell returns the braille rune for a pair of columns filled from
+// btBrailleDownCell returns the braille rune (or CP437 shade glyph in TTY mode) for a pair of columns filled from
 // the top downwards (e.g. TX or Write mirrored stream): left gets l dots (0..4),
 // right gets r dots (0..4).
+// In standard terminals, the rune is built from the braille dot bits.
+// In TTY mode, it maps to btop-compatible CP437 shading characters (' ', '░', '▒', '█').
 func btBrailleDownCell(l, r int) rune {
-	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows 0..3 (top to bottom)
-	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows 0..3 (top to bottom)
-
 	cl := btClampDots(l)
 	cr := btClampDots(r)
 	if cl == 0 && cr == 0 {
 		return ' '
 	}
+	if btIsTTY() {
+		return ttyDownTable[cl*5+cr]
+	}
+	leftBits := [4]rune{0x01, 0x02, 0x04, 0x40}  // rows 0..3 (top to bottom)
+	rightBits := [4]rune{0x08, 0x10, 0x20, 0x80} // rows 0..3 (top to bottom)
 	var mask rune
 	for i := 0; i < cl; i++ {
 		mask |= leftBits[i]

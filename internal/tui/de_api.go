@@ -217,6 +217,9 @@ var (
 	Resample        = btResample
 	GraphRows       = btGraphRows
 	NewWaveScaler   = btNewWaveScaler
+	IsTTY           = btIsTTY
+	SetTTYMode      = btSetTTYMode
+	ResetTTYMode    = btResetTTYMode
 )
 
 // MenuSubView is an embeddable base struct for menu-driven SubView implementations

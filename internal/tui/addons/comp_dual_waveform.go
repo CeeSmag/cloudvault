@@ -70,15 +70,6 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 	if opts.BottomLabel == "" {
 		opts.BottomLabel = "Write"
 	}
-	if opts.TopStyle.GetForeground() == nil {
-		opts.TopStyle = tui.StGreen
-	}
-	if opts.BottomStyle.GetForeground() == nil {
-		opts.BottomStyle = tui.StCyan
-	}
-	if opts.AxisStyle.GetForeground() == nil {
-		opts.AxisStyle = tui.StBorder
-	}
 	scaler := tui.NewWaveScaler(tui.WaveScalerOpts{
 		MinScale: opts.MinScale,
 		Headroom: opts.Headroom,
@@ -89,6 +80,30 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 		bottomHistory: make([]float64, 0, opts.Capacity),
 		scaler:        scaler,
 	}
+}
+
+// topStyle resolves the top channel style, dynamically tracking the active theme if not overridden.
+func (w *DualWaveform) topStyle() lipgloss.Style {
+	if w.opts.TopStyle.GetForeground() != nil {
+		return w.opts.TopStyle
+	}
+	return tui.StGreen
+}
+
+// bottomStyle resolves the bottom channel style, dynamically tracking the active theme if not overridden.
+func (w *DualWaveform) bottomStyle() lipgloss.Style {
+	if w.opts.BottomStyle.GetForeground() != nil {
+		return w.opts.BottomStyle
+	}
+	return tui.StCyan
+}
+
+// axisStyle resolves the center axis divider style, dynamically tracking the active theme if not overridden.
+func (w *DualWaveform) axisStyle() lipgloss.Style {
+	if w.opts.AxisStyle.GetForeground() != nil {
+		return w.opts.AxisStyle
+	}
+	return tui.StBorder
 }
 
 // Push appends a new sample pair to the rolling history ring buffer.
@@ -160,7 +175,11 @@ func (w *DualWaveform) computeScale() float64 {
 func buildDivider(w int, topLabel, bottomLabel string, scale float64, topSt, bottomSt, axisSt lipgloss.Style) string {
 	topTag := "▲ " + topLabel
 	bottomTag := "▼ " + bottomLabel
-	centerTag := fmt.Sprintf("[≤%s]", tui.RateShort(scale))
+	sym := "≤"
+	if tui.IsTTY() {
+		sym = "<"
+	}
+	centerTag := fmt.Sprintf("[%s%s]", sym, tui.RateShort(scale))
 
 	topW := len([]rune(topTag))
 	botW := len([]rune(bottomTag))
@@ -226,7 +245,7 @@ func (w *DualWaveform) Render(innerW, innerH int) []string {
 	bottomH := usable - topH
 
 	topRows := w.renderTopChannel(topSamples, scale, innerW, topH)
-	divider := buildDivider(innerW, w.opts.TopLabel, w.opts.BottomLabel, scale, w.opts.TopStyle, w.opts.BottomStyle, w.opts.AxisStyle)
+	divider := buildDivider(innerW, w.opts.TopLabel, w.opts.BottomLabel, scale, w.topStyle(), w.bottomStyle(), w.axisStyle())
 	bottomRows := w.renderBottomChannel(bottomSamples, scale, innerW, bottomH)
 
 	out := make([]string, 0, innerH)
@@ -252,7 +271,7 @@ func (w *DualWaveform) renderTopChannel(samples []float64, scale float64, width,
 			r := tui.ClampDots(dots[2*col+1] - dotsBelow)
 			sb.WriteRune(tui.BrailleCell(l, r))
 		}
-		rows = append(rows, w.opts.TopStyle.Render(sb.String()))
+		rows = append(rows, w.topStyle().Render(sb.String()))
 	}
 	return rows
 }
@@ -273,7 +292,7 @@ func (w *DualWaveform) renderBottomChannel(samples []float64, scale float64, wid
 			r := tui.ClampDots(dots[2*col+1] - dotsAbove)
 			sb.WriteRune(tui.BrailleDownCell(l, r))
 		}
-		rows = append(rows, w.opts.BottomStyle.Render(sb.String()))
+		rows = append(rows, w.bottomStyle().Render(sb.String()))
 	}
 	return rows
 }

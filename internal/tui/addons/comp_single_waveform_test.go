@@ -181,3 +181,53 @@ func TestSingleWaveform_VisibleScaleHoldAndDecay(t *testing.T) {
 		t.Fatalf("expected scale to decay back to %v after wave finished; got %v", tui.NetMinScaleFloor, wf.Scale())
 	}
 }
+
+func TestSingleWaveform_TTYModeSparklineWidget(t *testing.T) {
+	tui.SetTTYMode(true)
+	defer tui.ResetTTYMode()
+
+	wf := NewSingleWaveform(SingleWaveformOpts{
+		MinScale: 1000.0,
+	})
+	wf.Push(500)
+
+	_, label := wf.RenderSparklineWidget(40)
+	cleanLabel := ansi.Strip(label)
+	if strings.Contains(cleanLabel, "≤") {
+		t.Fatalf("TTY sparkline label should not contain '≤', got: %q", cleanLabel)
+	}
+	if !strings.HasPrefix(cleanLabel, "<") {
+		t.Fatalf("TTY sparkline label should start with '<', got: %q", cleanLabel)
+	}
+
+	header := ansi.Strip(wf.HeaderTag())
+	if strings.Contains(header, "≤") {
+		t.Fatalf("TTY header should not contain '≤', got: %q", header)
+	}
+	if !strings.HasPrefix(header, "<") {
+		t.Fatalf("TTY header should start with '<', got: %q", header)
+	}
+}
+
+func TestSingleWaveform_DynamicThemeSwitching(t *testing.T) {
+	t.Cleanup(func() {
+		tui.ApplyColorPalette("default")
+	})
+
+	tui.ApplyColorPalette("default")
+	wf := NewSingleWaveform(SingleWaveformOpts{
+		MinScale:    1000.0,
+		UseGradient: false, // test solid and bracket styling
+	})
+	wf.Push(500)
+
+	sparkDefault := wf.RenderSparkline(10)
+
+	// Switch theme to Dracula
+	tui.ApplyColorPalette("dracula")
+	sparkDracula := wf.RenderSparkline(10)
+
+	if sparkDefault == sparkDracula {
+		t.Fatalf("sparkline bracket styling did not change with active palette: %q", sparkDefault)
+	}
+}

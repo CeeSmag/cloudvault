@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
@@ -152,4 +153,61 @@ func TestDualWaveformRenderHeights(t *testing.T) {
 
 func TestDualStreamVisualizerInterface(t *testing.T) {
 	var _ DualStreamVisualizer = NewDualWaveform(DualWaveformOpts{})
+}
+
+func TestDualWaveform_TTYModeDivider(t *testing.T) {
+	tui.SetTTYMode(true)
+	defer tui.ResetTTYMode()
+
+	topSt := lipgloss.NewStyle()
+	bottomSt := lipgloss.NewStyle()
+	axisSt := lipgloss.NewStyle()
+
+	divTTY := buildDivider(50, "Read", "Write", 10*1024*1024, topSt, bottomSt, axisSt)
+	cleanTTY := ansi.Strip(divTTY)
+	if strings.Contains(cleanTTY, "≤") {
+		t.Fatalf("TTY divider should not contain '≤', got: %q", cleanTTY)
+	}
+	if !strings.Contains(cleanTTY, "<") {
+		t.Fatalf("TTY divider should contain '<', got: %q", cleanTTY)
+	}
+
+	tui.ResetTTYMode()
+	divNormal := buildDivider(50, "Read", "Write", 10*1024*1024, topSt, bottomSt, axisSt)
+	cleanNormal := ansi.Strip(divNormal)
+	if !strings.Contains(cleanNormal, "≤") {
+		t.Fatalf("Normal divider should contain '≤', got: %q", cleanNormal)
+	}
+}
+
+func TestDualWaveform_DynamicThemeSwitching(t *testing.T) {
+	t.Cleanup(func() {
+		tui.ApplyColorPalette("default")
+	})
+
+	tui.ApplyColorPalette("default")
+	wf := NewDualWaveform(DualWaveformOpts{
+		Capacity: 20,
+		MinScale: 1000,
+	})
+	wf.Push(500, 300)
+
+	rowsDefault := wf.Render(30, 5)
+	if len(rowsDefault) != 5 {
+		t.Fatalf("expected 5 rows, got %d", len(rowsDefault))
+	}
+
+	// Switch theme to Dracula
+	tui.ApplyColorPalette("dracula")
+	rowsDracula := wf.Render(30, 5)
+	if len(rowsDracula) != 5 {
+		t.Fatalf("expected 5 rows, got %d", len(rowsDracula))
+	}
+
+	// Dracula has different border and foreground colors than default:
+	// Dracula border is #BD93F9, default is #00B4D8.
+	// Channel colors and divider must update dynamically.
+	if rowsDefault[2] == rowsDracula[2] {
+		t.Fatalf("divider row did not update colors on palette change: %q", rowsDefault[2])
+	}
 }

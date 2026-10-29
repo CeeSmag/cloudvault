@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -203,5 +204,80 @@ func TestTotalWaveDots(t *testing.T) {
 	// Overscale clamps to max dots
 	if got := btTotalWaveDots(2000, 1000, 8); got != 8 {
 		t.Errorf("expected clamp to 8 dots for overscale, got %d", got)
+	}
+}
+
+func TestTTYMode_GlyphsAndFallbacks(t *testing.T) {
+	btSetTTYMode(true)
+	defer btResetTTYMode()
+
+	if !btIsTTY() {
+		t.Fatal("expected btIsTTY() to be true after btSetTTYMode(true)")
+	}
+
+	// Verify (0, 3) down cell is CP437 '▒' and NEVER '⠸' (\u2838)
+	down03 := btBrailleDownCell(0, 3)
+	if down03 == '⠸' {
+		t.Fatalf("btBrailleDownCell(0, 3) emitted braille rune '⠸' in TTY mode")
+	}
+	if down03 != '▒' {
+		t.Fatalf("expected '▒' in TTY mode, got %q (%U)", down03, down03)
+	}
+
+	// Verify all combinations (0..4, 0..4) in TTY mode yield only CP437 shading glyphs
+	validShades := map[rune]bool{' ': true, '░': true, '▒': true, '█': true}
+	for l := 0; l <= 4; l++ {
+		for r := 0; r <= 4; r++ {
+			up := btBrailleCell(l, r)
+			if !validShades[up] {
+				t.Fatalf("btBrailleCell(%d, %d) in TTY mode returned non-CP437 rune: %q (%U)", l, r, up, up)
+			}
+			down := btBrailleDownCell(l, r)
+			if !validShades[down] {
+				t.Fatalf("btBrailleDownCell(%d, %d) in TTY mode returned non-CP437 rune: %q (%U)", l, r, down, down)
+			}
+			// Confirm no braille glyphs (0x2800..0x28FF) are emitted in TTY mode
+			if (up >= 0x2800 && up <= 0x28FF) || (down >= 0x2800 && down <= 0x28FF) {
+				t.Fatalf("braille unicode rune emitted in TTY mode: up=%U down=%U", up, down)
+			}
+		}
+	}
+}
+
+func TestTTYMode_SpinnerAndSelection(t *testing.T) {
+	btSetTTYMode(true)
+	defer btResetTTYMode()
+
+	// Spinner in TTY mode uses ASCII frames {"|", "/", "-", "\\"}
+	// Frame 3 must be "\\" and never "⠸"
+	f3 := btSpinner(3)
+	if f3 == "⠸" {
+		t.Fatal("spinner frame 3 returned '⠸' in TTY mode")
+	}
+	if f3 != "\\" {
+		t.Fatalf("expected ASCII '\\' for frame 3, got %q", f3)
+	}
+
+	// Choice rows in TTY mode use ">" instead of "❯"
+	rows := btChoiceRows(1, "Option 1", "OK", "", 40, true)
+	if len(rows) == 0 {
+		t.Fatal("expected non-empty choice rows")
+	}
+	clean := rows[0]
+	if strings.Contains(clean, "❯") {
+		t.Fatalf("choice row contained unicode pointer '❯' in TTY mode: %q", clean)
+	}
+	if !strings.Contains(clean, ">") {
+		t.Fatalf("choice row did not contain ASCII pointer '>' in TTY mode: %q", clean)
+	}
+}
+
+func TestTTYMode_ThemeLookup(t *testing.T) {
+	btSetTTYMode(true)
+	defer btResetTTYMode()
+
+	p := btLookupPalette("")
+	if p.ID != "tty" {
+		t.Fatalf("expected lookup of empty palette in TTY mode to return 'tty', got %q", p.ID)
 	}
 }

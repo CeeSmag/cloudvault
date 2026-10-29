@@ -61,8 +61,28 @@ var (
 		GradPeak: [3]uint8{239, 68, 68},
 	}
 
+	btPaletteTTY = btColorPalette{
+		ID:       "tty",
+		Name:     "Linux Console (16 Colors)",
+		Vibe:     "Native 16-color ANSI palette for VGA console TTY and serial terminals",
+		Border:   "6",                   // Cyan
+		Cyan:     "14",                  // Bright Cyan
+		Green:    "10",                  // Bright Green
+		Mint:     "2",                   // Green
+		Amber:    "11",                  // Bright Yellow
+		Orange:   "3",                   // Yellow
+		Red:      "9",                   // Bright Red
+		Muted:    "8",                   // Bright Black / Gray
+		White:    "15",                  // Bright White
+		Track:    "0",                   // Black
+		GradLow:  [3]uint8{0, 255, 255}, // Cyan
+		GradMid:  [3]uint8{0, 255, 0},   // Green
+		GradWarn: [3]uint8{255, 255, 0}, // Yellow
+		GradPeak: [3]uint8{255, 0, 0},   // Red
+	}
+
 	paletteRegistryMu      sync.RWMutex
-	paletteRegistry        = map[string]btColorPalette{"default": btPaletteDefault}
+	paletteRegistry        = map[string]btColorPalette{"default": btPaletteDefault, "tty": btPaletteTTY}
 	paletteOrder           = []string{"default"}
 	paletteOrderCustomized bool
 
@@ -120,6 +140,9 @@ func btLookupPalette(id string) btColorPalette {
 	paletteRegistryMu.RLock()
 	defer paletteRegistryMu.RUnlock()
 	clean := strings.ToLower(strings.TrimSpace(id))
+	if clean == "" && btIsTTY() {
+		clean = "tty"
+	}
 	if p, ok := paletteRegistry[clean]; ok {
 		return p
 	}
@@ -143,7 +166,7 @@ func btAllPalettes() []btColorPalette {
 func btResetPaletteRegistry() {
 	paletteRegistryMu.Lock()
 	defer paletteRegistryMu.Unlock()
-	paletteRegistry = map[string]btColorPalette{"default": btPaletteDefault}
+	paletteRegistry = map[string]btColorPalette{"default": btPaletteDefault, "tty": btPaletteTTY}
 	paletteOrder = []string{"default"}
 	paletteOrderCustomized = false
 	currentPalette = btPaletteDefault

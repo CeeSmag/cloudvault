@@ -80,9 +80,6 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 	if opts.Label == "" {
 		opts.Label = "Traffic"
 	}
-	if opts.BracketStyle.GetForeground() == nil {
-		opts.BracketStyle = tui.StBorder
-	}
 	// By default, use gradient rendering unless explicitly configured with a custom solid style
 	if !opts.UseGradient && opts.Style.GetForeground() == nil {
 		opts.UseGradient = true
@@ -101,6 +98,22 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 		visibleSamples: opts.Capacity,
 		scaler:         scaler,
 	}
+}
+
+// bracketStyle resolves the sparkline bracket style, dynamically tracking the active theme if not overridden.
+func (w *SingleWaveform) bracketStyle() lipgloss.Style {
+	if w.opts.BracketStyle.GetForeground() != nil {
+		return w.opts.BracketStyle
+	}
+	return tui.StBorder
+}
+
+// solidStyle resolves the fallback solid waveform style, dynamically tracking the active theme if not overridden.
+func (w *SingleWaveform) solidStyle() lipgloss.Style {
+	if w.opts.Style.GetForeground() != nil {
+		return w.opts.Style
+	}
+	return tui.StCyan
 }
 
 // computeScaleLocked calculates the peak throughput across active visible samples and updates the scaler.
@@ -153,7 +166,6 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 	scale := w.computeScaleLocked(time.Now())
 	samples := tui.SampleHistory(w.history, 2*innerW)
 	useGrad := w.opts.UseGradient
-	customStyle := w.opts.Style
 	w.mu.Unlock()
 
 	// Multi-row or single-row thermal gradient rendering
@@ -167,10 +179,7 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 		if len(spark) == 0 {
 			return nil
 		}
-		if customStyle.GetForeground() != nil {
-			return []string{customStyle.Render(spark[0])}
-		}
-		return spark
+		return []string{w.solidStyle().Render(spark[0])}
 	}
 
 	// Multi-row solid color rendering
@@ -188,7 +197,7 @@ func (w *SingleWaveform) Render(innerW, innerH int) []string {
 			r := tui.ClampDots(dots[2*col+1] - dotsBelow)
 			sb.WriteRune(tui.BrailleCell(l, r))
 		}
-		rows = append(rows, customStyle.Render(sb.String()))
+		rows = append(rows, w.solidStyle().Render(sb.String()))
 	}
 	return rows
 }
@@ -205,7 +214,7 @@ func (w *SingleWaveform) RenderSparkline(cells int) string {
 	}
 	scale := w.computeScaleLocked(time.Now())
 	samples := tui.SampleHistory(w.history, 2*cells)
-	bracketSt := w.opts.BracketStyle
+	bracketSt := w.bracketStyle()
 	w.mu.Unlock()
 
 	spark := tui.Braille(samples, scale, cells, 1)
@@ -218,7 +227,11 @@ func (w *SingleWaveform) RenderSparkline(cells int) string {
 // RenderSparklineWidget computes cell widths from innerW, renders the bracketed sparkline
 // from streaming history, and returns both the sparkline widget and formatted scale tag.
 func (w *SingleWaveform) RenderSparklineWidget(innerW int) (spark, label string) {
-	tag := "≤" + tui.RateShort(w.Scale())
+	sym := "≤"
+	if tui.IsTTY() {
+		sym = "<"
+	}
+	tag := sym + tui.RateShort(w.Scale())
 	approxTagW := len([]rune(tag))
 	cells := max(innerW-tui.LabelW-approxTagW-4, 4)
 	spark = w.RenderSparkline(cells)
@@ -232,7 +245,11 @@ func (w *SingleWaveform) HeaderTag() string {
 	subLabel := w.opts.SubLabel
 	w.mu.Unlock()
 
-	tag := "≤" + tui.RateShort(scale)
+	sym := "≤"
+	if tui.IsTTY() {
+		sym = "<"
+	}
+	tag := sym + tui.RateShort(scale)
 	if subLabel != "" {
 		tag += " (" + subLabel + ")"
 	}

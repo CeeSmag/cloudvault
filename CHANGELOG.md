@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Linux Console (TTY) Fallback & CP437 Shading (`de_monitors.go`, `de_widgets.go`)**:
+  - Fixed missing or unrendered Unicode Braille glyphs (such as `⠸` from `U+2838` in spinner frame 3 and downward wave cells) when running in a Linux virtual console (`/dev/tty1`-`/dev/tty6`, `TERM=linux`) lacking Unicode Braille PSF fonts.
+  - Added btop-aligned virtual console detection (`btIsTTY` / `tui.IsTTY`), checking real `/dev/tty` devices and `CLOUDVAULT_TTY` override.
+  - Implemented btop-compatible 5x5 CP437 shading tables (`' '`, `'░'`, `'▒'`, `'█'`) in `btBrailleCell` and `btBrailleDownCell` during TTY mode, mapping wave heights onto standard VGA console characters.
+  - Added ASCII fallback spinner `{"|", "/", "-", "\\"}` and selection pointer (`>`) in TTY mode, ensuring clean rendering without broken braille runes.
+  - Switched waveform divider tags and sparkline indicators from `≤` to `<` in TTY mode for standard console font compatibility.
+- **Dynamic Color Theme Control across Waveform Components (`comp_dual_waveform.go`, `comp_single_waveform.go`, `de_theme.go`)**:
+  - Refactored `DualWaveform` and `SingleWaveform` to dynamically resolve colors (`topStyle()`, `bottomStyle()`, `axisStyle()`, `bracketStyle()`, `solidStyle()`) against the active palette on each render frame rather than capturing static style structs at creation.
+  - Palette changes via Theme settings immediately re-skin all waveforms and dividers across the dashboard without recreating visualizer instances.
+  - Registered 16-color native ANSI palette (`btPaletteTTY`) for high-contrast presentation on 16-color VGA/Linux console TTYs.
 - **btop-Aligned Network Traffic Waveform Component (`comp_single_waveform.go`)**:
   - Completely rewrote `comp_single_waveform.go` into a high-frequency streaming ring buffer visualizer matching `btop`'s network monitor architecture (`btop_collect.cpp` & `btop_draw.cpp`).
   - Anchored scale ceiling calculations to active visible samples (`computeScaleLocked` over `2 * width` visible window), preventing premature downscale drops while high-throughput wave crests are still scrolling across the screen. Downscaling now begins strictly after the wave finishes scrolling off the visible screen.

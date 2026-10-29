@@ -9,15 +9,22 @@ import (
 	"strings"
 )
 
-// btSpinnerFrames is the "live" spinner in the footer.
+// btSpinnerFrames is the "live" spinner in the footer for standard Unicode terminals.
 var btSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// btSpinnerASCII is the fallback 4-frame spinner for Linux console TTYs lacking Braille fonts.
+var btSpinnerASCII = []string{"|", "/", "-", "\\"}
 
 // btSpinner returns the spinner frame for tick n.
 func btSpinner(n int) string {
-	if len(btSpinnerFrames) == 0 {
+	frames := btSpinnerFrames
+	if btIsTTY() {
+		frames = btSpinnerASCII
+	}
+	if len(frames) == 0 {
 		return ""
 	}
-	return btSpinnerFrames[((n%len(btSpinnerFrames))+len(btSpinnerFrames))%len(btSpinnerFrames)]
+	return frames[((n%len(frames))+len(frames))%len(frames)]
 }
 
 // btChoiceRows renders a numbered modal choice row ("❯ [n] Label [badge]")
@@ -25,7 +32,11 @@ func btSpinner(n int) string {
 func btChoiceRows(num int, label, badge, detail string, inner int, selected bool) []string {
 	mark := "  "
 	if selected {
-		mark = stKey.Render("❯") + " "
+		pointer := "❯"
+		if btIsTTY() {
+			pointer = ">"
+		}
+		mark = stKey.Render(pointer) + " "
 		if !strings.Contains(label, "\x1b") {
 			label = stWhite.Render(label)
 		}
