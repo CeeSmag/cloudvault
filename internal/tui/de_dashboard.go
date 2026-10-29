@@ -177,7 +177,8 @@ type btModel struct {
 	net  []tsSample
 	cfg  Config
 
-	ticks int // wake-ups so far, for the spinner
+	ticks         int // wake-ups so far, for the spinner
+	frameInterval time.Duration
 
 	sect   int    // which interactive section has the cursor
 	cur    []int  // cursor row per interactive section
@@ -224,6 +225,7 @@ func newBTModel(b dashBackend) *btModel {
 		done:                   make(chan struct{}),
 		exec:                   btRealHandover,
 		ticker:                 btTickCmd,
+		frameInterval:          btFrameInterval,
 		cur:                    []int{0, 0},
 		pageSect:               make(map[btDashPage]int),
 		pageCur:                make(map[btDashPage][]int),
@@ -332,7 +334,7 @@ func (m *btModel) holdLogView() {
 // themselves are started by the caller, so a test can drive the model without
 // probing the machine.
 func (m *btModel) Init() tea.Cmd {
-	return tea.Batch(m.ticker(btFrameInterval), btWaitUpdated(m.b, m.done))
+	return tea.Batch(m.ticker(m.tickInterval()), btWaitUpdated(m.b, m.done))
 }
 
 // Update handles one message. Every state change in the dashboard happens
@@ -580,10 +582,93 @@ func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
 		)
 	}
 	hints = append(hints,
+		btHint{key: "+/-", label: "Rate", style: stKey, prio: 35},
 		btHint{key: "Ctrl+Q", label: "Stop & Exit", style: stRed, prio: 25},
 		btHint{key: "q", label: "Quit", style: stRed, prio: 1000},
 	)
 	return hints
+}
+
+var btRefreshIntervals = []time.Duration{
+	100 * time.Millisecond,  // 10 Hz  (Fastest)
+	250 * time.Millisecond,  // 4 Hz   (Default / Fast)
+	500 * time.Millisecond,  // 2 Hz   (Smooth)
+	1000 * time.Millisecond, // 1 Hz   (1 second)
+	2000 * time.Millisecond, // 0.5 Hz (2 seconds)
+	5000 * time.Millisecond, // 0.2 Hz (5 seconds - low CPU)
+}
+
+func (m *btModel) tickInterval() time.Duration {
+	if m.frameInterval <= 0 {
+		return btFrameInterval
+	}
+	return m.frameInterval
+}
+
+func (m *btModel) currentRefreshIndex() int {
+	cur := m.tickInterval()
+	bestIdx := 1 // default to 250ms
+	bestDiff := time.Duration(1<<62 - 1)
+	for i, interval := range btRefreshIntervals {
+		diff := cur - interval
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < bestDiff {
+			bestDiff = diff
+			bestIdx = i
+		}
+	}
+	return bestIdx
+}
+
+func formatRefreshRate(d time.Duration) string {
+	switch d {
+	case 100 * time.Millisecond:
+		return "10/s (100ms)"
+	case 250 * time.Millisecond:
+		return "4/s (250ms)"
+	case 500 * time.Millisecond:
+		return "2/s (500ms)"
+	case 1000 * time.Millisecond:
+		return "1/s (1.0s)"
+	case 2000 * time.Millisecond:
+		return "0.5/s (2.0s)"
+	case 5000 * time.Millisecond:
+		return "0.2/s (5.0s)"
+	default:
+		if d < time.Second {
+			hz := float64(time.Second) / float64(d)
+			return fmt.Sprintf("%.1f/s (%dms)", hz, d.Milliseconds())
+		}
+		secs := d.Seconds()
+		hz := 1.0 / secs
+		return fmt.Sprintf("%.1f/s (%.1fs)", hz, secs)
+	}
+}
+
+// changeRefreshRate adjusts the dashboard tick and redraw rate.
+// delta > 0 increases rate (faster, shorter interval); delta < 0 decreases rate (slower).
+func (m *btModel) changeRefreshRate(delta int) tea.Cmd {
+	idx := m.currentRefreshIndex()
+	newIdx := idx - delta
+	if newIdx < 0 {
+		m.setFlash("Refresh rate: "+formatRefreshRate(btRefreshIntervals[0])+" [fastest]", false, btFlashHint)
+		return nil
+	}
+	if newIdx >= len(btRefreshIntervals) {
+		last := btRefreshIntervals[len(btRefreshIntervals)-1]
+		m.setFlash("Refresh rate: "+formatRefreshRate(last)+" [slowest]", false, btFlashHint)
+		return nil
+	}
+
+	m.frameInterval = btRefreshIntervals[newIdx]
+	if delta > 0 {
+		m.setFlash("Refresh rate increased: "+formatRefreshRate(m.frameInterval), false, btFlashResult)
+	} else {
+		m.setFlash("Refresh rate decreased: "+formatRefreshRate(m.frameInterval), false, btFlashResult)
+	}
+	return tea.Batch(m.ticker(m.frameInterval), btRefreshCmd(m.b))
 }
 
 // onTick advances everything that moves on its own.
@@ -592,7 +677,7 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 	if m.flash != "" && now.After(m.flashUntil) {
 		m.flash, m.flashBad = "", false
 	}
-	cmds := []tea.Cmd{m.ticker(btFrameInterval)}
+	cmds := []tea.Cmd{m.ticker(m.tickInterval())}
 	for _, hook := range m.tickHooks {
 		if cmd := hook(m, now); cmd != nil {
 			cmds = append(cmds, cmd)

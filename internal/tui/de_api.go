@@ -258,6 +258,19 @@ func (m *btModel) SetSectionOptionGap(val int) {
 	btSectionOptionGap = val
 }
 
+// RefreshInterval returns the model's current tick and redraw interval.
+func (m *btModel) RefreshInterval() time.Duration {
+	return m.tickInterval()
+}
+
+// SetRefreshInterval updates the model's tick and redraw interval.
+func (m *btModel) SetRefreshInterval(d time.Duration) {
+	if d <= 0 {
+		d = btFrameInterval
+	}
+	m.frameInterval = d
+}
+
 // RegisterPalette registers one or more color palettes globally in the theme registry.
 func RegisterPalette(palettes ...ColorPalette) {
 	btRegisterPalette(palettes...)

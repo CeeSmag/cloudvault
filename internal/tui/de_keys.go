@@ -108,8 +108,12 @@ func (m *btModel) dashKey(key string) tea.Cmd {
 		return nil
 	case "m":
 		return btRefreshCmd(m.b)
+	case "+", "=", "kp+", "numpad+":
+		return m.changeRefreshRate(1)
+	case "-", "_", "kp-", "numpad-":
+		return m.changeRefreshRate(-1)
 	case "?":
-		m.setFlash("Tab switches page · ↑↓ move · Enter opens · numbers jump · q quits", false, btFlashResult)
+		m.setFlash("Tab switches page · ↑↓ move · Enter opens · +/- rate · numbers jump · q quits", false, btFlashResult)
 		return nil
 	}
 	if fn, ok := m.shortcuts[key]; ok && fn != nil {
@@ -131,6 +135,10 @@ func (m *btModel) pageKey(key string) tea.Cmd {
 		return m.quit()
 	case "m":
 		return btRefreshCmd(m.b)
+	case "+", "=", "kp+", "numpad+":
+		return m.changeRefreshRate(1)
+	case "-", "_", "kp-", "numpad-":
+		return m.changeRefreshRate(-1)
 	default:
 		m.setFlash(m.invalidHint(key), true, btFlashHint)
 	}
