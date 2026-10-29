@@ -352,7 +352,7 @@ func btGraphRows(w, spare int) int {
 
 // btWaveScalerOpts configures a WaveScaler.
 type btWaveScalerOpts struct {
-	MinScale  float64 // Minimum scale floor in units/sec (defaults to NetMinScaleFloor = 100 KB/s)
+	MinScale  float64 // Minimum scale floor in units/sec (defaults to NetMinScaleFloor)
 	MaxScale  float64 // Optional maximum scale ceiling (0 = unbounded)
 	Headroom  float64 // Headroom multiplier above peak (defaults to 1.25)
 	DownRatio float64 // Downscale threshold ratio (defaults to 0.20 = 20% of current scale)

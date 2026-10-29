@@ -49,7 +49,6 @@ var (
 		TopLabel:    "Read",
 		BottomLabel: "Write",
 		Capacity:    120,
-		MinScale:    tui.DiskMinScaleFloor,
 	})
 )
 

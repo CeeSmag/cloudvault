@@ -37,7 +37,7 @@ type DualWaveformOpts struct {
 	TopLabel    string         // Label for top stream (e.g. "Read" or "RX")
 	BottomLabel string         // Label for bottom stream (e.g. "Write" or "TX")
 	Capacity    int            // Rolling window sample capacity (defaults to 120)
-	MinScale    float64        // Minimum peak scale floor in bytes/sec (defaults to tui.DiskMinScaleFloor = 1MB/s)
+	MinScale    float64        // Optional peak scale floor in bytes/sec (defaults to tui.DiskMinScaleFloor)
 	Headroom    float64        // Headroom multiplier (defaults to 1.25)
 	TopStyle    lipgloss.Style // Style for top waveform (defaults to tui.StGreen)
 	BottomStyle lipgloss.Style // Style for bottom waveform (defaults to tui.StCyan)

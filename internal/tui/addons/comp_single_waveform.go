@@ -40,7 +40,7 @@ type SingleWaveformOpts struct {
 	SubLabel     string         // e.g. "WireGuard Mesh"
 	WindowDesc   string         // e.g. "120s" (defaults to "120s")
 	Capacity     int            // Rolling window capacity (defaults to 120)
-	MinScale     float64        // Minimum peak scale floor in bytes/sec (defaults to tui.NetMinScaleFloor = 100 KB/s)
+	MinScale     float64        // Optional peak scale floor in bytes/sec (defaults to tui.NetMinScaleFloor)
 	Headroom     float64        // Headroom multiplier (defaults to 1.25 for 25% margin)
 	DownRatio    float64        // Downscale threshold ratio (defaults to 0.20 = 20% of scale)
 	DownLimit    int            // Consecutive low cycles before downscaling (defaults to 5)
