@@ -124,11 +124,12 @@ func (f *btFake) WantDiag(diag, logs bool) {
 	f.record(fmt.Sprintf("wantdiag:%t,%t", diag, logs))
 }
 
-func (f *btFake) Refresh()                   { f.record("refresh") }
-func (f *btFake) Updated() <-chan struct{}   { return f.updated }
-func (f *btFake) CanOpenBrowser() bool       { return f.browser }
-func (f *btFake) ExportReport() exportResult { return f.export }
-func (f *btFake) FollowJournal()             { f.record("journal") }
+func (f *btFake) Refresh()                       { f.record("refresh") }
+func (f *btFake) SetRefreshRate(d time.Duration) { f.record(fmt.Sprintf("rate:%v", d)) }
+func (f *btFake) Updated() <-chan struct{}       { return f.updated }
+func (f *btFake) CanOpenBrowser() bool           { return f.browser }
+func (f *btFake) ExportReport() exportResult     { return f.export }
+func (f *btFake) FollowJournal()                 { f.record("journal") }
 
 func (f *btFake) Config() Config {
 	f.mu.Lock()

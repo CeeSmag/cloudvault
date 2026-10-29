@@ -334,6 +334,9 @@ func (m *btModel) holdLogView() {
 // themselves are started by the caller, so a test can drive the model without
 // probing the machine.
 func (m *btModel) Init() tea.Cmd {
+	if m.b != nil {
+		m.b.SetRefreshRate(m.tickInterval())
+	}
 	return tea.Batch(m.ticker(m.tickInterval()), btWaitUpdated(m.b, m.done))
 }
 
@@ -663,12 +666,15 @@ func (m *btModel) changeRefreshRate(delta int) tea.Cmd {
 	}
 
 	m.frameInterval = btRefreshIntervals[newIdx]
+	if m.b != nil {
+		m.b.SetRefreshRate(m.frameInterval)
+	}
 	if delta > 0 {
 		m.setFlash("Refresh rate increased: "+formatRefreshRate(m.frameInterval), false, btFlashResult)
 	} else {
 		m.setFlash("Refresh rate decreased: "+formatRefreshRate(m.frameInterval), false, btFlashResult)
 	}
-	return tea.Batch(m.ticker(m.frameInterval), btRefreshCmd(m.b))
+	return nil
 }
 
 // onTick advances everything that moves on its own.
@@ -676,6 +682,9 @@ func (m *btModel) onTick(now time.Time) tea.Cmd {
 	m.ticks++
 	if m.flash != "" && now.After(m.flashUntil) {
 		m.flash, m.flashBad = "", false
+	}
+	if m.b != nil {
+		m.net = m.b.NetSamples()
 	}
 	cmds := []tea.Cmd{m.ticker(m.tickInterval())}
 	for _, hook := range m.tickHooks {

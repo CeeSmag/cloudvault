@@ -269,6 +269,9 @@ func (m *btModel) SetRefreshInterval(d time.Duration) {
 		d = btFrameInterval
 	}
 	m.frameInterval = d
+	if m.b != nil {
+		m.b.SetRefreshRate(d)
+	}
 }
 
 // RegisterPalette registers one or more color palettes globally in the theme registry.

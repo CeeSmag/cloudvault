@@ -65,10 +65,12 @@ type dashData struct {
 	wantDiag atomic.Bool // Diagnostic Center (or a sub-view) is open
 	wantLogs atomic.Bool // Live log view is open
 
-	kickSlow  chan struct{}
-	kickDiag  chan struct{}
-	kickVault chan struct{}
-	updated   chan struct{} // non-blocking "something changed" signal
+	kickSlow     chan struct{}
+	kickDiag     chan struct{}
+	kickVault    chan struct{}
+	kickFast     chan struct{}
+	fastInterval atomic.Int64  // nanoseconds
+	updated      chan struct{} // non-blocking "something changed" signal
 
 	running sync.WaitGroup // the collector goroutines (see Wait)
 }
@@ -79,8 +81,10 @@ func newDashData(cfg *Config) *dashData {
 		kickSlow:  make(chan struct{}, 1),
 		kickDiag:  make(chan struct{}, 1),
 		kickVault: make(chan struct{}, 1),
+		kickFast:  make(chan struct{}, 1),
 		updated:   make(chan struct{}, 1),
 	}
+	d.fastInterval.Store((250 * time.Millisecond).Nanoseconds())
 	d.setConfig(cfg)
 	return d
 }
@@ -153,11 +157,30 @@ func tuiPanicGuard() {
 	}
 }
 
-// fastLoop samples cheap /proc counters exactly once per second, so the
-// graphs have a uniform time axis no matter how often the UI redraws.
+// getFastInterval returns the current interval for fast metric sampling.
+func (d *dashData) getFastInterval() time.Duration {
+	ns := d.fastInterval.Load()
+	if ns <= 0 {
+		return 250 * time.Millisecond
+	}
+	return time.Duration(ns)
+}
+
+// SetFastInterval dynamically adjusts the fast metric sampling rate.
+func (d *dashData) SetFastInterval(interval time.Duration) {
+	if interval < 50*time.Millisecond {
+		interval = 50 * time.Millisecond
+	}
+	d.fastInterval.Store(interval.Nanoseconds())
+	kick(d.kickFast)
+}
+
+// fastLoop samples cheap /proc counters dynamically matching the UI refresh rate,
+// so graphs and waveforms update smoothly without delay or stutter.
 func (d *dashData) fastLoop(ctx context.Context) {
 	defer tuiPanicGuard()
-	t := time.NewTicker(time.Second)
+	curInterval := d.getFastInterval()
+	t := time.NewTicker(curInterval)
 	defer t.Stop()
 	for {
 		d.sampleFast(time.Now())
@@ -165,6 +188,17 @@ func (d *dashData) fastLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			next := d.getFastInterval()
+			if next != curInterval {
+				curInterval = next
+				t.Reset(curInterval)
+			}
+		case <-d.kickFast:
+			next := d.getFastInterval()
+			if next != curInterval {
+				curInterval = next
+				t.Reset(curInterval)
+			}
 		}
 	}
 }

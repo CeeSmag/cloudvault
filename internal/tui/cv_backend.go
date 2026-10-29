@@ -36,6 +36,7 @@ type dashBackend interface {
 	Diag() diagSnapshot
 	WantDiag(diag, logs bool)
 	Refresh()
+	SetRefreshRate(d time.Duration)
 	Updated() <-chan struct{}
 
 	// Settings: SetConfig validates, saves and applies one value and returns
@@ -161,6 +162,10 @@ func (b *realBackend) WantDiag(diag, logs bool) {
 func (b *realBackend) Refresh() {
 	b.reload()
 	b.data.Refresh()
+}
+
+func (b *realBackend) SetRefreshRate(d time.Duration) {
+	b.data.SetFastInterval(d)
 }
 
 // Config returns the current settings (re-read from disk on Refresh and

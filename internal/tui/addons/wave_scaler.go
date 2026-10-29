@@ -89,8 +89,8 @@ func (s *WaveScaler) Update(peak float64, now time.Time) float64 {
 	}
 
 	// 2. Debounce tick evaluation for downscaling
-	// Ensure at least 400ms between downscale debounce increments when timestamps are passed.
-	if !now.IsZero() && !s.lastTick.IsZero() && now.Sub(s.lastTick) < 400*time.Millisecond {
+	// Ensure at least 40ms between downscale debounce increments when timestamps are passed.
+	if !now.IsZero() && !s.lastTick.IsZero() && now.Sub(s.lastTick) < 40*time.Millisecond {
 		return s.currentScale
 	}
 	if !now.IsZero() {
