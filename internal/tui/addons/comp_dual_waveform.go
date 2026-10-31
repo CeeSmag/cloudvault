@@ -12,6 +12,7 @@ package addons
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"sync"
@@ -82,9 +83,14 @@ func NewDualWaveform(opts DualWaveformOpts) *DualWaveform {
 	}
 }
 
+// isColorSet reports whether a color has been explicitly configured (not nil or NoColor).
+func isColorSet(c color.Color) bool {
+	return c != nil && c != (lipgloss.NoColor{})
+}
+
 // topStyle resolves the top channel style, dynamically tracking the active theme if not overridden.
 func (w *DualWaveform) topStyle() lipgloss.Style {
-	if w.opts.TopStyle.GetForeground() != nil {
+	if isColorSet(w.opts.TopStyle.GetForeground()) {
 		return w.opts.TopStyle
 	}
 	return tui.StGreen
@@ -92,7 +98,7 @@ func (w *DualWaveform) topStyle() lipgloss.Style {
 
 // bottomStyle resolves the bottom channel style, dynamically tracking the active theme if not overridden.
 func (w *DualWaveform) bottomStyle() lipgloss.Style {
-	if w.opts.BottomStyle.GetForeground() != nil {
+	if isColorSet(w.opts.BottomStyle.GetForeground()) {
 		return w.opts.BottomStyle
 	}
 	return tui.StCyan
@@ -100,7 +106,7 @@ func (w *DualWaveform) bottomStyle() lipgloss.Style {
 
 // axisStyle resolves the center axis divider style, dynamically tracking the active theme if not overridden.
 func (w *DualWaveform) axisStyle() lipgloss.Style {
-	if w.opts.AxisStyle.GetForeground() != nil {
+	if isColorSet(w.opts.AxisStyle.GetForeground()) {
 		return w.opts.AxisStyle
 	}
 	return tui.StBorder

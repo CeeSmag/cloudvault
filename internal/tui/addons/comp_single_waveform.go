@@ -81,7 +81,7 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 		opts.Label = "Traffic"
 	}
 	// By default, use gradient rendering unless explicitly configured with a custom solid style
-	if !opts.UseGradient && opts.Style.GetForeground() == nil {
+	if !opts.UseGradient && !isColorSet(opts.Style.GetForeground()) {
 		opts.UseGradient = true
 	}
 
@@ -102,7 +102,7 @@ func NewSingleWaveform(opts SingleWaveformOpts) *SingleWaveform {
 
 // bracketStyle resolves the sparkline bracket style, dynamically tracking the active theme if not overridden.
 func (w *SingleWaveform) bracketStyle() lipgloss.Style {
-	if w.opts.BracketStyle.GetForeground() != nil {
+	if isColorSet(w.opts.BracketStyle.GetForeground()) {
 		return w.opts.BracketStyle
 	}
 	return tui.StBorder
@@ -110,7 +110,7 @@ func (w *SingleWaveform) bracketStyle() lipgloss.Style {
 
 // solidStyle resolves the fallback solid waveform style, dynamically tracking the active theme if not overridden.
 func (w *SingleWaveform) solidStyle() lipgloss.Style {
-	if w.opts.Style.GetForeground() != nil {
+	if isColorSet(w.opts.Style.GetForeground()) {
 		return w.opts.Style
 	}
 	return tui.StCyan

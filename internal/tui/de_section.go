@@ -42,9 +42,6 @@ func (it btItem) WithOrder(order int) btItem {
 	return it
 }
 
-// btOption is an alias for btItem representing a section option/add-on.
-type btOption = btItem
-
 // btSection is one panel on a page: either a group of interactive options
 // under one title, or a custom-rendered telemetry/status panel.
 type btSection struct {
@@ -61,11 +58,6 @@ type btSection struct {
 	render func(m *btModel, innerW, innerH int) []string
 	// minH is the preferred minimum height (including borders) when stacked.
 	minH int
-}
-
-// isInteractive reports whether the section holds selectable menu items.
-func (s btSection) isInteractive() bool {
-	return len(s.items) > 0
 }
 
 // withSectionAddons appends any dynamically registered add-ons/plugins for sec.id

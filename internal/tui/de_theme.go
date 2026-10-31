@@ -162,17 +162,6 @@ func btAllPalettes() []btColorPalette {
 	return out
 }
 
-// btResetPaletteRegistry resets the palette registry to the default state (used in tests).
-func btResetPaletteRegistry() {
-	paletteRegistryMu.Lock()
-	defer paletteRegistryMu.Unlock()
-	paletteRegistry = map[string]btColorPalette{"default": btPaletteDefault, "tty": btPaletteTTY}
-	paletteOrder = []string{"default"}
-	paletteOrderCustomized = false
-	currentPalette = btPaletteDefault
-	btApplyPalette(btPaletteDefault)
-}
-
 // btApplyPalette reconfigures the active Lipgloss styles and gradient stops.
 func btApplyPalette(p btColorPalette) {
 	currentPalette = p

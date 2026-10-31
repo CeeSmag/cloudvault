@@ -203,6 +203,9 @@ func TestRestartBadgeCustomSettings(t *testing.T) {
 	// If a regular restart setting is waiting, it should show restart to apply
 	m.snap.Applied.IgnoreOSJunk = false
 	badge = m.restartBadge()
+	if !strings.Contains(badge, "restart to apply") {
+		t.Errorf("expected restart to apply badge, got %q", badge)
+	}
 	// Because m.restartSettings only contains customKey now, IgnoreOSJunk shouldn't trigger it,
 	// but if customKey is waiting or btRestartSettings is queried:
 	// Let's verify customKey triggers badge when not applied
