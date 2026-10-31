@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Decoupled Zero-Edit TUI Architecture & Component Taxonomy (`internal/tui`)**:
+  - Restructured `internal/tui/addons` to enforce The Golden Rule of Zero-Edit Extension: any page, section, widget, or option can be added by introducing a single file with zero modifications to existing files.
+  - Numbered dashboard tabs into dedicated files (`page1_monitor.go`, `page2_setup.go`, `page3_theme.go`) registering via `init()` with `.WithOrder(N0)`, eliminating the central monolithic `CloudVaultPages` slice.
+  - Decoupled tab badges dynamically via `tabLabel` querying `m.tabBadges[p.badgeKey]`, eliminating cross-file imports between pages.
+  - Enforced 5-prefix component taxonomy: `page<N>_` for tab screens, `widget_` for telemetry/display panels (`widget_cv_system.go`, `widget_ts_status.go`, `widget_net_monitor.go`, `widget_disk_io.go`), `sec_` for interactive menu panels (`sec_setup.go`, `sec_actions.go`, `sec_settings.go`, `sec_theme.go`), `opt_` for menu options & sub-views (`opt_diagnostics.go`, `opt_network.go`, `opt_tailscale.go`, etc.), and `comp_` for UI primitives.
+  - Added automated architectural guard tests `TestAddonPrefixTaxonomy` and `TestPagesAreIsolatedAndDecoupled` in `de_guard_test.go`.
 - **Page 1 Monitor Layout Redesign: Tailscale Status & Dedicated Network Monitor (`sec_ts_status.go`, `sec_net_monitor.go`, `page_monitor.go`)**:
   - Added new `Tailscale status` section (`ts_status`) positioned to the right of `CloudVault System` on Page 1, containing live `Endpoint`, `Peers`, and `SSL Cert` telemetry.
   - Renamed `Tailscale Mesh & Proxy` to `Network Monitor` (`net_monitor`), focusing solely on real-time network traffic throughput, streaming bandwidth, and full-height Braille waveforms.

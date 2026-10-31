@@ -6,7 +6,7 @@ package addons
 // TEMPLATE: How to create a new Live Telemetry Widget Add-on.
 //
 // To use this template:
-// 1. Copy this file to `addons/sec_<your_widget>.go` (remove the `//go:build ignore` line).
+// 1. Copy this file to `addons/widget_<your_widget>.go` (remove the `//go:build ignore` line).
 // 2. Customize the section builder, badge, and custom render function.
 // 3. Save the file — it registers automatically via init() with ZERO edits to existing files!
 

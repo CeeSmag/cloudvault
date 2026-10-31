@@ -239,3 +239,67 @@ func TestBTExitHandlerRegistrationAndDispatch(t *testing.T) {
 		t.Errorf("exit handler not called with expected args: backend=%v, delete=%v", invokedWithBackend, invokedWithDelete)
 	}
 }
+
+func TestAddonPrefixTaxonomy(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("addons", "*.go"))
+	if err != nil {
+		t.Fatalf("glob addons: %v", err)
+	}
+	allowedPrefixes := []string{"sec_", "widget_", "opt_", "comp_"}
+	allowedExact := map[string]bool{
+		"install.go": true,
+		"prompts.go": true,
+	}
+	pagePattern := regexp.MustCompile(`^page\d+_`)
+
+	for _, p := range paths {
+		base := filepath.Base(p)
+		if strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, ".example") {
+			continue
+		}
+		if allowedExact[base] {
+			continue
+		}
+		if pagePattern.MatchString(base) {
+			continue
+		}
+		hasPrefix := false
+		for _, prefix := range allowedPrefixes {
+			if strings.HasPrefix(base, prefix) {
+				hasPrefix = true
+				break
+			}
+		}
+		if !hasPrefix {
+			t.Errorf("addon file %q violates naming taxonomy; must start with page<N>_, sec_, widget_, opt_, or comp_", base)
+		}
+	}
+}
+
+func TestPagesAreIsolatedAndDecoupled(t *testing.T) {
+	pagePaths, err := filepath.Glob(filepath.Join("addons", "page*.go"))
+	if err != nil {
+		t.Fatalf("glob addons/page*.go: %v", err)
+	}
+	if len(pagePaths) < 3 {
+		t.Fatalf("expected at least 3 page*.go files, got %d", len(pagePaths))
+	}
+	for _, p := range pagePaths {
+		base := filepath.Base(p)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		src := string(b)
+		for _, other := range pagePaths {
+			otherBase := filepath.Base(other)
+			if otherBase == base {
+				continue
+			}
+			otherNoExt := strings.TrimSuffix(otherBase, ".go")
+			if strings.Contains(src, otherNoExt) {
+				t.Errorf("page file %s mentions other page %s; pages must remain strictly decoupled", base, otherBase)
+			}
+		}
+	}
+}

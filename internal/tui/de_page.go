@@ -40,6 +40,8 @@ type btPage struct {
 	shortTitle string // fallback title on narrower terminals
 	tinyTitle  string // fallback title on very narrow terminals
 	tabBadge   func(*btModel) string
+	badgeKey   string
+	order      int
 	layout     SectionLayoutMode
 	hints      func(*btModel, string) []btHint
 	sections   func(*btModel) []btSection
@@ -48,10 +50,36 @@ type btPage struct {
 	fallback func(m *btModel, cols, body int) []string
 }
 
+// WithOrder sets the page's ordering in the dashboard tab bar.
+func (p btPage) WithOrder(order int) btPage {
+	p.order = order
+	return p
+}
+
+// WithBadgeKey sets the key to look up this page's tab badge in m.tabBadges.
+func (p btPage) WithBadgeKey(key string) btPage {
+	p.badgeKey = key
+	return p
+}
+
+// WithHints sets a custom footer hint generator callback for this page.
+func (p btPage) WithHints(hints func(*btModel, string) []btHint) btPage {
+	p.hints = hints
+	return p
+}
+
 // tabLabel returns the label for the page in the top tab bar at width cols.
 func (p btPage) tabLabel(m *btModel, cols int, active bool) string {
-	if active && p.tabBadge != nil {
-		if b := p.tabBadge(m); b != "" {
+	if active {
+		var b string
+		if p.tabBadge != nil {
+			b = p.tabBadge(m)
+		} else if p.badgeKey != "" && m.tabBadges != nil {
+			if fn := m.tabBadges[p.badgeKey]; fn != nil {
+				b = fn(m)
+			}
+		}
+		if b != "" {
 			base := p.shortTitle
 			if base == "" {
 				base = p.title

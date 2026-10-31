@@ -34,10 +34,11 @@ All UI elements must follow the prefix and structural taxonomy defined below:
 
 | Type | Prefix / Pattern | Responsibility | Isolation Rule |
 | :--- | :--- | :--- | :--- |
-| **Page** | `page_*.go` | Full dashboard tab / screen | Encapsulates page definition, section layout attachment, and tab badge. Registered via `RegisterAddonInstaller`. |
-| **Section** | `sec_*.go` | Bordered panel on a page | Encapsulates title, telemetry rows or menus, and render callback. Registered via `m.RegisterSectionBuilder`. |
-| **Widget / Component** | `comp_*.go` | Reusable visualizer / UI control | Pure, reusable UI logic (e.g. meter, braille, slider, waveform). Must not depend on domain models or external global state. |
-| **Menu Option** | `opt_*.go` | Interactive menu item | Encapsulates option registration (`tui.NewItem`), live badge callback, interactive modal, key handlers, and backend action logic. |
+| **Page** | `page<N>_*.go` | Full dashboard tab / screen | Tab number `<N>` in filename reflects its tab order (`page1_`, `page2_`, `page3_`). Encapsulates page definition, section layout attachment, and tab badge. Registered via `RegisterAddonInstaller` with `.WithOrder(<N>0)`. |
+| **Section** | `sec_*.go` | Interactive menu section | Bordered panel containing selectable menu options (`items`). Registered via `m.RegisterSectionBuilder`. |
+| **Widget** | `widget_*.go` | Telemetry / display panel | Dedicated visualizer or telemetry panel (read-only charts, vitals, status gauges; no menu items). Registered via `m.RegisterSectionBuilder`. |
+| **Component** | `comp_*.go` | Reusable UI primitive | Pure, project-independent visualizer/control logic (e.g. waveform, braille, meter, slider). Must not depend on domain models or external global state. |
+| **Menu Option** | `opt_*.go` | Interactive menu item & modal | Encapsulates option registration (`tui.NewItem`), live badge callback, interactive modal, key handlers, sub-views, and backend action logic. |
 
 ---
 

@@ -10,11 +10,12 @@ All files in this directory belong to `package addons`. To make navigating the c
 
 | Prefix | Role | Examples | Purpose |
 | :--- | :--- | :--- | :--- |
-| `page_*.go` | **Dashboard Pages** | `page_monitor.go`, `page_setup.go`, `page_diagnostics.go` | Full tabs/screens reachable via `Tab` / `Shift+Tab`. |
-| `sec_*.go` | **Section Panels** | `sec_cv_system.go`, `sec_ts_mesh.go`, `sec_disk_io.go` | Telemetry or menu boxes rendered on a page. |
-| `opt_*.go` | **Menu Options** | `opt_storage.go`, `opt_trash.go`, `opt_danger.go` | Numbered items in menus (`[10]`, `[12]`, `[99]`). |
-| `comp_*.go` | **Components** | `comp_single_waveform.go`, `comp_dual_waveform.go`, `wave_scaler.go` | Swappable visualizer, waveform, and range-optimization components. |
-| *(core)* | **Registries & Base** | `install.go`, `prompts.go`, `theme.go` | Bootstrap setup and modal re-exports. |
+| `page<N>_*.go` | **Dashboard Pages** | `page1_monitor.go`, `page2_setup.go`, `page3_theme.go` | Full tabs/screens reachable via `Tab` / `Shift+Tab`. Number `<N>` reflects tab bar order. |
+| `widget_*.go` | **Telemetry Widgets** | `widget_cv_system.go`, `widget_ts_status.go`, `widget_net_monitor.go`, `widget_disk_io.go` | Read-only visualizer, graph, and live telemetry panels (no menu options). |
+| `sec_*.go` | **Section Panels** | `sec_setup.go`, `sec_actions.go`, `sec_settings.go`, `sec_theme.go` | Bordered panels containing interactive menu items (`items`). |
+| `opt_*.go` | **Menu Options** | `opt_storage.go`, `opt_trash.go`, `opt_diagnostics.go`, `opt_network.go` | Numbered items in menus (`[10]`, `[12]`, `[16]`) with modals and sub-views. |
+| `comp_*.go` | **Components** | `comp_single_waveform.go`, `comp_dual_waveform.go` | Swappable visualizer, waveform, and range-optimization components. |
+| *(core)* | **Registries & Base** | `install.go`, `prompts.go` | Bootstrap setup and modal re-exports. |
 
 ---
 
@@ -44,7 +45,7 @@ You can add a new option to **Quick Actions** or **Settings** in a single file w
 
 To add a new live monitoring panel to **Page 1 (Monitor)**:
 
-1. Copy [`template_widget.go.example`](template_widget.go.example) to `addons/sec_mywidget.go`.
+1. Copy [`template_widget.go.example`](template_widget.go.example) to `addons/widget_mywidget.go`.
 2. Register the builder and attach it to the page in `init()`:
    ```go
    func init() {

@@ -1,5 +1,10 @@
 package tui
 
+import (
+	"cmp"
+	"slices"
+)
+
 // Declarative registry of dashboard pages and their sections.
 //
 // Adding a new page to the dashboard only requires adding a btPage entry to
@@ -28,17 +33,15 @@ func btRow(label, value string) string {
 }
 
 // dashPages returns the ordered list of pages on the main dashboard.
-// When add-ons register pages via RegisterPage, those pages are returned;
-// otherwise the default 3-page layout is used.
-// Footer hints and Tab page numbers are generated automatically from each
-// page's position and interactive sections unless a custom hints callback is
-// explicitly provided.
-// dashPages returns the ordered list of pages on the main dashboard.
-// When add-ons register pages via RegisterPage, those pages are returned;
+// When add-ons register pages via RegisterPage, those pages are returned sorted by order;
 // otherwise a default empty dashboard page is used.
 func (m *btModel) dashPages() []btPage {
 	if len(m.pages) > 0 {
-		return m.pages
+		pages := append([]btPage(nil), m.pages...)
+		slices.SortStableFunc(pages, func(a, b btPage) int {
+			return cmp.Compare(a.order, b.order)
+		})
+		return pages
 	}
 	return []btPage{
 		{

@@ -42,7 +42,6 @@ func Install(m *tui.Model) {
 		s := m.Snap()
 		return s.CVOnline && s.Sys.Active
 	})
-	m.RegisterPage(CloudVaultPages(m)...)
 	m.RegisterCtrlQ(OpenStop)
 	m.RegisterInvalidKeyHint(InvalidHint)
 
