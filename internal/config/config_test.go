@@ -261,3 +261,30 @@ func TestColorPaletteNormalizeAndEffective(t *testing.T) {
 		t.Errorf("EffectiveColorPalette() = %q, want %q", got, "dracula")
 	}
 }
+
+func TestWebappEnabledDefaultAndPersistence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// Default config must have WebappEnabled = true
+	if got := LoadConfig().WebappEnabled; !got {
+		t.Fatalf("default WebappEnabled = false, want true")
+	}
+
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	// An older config without webapp_enabled keeps the default true
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().WebappEnabled; !got {
+		t.Fatalf("older config file without webapp_enabled: got %v, want true", got)
+	}
+
+	// Explicit false is loaded as false
+	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","webapp_enabled":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConfig().WebappEnabled; got {
+		t.Fatalf("explicit webapp_enabled:false became true")
+	}
+}

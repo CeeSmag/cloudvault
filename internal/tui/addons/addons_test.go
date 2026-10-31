@@ -250,3 +250,10 @@ func TestColorThemeModalKind(t *testing.T) {
 		t.Errorf("modal.Kind() = %v, want ModalColorTheme", modal.Kind())
 	}
 }
+
+func TestWebappModalKind(t *testing.T) {
+	modal := &WebappModal{Cursor: 0}
+	if modal.Kind() != tui.ModalWebapp {
+		t.Errorf("modal.Kind() = %v, want ModalWebapp", modal.Kind())
+	}
+}

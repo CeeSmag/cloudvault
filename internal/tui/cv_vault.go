@@ -106,6 +106,7 @@ type appliedSettings struct {
 	StorageLimitMB    int64
 	DiskReserveMB     int64
 	IgnoreOSJunk      bool
+	WebappEnabled     bool
 	HardwareAccel     string
 	UploadWorkers     int
 	UploadWorkersMode string
@@ -123,6 +124,7 @@ func fetchApplied(cfg *Config) appliedSettings {
 		StorageLimitMB    int64  `json:"storage_limit_mb"`
 		DiskReserveMB     int64  `json:"disk_reserve_mb"`
 		IgnoreOSJunk      bool   `json:"ignore_os_junk"`
+		WebappEnabled     bool   `json:"webapp_enabled"`
 		HardwareAccel     string `json:"hardware_accel"`
 		UploadWorkers     int    `json:"upload_workers"`
 		UploadWorkersMode string `json:"upload_workers_mode"`
@@ -131,7 +133,7 @@ func fetchApplied(cfg *Config) appliedSettings {
 		return appliedSettings{}
 	}
 	return appliedSettings{Known: true, StorageLimitMB: out.StorageLimitMB, DiskReserveMB: out.DiskReserveMB,
-		IgnoreOSJunk: out.IgnoreOSJunk, HardwareAccel: out.HardwareAccel,
+		IgnoreOSJunk: out.IgnoreOSJunk, WebappEnabled: out.WebappEnabled, HardwareAccel: out.HardwareAccel,
 		UploadWorkers: out.UploadWorkers, UploadWorkersMode: out.UploadWorkersMode}
 }
 

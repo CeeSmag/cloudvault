@@ -184,6 +184,13 @@ func (f *btFake) SetConfig(key, value string) (string, error) {
 		f.cfg.ColorPalette = norm
 		f.mu.Unlock()
 		btApplyPalette(btLookupPalette(norm))
+	case setWebapp:
+		if on, err := parseOnOff(value); err == nil {
+			f.mu.Lock()
+			f.cfg.WebappEnabled = on
+			f.snap.Applied.WebappEnabled = on
+			f.mu.Unlock()
+		}
 	}
 	return "Saved " + key + ".", nil
 }
@@ -238,6 +245,7 @@ func newBTTest(t *testing.T, populated bool) (*btModel, *btFake) {
 		TailscaleHostname: "cloudvault",
 		TailscaleHTTPS:    true,
 		IgnoreOSJunk:      true, // the default
+		WebappEnabled:     true, // the default
 	}
 	f := newBTFake(cfg)
 	if populated {

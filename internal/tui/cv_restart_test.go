@@ -80,6 +80,7 @@ func TestBTNotAppliedSettingsAreMarked(t *testing.T) {
 	f.snap.Applied = appliedSettings{
 		Known: true, StorageLimitMB: cfg.StorageLimitMB, DiskReserveMB: cfg.DiskReserveMB,
 		IgnoreOSJunk:  cfg.IgnoreOSJunk,
+		WebappEnabled: cfg.WebappEnabled,
 		HardwareAccel: normalizeHardwareAccel(cfg.HardwareAccel),
 		UploadWorkers: normalizeUploadWorkers(cfg.UploadWorkers),
 	}

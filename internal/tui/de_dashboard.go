@@ -59,6 +59,7 @@ const (
 	btModalLogin
 	btModalHwAccel
 	btModalJunk
+	btModalWebapp
 	btModalTrash
 	btModalStorage
 	btModalUploadWorkers
@@ -580,7 +581,11 @@ func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
 	if hasActionsOrMonitor {
 		hints = append(hints,
 			btHint{key: "d", label: "Diagnostics", style: stKey, prio: 40},
-			btHint{key: "o", label: "Web", style: stCyan, prio: 30},
+		)
+		if m.cfg.WebappEnabled {
+			hints = append(hints, btHint{key: "o", label: "Web", style: stCyan, prio: 30})
+		}
+		hints = append(hints,
 			btHint{key: "r", label: "Restart", style: stOrange, prio: 20},
 		)
 	}

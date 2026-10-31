@@ -117,6 +117,7 @@ const (
 	setTrashTTL         = "trash_ttl_days"
 	setHardwareAccel    = "hardware_accel"
 	setIgnoreJunk       = "ignore_os_junk"
+	setWebapp           = "webapp_enabled"
 	setTSKey            = "ts_auth_key"
 	setTSKeyReplace     = "ts_auth_key_replace" // also deletes the current login
 	setTSHostname       = "ts_hostname"
@@ -370,6 +371,9 @@ func (b *realBackend) doStartup(cfg *Config, _ string) (string, error) {
 }
 
 func (b *realBackend) doOpenWeb(cfg *Config, _ string) (string, error) {
+	if !cfg.WebappEnabled {
+		return "", errors.New("the web app is disabled; enable it in Settings ([15]) first")
+	}
 	if online, _ := checkCloudVaultStatus(cfg.ListenAddr); !online {
 		return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
 	}
@@ -509,6 +513,7 @@ var settingAppliers = map[string]func(b *realBackend, cfg *Config, key, value st
 	setTrashTTL:         (*realBackend).applyTrashTTL,
 	setHardwareAccel:    (*realBackend).applyHardwareAccel,
 	setIgnoreJunk:       (*realBackend).applyIgnoreJunk,
+	setWebapp:           (*realBackend).applyWebapp,
 	setTSKey:            (*realBackend).applyTSKey,
 	setTSKeyReplace:     (*realBackend).applyTSKey,
 	setTSHostname:       (*realBackend).applyTSHostname,
@@ -682,6 +687,28 @@ func (b *realBackend) applyIgnoreJunk(cfg *Config, _, value string) (string, err
 		return "Junk file filter is ON: junk files are hidden and dropped on upload.", nil
 	}
 	return "Junk file filter is OFF: junk files are stored and shown like any other file.", nil
+}
+
+func (b *realBackend) applyWebapp(cfg *Config, _, value string) (string, error) {
+	on, err := parseOnOff(value)
+	if err != nil {
+		return "", err
+	}
+	cfg.WebappEnabled = on
+	if online, _ := checkCloudVaultStatus(cfg.ListenAddr); online {
+		_, _, err := callService(cfg, http.MethodPost, "/api/system/settings", map[string]bool{"webapp_enabled": on}, 5*time.Second)
+		if err != nil {
+			return "", fmt.Errorf("could not update web app setting: %w", err)
+		}
+	} else {
+		if err := saveSettings(cfg); err != nil {
+			return "", err
+		}
+	}
+	if on {
+		return "Web app is ON: web application is available in the browser.", nil
+	}
+	return "Web app is OFF: web UI is disabled; API and VaultDrive continue to work.", nil
 }
 
 func (b *realBackend) applyTSKey(cfg *Config, key, value string) (string, error) {

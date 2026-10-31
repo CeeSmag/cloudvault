@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Option [15] Web App Toggle on Page 2 in Settings (`opt_webapp.go`, `spa.go`, `system.go`)**:
+  - Added self-contained menu option `[15] Web App` on Page 2 in Settings to completely disable or enable the browser web interface (Vue 3 Single Page Application).
+  - Toggling Web App hot-reloads the running server immediately via `POST /api/system/settings` with zero downtime, while persisting to `couldvault-config.json`.
+  - When disabled, requests to `/` and static assets return HTTP 404 Not Found JSON (`{"error":"Not found","code":"not_found"}`).
+  - Native clients such as VaultDrive (`vaultdrive-w11`), cURL, and REST API integrations continue operating normally without interruption; all `/api/*` and `/files/*` routes remain fully active.
+  - Quick Action `[7] Open Web App` displays `[disabled]` when the web app is OFF, shortcut `o` warns with a helpful flash notification, and the footer hint `o Web` is hidden.
+  - Added `--webapp=true|false` CLI flag to override the setting on server launch.
+
 ### Changed
 - **Decoupled Zero-Edit TUI Architecture & Component Taxonomy (`internal/tui`)**:
   - Restructured `internal/tui/addons` to enforce The Golden Rule of Zero-Edit Extension: any page, section, widget, or option can be added by introducing a single file with zero modifications to existing files.

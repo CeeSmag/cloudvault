@@ -92,6 +92,8 @@ func (m *btModel) notApplied(key string) bool {
 		return a.DiskReserveMB != c.DiskReserveMB
 	case setIgnoreJunk:
 		return a.IgnoreOSJunk != c.IgnoreOSJunk
+	case setWebapp:
+		return a.WebappEnabled != c.WebappEnabled
 	case setHardwareAccel:
 		return a.HardwareAccel != normalizeHardwareAccel(c.HardwareAccel)
 	case setUploadWorkers:

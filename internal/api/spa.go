@@ -9,8 +9,14 @@ import (
 
 // SPAHandler serves the embedded single-page app: real files are served as is,
 // everything else (including subdirectories) receives index.html.
-func SPAHandler(root fs.FS) http.Handler {
+// An optional enabled predicate allows dynamically enabling/disabling the web app.
+// When disabled, requests return a 404 Not Found JSON error.
+func SPAHandler(root fs.FS, enabled ...func() bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(enabled) > 0 && enabled[0] != nil && !enabled[0]() {
+			WriteErrorCode(w, r, http.StatusNotFound, "Not found", "not_found")
+			return
+		}
 		if !isSafeMethod(r.Method) {
 			WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 			return

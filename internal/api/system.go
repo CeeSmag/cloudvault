@@ -568,14 +568,33 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSystemSettings answers the settings this server process runs with,
-// which are read at startup. The dashboard compares them with the saved ones
-// to show that a restart is still needed.
+// which are read at startup. It also accepts POST to dynamically hot-reload settings
+// such as WebappEnabled without requiring a service restart.
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		var req struct {
+			WebappEnabled *bool `json:"webapp_enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			WriteError(w, r, http.StatusBadRequest, "Invalid JSON")
+			return
+		}
+		if req.WebappEnabled != nil {
+			if err := s.updateConfig(func(c *config.Config) {
+				c.WebappEnabled = *req.WebappEnabled
+			}); err != nil {
+				ServerError(w, r, "Could not save setting", err)
+				return
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"storage_limit_mb":    s.storage.LimitBytes() >> 20,
 		"disk_reserve_mb":     s.storage.ReserveBytes() >> 20,
 		"ignore_os_junk":      junk.GetIgnoreOSJunk(),
+		"webapp_enabled":      s.config().WebappEnabled,
 		"hardware_accel":      config.NormalizeHardwareAccel(s.config().HardwareAccel),
 		"upload_workers":      config.NormalizeUploadWorkers(s.config().UploadWorkers),
 		"upload_workers_mode": config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),

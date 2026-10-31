@@ -101,6 +101,9 @@ type Config struct {
 	// (QR code or web link) or "web_link" (link opened from the dashboard).
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
+	// WebappEnabled controls whether the web UI (single page app) is served.
+	// When false, web requests return 404 while API and sync clients (VaultDrive) work normally.
+	WebappEnabled bool `json:"webapp_enabled"`
 	// Hardware acceleration mode for video transcoding: "auto" (default),
 	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
 	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
@@ -330,6 +333,7 @@ func DefaultConfig() *Config {
 		TailscaleHostname: TailscaleHostnamePrefix,
 		TailscaleHTTPS:    true,
 		IgnoreOSJunk:      true, // hide desktop junk (Thumbs.db, .DS_Store, ...) and drop it on upload
+		WebappEnabled:     true, // web application enabled by default
 		HardwareAccel:     HWAccelAuto,
 		UploadWorkers:     DefaultUploadWorkers(),
 		RescanMinutes:     DefaultRescanMinutes,

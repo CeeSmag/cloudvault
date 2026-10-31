@@ -74,6 +74,7 @@ const (
 	ModalLogin         = btModalLogin
 	ModalHwAccel       = btModalHwAccel
 	ModalJunk          = btModalJunk
+	ModalWebapp        = btModalWebapp
 	ModalTrash         = btModalTrash
 	ModalStorage       = btModalStorage
 	ModalUploadWorkers = btModalUploadWorkers
@@ -142,6 +143,7 @@ const (
 	SetDiskReserve      = setDiskReserve
 	SetTrashTTL         = setTrashTTL
 	SetIgnoreJunk       = setIgnoreJunk
+	SetWebapp           = setWebapp
 	SetHardwareAccel    = setHardwareAccel
 	SetUploadWorkers    = setUploadWorkers
 	SetTerminalPageGap  = setTerminalPageGap

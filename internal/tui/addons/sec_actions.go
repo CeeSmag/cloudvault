@@ -46,6 +46,9 @@ func QuickActionOptions() []tui.Item {
 
 // WebBadge shows the shortcut, or why the web app cannot be opened.
 func WebBadge(m *tui.Model) string {
+	if !m.Cfg().WebappEnabled {
+		return tui.StMuted.Render("[disabled]")
+	}
 	if !m.Snap().CVOnline {
 		return tui.StMuted.Render("[server stopped]")
 	}
@@ -68,6 +71,10 @@ func StopBadge(m *tui.Model) string {
 
 // OpenWeb opens the web app in the desktop browser ([7]).
 func OpenWeb(m *tui.Model) tea.Cmd {
+	if !m.Cfg().WebappEnabled {
+		m.SetFlash("The web app is disabled; enable it in Settings ([15]) first.", false, tui.FlashHint)
+		return nil
+	}
 	return m.Do(tui.ActOpenWeb, "", "Opening the web app…")
 }
 

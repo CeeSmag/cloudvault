@@ -51,6 +51,7 @@ var (
 	forceLiveLogs    bool
 	forceTray        bool
 	flagIgnoreOSJunk bool
+	flagWebapp       bool
 )
 
 func main() {
@@ -79,11 +80,16 @@ func main() {
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
 	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", true, "Hide OS metadata junk files like Thumbs.db and .DS_Store and drop them on upload for this run (--ignore-os-junk=false turns it off); without the flag the saved setting is used, on by default")
+	flag.BoolVar(&flagWebapp, "webapp", true, "Enable or disable web application UI (--webapp=false turns it off); without the flag the saved setting is used, on by default")
 	flag.Parse()
 	ignoreOSJunkGiven := false
+	webappGiven := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "ignore-os-junk" {
 			ignoreOSJunkGiven = true
+		}
+		if f.Name == "webapp" {
+			webappGiven = true
 		}
 		if slices.Contains(retiredFlags, f.Name) {
 			log.Printf("Warning: --%s is no longer used and is ignored", f.Name)
@@ -104,7 +110,9 @@ func main() {
 				_ = tray.OpenDashboardInTerminal()
 			},
 			LaunchWeb: func() {
-				_ = openWebAppInBrowser(cfg.ListenAddr)
+				if cfg.WebappEnabled {
+					_ = openWebAppInBrowser(cfg.ListenAddr)
+				}
 			},
 		})
 		return
@@ -161,6 +169,9 @@ func main() {
 		cfg.IgnoreOSJunk = flagIgnoreOSJunk
 	}
 	junk.SetIgnoreOSJunk(cfg.IgnoreOSJunk)
+	if webappGiven {
+		cfg.WebappEnabled = flagWebapp
+	}
 
 	// Launch interactive dashboard if requested, or if not forcing server and no CLI password was provided
 	if forceDashboard || (!forceServer && !flagPasswordProvided) {
