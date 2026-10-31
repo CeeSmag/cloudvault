@@ -1737,24 +1737,30 @@ func TestBTThemePageAndColorThemeModal(t *testing.T) {
 func TestBTRefreshRateAdjustKeys(t *testing.T) {
 	m, _ := newBTTest(t, true)
 
-	// Initial default should be 250ms
-	if got := m.RefreshInterval(); got != 250*time.Millisecond {
-		t.Fatalf("initial RefreshInterval = %v, want 250ms", got)
+	// Initial default should be 1000ms (1s)
+	if got := m.RefreshInterval(); got != 1000*time.Millisecond {
+		t.Fatalf("initial RefreshInterval = %v, want 1000ms", got)
 	}
 
-	// Press "+" to increase refresh rate (decrease interval to 100ms)
+	// Press "+" to increase refresh rate (decrease interval to 500ms)
 	btPress(t, m, "+")
-	if got := m.RefreshInterval(); got != 100*time.Millisecond {
-		t.Fatalf("after '+', RefreshInterval = %v, want 100ms", got)
+	if got := m.RefreshInterval(); got != 500*time.Millisecond {
+		t.Fatalf("after '+', RefreshInterval = %v, want 500ms", got)
 	}
-	if !strings.Contains(m.flash, "10/s (100ms)") {
+	if !strings.Contains(m.flash, "2/s (500ms)") {
 		t.Errorf("flash message after '+': %q", m.flash)
+	}
+
+	// Press "+" all the way to fastest (100ms)
+	btPress(t, m, "+", "+")
+	if got := m.RefreshInterval(); got != 100*time.Millisecond {
+		t.Fatalf("after faster '+', RefreshInterval = %v, want 100ms", got)
 	}
 
 	// Press "+" again at boundary (already fastest)
 	btPress(t, m, "+")
 	if got := m.RefreshInterval(); got != 100*time.Millisecond {
-		t.Fatalf("after second '+', RefreshInterval = %v, want 100ms", got)
+		t.Fatalf("after boundary '+', RefreshInterval = %v, want 100ms", got)
 	}
 	if !strings.Contains(m.flash, "fastest") {
 		t.Errorf("boundary flash message after '+': %q", m.flash)
@@ -1767,17 +1773,18 @@ func TestBTRefreshRateAdjustKeys(t *testing.T) {
 		t.Fatalf("after '=', RefreshInterval = %v, want 250ms", got)
 	}
 
-	// Press "-" to decrease refresh rate (increase interval to 500ms)
+	// Press "-" to decrease refresh rate
+	m.SetRefreshInterval(1000 * time.Millisecond)
 	btPress(t, m, "-")
-	if got := m.RefreshInterval(); got != 500*time.Millisecond {
-		t.Fatalf("after '-', RefreshInterval = %v, want 500ms", got)
+	if got := m.RefreshInterval(); got != 2000*time.Millisecond {
+		t.Fatalf("after '-', RefreshInterval = %v, want 2000ms", got)
 	}
-	if !strings.Contains(m.flash, "2/s (500ms)") {
+	if !strings.Contains(m.flash, "0.5/s (2.0s)") {
 		t.Errorf("flash message after '-': %q", m.flash)
 	}
 
 	// Press "-" all the way down to slowest (5000ms)
-	btPress(t, m, "-", "-", "-")
+	btPress(t, m, "-")
 	if got := m.RefreshInterval(); got != 5000*time.Millisecond {
 		t.Fatalf("after multiple '-', RefreshInterval = %v, want 5000ms", got)
 	}

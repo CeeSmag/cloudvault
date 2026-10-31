@@ -84,7 +84,7 @@ func newDashData(cfg *Config) *dashData {
 		kickFast:  make(chan struct{}, 1),
 		updated:   make(chan struct{}, 1),
 	}
-	d.fastInterval.Store((250 * time.Millisecond).Nanoseconds())
+	d.fastInterval.Store((1000 * time.Millisecond).Nanoseconds())
 	d.setConfig(cfg)
 	return d
 }
@@ -161,7 +161,7 @@ func tuiPanicGuard() {
 func (d *dashData) getFastInterval() time.Duration {
 	ns := d.fastInterval.Load()
 	if ns <= 0 {
-		return 250 * time.Millisecond
+		return 1000 * time.Millisecond
 	}
 	return time.Duration(ns)
 }

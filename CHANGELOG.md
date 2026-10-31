@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
   - Added `--webapp=true|false` CLI flag to override the setting on server launch.
 
 ### Changed
+- **Dashboard Default Refresh Rate Set to 1s (`de_dashboard.go`, `de_msgs.go`, `cv_data.go`)**:
+  - Changed default dashboard refresh and tick rate from 250ms (4 Hz) to 1.0s (1 Hz), aligning with the default "LIVE 1s" indicator and reducing idle CPU cycles while keeping dynamic `+`/`-` adjustment intact.
 - **Decoupled Zero-Edit TUI Architecture & Component Taxonomy (`internal/tui`)**:
   - Restructured `internal/tui/addons` to enforce The Golden Rule of Zero-Edit Extension: any page, section, widget, or option can be added by introducing a single file with zero modifications to existing files.
   - Numbered dashboard tabs into dedicated files (`page1_monitor.go`, `page2_setup.go`, `page3_theme.go`) registering via `init()` with `.WithOrder(N0)`, eliminating the central monolithic `CloudVaultPages` slice.

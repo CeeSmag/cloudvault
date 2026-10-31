@@ -599,9 +599,9 @@ func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
 
 var btRefreshIntervals = []time.Duration{
 	100 * time.Millisecond,  // 10 Hz  (Fastest)
-	250 * time.Millisecond,  // 4 Hz   (Default / Fast)
+	250 * time.Millisecond,  // 4 Hz   (Fast)
 	500 * time.Millisecond,  // 2 Hz   (Smooth)
-	1000 * time.Millisecond, // 1 Hz   (1 second)
+	1000 * time.Millisecond, // 1 Hz   (Default / 1 second)
 	2000 * time.Millisecond, // 0.5 Hz (2 seconds)
 	5000 * time.Millisecond, // 0.2 Hz (5 seconds - low CPU)
 }
@@ -615,7 +615,7 @@ func (m *btModel) tickInterval() time.Duration {
 
 func (m *btModel) currentRefreshIndex() int {
 	cur := m.tickInterval()
-	bestIdx := 1 // default to 250ms
+	bestIdx := 3 // default to 1000ms (1s)
 	bestDiff := time.Duration(1<<62 - 1)
 	for i, interval := range btRefreshIntervals {
 		diff := cur - interval
