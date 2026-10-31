@@ -162,6 +162,61 @@ func TestTSStatusLinesOnlyContainsRequiredFields(t *testing.T) {
 	}
 }
 
+func TestTSStatusLinesPeersConnected(t *testing.T) {
+	m := &tui.Model{}
+
+	// Case 1: Active peers connected
+	var snap tui.Snapshot
+	snap.TS.ActivePeersCount = 2
+	snap.TS.ActivePeersList = []string{"laptop", "phone"}
+	snap.TS.PeersCount = 3
+	snap.TS.PeersList = []string{"laptop", "phone", "workstation"}
+	m.SetSnap(snap)
+
+	lines := tsStatusLines(m, 80)
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 rows, got %d", len(lines))
+	}
+	peersRow := lines[1]
+	if !strings.Contains(peersRow, "2 connected") {
+		t.Errorf("expected '2 connected' in peers row, got: %s", peersRow)
+	}
+	if !strings.Contains(peersRow, "laptop, phone") {
+		t.Errorf("expected active peer names in peers row, got: %s", peersRow)
+	}
+	if !strings.Contains(peersRow, "3 on tailnet") {
+		t.Errorf("expected tailnet count in peers row, got: %s", peersRow)
+	}
+
+	// Case 2: 0 connected, but online on tailnet
+	snap.TS.ActivePeersCount = 0
+	snap.TS.ActivePeersList = nil
+	snap.TS.PeersCount = 2
+	snap.TS.PeersList = []string{"laptop", "phone"}
+	m.SetSnap(snap)
+
+	lines = tsStatusLines(m, 80)
+	peersRow = lines[1]
+	if !strings.Contains(peersRow, "0 connected") {
+		t.Errorf("expected '0 connected' in peers row, got: %s", peersRow)
+	}
+	if !strings.Contains(peersRow, "2 online on tailnet: laptop, phone") {
+		t.Errorf("expected online tailnet list, got: %s", peersRow)
+	}
+
+	// Case 3: None detected
+	snap.TS.ActivePeersCount = 0
+	snap.TS.PeersCount = 0
+	snap.TS.PeersList = nil
+	m.SetSnap(snap)
+
+	lines = tsStatusLines(m, 80)
+	peersRow = lines[1]
+	if !strings.Contains(peersRow, "None detected") {
+		t.Errorf("expected 'None detected' in peers row, got: %s", peersRow)
+	}
+}
+
 func TestNetMonitorSection(t *testing.T) {
 	badge := NetTrafficBadge(nil)
 	if !strings.Contains(badge, "IDLE") {

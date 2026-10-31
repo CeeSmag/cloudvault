@@ -56,8 +56,32 @@ func tsStatusLines(m *tui.Model, inner int) []string {
 	}
 
 	peers := tui.StMuted.Render("None detected")
-	if s.TS.PeersCount > 0 {
-		peers = fmt.Sprintf("%d online: %s", s.TS.PeersCount, strings.Join(s.TS.PeersList, ", "))
+	switch {
+	case s.TS.ActivePeersCount > 0:
+		activeStr := strings.Join(s.TS.ActivePeersList, ", ")
+		if activeStr != "" {
+			peers = fmt.Sprintf("%s (%s) · %s",
+				tui.StGreen.Render(fmt.Sprintf("%d connected", s.TS.ActivePeersCount)),
+				activeStr,
+				tui.StMuted.Render(fmt.Sprintf("%d on tailnet", s.TS.PeersCount)),
+			)
+		} else {
+			peers = fmt.Sprintf("%s · %s",
+				tui.StGreen.Render(fmt.Sprintf("%d connected", s.TS.ActivePeersCount)),
+				tui.StMuted.Render(fmt.Sprintf("%d on tailnet", s.TS.PeersCount)),
+			)
+		}
+	case s.TS.PeersCount > 0:
+		onlineStr := strings.Join(s.TS.PeersList, ", ")
+		if onlineStr != "" {
+			peers = fmt.Sprintf("0 connected · %s",
+				tui.StMuted.Render(fmt.Sprintf("%d online on tailnet: %s", s.TS.PeersCount, onlineStr)),
+			)
+		} else {
+			peers = fmt.Sprintf("0 connected · %s",
+				tui.StMuted.Render(fmt.Sprintf("%d online on tailnet", s.TS.PeersCount)),
+			)
+		}
 	}
 
 	cert := tui.StRed.Render("Inactive ✗")

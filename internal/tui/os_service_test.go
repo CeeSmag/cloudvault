@@ -28,7 +28,7 @@ func startRecordingService(t *testing.T, tailscaleEnabled bool) *recordingServic
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/system/tailscale":
 			w.WriteHeader(fs.tsStatus)
-			_, _ = w.Write([]byte(`{"enabled":true,"connected":true,"ip":"192.0.2.5","hostname":"cloudvault","serve_active":true}`))
+			_, _ = w.Write([]byte(`{"enabled":true,"connected":true,"ip":"192.0.2.5","hostname":"cloudvault","serve_active":true,"peers_count":1,"peers_list":["cloudvault [Embedded]"]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/system/debug":
 			_, _ = w.Write([]byte(`{"overall_status":"HEALTHY","verbose_debug":true}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/system/debug":

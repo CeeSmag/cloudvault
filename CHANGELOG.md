@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Tailscale Status Connected Clients Display (`widget_ts_status.go`, `tailscale.go`, `system.go`)**:
+  - Enhanced the `Peers` row in the `Tailscale status` widget on Page 1 (Monitor) to display the live count and hostnames of active WireGuard clients directly communicating with CloudVault (e.g. `1 connected (vaultdrive-w11) · 3 on tailnet`).
+  - Embedded Tailscale (`tsnet`) and host daemon monitor active direct peer sessions (`p.Active`) and online control-plane presence (`p.Online`), exporting `active_peers_count`, `active_peers_list`, `peers_count`, and `peers_list` via `GET /api/system/tailscale`.
+  - Maintained the strict 3-row layout (`Endpoint`, `Peers`, `SSL Cert`) to preserve panel bounds and test contracts.
 - **Option [15] Web App Toggle on Page 2 in Settings (`opt_webapp.go`, `spa.go`, `system.go`)**:
   - Added self-contained menu option `[15] Web App` on Page 2 in Settings to completely disable or enable the browser web interface (Vue 3 Single Page Application).
   - Toggling Web App hot-reloads the running server immediately via `POST /api/system/settings` with zero downtime, while persisting to `couldvault-config.json`.

@@ -20,21 +20,25 @@ import (
 
 // tsServiceStatus is GET /api/system/tailscale.
 type tsServiceStatus struct {
-	Enabled      bool   `json:"enabled"`
-	Connected    bool   `json:"connected"`
-	IP           string `json:"ip"`
-	MagicDNS     string `json:"magic_dns"`
-	ServeURL     string `json:"serve_url"`
-	AuthURL      string `json:"auth_url"`
-	Hostname     string `json:"hostname"`
-	HTTPSEnabled bool   `json:"https_enabled"`
-	HasAuthKey   bool   `json:"has_auth_key"`
-	BackendState string `json:"backend_state"`
-	LoginName    string `json:"login_name"`
-	Tailnet      string `json:"tailnet"`
-	LoginActive  bool   `json:"login_active"`
-	LoginError   string `json:"login_error"`
-	LoginMethod  string `json:"login_method"`
+	Enabled          bool     `json:"enabled"`
+	Connected        bool     `json:"connected"`
+	IP               string   `json:"ip"`
+	MagicDNS         string   `json:"magic_dns"`
+	ServeURL         string   `json:"serve_url"`
+	AuthURL          string   `json:"auth_url"`
+	Hostname         string   `json:"hostname"`
+	HTTPSEnabled     bool     `json:"https_enabled"`
+	HasAuthKey       bool     `json:"has_auth_key"`
+	BackendState     string   `json:"backend_state"`
+	LoginName        string   `json:"login_name"`
+	Tailnet          string   `json:"tailnet"`
+	PeersCount       int      `json:"peers_count"`
+	PeersList        []string `json:"peers_list"`
+	ActivePeersCount int      `json:"active_peers_count"`
+	ActivePeersList  []string `json:"active_peers_list"`
+	LoginActive      bool     `json:"login_active"`
+	LoginError       string   `json:"login_error"`
+	LoginMethod      string   `json:"login_method"`
 }
 
 // loggedIn: the node runs. A service from before backend_state existed only
@@ -110,14 +114,16 @@ func startServiceLogin(cfg *Config, force bool) error {
 
 // TailscaleLiveInfo represents the live state of Tailscale.
 type TailscaleLiveInfo struct {
-	Connected   bool
-	IP          string
-	MagicDNS    string
-	ServeURL    string
-	ServeActive bool
-	AuthURL     string
-	PeersCount  int
-	PeersList   []string
+	Connected        bool
+	IP               string
+	MagicDNS         string
+	ServeURL         string
+	ServeActive      bool
+	AuthURL          string
+	PeersCount       int
+	PeersList        []string
+	ActivePeersCount int
+	ActivePeersList  []string
 
 	BackendState string // Running, NeedsLogin, NeedsMachineAuth, Starting, Stopped
 	LoginName    string // account the node is logged in as
@@ -126,9 +132,10 @@ type TailscaleLiveInfo struct {
 
 func getTailscaleLiveInfo() TailscaleLiveInfo {
 	info := TailscaleLiveInfo{
-		IP:        "Not connected",
-		MagicDNS:  "Not configured",
-		PeersList: []string{},
+		IP:              "Not connected",
+		MagicDNS:        "Not configured",
+		PeersList:       []string{},
+		ActivePeersList: []string{},
 	}
 
 	cfg := loadConfig()
@@ -136,15 +143,22 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 	// 1. Query running local CloudVault server for embedded Tailscale status
 	if data, status, err := callService(cfg, http.MethodGet, "/api/system/tailscale", nil, 500*time.Millisecond); err == nil && status == http.StatusOK {
 		var tsData struct {
-			Enabled      bool   `json:"enabled"`
-			Connected    bool   `json:"connected"`
-			IP           string `json:"ip"`
-			MagicDNS     string `json:"magic_dns"`
-			ServeURL     string `json:"serve_url"`
-			ServeActive  bool   `json:"serve_active"`
-			AuthURL      string `json:"auth_url"`
-			Hostname     string `json:"hostname"`
-			HTTPSEnabled bool   `json:"https_enabled"`
+			Enabled          bool     `json:"enabled"`
+			Connected        bool     `json:"connected"`
+			IP               string   `json:"ip"`
+			MagicDNS         string   `json:"magic_dns"`
+			ServeURL         string   `json:"serve_url"`
+			ServeActive      bool     `json:"serve_active"`
+			AuthURL          string   `json:"auth_url"`
+			Hostname         string   `json:"hostname"`
+			HTTPSEnabled     bool     `json:"https_enabled"`
+			BackendState     string   `json:"backend_state"`
+			LoginName        string   `json:"login_name"`
+			Tailnet          string   `json:"tailnet"`
+			PeersCount       int      `json:"peers_count"`
+			PeersList        []string `json:"peers_list"`
+			ActivePeersCount int      `json:"active_peers_count"`
+			ActivePeersList  []string `json:"active_peers_list"`
 		}
 		if json.Unmarshal(data, &tsData) == nil && (tsData.Enabled || tsData.Connected) {
 			info.Connected = tsData.Connected
@@ -160,8 +174,17 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 			info.ServeURL = tsData.ServeURL
 			info.ServeActive = tsData.ServeActive
 			info.AuthURL = tsData.AuthURL
-			info.PeersList = append(info.PeersList, fmt.Sprintf("%s [Embedded]", tsData.Hostname))
-			info.PeersCount = 1
+			info.BackendState = tsData.BackendState
+			info.LoginName = tsData.LoginName
+			info.Tailnet = tsData.Tailnet
+			info.PeersCount = tsData.PeersCount
+			if tsData.PeersList != nil {
+				info.PeersList = tsData.PeersList
+			}
+			info.ActivePeersCount = tsData.ActivePeersCount
+			if tsData.ActivePeersList != nil {
+				info.ActivePeersList = tsData.ActivePeersList
+			}
 			return info
 		}
 	}
@@ -208,6 +231,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 			HostName string `json:"HostName"`
 			DNSName  string `json:"DNSName"`
 			Online   bool   `json:"Online"`
+			Active   bool   `json:"Active"`
 		} `json:"Peer"`
 	}
 
@@ -256,6 +280,7 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 
 	activePeers := 1
 	var otherPeers []string
+	var activePeersList []string
 	for _, p := range raw.Peer {
 		name := p.HostName
 		if name == "" || name == "localhost" {
@@ -265,6 +290,9 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 				name = parts[0]
 			}
 		}
+		if p.Active {
+			activePeersList = append(activePeersList, name)
+		}
 		if p.Online {
 			activePeers++
 			otherPeers = append(otherPeers, fmt.Sprintf("%s [Online]", name))
@@ -272,9 +300,12 @@ func getTailscaleLiveInfo() TailscaleLiveInfo {
 			otherPeers = append(otherPeers, fmt.Sprintf("%s [Offline]", name))
 		}
 	}
+	sort.Strings(activePeersList)
 	sort.Strings(otherPeers)
 	info.PeersList = append(info.PeersList, otherPeers...)
 	info.PeersCount = activePeers
+	info.ActivePeersCount = len(activePeersList)
+	info.ActivePeersList = activePeersList
 
 	return info
 }

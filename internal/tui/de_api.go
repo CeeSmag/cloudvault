@@ -588,6 +588,7 @@ func (m *btModel) PluginState(key string) any {
 
 // State accessors.
 func (m *btModel) Snap() Snapshot              { return m.snap }
+func (m *btModel) SetSnap(s Snapshot)          { m.snap = s }
 func (m *btModel) Diag() DiagSnapshot          { return m.diag }
 func (m *btModel) Cfg() Config                 { return m.cfg }
 func (m *btModel) Now() time.Time              { return m.now() }

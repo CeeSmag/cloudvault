@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,17 +20,19 @@ import (
 
 // LiveInfo represents the live state of the embedded Tailscale node.
 type LiveInfo struct {
-	Connected    bool     `json:"connected"`
-	IP           string   `json:"ip"`
-	MagicDNS     string   `json:"magic_dns"`
-	ServeURL     string   `json:"serve_url"`
-	ServeActive  bool     `json:"serve_active"`
-	AuthURL      string   `json:"auth_url"`
-	PeersCount   int      `json:"peers_count"`
-	PeersList    []string `json:"peers_list"`
-	BackendState string   `json:"backend_state"`
-	LoginName    string   `json:"login_name"`
-	Tailnet      string   `json:"tailnet"`
+	Connected        bool     `json:"connected"`
+	IP               string   `json:"ip"`
+	MagicDNS         string   `json:"magic_dns"`
+	ServeURL         string   `json:"serve_url"`
+	ServeActive      bool     `json:"serve_active"`
+	AuthURL          string   `json:"auth_url"`
+	PeersCount       int      `json:"peers_count"`
+	PeersList        []string `json:"peers_list"`
+	ActivePeersCount int      `json:"active_peers_count"`
+	ActivePeersList  []string `json:"active_peers_list"`
+	BackendState     string   `json:"backend_state"`
+	LoginName        string   `json:"login_name"`
+	Tailnet          string   `json:"tailnet"`
 }
 
 const (
@@ -92,10 +95,11 @@ func NewManager(opts ManagerOptions) *Manager {
 		logError: opts.LogError,
 		logDebug: opts.LogDebug,
 		status: LiveInfo{
-			IP:           "Disabled",
-			MagicDNS:     "Not enabled",
-			BackendState: StateStopped,
-			PeersList:    []string{},
+			IP:              "Disabled",
+			MagicDNS:        "Not enabled",
+			BackendState:    StateStopped,
+			PeersList:       []string{},
+			ActivePeersList: []string{},
 		},
 	}
 }
@@ -151,10 +155,11 @@ func (m *Manager) Start(handler http.Handler, cfg *config.Config, forceLogin boo
 	m.keyLogin = keyLogin
 	m.started = make(chan struct{})
 	m.status = LiveInfo{
-		IP:           "Connecting...",
-		MagicDNS:     hostname,
-		BackendState: StateStarting,
-		PeersList:    []string{},
+		IP:              "Connecting...",
+		MagicDNS:        hostname,
+		BackendState:    StateStarting,
+		PeersList:       []string{},
+		ActivePeersList: []string{},
 	}
 
 	s := &tsnet.Server{
@@ -329,12 +334,44 @@ func (m *Manager) monitorStatus(ctx context.Context) {
 				continue
 			}
 
-			st, err := lc.StatusWithoutPeers(ctx)
+			st, err := lc.Status(ctx)
 			if err != nil {
 				continue
 			}
 
+			var activeList, onlineList []string
+			if st.Peer != nil {
+				for _, p := range st.Peer {
+					if p == nil {
+						continue
+					}
+					name := p.HostName
+					if name == "" || name == "localhost" {
+						dns := strings.TrimSuffix(p.DNSName, ".")
+						parts := strings.Split(dns, ".")
+						if len(parts) > 0 && parts[0] != "" {
+							name = parts[0]
+						}
+					}
+					if name == "" {
+						name = "unknown"
+					}
+					if p.Active {
+						activeList = append(activeList, name)
+					}
+					if p.Online {
+						onlineList = append(onlineList, name)
+					}
+				}
+				sort.Strings(activeList)
+				sort.Strings(onlineList)
+			}
+
 			m.mu.Lock()
+			m.status.ActivePeersCount = len(activeList)
+			m.status.ActivePeersList = activeList
+			m.status.PeersCount = len(onlineList)
+			m.status.PeersList = onlineList
 			m.status.BackendState = st.BackendState
 			m.status.Connected = st.BackendState == StateRunning
 			if len(st.TailscaleIPs) > 0 {
