@@ -225,7 +225,7 @@ func (m *btModel) renderPageSections(secs []btSection, mode SectionLayoutMode, c
 
 	case 4:
 		effective := mode
-		if effective == LayoutAuto {
+		if effective == LayoutAuto || effective == Layout2Top1Bottom || effective == Layout1Top2Bottom {
 			effective = LayoutGrid2x2
 		}
 		switch effective {

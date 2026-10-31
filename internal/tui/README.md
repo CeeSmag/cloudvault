@@ -135,7 +135,8 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 | `page_tailscale.go` | Self-contained add-on: registers setup step `[6] Remote Access (Tailscale)`, `TSSubView` (`ViewTS`), `"t"` shortcut, `TrackLogin` tick hook, and `LoginModal` |
 | `page_diagnostics.go` | Self-contained add-on: registers option `[16] Diagnostics & Logs` in Quick Actions, shortcuts `"d"` and `"l"`, sub-views (`ViewDiag`, `ViewLogs`, `ViewStreams`), and diagnostic modals |
 | `sec_cv_system.go` | Self-contained widget add-on: registers `cv_system` (`CloudVault System`) live telemetry section into Page 1 (`Monitor`), CPU/RAM/Disk meters, disk storage breakdown, daemon status, and uptime |
-| `sec_ts_mesh.go` | Self-contained widget add-on: registers `ts_mesh` (`Tailscale Mesh & Proxy`) live telemetry section into Page 1 (`Monitor`), WireGuard IP/MagicDNS, peers, SSL cert, and 120s traffic Braille sparkline |
+| `sec_ts_status.go` | Self-contained widget add-on: registers `ts_status` (`Tailscale status`) live telemetry section into Page 1 (`Monitor`), Endpoint, Peers, and SSL Cert |
+| `sec_net_monitor.go` | Self-contained widget add-on: registers `net_monitor` (`Network Monitor`) live telemetry section into Page 1 (`Monitor`), network traffic throughput and live Braille waveform |
 | `sec_disk_io.go` | Self-contained widget add-on: registers `disk_io` (Disk I/O Activity) telemetry section into Page 1 (`Monitor`), 1s tick sampler for `/proc/diskstats`, and `DualStreamVisualizer` mirrored waveform |
 | `sec_actions.go` | `Quick Actions` section builder (`"actions"`), core options `[7]` Open Web App, `[8]` Restart Server, `[9]` Stop Server, and `o`/`r`/`x` shortcut handlers |
 | `sec_settings.go` | `Settings` section builder (`"settings"`) and option `[11] Keep Deleted Files` |
@@ -163,11 +164,12 @@ Files in `internal/tui/addons/` follow a clear semantic naming taxonomy:
 The dashboard currently defines **3 pages** in `CloudVaultPages(m)` (`internal/tui/addons/page_monitor.go`):
 
 ### Page 1: `Monitor` (`btDashMonitor`)
-- **Layout**: `LayoutAuto` (spans full width on top for System, side-by-side for Mesh and Disk I/O; falls back to stacked/summary on narrow terminals)
+- **Layout**: `Layout2Top1Bottom` / `LayoutGrid2x2` (Side-by-side on top for CloudVault System and Tailscale status; side-by-side on bottom for Network Monitor and Disk I/O; falls back to stacked/summary on narrow terminals)
 - **Sections**:
   1. `CloudVault System` (`cv_system`, built by `addons.BuildCVSystemSection`): CPU, RAM, Disk, Storage, Network sparkline, Daemon status, Uptime
-  2. `Tailscale Mesh & Proxy` (`ts_mesh`, built by `addons.BuildTSMeshSection`): IP, Endpoint, Proxy, Peers, SSL Cert, Traffic, Peer list
-  3. `Disk I/O Activity` (`disk_io`, built by `addons.BuildDiskIOSection`): Read/Write rate, IOPS, physical disk names, and live Braille throughput sparkline
+  2. `Tailscale status` (`ts_status`, built by `addons.BuildTSStatusSection`): Endpoint, Peers, SSL Cert
+  3. `Network Monitor` (`net_monitor`, built by `addons.BuildNetMonitorSection`): Live streaming network traffic Braille waveform
+  4. `Disk I/O Activity` (`disk_io`, built by `addons.BuildDiskIOSection`): Read/Write rate, IOPS, physical disk names, and live Braille throughput sparkline
 
 ### Page 2: `First-Time Setup` (`btDashSetup`, aliased by `btDashActions`)
 - **Layout**: `LayoutAuto` (`Layout1Top2Bottom` for 3 sections: Section 1 spans full width on top; Sections 2 and 3 sit side-by-side on the bottom)
@@ -316,7 +318,7 @@ func CloudVaultPages(m *tui.Model) []tui.Page {
 			"",
 			"",
 			tui.LayoutAuto,
-			m.SectionsByID("cv_system", "ts_mesh", "disk_io"),
+			m.SectionsByID("cv_system", "ts_status", "net_monitor"),
 			nil,
 			CVMonitorFallback,
 		),

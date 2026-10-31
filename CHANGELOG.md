@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Page 1 Monitor Layout Redesign: Tailscale Status & Dedicated Network Monitor (`sec_ts_status.go`, `sec_net_monitor.go`, `page_monitor.go`)**:
+  - Added new `Tailscale status` section (`ts_status`) positioned to the right of `CloudVault System` on Page 1, containing live `Endpoint`, `Peers`, and `SSL Cert` telemetry.
+  - Renamed `Tailscale Mesh & Proxy` to `Network Monitor` (`net_monitor`), focusing solely on real-time network traffic throughput, streaming bandwidth, and full-height Braille waveforms.
+  - Updated Page 1 layout to `Layout2Top1Bottom` / `LayoutGrid2x2`, pairing `CloudVault System` and `Tailscale status` side-by-side on top, with `Network Monitor` and `Disk I/O Activity` side-by-side below.
 - **Linux Console (TTY) Fallback & CP437 Shading (`de_monitors.go`, `de_widgets.go`)**:
   - Fixed missing or unrendered Unicode Braille glyphs (such as `⠸` from `U+2838` in spinner frame 3 and downward wave cells) when running in a Linux virtual console (`/dev/tty1`-`/dev/tty6`, `TERM=linux`) lacking Unicode Braille PSF fonts.
   - Added btop-aligned virtual console detection (`btIsTTY` / `tui.IsTTY`), checking real `/dev/tty` devices and `CLOUDVAULT_TTY` override.

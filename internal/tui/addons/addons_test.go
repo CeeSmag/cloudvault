@@ -126,6 +126,76 @@ func TestTSMeshSection(t *testing.T) {
 	}
 }
 
+func TestTSStatusSection(t *testing.T) {
+	badge := TSBadge(nil)
+	if !strings.Contains(badge, "DISCONNECTED") {
+		t.Errorf("TSBadge(nil) = %q, want DISCONNECTED", badge)
+	}
+
+	sec := BuildTSStatusSection(nil)
+	if sec.Items() != nil {
+		t.Error("ts_status telemetry section should not have interactive items")
+	}
+
+	if lines := renderTSStatus(nil, 50, 10); lines != nil {
+		t.Errorf("renderTSStatus(nil) = %v, want nil", lines)
+	}
+}
+
+func TestTSStatusLinesOnlyContainsRequiredFields(t *testing.T) {
+	// Verify tsStatusLines produces exactly 3 rows: Endpoint, Peers, SSL Cert only
+	m := &tui.Model{}
+	lines := tsStatusLines(m, 50)
+	if len(lines) != 3 {
+		t.Fatalf("expected exactly 3 rows in Tailscale status, got %d", len(lines))
+	}
+	joined := strings.Join(lines, "\n")
+	for _, expected := range []string{"Endpoint", "Peers", "SSL Cert"} {
+		if !strings.Contains(joined, expected) {
+			t.Errorf("expected %q in Tailscale status, got: %s", expected, joined)
+		}
+	}
+	for _, forbidden := range []string{"IP Addr", "Proxy", "Traffic", "Status"} {
+		if strings.Contains(joined, forbidden) {
+			t.Errorf("forbidden row %q found in Tailscale status: %s", forbidden, joined)
+		}
+	}
+}
+
+func TestNetMonitorSection(t *testing.T) {
+	badge := NetTrafficBadge(nil)
+	if !strings.Contains(badge, "IDLE") {
+		t.Errorf("NetTrafficBadge(nil) = %q, want IDLE", badge)
+	}
+
+	sec := BuildNetMonitorSection(nil)
+	if sec.Items() != nil {
+		t.Error("net_monitor telemetry section should not have interactive items")
+	}
+
+	if lines := renderNetMonitor(nil, 50, 10); lines != nil {
+		t.Errorf("renderNetMonitor(nil) = %v, want nil", lines)
+	}
+}
+
+func TestNetMonitorOnlyContainsTraffic(t *testing.T) {
+	m := &tui.Model{}
+	lines := netLines(m, 50, 5)
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 rows for innerH=5, got %d", len(lines))
+	}
+	row0 := lines[0]
+	if !strings.Contains(row0, "Traffic") {
+		t.Fatalf("expected row 0 to contain 'Traffic', got: %q", row0)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, forbidden := range []string{"Endpoint", "Peers", "SSL Cert", "IP Addr", "Proxy", "Status"} {
+		if strings.Contains(joined, forbidden) {
+			t.Errorf("forbidden row %q found in Network Monitor: %s", forbidden, joined)
+		}
+	}
+}
+
 func TestTSMeshSparklineBounds(t *testing.T) {
 	// Braille with 0 cells or 0 height returns nil
 	if spark := tui.Braille([]float64{10, 20}, 100, 0, 1); len(spark) != 0 {
