@@ -597,11 +597,18 @@ func (m *btModel) autoPageHints(p btPage, nextLabel string) []btHint {
 	return hints
 }
 
+const (
+	// btDefaultRefreshIndex selects the default 1s interval from btRefreshIntervals.
+	btDefaultRefreshIndex = 3
+	// btFrameInterval is the single canonical default dashboard refresh and tick interval.
+	btFrameInterval = 1000 * time.Millisecond
+)
+
 var btRefreshIntervals = []time.Duration{
 	100 * time.Millisecond,  // 10 Hz  (Fastest)
 	250 * time.Millisecond,  // 4 Hz   (Fast)
 	500 * time.Millisecond,  // 2 Hz   (Smooth)
-	1000 * time.Millisecond, // 1 Hz   (Default / 1 second)
+	btFrameInterval,         // 1 Hz   (Default / 1 second)
 	2000 * time.Millisecond, // 0.5 Hz (2 seconds)
 	5000 * time.Millisecond, // 0.2 Hz (5 seconds - low CPU)
 }
@@ -615,7 +622,7 @@ func (m *btModel) tickInterval() time.Duration {
 
 func (m *btModel) currentRefreshIndex() int {
 	cur := m.tickInterval()
-	bestIdx := 3 // default to 1000ms (1s)
+	bestIdx := btDefaultRefreshIndex
 	bestDiff := time.Duration(1<<62 - 1)
 	for i, interval := range btRefreshIntervals {
 		diff := cur - interval

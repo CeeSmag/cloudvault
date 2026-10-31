@@ -13,9 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// btFrameInterval is how often the dashboard wakes up on its own.
-const btFrameInterval = 1000 * time.Millisecond
-
 // btTickMsg is the periodic wake-up: clock, spinner, flash expiry and the
 // Tailscale login state machine all hang off it.
 type btTickMsg time.Time
