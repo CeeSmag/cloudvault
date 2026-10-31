@@ -11,6 +11,16 @@ This document defines the **mandatory architectural rules, decoupling constraint
 >
 > Adding, modifying, or removing any page, section, widget, or option must **NEVER** require edits to engine core files (`de_*.go`, `cv_backend.go`, etc.) or central registry tables. Deleting any single add-on file must never break compilation or cause runtime panics.
 
+### The Golden Rule of Zero-Edit Extension
+
+> [!WARNING]
+> **Zero-Edit Single-File Rule**:
+> When adding a new **Page**, **Section**, **Widget**, or **Option**, you must **only need to add one single file** without editing any other existing files.
+>
+> **Avoid editing existing files at all costs.** Touching or modifying existing files when introducing a new add-on is strictly prohibited unless fundamentally unavoidable and of the utmost critical importance.
+>
+> If an add-on requires configuration persistence, custom backend actions, modal dialogs, keyboard bindings, or live telemetry hooks, **all of them must be contained and registered within that single new file** using the engine's dynamic hooks (`RegisterAddonInstaller`, `tui.RegisterBackendAction`, `m.RegisterSectionBuilder`, etc.).
+
 ### Objectives of Strict Isolation
 1. **Maximum Maintainability**: Changes to a component remain localized entirely within its single file or dedicated directory.
 2. **Maximum Reusability**: Components and widgets can be moved, reused across pages, or ported to other projects without entangled dependencies.
