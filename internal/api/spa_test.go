@@ -38,13 +38,29 @@ func TestSPAHandlerEnabledAndDisabled(t *testing.T) {
 		t.Fatalf("enabled asset: code %d, body %q", rec.Code, rec.Body.String())
 	}
 
-	// When disabled, requests return 404 JSON error
+	// When disabled, browser requests receive standard 404 HTML page
 	enabled = false
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled root: got status %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("disabled root content-type: %q, want text/html", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "<h1>404 Not Found</h1>") {
+		t.Fatalf("disabled root body: %s", rec.Body.String())
+	}
+
+	// When disabled, JSON clients receive 404 JSON error
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled root JSON: got status %d, want 404", rec.Code)
 	}
 	var errResp map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
@@ -54,7 +70,7 @@ func TestSPAHandlerEnabledAndDisabled(t *testing.T) {
 		t.Fatalf("disabled root unexpected JSON: %v", errResp)
 	}
 
-	// Assets also return 404 JSON when disabled
+	// Assets also return 404 when disabled
 	req = httptest.NewRequest(http.MethodGet, "/assets/style.css", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -111,15 +127,15 @@ func TestWebappDisableAndHotReloadWithClientCompatibility(t *testing.T) {
 		t.Fatalf("expected cfg.WebappEnabled to be updated to false on disk")
 	}
 
-	// 3. Verify web app requests now receive 404 Not Found JSON
+	// 3. Verify web app requests now receive 404 Not Found HTML page
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled webapp root: got code %d, want 404", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "not_found") {
-		t.Fatalf("expected not_found JSON code, got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "404 Not Found") || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("expected 404 Not Found HTML, got %s (content-type: %s)", rec.Body.String(), rec.Header().Get("Content-Type"))
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)

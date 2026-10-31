@@ -7,14 +7,33 @@ import (
 	"strings"
 )
 
+const notFoundHTML = `<!DOCTYPE html>
+<html>
+<head>
+<title>404 Not Found</title>
+</head>
+<body>
+<h1>404 Not Found</h1>
+<p>The requested URL was not found on this server.</p>
+</body>
+</html>
+`
+
 // SPAHandler serves the embedded single-page app: real files are served as is,
 // everything else (including subdirectories) receives index.html.
 // An optional enabled predicate allows dynamically enabling/disabling the web app.
-// When disabled, requests return a 404 Not Found JSON error.
+// When disabled, browser requests return a standard 404 Not Found HTML page.
 func SPAHandler(root fs.FS, enabled ...func() bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(enabled) > 0 && enabled[0] != nil && !enabled[0]() {
-			WriteErrorCode(w, r, http.StatusNotFound, "Not found", "not_found")
+			if strings.Contains(r.Header.Get("Accept"), "application/json") && !strings.Contains(r.Header.Get("Accept"), "text/html") {
+				WriteErrorCode(w, r, http.StatusNotFound, "Not found", "not_found")
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(notFoundHTML))
 			return
 		}
 		if !isSafeMethod(r.Method) {
