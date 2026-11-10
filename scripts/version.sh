@@ -12,11 +12,9 @@
 # It relies on main having a straight history (see RULES.md): rewriting pushed
 # commits renumbers them.
 #
-# A working tree with uncommitted changes gets a "-dirty" suffix. Generated
-# output does not count: graphify-out/ is rewritten by a hook after every
-# commit, so it would make every build dirty. Outside a git checkout (e.g. a
-# source tarball) the version is 0.0.0-dev, the same value a plain `go build`
-# reports. A shallow clone cannot be counted and is an error.
+# A working tree with uncommitted changes gets a "-dirty" suffix. Outside a git
+# checkout (e.g. a source tarball) the version is 0.0.0-dev, the same value a
+# plain `go build` reports. A shallow clone cannot be counted and is an error.
 set -euo pipefail
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -40,7 +38,7 @@ n="$(grep -c -x -- "$day" <<<"$days")"
 IFS=- read -r year month dom <<<"$day"
 version="${year}.$((10#$month)).$((10#$dom)).${n}"
 
-if [[ -n "$(git_ status --porcelain -- . ':(exclude)graphify-out' 2>/dev/null)" ]]; then
+if [[ -n "$(git_ status --porcelain -- . 2>/dev/null)" ]]; then
     version="${version}-dirty"
 fi
 echo "$version"

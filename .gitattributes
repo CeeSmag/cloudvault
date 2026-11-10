@@ -12,4 +12,3 @@
 
 web/package-lock.json      linguist-generated=true -diff
 go.sum                     linguist-generated=true
-graphify-out/graph.json merge=graphify
