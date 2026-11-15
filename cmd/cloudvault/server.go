@@ -196,6 +196,9 @@ func watchServerShutdown(sigChan <-chan os.Signal, stopCleaners chan struct{}, h
 		if err := store.CloseJournal(); err != nil {
 			diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
 		}
+		if err := store.Close(); err != nil {
+			diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
+		}
 		if tsMgr != nil {
 			tsMgr.Stop()
 		}

@@ -238,7 +238,7 @@ func (s *Storage) GetFileInfoFromFull(fullPath, relPath string, includeItemCount
 // fileInfoFull is GetFileInfoFromFull that also returns the os.FileInfo it
 // read, for the callers that need the inode as well. The result has no IDs.
 func (s *Storage) fileInfoFull(fullPath, relPath string, includeItemCount bool) (FileInfo, os.FileInfo, error) {
-	info, err := os.Stat(fullPath)
+	info, err := s.StatFull(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return FileInfo{}, nil, ErrNotFound
@@ -322,7 +322,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	snapGen := s.snap.generation()
 	_, seq := s.Journal().State()
 
-	dirInfo, err := os.Stat(fullPath)
+	dirInfo, err := s.StatFull(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, "", "", ErrNotFound
