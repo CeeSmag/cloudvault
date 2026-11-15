@@ -567,6 +567,7 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.locked.Store(true)
+	_ = s.authMgr.RotateSecret()
 	diag.LogWarn("SYSTEM", "All settings were reset from the dashboard; access is locked until CloudVault is set up again and restarted")
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
@@ -128,6 +129,9 @@ func resetAllSettingsFiles() error {
 			filepath.Join(home, ".config", "cloudvault-config.json"))
 	}
 	if p := configFilePath(); !contains(paths, p) {
+		paths = append(paths, p)
+	}
+	if p := auth.SessionKeyPath(); !contains(paths, p) {
 		paths = append(paths, p)
 	}
 	var errs []error

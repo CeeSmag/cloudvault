@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"cloudvault/internal/auth"
 )
 
 // recordingService is a stand-in for the local CloudVault server that records
@@ -74,9 +76,18 @@ func TestDashboardServiceCallsSendThePassword(t *testing.T) {
 	if len(fs.auth) != 3 {
 		t.Fatalf("want 3 requests, got %d", len(fs.auth))
 	}
+	cfg := loadConfig()
+	mgr := auth.NewManager()
+	if err := mgr.Init(); err != nil {
+		t.Fatal(err)
+	}
 	for _, a := range fs.auth {
-		if a != "Bearer test-password" {
-			t.Fatalf("request without the dashboard's password: %q", a)
+		tok := strings.TrimPrefix(a, "Bearer ")
+		if tok == a || tok == "test-password" || tok == cfg.MasterPassword {
+			t.Fatalf("expected signed session token in Authorization header, got %q", a)
+		}
+		if st, _ := mgr.CheckSessionToken(tok, cfg.MasterPassword); st != auth.TokenValid {
+			t.Fatalf("expected valid session token, got status %v for %q", st, a)
 		}
 	}
 }

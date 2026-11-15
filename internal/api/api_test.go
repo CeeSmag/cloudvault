@@ -170,7 +170,7 @@ func TestAuthFlow(t *testing.T) {
 		t.Fatalf("session check failed: code %d, body: %s", sessRec.Code, sessRec.Body.String())
 	}
 
-	// 4. Logout (clears cookie)
+	// 4. Logout (clears cookie and revokes token)
 	logoutReq := httptest.NewRequest(http.MethodPost, "/api/logout", nil)
 	logoutReq.Header.Set("Authorization", "Bearer "+token)
 	logoutRec := httptest.NewRecorder()
@@ -188,6 +188,24 @@ func TestAuthFlow(t *testing.T) {
 	}
 	if !cleared {
 		t.Fatalf("expected cv_session cookie to be cleared on logout")
+	}
+
+	// 4b. Reusing the logged-out token must be rejected
+	revokedReq := httptest.NewRequest(http.MethodGet, "/api/session", nil)
+	revokedReq.Header.Set("Authorization", "Bearer "+token)
+	revokedRec := httptest.NewRecorder()
+	handler.ServeHTTP(revokedRec, revokedReq)
+	if revokedRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked token after logout, got %d", revokedRec.Code)
+	}
+
+	// 4c. Sending raw master password as Bearer token must be rejected
+	rawPassReq := httptest.NewRequest(http.MethodGet, "/api/session", nil)
+	rawPassReq.Header.Set("Authorization", "Bearer "+masterPass)
+	rawPassRec := httptest.NewRecorder()
+	handler.ServeHTTP(rawPassRec, rawPassReq)
+	if rawPassRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when raw master password is used as Bearer token, got %d", rawPassRec.Code)
 	}
 
 	// 5. Check session with invalid token (should be rejected)

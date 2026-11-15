@@ -86,26 +86,50 @@ func TestAuthenticateRequest(t *testing.T) {
 	mgr.SetSecret([]byte("01234567890123456789012345678901"))
 	masterPw := "my-master-password"
 
-	// Bearer header
-	req1 := httptest.NewRequest(http.MethodGet, "/", nil)
-	req1.Header.Set("Authorization", "Bearer "+masterPw)
-	if res := mgr.AuthenticateRequest(req1, masterPw); res.Status != StatusValid {
-		t.Errorf("Bearer masterPw status = %v, want StatusValid", res.Status)
+	// 1. Bearer header with raw password must be rejected
+	reqRaw := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqRaw.Header.Set("Authorization", "Bearer "+masterPw)
+	if res := mgr.AuthenticateRequest(reqRaw, masterPw); res.Status != StatusBadPassword {
+		t.Errorf("Bearer raw masterPw status = %v, want StatusBadPassword", res.Status)
 	}
 
-	// Basic Auth
+	// 2. Bearer header with valid session token succeeds
+	tok, _ := mgr.CreateSessionToken(time.Hour, masterPw)
+	req1 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req1.Header.Set("Authorization", "Bearer "+tok)
+	if res := mgr.AuthenticateRequest(req1, masterPw); res.Status != StatusValid {
+		t.Errorf("Bearer session token status = %v, want StatusValid", res.Status)
+	}
+
+	// 3. Basic Auth still accepts master password
 	req2 := httptest.NewRequest(http.MethodGet, "/", nil)
 	req2.SetBasicAuth("admin", masterPw)
 	if res := mgr.AuthenticateRequest(req2, masterPw); res.Status != StatusValid {
 		t.Errorf("Basic auth status = %v, want StatusValid", res.Status)
 	}
 
-	// Cookie
-	tok, _ := mgr.CreateSessionToken(time.Hour)
+	// 4. Cookie with session token
 	req3 := httptest.NewRequest(http.MethodGet, "/", nil)
 	req3.AddCookie(&http.Cookie{Name: "cv_session", Value: tok})
 	if res := mgr.AuthenticateRequest(req3, masterPw); res.Status != StatusValid {
 		t.Errorf("Cookie auth status = %v, want StatusValid", res.Status)
+	}
+
+	// 5. Revoking the token invalidates subsequent Bearer and Cookie requests
+	mgr.RevokeToken(tok)
+	if res := mgr.AuthenticateRequest(req1, masterPw); res.Status != StatusBadPassword {
+		t.Errorf("revoked Bearer token status = %v, want StatusBadPassword", res.Status)
+	}
+	if res := mgr.AuthenticateRequest(req3, masterPw); res.Status != StatusBadPassword {
+		t.Errorf("revoked Cookie token status = %v, want StatusBadPassword", res.Status)
+	}
+
+	// 6. Changing the master password invalidates tokens issued under the old password
+	tokBeforeChange, _ := mgr.CreateSessionToken(time.Hour, masterPw)
+	reqBefore := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqBefore.Header.Set("Authorization", "Bearer "+tokBeforeChange)
+	if res := mgr.AuthenticateRequest(reqBefore, "new-master-password"); res.Status != StatusBadPassword {
+		t.Errorf("token after password change status = %v, want StatusBadPassword", res.Status)
 	}
 }
 

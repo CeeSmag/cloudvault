@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"cloudvault/internal/auth"
 	"cloudvault/internal/system"
 )
 
@@ -175,7 +176,11 @@ func callService(cfg *Config, method, path string, payload any, timeout time.Dur
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if cfg.MasterPassword != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.MasterPassword)
+		mgr := auth.NewManager()
+		if err := mgr.Init(); err == nil {
+			tok, _ := mgr.CreateSessionToken(5*time.Minute, cfg.MasterPassword)
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

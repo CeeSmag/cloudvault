@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -45,7 +44,7 @@ type AuthResult struct {
 	ExpiresAt int64 // Unix millisecond epoch timestamp (if available)
 }
 
-// Manager handles session secrets, token issuance, and login rate-limiting.
+// Manager handles session secrets, token issuance, revocation, and login rate-limiting.
 type Manager struct {
 	secret         []byte
 	secretMu       sync.RWMutex
@@ -53,13 +52,16 @@ type Manager struct {
 	failedLogins   map[string][]time.Time
 	failedTokensMu sync.Mutex
 	failedTokens   map[[32]byte]time.Time
+	revokedMu      sync.Mutex
+	revokedTokens  map[[32]byte]int64
 }
 
 // NewManager creates a new authentication manager.
 func NewManager() *Manager {
 	return &Manager{
-		failedLogins: make(map[string][]time.Time),
-		failedTokens: make(map[[32]byte]time.Time),
+		failedLogins:  make(map[string][]time.Time),
+		failedTokens:  make(map[[32]byte]time.Time),
+		revokedTokens: make(map[[32]byte]int64),
 	}
 }
 
@@ -224,22 +226,109 @@ func (m *Manager) ResetFailedLogins() {
 }
 
 // CreateSessionToken creates a signed HMAC session token with a unique random nonce.
-func (m *Manager) CreateSessionToken(duration time.Duration) (string, int64) {
-	m.secretMu.RLock()
-	secret := m.secret
-	m.secretMu.RUnlock()
+// If masterPassword is provided, the signing key is bound to it so changing the
+// master password invalidates previously issued tokens.
+func (m *Manager) CreateSessionToken(duration time.Duration, masterPassword ...string) (string, int64) {
+	pw := ""
+	if len(masterPassword) > 0 {
+		pw = masterPassword[0]
+	}
+	signingKey := m.effectiveSecret(pw)
 
 	var nonce [16]byte
 	_, _ = rand.Read(nonce[:])
 
 	expires := time.Now().Add(duration).Unix()
 	msg := fmt.Sprintf("session:%x:%d", nonce[:], expires)
-	mac := hmac.New(sha256.New, secret)
+	mac := hmac.New(sha256.New, signingKey)
 	mac.Write([]byte(msg))
 	sig := mac.Sum(nil)
 	payload := fmt.Sprintf("%s|%x", msg, sig)
 	token := base64.URLEncoding.EncodeToString([]byte(payload))
 	return token, expires * 1000
+}
+
+func (m *Manager) effectiveSecret(masterPassword string) []byte {
+	m.secretMu.RLock()
+	secret := m.secret
+	m.secretMu.RUnlock()
+	if masterPassword == "" {
+		return secret
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("cv-pw-bind:"))
+	mac.Write([]byte(masterPassword))
+	return mac.Sum(nil)
+}
+
+// RevokeToken invalidates a session token until its expiration time.
+func (m *Manager) RevokeToken(token string) {
+	if token == "" {
+		return
+	}
+	raw, err := base64.URLEncoding.DecodeString(token)
+	if err != nil {
+		return
+	}
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 {
+		return
+	}
+	expires, ok := parseSessionPayload(parts[0])
+	if !ok {
+		return
+	}
+	now := time.Now().Unix()
+	if expires < now {
+		return
+	}
+	h := sha256.Sum256([]byte(token))
+	m.revokedMu.Lock()
+	for k, exp := range m.revokedTokens {
+		if exp < now {
+			delete(m.revokedTokens, k)
+		}
+	}
+	m.revokedTokens[h] = expires
+	m.revokedMu.Unlock()
+}
+
+func (m *Manager) isRevoked(token string) bool {
+	h := sha256.Sum256([]byte(token))
+	now := time.Now().Unix()
+	m.revokedMu.Lock()
+	defer m.revokedMu.Unlock()
+	exp, ok := m.revokedTokens[h]
+	if !ok {
+		return false
+	}
+	if exp < now {
+		delete(m.revokedTokens, h)
+		return false
+	}
+	return true
+}
+
+// RotateSecret generates and saves a fresh 32-byte session secret, invalidating all active tokens.
+func (m *Manager) RotateSecret(keyPath ...string) error {
+	m.secretMu.Lock()
+	defer m.secretMu.Unlock()
+
+	target := SessionKeyPath()
+	if len(keyPath) > 0 && keyPath[0] != "" {
+		target = keyPath[0]
+	}
+
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return fmt.Errorf("failed to generate session secret: %w", err)
+	}
+	_ = os.MkdirAll(filepath.Dir(target), 0700)
+	if err := os.WriteFile(target, secret, 0600); err != nil {
+		return fmt.Errorf("failed to save session secret: %w", err)
+	}
+	m.secret = secret
+	return nil
 }
 
 // parseSessionPayload extracts the expiry unix timestamp from "session:<nonce>:<expires>" or legacy "session:<expires>".
@@ -269,8 +358,8 @@ func parseSessionPayload(msg string) (expires int64, ok bool) {
 	return exp, true
 }
 
-// CheckSessionToken validates the signature and expiry of a session token.
-func (m *Manager) CheckSessionToken(token string) (TokenStatus, int64) {
+// CheckSessionToken validates the signature, revocation state, and expiry of a session token.
+func (m *Manager) CheckSessionToken(token string, masterPassword ...string) (TokenStatus, int64) {
 	raw, err := base64.URLEncoding.DecodeString(token)
 	if err != nil {
 		return TokenInvalid, 0
@@ -280,14 +369,27 @@ func (m *Manager) CheckSessionToken(token string) (TokenStatus, int64) {
 		return TokenInvalid, 0
 	}
 
-	m.secretMu.RLock()
-	secret := m.secret
-	m.secretMu.RUnlock()
-
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(parts[0]))
-	expectedSig := fmt.Sprintf("%x", mac.Sum(nil))
-	if !hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
+	pw := ""
+	if len(masterPassword) > 0 {
+		pw = masterPassword[0]
+	}
+	matched := false
+	for _, key := range [][]byte{m.effectiveSecret(pw), m.effectiveSecret("")} {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(parts[0]))
+		expectedSig := fmt.Sprintf("%x", mac.Sum(nil))
+		if hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
+			matched = true
+			break
+		}
+		if pw == "" {
+			break
+		}
+	}
+	if !matched {
+		return TokenInvalid, 0
+	}
+	if m.isRevoked(token) {
 		return TokenInvalid, 0
 	}
 	expires, ok := parseSessionPayload(parts[0])
@@ -301,15 +403,17 @@ func (m *Manager) CheckSessionToken(token string) (TokenStatus, int64) {
 	return TokenValid, expiresMs
 }
 
-// AuthenticateCandidate checks a credential against the master password or as an HMAC session token.
-func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) AuthResult {
+// VerifyMasterPassword checks a plaintext password against the configured master password (hashed or legacy).
+func (m *Manager) VerifyMasterPassword(candidate, masterPassword string) bool {
+	return config.VerifyPassword(candidate, masterPassword)
+}
+
+// AuthenticateToken checks a candidate strictly as a signed HMAC session token.
+func (m *Manager) AuthenticateToken(candidate string, masterPassword ...string) AuthResult {
 	if candidate == "" {
 		return AuthResult{Status: StatusNoPassword}
 	}
-	if masterPassword != "" && subtle.ConstantTimeCompare([]byte(candidate), []byte(masterPassword)) == 1 {
-		return AuthResult{Status: StatusValid}
-	}
-	status, expiresMs := m.CheckSessionToken(candidate)
+	status, expiresMs := m.CheckSessionToken(candidate, masterPassword...)
 	if status == TokenValid {
 		return AuthResult{Status: StatusValid, ExpiresAt: expiresMs}
 	}
@@ -319,14 +423,27 @@ func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) AuthRe
 	return AuthResult{Status: StatusBadPassword}
 }
 
+// AuthenticateCandidate checks a credential against the master password or as an HMAC session token.
+func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) AuthResult {
+	if candidate == "" {
+		return AuthResult{Status: StatusNoPassword}
+	}
+	if config.VerifyPassword(candidate, masterPassword) {
+		return AuthResult{Status: StatusValid}
+	}
+	return m.AuthenticateToken(candidate, masterPassword)
+}
+
 // AuthenticateRequest inspects cookies and authorization headers of an HTTP request.
+// Bearer tokens, API keys, and cookies must be signed session tokens (not the raw password);
+// HTTP Basic Auth accepts either a session token or the master password.
 func (m *Manager) AuthenticateRequest(r *http.Request, masterPassword string) AuthResult {
-	// 1. Authorization: Bearer <token or master_password>
+	// 1. Authorization: Bearer <session_token>
 	authHeader := r.Header.Get("Authorization")
 	if strings.HasPrefix(authHeader, "Bearer ") {
-		token := strings.TrimPrefix(authHeader, "Bearer ")
+		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		if token != "" {
-			return m.AuthenticateCandidate(token, masterPassword)
+			return m.AuthenticateToken(token, masterPassword)
 		}
 	}
 
@@ -343,19 +460,39 @@ func (m *Manager) AuthenticateRequest(r *http.Request, masterPassword string) Au
 	}
 
 	// 3. X-CloudVault-Token / X-API-Key
-	if token := r.Header.Get("X-CloudVault-Token"); token != "" {
-		return m.AuthenticateCandidate(token, masterPassword)
+	if token := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); token != "" {
+		return m.AuthenticateToken(token, masterPassword)
 	}
-	if token := r.Header.Get("X-API-Key"); token != "" {
-		return m.AuthenticateCandidate(token, masterPassword)
+	if token := strings.TrimSpace(r.Header.Get("X-API-Key")); token != "" {
+		return m.AuthenticateToken(token, masterPassword)
 	}
 
 	// 4. cv_session cookie
 	if cookie, err := r.Cookie("cv_session"); err == nil && cookie.Value != "" {
-		return m.AuthenticateCandidate(cookie.Value, masterPassword)
+		return m.AuthenticateToken(cookie.Value, masterPassword)
 	}
 
 	return AuthResult{Status: StatusNoPassword}
+}
+
+// ExtractRequestToken returns the session token from Bearer, X-CloudVault-Token, X-API-Key, or cv_session cookie.
+func ExtractRequestToken(r *http.Request) string {
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		if tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")); tok != "" {
+			return tok
+		}
+	}
+	if tok := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); tok != "" {
+		return tok
+	}
+	if tok := strings.TrimSpace(r.Header.Get("X-API-Key")); tok != "" {
+		return tok
+	}
+	if cookie, err := r.Cookie("cv_session"); err == nil && cookie.Value != "" {
+		return cookie.Value
+	}
+	return ""
 }
 
 // ClientIP extracts the remote client IP without the port.
@@ -399,11 +536,14 @@ func ExtractHeaderCredential(r *http.Request) string {
 
 // Global convenience wrappers that delegate to DefaultManager
 func Init(keyPath ...string) error { return defaultManager.Init(keyPath...) }
-func CreateSessionToken(dur time.Duration) (string, int64) {
-	return defaultManager.CreateSessionToken(dur)
+func CreateSessionToken(dur time.Duration, masterPassword ...string) (string, int64) {
+	return defaultManager.CreateSessionToken(dur, masterPassword...)
 }
-func CheckSessionToken(token string) (TokenStatus, int64) {
-	return defaultManager.CheckSessionToken(token)
+func CheckSessionToken(token string, masterPassword ...string) (TokenStatus, int64) {
+	return defaultManager.CheckSessionToken(token, masterPassword...)
+}
+func RevokeToken(token string) {
+	defaultManager.RevokeToken(token)
 }
 func AuthenticateCandidate(c, pw string) AuthResult {
 	return defaultManager.AuthenticateCandidate(c, pw)

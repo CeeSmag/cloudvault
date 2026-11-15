@@ -127,7 +127,11 @@ func main() {
 	// Apply CLI overrides if specified
 	flagPasswordProvided := masterPassword != ""
 	if masterPassword != "" {
-		cfg.MasterPassword = masterPassword
+		if hashed, err := config.HashPassword(masterPassword); err == nil {
+			cfg.MasterPassword = hashed
+		} else {
+			cfg.MasterPassword = masterPassword
+		}
 	}
 	if listenAddr != "" {
 		cfg.ListenAddr = listenAddr

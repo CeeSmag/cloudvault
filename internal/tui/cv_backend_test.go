@@ -46,7 +46,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 			t.Errorf("%s=%q must be refused", key, value)
 		}
 	}
-	if got := loadConfig(); got.MasterPassword != "test-password" {
+	if got := loadConfig(); !config.VerifyPassword("test-password", got.MasterPassword) {
 		t.Fatal("refused values must not be saved")
 	}
 
@@ -67,7 +67,7 @@ func TestRealBackendSetConfig(t *testing.T) {
 		}
 	}
 	got := loadConfig()
-	if got.MasterPassword != "a" || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
+	if !config.VerifyPassword("a", got.MasterPassword) || got.TrashTTLDays != 14 || got.HardwareAccel != "nvenc" ||
 		got.TailscaleHostname != "cloudvault-office-pc" || got.TailscaleAuthKey != "tskey-auth-example" || !got.TailscaleEnabled ||
 		got.ListenAddr != "127.0.0.1:2" || got.ColorPalette != "dracula" {
 		t.Fatalf("saved: %+v", got)

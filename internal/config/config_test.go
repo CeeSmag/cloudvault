@@ -288,3 +288,35 @@ func TestWebappEnabledDefaultAndPersistence(t *testing.T) {
 		t.Fatalf("explicit webapp_enabled:false became true")
 	}
 }
+
+func TestMasterPasswordIsHashedOnSaveAndLoad(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Legacy plaintext in JSON is migrated to Argon2id hash on LoadConfig
+	if err := os.WriteFile(path, []byte(`{"master_password":"test-password","listen_addr":"127.0.0.1:1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoadConfig()
+	if !IsPasswordHash(cfg.MasterPassword) {
+		t.Fatalf("expected MasterPassword to be hashed on load, got %q", cfg.MasterPassword)
+	}
+	if !VerifyPassword("test-password", cfg.MasterPassword) {
+		t.Fatalf("VerifyPassword failed against migrated hash")
+	}
+	if VerifyPassword("wrong-password", cfg.MasterPassword) {
+		t.Fatalf("VerifyPassword accepted wrong password")
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"test-password"`) {
+		t.Fatalf("plaintext password remained on disk after migration:\n%s", string(raw))
+	}
+}

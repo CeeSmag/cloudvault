@@ -436,6 +436,12 @@ func loadConfigLocked() *Config {
 	for _, w := range cfg.NormalizeStorage() {
 		logWarn("%s", w)
 	}
+	if cfg.MasterPassword != "" && !IsPasswordHash(cfg.MasterPassword) {
+		if hashed, err := HashPassword(cfg.MasterPassword); err == nil {
+			cfg.MasterPassword = hashed
+			_ = saveConfigLocked(cfg)
+		}
+	}
 	return cfg
 }
 
@@ -508,6 +514,11 @@ func SaveConfig(cfg *Config) error {
 func saveConfigLocked(cfg *Config) error {
 	// Whatever wrote the values, the file never holds one out of range.
 	cfg.NormalizeStorage()
+	if cfg.MasterPassword != "" && !IsPasswordHash(cfg.MasterPassword) {
+		if hashed, err := HashPassword(cfg.MasterPassword); err == nil {
+			cfg.MasterPassword = hashed
+		}
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

@@ -211,7 +211,7 @@ func TestUpdateKeepsOtherSettings(t *testing.T) {
 	if got.TailscaleHostname != "cloudvault-office" {
 		t.Errorf("the change was not saved: %q", got.TailscaleHostname)
 	}
-	if got.StorageLimitMB != 20480 || got.MasterPassword != "new-password" {
+	if got.StorageLimitMB != 20480 || !VerifyPassword("new-password", got.MasterPassword) {
 		t.Errorf("Update undid a newer save: limit %d, password %q", got.StorageLimitMB, got.MasterPassword)
 	}
 }

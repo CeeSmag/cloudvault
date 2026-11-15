@@ -32,14 +32,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	masterPass := s.masterPassword()
-	res := s.authMgr.AuthenticateCandidate(req.Password, masterPass)
-	if res.Status != auth.StatusValid {
+	if !s.authMgr.VerifyMasterPassword(req.Password, masterPass) {
 		s.authMgr.RecordFailedLogin(ip)
 		WriteErrorCode(w, r, http.StatusUnauthorized, "Invalid master password", "bad_password")
 		return
 	}
 
-	token, expiresAtMs := s.authMgr.CreateSessionToken(7 * 24 * time.Hour)
+	token, expiresAtMs := s.authMgr.CreateSessionToken(7*24*time.Hour, masterPass)
 
 	secureCookie := r.TLS != nil
 	http.SetCookie(w, &http.Cookie{
@@ -61,6 +60,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+
+	if tok := auth.ExtractRequestToken(r); tok != "" {
+		s.authMgr.RevokeToken(tok)
+	}
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cv_session",
