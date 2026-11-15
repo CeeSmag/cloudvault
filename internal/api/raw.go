@@ -88,7 +88,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err := s.storage.WithItem(id, func(_, full string) error {
-			f, err := os.Open(full)
+			f, err := s.storage.OpenFull(full)
 			if err != nil {
 				return err
 			}
@@ -105,12 +105,12 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var err error
-		if fullPath, err = s.storage.SafePath(relPath); err != nil {
-			WriteError(w, r, http.StatusBadRequest, "Invalid path")
-			return
-		}
-		if file, err = os.Open(fullPath); err != nil {
-			if os.IsNotExist(err) {
+		if file, fullPath, err = s.storage.Open(relPath); err != nil {
+			if errors.Is(err, storage.ErrInvalidPath) {
+				WriteError(w, r, http.StatusBadRequest, "Invalid path")
+				return
+			}
+			if os.IsNotExist(err) || errors.Is(err, storage.ErrNotFound) {
 				WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 				return
 			}

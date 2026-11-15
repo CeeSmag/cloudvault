@@ -37,7 +37,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := os.Stat(fullPath)
+	info, err := s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
@@ -88,7 +88,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Open original image
-	file, err := os.Open(fullPath)
+	file, err := s.storage.OpenFull(fullPath)
 	if err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to open image")
 		return
@@ -206,7 +206,7 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := os.Stat(fullPath)
+	info, err := s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
@@ -236,7 +236,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fileInfo, err := os.Stat(fullPath)
+	fileInfo, err := s.storage.StatFull(fullPath)
 	if err != nil || fileInfo.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return

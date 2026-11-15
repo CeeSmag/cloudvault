@@ -24,6 +24,7 @@ import (
 )
 
 type Storage struct {
+	root           *os.Root
 	rootDir        string
 	trashDir       string
 	storageLimitMB int64 // 0 = Max Storage (see quota.go)
@@ -85,9 +86,14 @@ func New(opts Options) (*Storage, error) {
 	if err := os.MkdirAll(trashDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create trash dir: %w", err)
 	}
+	root, err := os.OpenRoot(cleanRoot)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open storage root: %w", err)
+	}
 	junk.SetIgnoreOSJunk(opts.IgnoreOSJunk)
 
 	st := &Storage{
+		root:           root,
 		rootDir:        cleanRoot,
 		trashDir:       filepath.Clean(trashDir),
 		storageLimitMB: opts.StorageLimitMB,
@@ -100,6 +106,19 @@ func New(opts Options) (*Storage, error) {
 	return st, nil
 }
 
+// Root returns the kernel-confined *os.Root handle for the storage directory.
+func (s *Storage) Root() *os.Root {
+	return s.root
+}
+
+// Close closes the underlying *os.Root file descriptor if open.
+func (s *Storage) Close() error {
+	if s.root != nil {
+		return s.root.Close()
+	}
+	return nil
+}
+
 func (s *Storage) RootDir() string {
 	return s.rootDir
 }
@@ -109,11 +128,16 @@ func (s *Storage) TrashDir() string {
 }
 
 func (s *Storage) SafePath(relPath string) (string, error) {
-	return SafePath(s.rootDir, relPath)
+	return safePathWithRoot(s.root, s.rootDir, relPath)
 }
 
 func (s *Storage) ItemExists(relPath string) bool {
-	return ItemExists(s.rootDir, relPath)
+	full, err := s.SafePath(relPath)
+	if err != nil {
+		return false
+	}
+	_, err = s.StatFull(full)
+	return err == nil
 }
 
 func (s *Storage) ToRelPath(fullPath string) string {
@@ -788,7 +812,15 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 		}
 	}
 	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time) error {
-		srcF, err := os.Open(src)
+		var (
+			srcF *os.File
+			err  error
+		)
+		if IsWithin(filepath.Clean(src), s.rootDir) {
+			srcF, err = s.OpenFull(src)
+		} else {
+			srcF, err = os.Open(src)
+		}
 		if err != nil {
 			return err
 		}
@@ -1123,15 +1155,16 @@ func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch strin
 
 // ReadFile reads the full content of a file up to maxBytes.
 func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
-	fullPath, err := s.SafePath(relPath)
-	if err != nil {
-		return nil, err
-	}
-	info, err := os.Stat(fullPath)
+	f, _, err := s.Open(relPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNotFound
 		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
 	if info.IsDir() {
@@ -1140,7 +1173,7 @@ func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 	if maxBytes > 0 && info.Size() > maxBytes {
 		return nil, fmt.Errorf("file size %d exceeds limit %d", info.Size(), maxBytes)
 	}
-	return os.ReadFile(fullPath)
+	return io.ReadAll(f)
 }
 
 // WriteFile atomically writes content to relPath using a temporary file and rename.
@@ -1314,7 +1347,7 @@ func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
 		if err != nil {
 			continue
 		}
-		info, err := os.Stat(fullP)
+		info, err := s.StatFull(fullP)
 		if err != nil {
 			continue
 		}
@@ -1330,7 +1363,7 @@ func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
 			if err != nil {
 				continue
 			}
-			file, err := os.Open(fullP)
+			file, err := s.OpenFull(fullP)
 			if err == nil {
 				_, _ = io.Copy(writer, file)
 				_ = file.Close()
@@ -1366,7 +1399,7 @@ func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
 			}
 
 			if !fi.IsDir() {
-				file, err := os.Open(path)
+				file, err := s.OpenFull(path)
 				if err == nil {
 					_, _ = io.Copy(writer, file)
 					_ = file.Close()

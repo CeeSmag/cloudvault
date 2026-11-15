@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"os"
@@ -418,5 +419,47 @@ func TestStorage_DirETagDescribesOnlyTheFoldersOwnEntry(t *testing.T) {
 	must(t, store.CreateFile(bg, "/top/direct.txt", nil))
 	if got := dirETag("/top"); got == top {
 		t.Fatal("dir_etag of /top did not move when an entry was added to it")
+	}
+}
+
+func TestStorage_RootBlocksPostSafePathSymlinkSwap(t *testing.T) {
+	store, root := newTestStorage(t)
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	must(t, os.WriteFile(outsideFile, []byte("top-secret-outside-root"), 0600))
+
+	must(t, store.CreateFile(bg, "/legit.txt", []byte("public")))
+	fullPath, err := store.SafePath("/legit.txt")
+	must(t, err)
+
+	// Simulate a TOCTOU symlink race occurring after SafePath succeeded:
+	// replace /legit.txt with a relative symlink escaping the storage root.
+	relEscape, err := filepath.Rel(root, outsideFile)
+	must(t, err)
+	must(t, os.Remove(fullPath))
+	must(t, os.Symlink(relEscape, fullPath))
+
+	if f, err := store.OpenFull(fullPath); err == nil {
+		_ = f.Close()
+		t.Fatal("expected OpenFull to block symlink escape after SafePath")
+	} else if !errors.Is(err, storage.ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath from OpenFull, got %v", err)
+	}
+
+	if _, err := store.StatFull(fullPath); !errors.Is(err, storage.ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath from StatFull on escaping symlink, got %v", err)
+	}
+
+	if _, err := store.ReadFile("/legit.txt", 0); !errors.Is(err, storage.ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath from ReadFile on escaping symlink, got %v", err)
+	}
+
+	// Verify a relative symlink staying inside root is permitted by os.Root.
+	must(t, store.CreateFile(bg, "/inside.txt", []byte("inside-ok")))
+	must(t, os.Symlink("inside.txt", filepath.Join(root, "inside-link.txt")))
+	data, err := store.ReadFile("/inside-link.txt", 0)
+	must(t, err)
+	if string(data) != "inside-ok" {
+		t.Fatalf("expected inside-ok, got %q", string(data))
 	}
 }
