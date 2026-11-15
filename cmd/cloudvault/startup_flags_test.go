@@ -4,6 +4,8 @@ import (
 	"os"
 	"regexp"
 	"testing"
+
+	"cloudvault/internal/config"
 )
 
 // The integration tests of the VaultDrive client start this binary as
@@ -23,5 +25,25 @@ func TestStartupFlagsTheClientTestsUse(t *testing.T) {
 		if !re.Match(src) {
 			t.Errorf("main.go no longer defines the --%s flag", name)
 		}
+	}
+}
+
+func TestPasswordFlagKeepsTheSavedHashWhenItMatches(t *testing.T) {
+	saved, err := config.HashPassword("test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedPasswordForFlag("test-password", saved); got != saved {
+		t.Fatalf("a matching --password replaced the saved hash: %q", got)
+	}
+	if got := storedPasswordForFlag("", saved); got != saved {
+		t.Fatalf("no --password changed the saved value: %q", got)
+	}
+	other := storedPasswordForFlag("other-password", saved)
+	if other == saved || !config.IsPasswordHash(other) || !config.VerifyPassword("other-password", other) {
+		t.Fatalf("a different --password was not hashed and used: %q", other)
+	}
+	if got := storedPasswordForFlag("test-password", ""); !config.VerifyPassword("test-password", got) {
+		t.Fatalf("--password without a saved one was not used: %q", got)
 	}
 }

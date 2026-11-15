@@ -120,15 +120,24 @@ func parseFlags() (ignoreOSJunkGiven, webappGiven bool) {
 	return ignoreOSJunkGiven, webappGiven
 }
 
+// storedPasswordForFlag returns the master password value the server keeps
+// for a --password flag (empty: no flag). A flag that matches the saved
+// password keeps the saved hash: session tokens are signed with the stored
+// value, and a fresh salt on every start would make the dashboard's tokens
+// (signed with the saved hash) fail and sign everyone out on each restart.
+func storedPasswordForFlag(flagPassword, saved string) string {
+	if flagPassword == "" || config.VerifyPassword(flagPassword, saved) {
+		return saved
+	}
+	if hashed, err := config.HashPassword(flagPassword); err == nil {
+		return hashed
+	}
+	return flagPassword
+}
+
 func applyFlagOverrides(cfg *config.Config, ignoreOSJunkGiven, webappGiven bool) bool {
 	flagPasswordProvided := masterPassword != ""
-	if masterPassword != "" {
-		if hashed, err := config.HashPassword(masterPassword); err == nil {
-			cfg.MasterPassword = hashed
-		} else {
-			cfg.MasterPassword = masterPassword
-		}
-	}
+	cfg.MasterPassword = storedPasswordForFlag(masterPassword, cfg.MasterPassword)
 	if listenAddr != "" {
 		cfg.ListenAddr = listenAddr
 	}

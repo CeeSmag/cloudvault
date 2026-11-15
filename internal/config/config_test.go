@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -318,5 +320,30 @@ func TestMasterPasswordIsHashedOnSaveAndLoad(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"test-password"`) {
 		t.Fatalf("plaintext password remained on disk after migration:\n%s", string(raw))
+	}
+}
+
+func TestParallelPasswordChecksShareTheArgon2Slots(t *testing.T) {
+	hash, err := HashPassword("test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if !VerifyPassword("test-password", hash) {
+				bad.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Fatalf("%d of 8 parallel checks of the right password failed", bad.Load())
+	}
+	if cap(argon2Slots) != 2 || len(argon2Slots) != 0 {
+		t.Fatalf("argon2 slots: %d held of %d, want 0 of 2", len(argon2Slots), cap(argon2Slots))
 	}
 }

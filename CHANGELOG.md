@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   - Attached an `*os.Root` handle (`os.OpenRoot`) to `storage.Storage` and routed file opens, stats, reads, copies, and zip archiving through `*os.Root` (`Open`, `OpenFull`, `StatFull`, `LstatFull`), closing TOCTOU symlink race windows between `SafePath` validation and file access.
 
 ### Fixed
+- **Logout, Argon2id and `--password` follow-ups (`internal/auth/auth.go`, `internal/config/password.go`, `cmd/cloudvault/main.go`)**:
+  - `POST /api/logout` only remembers a token this server signed and that has not expired; before, the public route stored any token-shaped string with the expiry it claimed, so the revocation list could be grown without bound.
+  - At most two Argon2id password checks (64 MiB each) run at once, so a burst of parallel logins or Basic-auth requests cannot take gigabytes of memory, and a session token sent as a Basic-auth password is checked as a token before any password hash runs.
+  - A `--password` that matches the saved password keeps the saved hash instead of re-hashing it with a new salt on every start, so dashboard calls to a server started that way are no longer refused and sessions survive a restart.
 - **5xx Error Cause Logging (`internal/api/middleware.go`, `internal/api/upload_spool.go`)**:
   - Updated `WriteFSError`, `WriteErrorCodeErr`, `failUpload`, and `failVerify` so every `5xx` response logs its underlying `err` with `request_id` via `diag.LogError`.
 - **Strict Linux-Only Codebase (`internal/tray/`, `internal/tui/os_browser.go`)**:

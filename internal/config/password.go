@@ -19,6 +19,18 @@ const (
 	argon2SaltLen = 16
 )
 
+// argon2Slots caps how many Argon2id computations run at once. Each one
+// allocates argon2Memory KiB (64 MiB), and logins and Basic-auth requests
+// reach it before the per-IP throttle has counted them, so without a cap a
+// burst of parallel requests could take gigabytes of memory.
+var argon2Slots = make(chan struct{}, 2)
+
+func argon2Key(password, salt []byte, keyLen uint32) []byte {
+	argon2Slots <- struct{}{}
+	defer func() { <-argon2Slots }()
+	return argon2.IDKey(password, salt, argon2Time, argon2Memory, argon2Threads, keyLen)
+}
+
 // IsPasswordHash reports whether stored is an encoded Argon2id password hash.
 func IsPasswordHash(stored string) bool {
 	return strings.HasPrefix(stored, argon2Prefix)
@@ -33,7 +45,7 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt[:]); err != nil {
 		return "", fmt.Errorf("failed to generate password salt: %w", err)
 	}
-	key := argon2.IDKey([]byte(password), salt[:], argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	key := argon2Key([]byte(password), salt[:], argon2KeyLen)
 	return fmt.Sprintf("%s%s$%s",
 		argon2Prefix,
 		base64.RawStdEncoding.EncodeToString(salt[:]),
@@ -59,6 +71,6 @@ func VerifyPassword(candidate, stored string) bool {
 	if err1 != nil || err2 != nil || len(salt) == 0 || len(wantKey) == 0 {
 		return false
 	}
-	gotKey := argon2.IDKey([]byte(candidate), salt, argon2Time, argon2Memory, argon2Threads, uint32(len(wantKey)))
+	gotKey := argon2Key([]byte(candidate), salt, uint32(len(wantKey)))
 	return subtle.ConstantTimeCompare(gotKey, wantKey) == 1
 }

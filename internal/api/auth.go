@@ -62,7 +62,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if tok := auth.ExtractRequestToken(r); tok != "" {
-		s.authMgr.RevokeToken(tok)
+		s.authMgr.RevokeToken(tok, s.masterPassword())
 	}
 
 	http.SetCookie(w, &http.Cookie{

@@ -105,7 +105,9 @@ func (m *Manager) Init(keyPath ...string) error {
 		return fmt.Errorf("failed to generate session secret: %w", err)
 	}
 
-	_ = os.MkdirAll(filepath.Dir(target), 0700)
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return fmt.Errorf("failed to create session key folder: %w", err)
+	}
 	if err := os.WriteFile(target, secret, 0600); err != nil {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
@@ -262,26 +264,19 @@ func (m *Manager) effectiveSecret(masterPassword string) []byte {
 }
 
 // RevokeToken invalidates a session token until its expiration time.
-func (m *Manager) RevokeToken(token string) {
+// Only a token this server signed (under masterPassword) and that has not
+// expired is remembered: /api/logout is public, so an unverified token would
+// let anyone grow the revocation list with made-up far-future expiries.
+func (m *Manager) RevokeToken(token string, masterPassword ...string) {
 	if token == "" {
 		return
 	}
-	raw, err := base64.URLEncoding.DecodeString(token)
-	if err != nil {
+	status, expiresMs := m.CheckSessionToken(token, masterPassword...)
+	if status != TokenValid {
 		return
 	}
-	parts := strings.SplitN(string(raw), "|", 2)
-	if len(parts) != 2 {
-		return
-	}
-	expires, ok := parseSessionPayload(parts[0])
-	if !ok {
-		return
-	}
+	expires := expiresMs / 1000
 	now := time.Now().Unix()
-	if expires < now {
-		return
-	}
 	h := sha256.Sum256([]byte(token))
 	m.revokedMu.Lock()
 	for k, exp := range m.revokedTokens {
@@ -323,7 +318,9 @@ func (m *Manager) RotateSecret(keyPath ...string) error {
 	if _, err := rand.Read(secret); err != nil {
 		return fmt.Errorf("failed to generate session secret: %w", err)
 	}
-	_ = os.MkdirAll(filepath.Dir(target), 0700)
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return fmt.Errorf("failed to create session key folder: %w", err)
+	}
 	if err := os.WriteFile(target, secret, 0600); err != nil {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
@@ -418,10 +415,17 @@ func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) AuthRe
 	if candidate == "" {
 		return AuthResult{Status: StatusNoPassword}
 	}
+	// The token check is a cheap HMAC; the password check is an Argon2id
+	// hash, so a session token never pays for one.
+	if LooksLikeSessionToken(candidate) {
+		if res := m.AuthenticateToken(candidate, masterPassword); res.Status != StatusBadPassword {
+			return res
+		}
+	}
 	if config.VerifyPassword(candidate, masterPassword) {
 		return AuthResult{Status: StatusValid}
 	}
-	return m.AuthenticateToken(candidate, masterPassword)
+	return AuthResult{Status: StatusBadPassword}
 }
 
 // AuthenticateRequest inspects cookies and authorization headers of an HTTP request.
@@ -532,8 +536,8 @@ func CreateSessionToken(dur time.Duration, masterPassword ...string) (string, in
 func CheckSessionToken(token string, masterPassword ...string) (TokenStatus, int64) {
 	return defaultManager.CheckSessionToken(token, masterPassword...)
 }
-func RevokeToken(token string) {
-	defaultManager.RevokeToken(token)
+func RevokeToken(token string, masterPassword ...string) {
+	defaultManager.RevokeToken(token, masterPassword...)
 }
 func AuthenticateCandidate(c, pw string) AuthResult {
 	return defaultManager.AuthenticateCandidate(c, pw)

@@ -2,10 +2,13 @@ package auth
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"cloudvault/internal/config"
 )
 
 func TestTokenLifecycle(t *testing.T) {
@@ -116,7 +119,7 @@ func TestAuthenticateRequest(t *testing.T) {
 	}
 
 	// 5. Revoking the token invalidates subsequent Bearer and Cookie requests
-	mgr.RevokeToken(tok)
+	mgr.RevokeToken(tok, masterPw)
 	if res := mgr.AuthenticateRequest(req1, masterPw); res.Status != StatusBadPassword {
 		t.Errorf("revoked Bearer token status = %v, want StatusBadPassword", res.Status)
 	}
@@ -198,5 +201,51 @@ func TestSessionKeyPathNeverFallsBackToCWD(t *testing.T) {
 	p := SessionKeyPath()
 	if p == "cloudvault-session.key" {
 		t.Fatalf("SessionKeyPath fell back to relative current directory file: %q", p)
+	}
+}
+
+func TestRevokeTokenIgnoresTokensItDidNotSign(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	// /api/logout is public: a made-up token with a far-future expiry must
+	// not be stored, or anyone could grow the revocation list without bound.
+	for i := range 100 {
+		forged := base64.URLEncoding.EncodeToString([]byte(fmt.Sprintf("session:%032x:99999999999|%064x", i, i)))
+		mgr.RevokeToken(forged, "pw")
+	}
+	mgr.RevokeToken("not-a-token", "pw")
+	expired, _ := mgr.CreateSessionToken(-time.Minute, "pw")
+	mgr.RevokeToken(expired, "pw")
+	mgr.revokedMu.Lock()
+	n := len(mgr.revokedTokens)
+	mgr.revokedMu.Unlock()
+	if n != 0 {
+		t.Fatalf("revocation list holds %d tokens this server did not sign or that had expired", n)
+	}
+
+	tok, _ := mgr.CreateSessionToken(time.Hour, "pw")
+	mgr.RevokeToken(tok, "pw")
+	if st, _ := mgr.CheckSessionToken(tok, "pw"); st != TokenInvalid {
+		t.Fatalf("revoked token status = %v, want TokenInvalid", st)
+	}
+}
+
+func TestAuthenticateCandidateChecksATokenBeforeThePassword(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	hash, err := config.HashPassword("test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, exp := mgr.CreateSessionToken(time.Hour, hash)
+	// ExpiresAt is only set on the token path, so it shows no Argon2id ran.
+	if res := mgr.AuthenticateCandidate(tok, hash); res.Status != StatusValid || res.ExpiresAt != exp {
+		t.Fatalf("token as candidate = %+v, want valid with ExpiresAt %d", res, exp)
+	}
+	if res := mgr.AuthenticateCandidate("test-password", hash); res.Status != StatusValid {
+		t.Fatalf("password as candidate = %+v, want valid", res)
+	}
+	if res := mgr.AuthenticateCandidate("wrong-password", hash); res.Status != StatusBadPassword {
+		t.Fatalf("wrong password = %+v, want bad password", res)
 	}
 }
