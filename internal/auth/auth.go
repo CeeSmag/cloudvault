@@ -373,20 +373,10 @@ func (m *Manager) CheckSessionToken(token string, masterPassword ...string) (Tok
 	if len(masterPassword) > 0 {
 		pw = masterPassword[0]
 	}
-	matched := false
-	for _, key := range [][]byte{m.effectiveSecret(pw), m.effectiveSecret("")} {
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(parts[0]))
-		expectedSig := fmt.Sprintf("%x", mac.Sum(nil))
-		if hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
-			matched = true
-			break
-		}
-		if pw == "" {
-			break
-		}
-	}
-	if !matched {
+	mac := hmac.New(sha256.New, m.effectiveSecret(pw))
+	mac.Write([]byte(parts[0]))
+	expectedSig := fmt.Sprintf("%x", mac.Sum(nil))
+	if !hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
 		return TokenInvalid, 0
 	}
 	if m.isRevoked(token) {

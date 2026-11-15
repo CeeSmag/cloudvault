@@ -61,14 +61,14 @@ func TestAuthenticateCandidate(t *testing.T) {
 	}
 
 	// 3. Valid session token
-	tok, _ := mgr.CreateSessionToken(time.Hour)
+	tok, _ := mgr.CreateSessionToken(time.Hour, masterPw)
 	resTok := mgr.AuthenticateCandidate(tok, masterPw)
 	if resTok.Status != StatusValid || resTok.ExpiresAt <= 0 {
 		t.Errorf("valid token authenticate status = %v, expires = %d", resTok.Status, resTok.ExpiresAt)
 	}
 
 	// 4. Expired session token
-	tokExp, _ := mgr.CreateSessionToken(-time.Minute)
+	tokExp, _ := mgr.CreateSessionToken(-time.Minute, masterPw)
 	resExp := mgr.AuthenticateCandidate(tokExp, masterPw)
 	if resExp.Status != StatusExpired || resExp.ExpiresAt <= 0 {
 		t.Errorf("expired token authenticate status = %v, expires = %d", resExp.Status, resExp.ExpiresAt)

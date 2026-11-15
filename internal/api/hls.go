@@ -721,7 +721,7 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 			writeVideoNoRoom(w, r, relPath)
 			return
 		}
-		WriteError(w, r, http.StatusInternalServerError, "Failed to generate video segment")
+		ServerError(w, r, "Failed to generate video segment", err)
 		return
 	}
 

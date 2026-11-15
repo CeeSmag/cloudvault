@@ -15,7 +15,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		items, err := s.storage.ListTrash()
 		if err != nil {
-			WriteError(w, r, http.StatusInternalServerError, "Failed to list trash items")
+			ServerError(w, r, "Failed to list trash items", err)
 			return
 		}
 		if items == nil {
@@ -97,7 +97,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 		all := r.URL.Query().Get("all")
 		if all == "true" {
 			if err := s.storage.EmptyTrash(); err != nil {
-				WriteError(w, r, http.StatusInternalServerError, "Failed to empty trash")
+				ServerError(w, r, "Failed to empty trash", err)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Trash emptied"})

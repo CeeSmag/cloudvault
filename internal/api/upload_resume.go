@@ -277,7 +277,7 @@ func (s *Server) validateResumePreconditions(w http.ResponseWriter, r *http.Requ
 func (s *Server) receiveResumeChunk(w http.ResponseWriter, r *http.Request, active *storage.ActiveUpload, res *storage.Reservation) (int64, bool) {
 	f, err := os.OpenFile(active.TmpPath, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to open upload spool file")
+		ServerError(w, r, "Failed to open upload spool file", err)
 		return 0, false
 	}
 
@@ -325,7 +325,7 @@ func (s *Server) receiveResumeChunk(w http.ResponseWriter, r *http.Request, acti
 		}
 		if err := s.storage.CheckpointUpload(active, size); err != nil {
 			s.dropUpload(active)
-			WriteError(w, r, http.StatusInternalServerError, "Failed to record upload progress")
+			ServerError(w, r, "Failed to record upload progress", err)
 			return 0, false
 		}
 	}
@@ -355,7 +355,7 @@ func (s *Server) placeResumedUpload(w http.ResponseWriter, r *http.Request, acti
 
 	if err := s.storage.EnsureDir(active.DestDir); err != nil {
 		s.dropUpload(active)
-		WriteError(w, r, http.StatusInternalServerError, "Failed to create destination directory")
+		ServerError(w, r, "Failed to create destination directory", err)
 		return "", "", false, storage.ItemRef{}, false
 	}
 

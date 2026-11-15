@@ -93,7 +93,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, fullPath, ext, thumbFile string, cacheOK bool) {
 	file, err := s.storage.OpenFull(fullPath)
 	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to open image")
+		ServerError(w, r, "Failed to open image", err)
 		return
 	}
 	defer file.Close()
@@ -107,7 +107,7 @@ func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, ful
 	}
 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to inspect image")
+		ServerError(w, r, "Failed to inspect image", err)
 		return
 	}
 
@@ -314,7 +314,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		diag.LogError("VIDEO", err, "Failed to initialize video stream pipe for %s", relPath)
-		WriteError(w, r, http.StatusInternalServerError, "Failed to start streaming pipeline")
+		ServerError(w, r, "Failed to start streaming pipeline", err)
 		return
 	}
 	var stderrBuf bytes.Buffer

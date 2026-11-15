@@ -125,10 +125,14 @@ func WriteRateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration
 }
 
 func ServerError(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	diag.LogError("HTTP", err, "%s %s: %s [request_id=%s]", r.Method, r.URL.Path, msg, RequestID(r))
+	id := RequestID(r)
+	if r != nil {
+		diag.LogError("HTTP", err, "%s %s: %s [request_id=%s]", r.Method, r.URL.Path, msg, id)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "request_id": RequestID(r)})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "request_id": id})
 }
 
 func RequestIDMiddleware(next http.Handler) http.Handler {

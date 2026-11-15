@@ -53,7 +53,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	spoolDir, err := s.storage.UploadSpoolDir()
 	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to create upload spool directory")
+		ServerError(w, r, "Failed to create upload spool directory", err)
 		return
 	}
 
@@ -276,7 +276,7 @@ func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
 	tmpFile, err := os.CreateTemp(u.spoolDir, storage.UploadTempPrefix+"*")
 	if err != nil {
 		u.cleanup()
-		WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to allocate temporary upload spool")
+		ServerError(u.w, u.r, "Failed to allocate temporary upload spool", err)
 		return false
 	}
 	sp := &spooledUpload{tmpPath: tmpFile.Name(), filename: cleanFilename}
@@ -356,7 +356,7 @@ func (u *multipartUpload) adoptLateDeclarations() bool {
 	if u.sess.ExpectedSize > 0 && u.spooled[0].bytes < u.sess.ExpectedSize {
 		if err := u.s.storage.CheckpointUpload(u.sess, u.spooled[0].bytes); err != nil {
 			u.cleanup()
-			WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to record upload progress")
+			ServerError(u.w, u.r, "Failed to record upload progress", err)
 			return false
 		}
 		respondPartialUpload(u.w, u.sess, u.spooled[0].bytes)
@@ -429,7 +429,7 @@ func (u *multipartUpload) destination() (string, bool) {
 		}
 		if err := u.s.storage.EnsureDir(destDirFullPath); err != nil {
 			u.cleanup()
-			WriteError(u.w, u.r, http.StatusInternalServerError, "Failed to create destination directory")
+			ServerError(u.w, u.r, "Failed to create destination directory", err)
 			return "", false
 		}
 	}

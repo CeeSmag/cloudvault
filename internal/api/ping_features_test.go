@@ -186,8 +186,8 @@ func serverWithAuth(t *testing.T) (http.Handler, *auth.Manager, string) {
 }
 
 func TestExpiredSessionTokenAnswersTokenExpired(t *testing.T) {
-	handler, mgr, _ := serverWithAuth(t)
-	expired, _ := mgr.CreateSessionToken(-time.Hour)
+	handler, mgr, pass := serverWithAuth(t)
+	expired, _ := mgr.CreateSessionToken(-time.Hour, pass)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/session", nil)

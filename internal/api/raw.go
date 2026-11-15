@@ -114,7 +114,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 				WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 				return
 			}
-			WriteError(w, r, http.StatusInternalServerError, "Failed to open file")
+			ServerError(w, r, "Failed to open file", err)
 			return
 		}
 	}
@@ -122,7 +122,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 
 	info, err := file.Stat()
 	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to read file")
+		ServerError(w, r, "Failed to read file", err)
 		return
 	}
 	if info.IsDir() {
