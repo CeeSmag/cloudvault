@@ -54,30 +54,30 @@ Tests and manual checks must never touch the real system: `~/.config/couldvault-
 - Test packages use `TestMain` pointing HOME, XDG_* and TMPDIR at a temp dir, clearing DISPLAY/WAYLAND_DISPLAY/SUDO_USER, and stubbing privileged commands. `checkIsolated()` aborts the run if a config path is outside the temp home.
 - Any new code that runs sudo, systemctl, ufw or writes system paths must go through such a package-level variable, and that variable must be stubbed in `TestMain`.
 - In tests use `ListenAddr: "127.0.0.1:1"`, never the default `0.0.0.0:8080`.
-- The dashboard is tested with a fake backend behind the `dashBackend` interface (`bt_fake_test.go`: drive the model directly with `btPress`/`btType`, read frames with `btFrameOf`).
+- The dashboard is tested with a fake backend behind the `dashBackend` interface (`internal/tui/de_fake_test.go`: drive the model directly with `btPress`/`btType`, read frames with `btFrameOf`).
 
 ## Architecture
 
-**Single binary, several modes** (`cmd/cloudvault/main.go`): `--tray` runs the tray icon, `--install` runs the installer, `--server` (or passing `--password`) runs the HTTP server headless (that is how the systemd unit runs it), and with no flags it opens the Bubble Tea terminal dashboard after the self-install prompt and first-time master-password setup (`setup.go`; there is no built-in password). CLI flags override values from the JSON config (`internal/config`, file `~/.config/couldvault-config.json`; the "could" spelling is the real filename).
+**Single binary, several modes** (`cmd/cloudvault/main.go`, `cmd/cloudvault/server.go`): `--tray` runs the tray icon, `--install` runs the installer, `--server` (or passing `--password`) runs the HTTP server headless (that is how the systemd unit runs it), and with no flags it opens the Bubble Tea terminal dashboard after the self-install prompt and first-time master-password setup (`setup.go`; there is no built-in password). CLI flags override values from the JSON config (`internal/config`, file `~/.config/couldvault-config.json`; the "could" spelling is the real filename), where the master password is stored as an Argon2id hash (`internal/config/password.go`).
 
 **HTTP server & API** (`internal/api`):
 - `/api/login`, `/api/logout`, `/api/ping` (public identity check), `/api/session`.
-- `/api/fs/*` and `/files/*` (Range support). Both require auth. Every path is resolved inside the storage root, and `..`, NUL bytes and symlinks that escape the root are rejected.
+- `/api/fs/*` and `/files/*` (Range support). Both require auth. Every path is resolved inside the storage root and opened/statted through `os.Root` (`internal/storage/paths.go`), rejecting `..`, NUL bytes, and symlinks that escape the root without a TOCTOU window.
 - `/api/system/*` (health, logs, debug, Tailscale, reset) is served only to authenticated requests coming directly from the local machine. The dashboard uses it, and remote or proxied requests get 404.
 - `/` serves the SPA from `cmd/cloudvault/ui/dist`, with `cmd/cloudvault/ui/fallback` used when the UI was not built.
-- `internal/auth`: HMAC-signed `cv_session` cookie or Bearer/X-API-Key token. A per-IP throttle is shared by login and header passwords, and local requests are exempt. 401 bodies carry reason codes `no_password` and `bad_password`.
-- Hardening: allowed methods per route, cross-site write rejection (403), CSP, no Server header, and generic JSON errors with a `request_id`. Responses must never reveal host details (absolute paths, OS info, raw errors); see `SECURITY.md`.
+- `internal/auth`: HMAC-signed `cv_session` cookie or `Bearer`/`X-CloudVault-Token`/`X-API-Key` session token (with per-token random nonces, bound to the current master password hash, and revocable on `/api/logout`). A per-IP throttle is shared by login and header credentials (pruning stale IPs automatically), and local requests are exempt. 401 bodies carry reason codes `no_password` and `bad_password`.
+- Hardening: allowed methods per route, cross-site write rejection (403), CSP, no Server header, and generic JSON errors with a `request_id` (all 5xx responses log their underlying cause with `request_id`). Responses must never reveal host details (absolute paths, OS info, raw errors); see `SECURITY.md`.
 - Storage & Trash (`internal/storage`): items are moved to `.trash/` with an `<id>.meta.json` manifest, and an hourly worker purges them after 30 days.
 
 **Change journal** (`internal/storage/journal*.go`, `listcache.go`, `rescan.go`): every change to the storage folder must call a `record*` helper from `journal_record.go` after the filesystem operation succeeded, or `TestJournal_EveryMutationPathRecordsOrIsListed` fails (a mutation that needs no event goes on its `unjournaled` list with a reason). The events feed `GET /api/fs/changes` (`internal/api/changes.go`), invalidate the listing-ETag cache and keep the rescan snapshots current; a failure path that may have left temp files calls `noteChurn`. The journal file is `<storage>/.cache/journal/changes.log`; a missing, damaged or uncleanly closed file starts a new epoch.
 
-**Terminal dashboard** (`internal/tui/bt_*.go`, Bubble Tea v2 + lipgloss v2 + bubbles v2) is what runs with no flags.
+**Terminal dashboard** (`internal/tui/de_*.go`, `internal/tui/cv_*.go`, and `internal/tui/addons/`, Bubble Tea v2 + lipgloss v2 + bubbles v2) is what runs with no flags.
 
-**Install and self-repair** (`cmd/cloudvault/install.go`, `internal/tui/selfheal.go`, `internal/tui/uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
+**Install and self-repair** (`cmd/cloudvault/install.go`, `internal/tui/cv_selfheal.go`, `internal/system/selfheal.go`, `internal/tui/cv_uninstall.go`): the service and tray always run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. When the dashboard opens it installs a newer launched build there, restarts the service, rewrites a wrong `ExecStart`, repairs command links, and restarts the tray. `~/.local/bin/cloudvault` links to the repo build on purpose.
 
 **Tailscale** (`internal/tailscale`): embedded tsnet with an interactive login flow. The hostname is always `cloudvault[-suffix]`, because VaultDrive clients find servers by that prefix.
 
-**Other backend pieces**: `internal/system/firewall.go` reads ufw state without sudo and toggles it with sudo. `internal/tray/` is the fyne systray with Linux/other build tags. `internal/storage/media.go` and `internal/api/video.go` handle image thumbnails and video streaming/transcoding. `internal/api/reset.go` handles Reset All, after which the server locks itself. Complete client API reference is in `docs/client-api.md`.
+**Other backend pieces**: CloudVault is strictly Linux-only (no Windows or macOS code paths). `internal/system/firewall.go` reads ufw state without sudo and toggles it with sudo. `internal/tray/` is the Linux desktop systray (`fyne.io/systray` over D-Bus). `internal/storage/media.go`, `internal/api/media.go` and `internal/api/hls.go` handle image thumbnails and video streaming/transcoding. `internal/api/system.go` handles Reset All (`/api/system/reset`), after which the server rotates the session key and locks itself. Complete client API reference is in `docs/client-api.md`.
 
 **Web app tests**: `npm test` runs the Vitest component and store tests (jsdom,
 no browser); `src/test/helpers.ts` drives the same components at a phone and a
