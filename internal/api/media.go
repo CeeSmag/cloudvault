@@ -87,7 +87,10 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Open original image
+	s.serveImageThumbnail(w, r, fullPath, ext, thumbFile, cacheOK)
+}
+
+func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, fullPath, ext, thumbFile string, cacheOK bool) {
 	file, err := s.storage.OpenFull(fullPath)
 	if err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to open image")
@@ -96,55 +99,53 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	// Guard against decompression bombs by checking image dimensions first
-	cfg, _, configErr := image.DecodeConfig(file)
-	if configErr == nil {
-		// Enforce maximum dimension limit of 25 megapixels (e.g. 5000x5000)
+	if cfg, _, configErr := image.DecodeConfig(file); configErr == nil {
 		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
-			if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
-				w.Header().Set("Cache-Control", "public, max-age=86400")
-				http.ServeFile(w, r, thumbFile)
-				return
-			}
-			w.Header().Set("Cache-Control", "public, max-age=86400")
-			http.ServeFile(w, r, fullPath)
+			serveFallbackImageThumb(w, r, fullPath, thumbFile, cacheOK)
 			return
 		}
 	}
 
-	// Rewind file pointer after DecodeConfig
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		WriteError(w, r, http.StatusInternalServerError, "Failed to inspect image")
 		return
 	}
 
-	// Decode image
-	var img image.Image
-	switch ext {
-	case ".jpg", ".jpeg":
-		img, err = jpeg.Decode(file)
-	case ".png":
-		img, err = png.Decode(file)
-	case ".gif":
-		img, err = gif.Decode(file)
-	default:
-		img, _, err = image.Decode(file)
-	}
-
+	img, err := decodeImageByExt(file, ext)
 	if err != nil {
-		// Formats Go cannot decode (WebP, BMP, AVIF, HEIC, TIFF...): try external generator
-		if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
-			w.Header().Set("Cache-Control", "public, max-age=86400")
-			http.ServeFile(w, r, thumbFile)
-			return
-		}
-		// Fallback: serve original file
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		http.ServeFile(w, r, fullPath)
+		serveFallbackImageThumb(w, r, fullPath, thumbFile, cacheOK)
 		return
 	}
 
-	// Downsample to max 256x256 using smooth box filtering
 	thumb := storage.ResizeImage(img, 256, 256)
+	writeAndServeThumbnail(w, r, thumb, thumbFile, cacheOK)
+}
+
+func decodeImageByExt(r io.Reader, ext string) (image.Image, error) {
+	switch ext {
+	case ".jpg", ".jpeg":
+		return jpeg.Decode(r)
+	case ".png":
+		return png.Decode(r)
+	case ".gif":
+		return gif.Decode(r)
+	default:
+		img, _, err := image.Decode(r)
+		return img, err
+	}
+}
+
+func serveFallbackImageThumb(w http.ResponseWriter, r *http.Request, fullPath, thumbFile string, cacheOK bool) {
+	if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeFile(w, r, thumbFile)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(w, r, fullPath)
+}
+
+func writeAndServeThumbnail(w http.ResponseWriter, r *http.Request, thumb image.Image, thumbFile string, cacheOK bool) {
 	if !cacheOK {
 		w.Header().Set("Content-Type", "image/jpeg")
 		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85})
