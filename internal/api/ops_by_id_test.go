@@ -330,10 +330,10 @@ func TestOpsByID_StaleWithoutXattrsUsesTheInode(t *testing.T) {
 		t.Fatal("rename by id without xattrs")
 	}
 	// replaced by another file at the same name: not the row's inode
-	if err := os.Remove(filepath.Join(e.root, "B", "y.txt")); err != nil {
+	if err := os.WriteFile(filepath.Join(e.root, "B", "other.txt"), []byte("other"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(e.root, "B", "y.txt"), []byte("other"), 0o644); err != nil {
+	if err := os.Rename(filepath.Join(e.root, "B", "other.txt"), filepath.Join(e.root, "B", "y.txt")); err != nil {
 		t.Fatal(err)
 	}
 	e.want(e.post("/api/fs/trash", fmt.Sprintf(`{"id":%q}`, x)), 409, "id_stale")
