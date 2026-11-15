@@ -82,9 +82,10 @@ jobs:
           path: cmd/cloudvault/ui/dist
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      # staticcheck cannot read Go 1.27.2 export data yet, so this one step
-      # runs under 1.27.1 (the module's `go` line); every other step uses the
-      # 1.27.2 toolchain from go.mod, which is what govulncheck requires.
+      # staticcheck cannot read newer Go 1.27.x export data yet, so this one
+      # step runs under 1.27.1 (the module's `go` line); every other step uses
+      # the `toolchain` line from go.mod, which govulncheck needs to be the
+      # latest patch release.
       - run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
         env:
           GOTOOLCHAIN: go1.27.1

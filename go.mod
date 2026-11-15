@@ -6,7 +6,7 @@ go 1.27.1
 // crypto/tls, mime/multipart, os; 1.27.3: crypto/x509 GO-2026-6809); the `go`
 // line stays at 1.27.1 so the staticcheck step can still run under 1.27.1 (no
 // staticcheck release reads newer export data yet - see .github/workflows/ci.yml).
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	charm.land/bubbles/v2 v2.2.1

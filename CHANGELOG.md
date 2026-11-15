@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- **Go toolchain 1.27.4 (`go.mod`)**: builds use Go 1.27.4, which fixes GO-2026-6859 (an HTTP/1 server crash from a `MaxBytesReader` header race in `net/http`).
 - **Argon2id Master Password Hashing (`internal/config/password.go`, `internal/config/config.go`)**:
   - Replaced plaintext `master_password` storage in `~/.config/couldvault-config.json` with salted Argon2id hashes (`$argon2id$v=19$m=65536,t=1,p=4$<salt>$<key>`). Existing plaintext passwords in config files or CLI `--password` overrides are automatically hashed.
   - Restricted `Authorization: Bearer`, `X-CloudVault-Token`, and `X-API-Key` headers to signed session tokens only so raw passwords are never sent or logged in API headers. Local dashboard service calls (`internal/tui/os_service.go`) now mint short-lived signed session tokens.
