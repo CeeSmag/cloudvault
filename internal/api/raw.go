@@ -139,7 +139,9 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		defer unregisterStream(streamID)
 	}
 
-	mimeType := storage.ResolveMimeType(info.Name())
+	// the name asked for: an opened link reports its target's name
+	name := filepath.Base(fullPath)
+	mimeType := storage.ResolveMimeType(name)
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Security-Policy", RawFileCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -162,5 +164,5 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.ServeContent(w, r.WithContext(ctx), info.Name(), info.ModTime(), file)
+	http.ServeContent(w, r.WithContext(ctx), name, info.ModTime(), file)
 }

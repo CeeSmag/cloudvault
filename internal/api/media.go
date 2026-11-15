@@ -101,7 +101,7 @@ func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, ful
 	// Guard against decompression bombs by checking image dimensions first
 	if cfg, _, configErr := image.DecodeConfig(file); configErr == nil {
 		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
-			serveFallbackImageThumb(w, r, fullPath, thumbFile, cacheOK)
+			serveFallbackImageThumb(w, r, file, fullPath, thumbFile, cacheOK)
 			return
 		}
 	}
@@ -113,7 +113,7 @@ func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, ful
 
 	img, err := decodeImageByExt(file, ext)
 	if err != nil {
-		serveFallbackImageThumb(w, r, fullPath, thumbFile, cacheOK)
+		serveFallbackImageThumb(w, r, file, fullPath, thumbFile, cacheOK)
 		return
 	}
 
@@ -135,14 +135,22 @@ func decodeImageByExt(r io.Reader, ext string) (image.Image, error) {
 	}
 }
 
-func serveFallbackImageThumb(w http.ResponseWriter, r *http.Request, fullPath, thumbFile string, cacheOK bool) {
+// serveFallbackImageThumb answers with an externally made thumbnail or, when
+// none can be made, the original image from file (opened through the
+// storage root, so a link swapped in by now cannot lead outside it).
+func serveFallbackImageThumb(w http.ResponseWriter, r *http.Request, file *os.File, fullPath, thumbFile string, cacheOK bool) {
 	if cacheOK && storage.GenerateExternalThumb(r.Context(), storage.ThumbImage, fullPath, thumbFile) == nil {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.ServeFile(w, r, thumbFile)
 		return
 	}
+	info, err := file.Stat()
+	if err != nil {
+		ServerError(w, r, "Failed to read image", err)
+		return
+	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeFile(w, r, fullPath)
+	http.ServeContent(w, r, filepath.Base(fullPath), info.ModTime(), file)
 }
 
 func writeAndServeThumbnail(w http.ResponseWriter, r *http.Request, thumb image.Image, thumbFile string, cacheOK bool) {

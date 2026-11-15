@@ -968,8 +968,9 @@ func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 			if f, err := s.storage.OpenFull(fullPath); err == nil {
 				if info, err := f.Stat(); err == nil && !info.IsDir() {
 					defer f.Close()
-					w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", info.Name()))
-					http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+					name := filepath.Base(fullPath) // an opened link reports its target's name
+					w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+					http.ServeContent(w, r, name, info.ModTime(), f)
 					return
 				}
 				_ = f.Close()

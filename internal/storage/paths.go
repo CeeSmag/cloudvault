@@ -80,7 +80,7 @@ func safePathWithRoot(root *os.Root, rootDir, relPath string) (string, error) {
 			}
 			if root != nil {
 				if relExisting, relErr := filepath.Rel(cleanRoot, existing); relErr == nil && relExisting != "." {
-					if _, statErr := root.Stat(relExisting); statErr != nil && !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, fs.ErrPermission) {
+					if _, statErr := rootRetry(root, rootDir, existing, relExisting, root.Stat); statErr != nil && !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, fs.ErrPermission) {
 						return "", fmt.Errorf("%w: symbolic link escapes root directory", ErrInvalidPath)
 					}
 				}
@@ -121,7 +121,7 @@ func (s *Storage) OpenFull(fullPath string) (*os.File, error) {
 	if s.root == nil {
 		return os.Open(fullPath)
 	}
-	f, err := s.root.Open(rel)
+	f, err := rootRetry(s.root, s.rootDir, fullPath, rel, s.root.Open)
 	if err != nil {
 		return nil, mapRootErr(fullPath, err)
 	}
@@ -137,9 +137,13 @@ func (s *Storage) StatFull(fullPath string) (os.FileInfo, error) {
 	if s.root == nil {
 		return os.Stat(fullPath)
 	}
-	fi, err := s.root.Stat(rel)
+	fi, err := rootRetry(s.root, s.rootDir, fullPath, rel, s.root.Stat)
 	if err != nil {
 		return nil, mapRootErr(fullPath, err)
+	}
+	if name := filepath.Base(fullPath); fi.Name() != name {
+		// reached through a resolved link: report the link's own name, as os.Stat does
+		fi = namedFileInfo{fi, name}
 	}
 	return fi, nil
 }
@@ -154,10 +158,63 @@ func (s *Storage) LstatFull(fullPath string) (os.FileInfo, error) {
 		return os.Lstat(fullPath)
 	}
 	fi, err := s.root.Lstat(rel)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
+		// an absolute symlink among the parent folders: resolve the parent
+		// only, so the item itself is still not followed
+		if relDir, ok := resolvedRootRel(s.rootDir, filepath.Dir(fullPath)); ok {
+			fi, err = s.root.Lstat(filepath.Join(relDir, filepath.Base(fullPath)))
+		}
+	}
 	if err != nil {
 		return nil, mapRootErr(fullPath, err)
 	}
 	return fi, nil
+}
+
+// namedFileInfo is a FileInfo under another name.
+type namedFileInfo struct {
+	os.FileInfo
+	name string
+}
+
+func (n namedFileInfo) Name() string { return n.name }
+
+// rootRetry runs op (a method of root) on rel. *os.Root refuses every
+// absolute symbolic link, even one that points inside the storage folder (a
+// link made with "ln -s /full/path"), which the storage has always allowed.
+// When op fails that way, it runs again on the path with its links resolved,
+// if that path is inside the storage folder. The retry still goes through
+// root, so a link swapped in meanwhile cannot lead outside it.
+func rootRetry[T any](root *os.Root, rootDir, fullPath, rel string, op func(string) (T, error)) (T, error) {
+	v, err := op(rel)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return v, err
+	}
+	if resolved, ok := resolvedRootRel(rootDir, fullPath); ok && resolved != rel {
+		if v2, err2 := op(resolved); err2 == nil {
+			return v2, nil
+		}
+	}
+	return v, err
+}
+
+// resolvedRootRel resolves every symbolic link in fullPath and returns the
+// result relative to the storage folder (itself resolved), or false when it
+// lies outside it or cannot be resolved.
+func resolvedRootRel(rootDir, fullPath string) (string, bool) {
+	realRoot, err := filepath.EvalSymlinks(filepath.Clean(rootDir))
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(fullPath)
+	if err != nil || !IsWithin(filepath.Clean(real), realRoot) {
+		return "", false
+	}
+	rel, err := filepath.Rel(realRoot, real)
+	if err != nil || hasDotDotSegment(rel) {
+		return "", false
+	}
+	return rel, true
 }
 
 func mapRootErr(fullPath string, err error) error {

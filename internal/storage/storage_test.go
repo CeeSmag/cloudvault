@@ -463,3 +463,55 @@ func TestStorage_RootBlocksPostSafePathSymlinkSwap(t *testing.T) {
 		t.Fatalf("expected inside-ok, got %q", string(data))
 	}
 }
+
+// *os.Root refuses every absolute symbolic link. One that points inside the
+// storage folder ("ln -s /full/path/inside link") must keep working, as it did
+// before the storage went through os.Root; one that points outside must not.
+func TestStorage_AbsoluteSymlinksInsideTheRootStillWork(t *testing.T) {
+	store, root := newTestStorage(t)
+	must(t, store.CreateFile(bg, "/sub/f.txt", []byte("inside-ok")))
+	must(t, os.Symlink(filepath.Join(root, "sub", "f.txt"), filepath.Join(root, "abs-file")))
+	must(t, os.Symlink(filepath.Join(root, "sub"), filepath.Join(root, "abs-dir")))
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	must(t, os.WriteFile(outside, []byte("top-secret-outside-root"), 0600))
+	must(t, os.Symlink(outside, filepath.Join(root, "abs-out")))
+
+	for _, p := range []string{"/abs-file", "/abs-dir/f.txt"} {
+		data, err := store.ReadFile(p, 0)
+		if err != nil || string(data) != "inside-ok" {
+			t.Fatalf("ReadFile(%s) = %q, %v; want inside-ok", p, data, err)
+		}
+		if _, err := store.GetFileInfo(p); err != nil {
+			t.Fatalf("GetFileInfo(%s): %v", p, err)
+		}
+	}
+	full, err := store.SafePath("/abs-dir/f.txt")
+	must(t, err)
+	if fi, err := store.LstatFull(full); err != nil || fi.Name() != "f.txt" {
+		t.Fatalf("LstatFull through an absolute folder link = %v, %v", fi, err)
+	}
+	if fi, err := store.LstatFull(filepath.Join(root, "abs-file")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("LstatFull of the link itself = %v, %v; want the link", fi, err)
+	}
+
+	items, _, _, err := store.ListDir("/", false, "", 0)
+	must(t, err)
+	seen := map[string]bool{}
+	for _, it := range items {
+		seen[it.Name] = true
+	}
+	if !seen["abs-file"] || !seen["abs-dir"] || seen["abs-out"] {
+		t.Fatalf("listing = %v; want abs-file and abs-dir, not abs-out", seen)
+	}
+
+	if _, err := store.ReadFile("/abs-out", 0); !errors.Is(err, storage.ErrInvalidPath) {
+		t.Fatalf("ReadFile through a link to outside = %v, want ErrInvalidPath", err)
+	}
+	full, err = store.SafePath("/sub/f.txt")
+	must(t, err)
+	must(t, os.Remove(full))
+	must(t, os.Symlink(outside, full))
+	if _, err := store.ReadFile("/abs-dir/f.txt", 0); !errors.Is(err, storage.ErrInvalidPath) {
+		t.Fatalf("ReadFile through an inside link to a link outside = %v, want ErrInvalidPath", err)
+	}
+}
