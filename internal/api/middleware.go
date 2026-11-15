@@ -52,10 +52,18 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, msg string) 
 }
 
 func WriteErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, code string) {
+	WriteErrorCodeErr(w, r, status, msg, code, nil)
+}
+
+func WriteErrorCodeErr(w http.ResponseWriter, r *http.Request, status int, msg, code string, err error) {
+	id := RequestID(r)
+	if status >= 500 && r != nil {
+		diag.LogError("HTTP", err, "%s %s -> %d (%s) %q [request_id=%s]", r.Method, r.URL.Path, status, code, msg, id)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code, "request_id": RequestID(r)})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code, "request_id": id})
 }
 
 func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {
@@ -77,11 +85,11 @@ func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg 
 		WriteErrorCode(w, r, http.StatusPreconditionFailed,
 			"Something inside the folder changed since the sequence number you sent", "dir_changed")
 	case errors.Is(err, storage.ErrStorageFull):
-		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Storage is full: the storage limit is reached", "storage_full")
+		WriteErrorCodeErr(w, r, http.StatusInsufficientStorage, "Storage is full: the storage limit is reached", "storage_full", err)
 	case errors.Is(err, storage.ErrReserveExhausted):
-		WriteErrorCode(w, r, http.StatusInsufficientStorage, "Not enough free disk space on the server", "insufficient_storage")
+		WriteErrorCodeErr(w, r, http.StatusInsufficientStorage, "Not enough free disk space on the server", "insufficient_storage", err)
 	default:
-		WriteErrorCode(w, r, http.StatusInternalServerError, defaultMsg, "internal_error")
+		WriteErrorCodeErr(w, r, http.StatusInternalServerError, defaultMsg, "internal_error", err)
 	}
 }
 
@@ -326,7 +334,7 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		if authRes.Status == auth.StatusNoPassword {
 			code = "no_password"
 		} else if throttled {
-			s.authMgr.RecordFailedLogin(ip)
+			s.authMgr.RecordFailedCredentialLogin(ip, auth.ExtractHeaderCredential(r))
 		}
 		WriteErrorCode(w, r, http.StatusUnauthorized, "Unauthorized: authentication required", code)
 	})

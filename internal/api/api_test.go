@@ -15,6 +15,7 @@ import (
 	"cloudvault/internal/api"
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
+	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/tailscale"
 )
@@ -559,5 +560,37 @@ func TestHLSStreamingAndSeekAndSubtitles(t *testing.T) {
 	handler.ServeHTTP(stopRec, stopReq)
 	if stopRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for DELETE /api/fs/video/hls, got %d", stopRec.Code)
+	}
+}
+
+func TestWriteFSErrorLogsUnderlyingCauseOn500(t *testing.T) {
+	diag.GlobalLogBuffer.Clear()
+	req := httptest.NewRequest(http.MethodPost, "/api/fs/rename", nil)
+	rec := httptest.NewRecorder()
+
+	cause := fmt.Errorf("simulated disk I/O failure")
+	h := api.RequestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.WriteFSError(w, r, cause, "Failed to rename item")
+	}))
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", rec.Code)
+	}
+	reqID := rec.Header().Get("X-Request-ID")
+	if reqID == "" {
+		t.Fatalf("expected X-Request-ID header")
+	}
+
+	entries := diag.GlobalLogBuffer.GetEntries(10, diag.LevelError, "HTTP")
+	found := false
+	for _, e := range entries {
+		if strings.Contains(e.Message, reqID) && strings.Contains(e.Details, "simulated disk I/O failure") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected error log with request_id=%s and cause in Details, got entries: %+v", reqID, entries)
 	}
 }

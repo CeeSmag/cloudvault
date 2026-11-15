@@ -76,10 +76,7 @@ func (s *Server) failUpload(w http.ResponseWriter, r *http.Request, err error) {
 	if s.writeNoRoom(w, r, err) {
 		return
 	}
-	switch {
-	default:
-		WriteError(w, r, http.StatusInternalServerError, "Failed to upload file")
-	}
+	ServerError(w, r, "Failed to upload file", err)
 }
 
 // failVerify answers a finished upload that did not match what the client
@@ -92,7 +89,7 @@ func (s *Server) failVerify(w http.ResponseWriter, r *http.Request, err error) {
 		WriteErrorCode(w, r, http.StatusUnprocessableEntity, "Uploaded data does not match the declared SHA-256", "checksum_mismatch")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 	default:
-		WriteError(w, r, http.StatusInternalServerError, "Failed to verify the upload")
+		ServerError(w, r, "Failed to verify the upload", err)
 	}
 }
 

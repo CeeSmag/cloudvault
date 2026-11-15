@@ -139,3 +139,40 @@ func TestRateLimitingAndBurstDeduplication(t *testing.T) {
 		t.Errorf("identical invalid token burst was not deduplicated: wait=%v", wait)
 	}
 }
+
+func TestTokensIssuedInSameSecondAreDistinct(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+
+	tok1, _ := mgr.CreateSessionToken(time.Hour)
+	tok2, _ := mgr.CreateSessionToken(time.Hour)
+	if tok1 == tok2 {
+		t.Fatalf("expected distinct tokens when issued in the same second, got identical %q", tok1)
+	}
+}
+
+func TestFailedLoginsPrunesStaleIPs(t *testing.T) {
+	mgr := NewManager()
+	staleIP := "192.0.2.50"
+	mgr.failedLoginsMu.Lock()
+	mgr.failedLogins[staleIP] = []time.Time{time.Now().Add(-2 * loginWindowDur)}
+	mgr.failedLoginsMu.Unlock()
+
+	mgr.RecordFailedLogin("192.0.2.51")
+
+	mgr.failedLoginsMu.Lock()
+	_, exists := mgr.failedLogins[staleIP]
+	mgr.failedLoginsMu.Unlock()
+	if exists {
+		t.Fatalf("expected stale IP %s to be pruned from failedLogins map", staleIP)
+	}
+}
+
+func TestSessionKeyPathNeverFallsBackToCWD(t *testing.T) {
+	t.Setenv("HOME", "/home")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	p := SessionKeyPath()
+	if p == "cloudvault-session.key" {
+		t.Fatalf("SessionKeyPath fell back to relative current directory file: %q", p)
+	}
+}

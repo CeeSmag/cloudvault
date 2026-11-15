@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,13 +70,17 @@ func DefaultManager() *Manager {
 	return defaultManager
 }
 
-// SessionKeyPath locates the session key file in ~/.config/cloudvault-session.key.
+// SessionKeyPath locates the session key file in ~/.config/cloudvault-session.key
+// (falling back to os.UserConfigDir or os.TempDir, never the working directory).
 func SessionKeyPath() string {
 	home := config.GetUserHome()
 	if home != "" && home != "/home" {
 		return filepath.Join(home, ".config", "cloudvault-session.key")
 	}
-	return "cloudvault-session.key"
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		return filepath.Join(cfgDir, "cloudvault-session.key")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("cloudvault-session-%d.key", os.Getuid()))
 }
 
 // Init loads or generates the 32-byte session secret.
@@ -151,11 +157,26 @@ func (m *Manager) LoginRetryAfter(ip string) time.Duration {
 	return valid[len(valid)-maxFailedLogins].Add(loginWindowDur).Sub(now)
 }
 
-// RecordFailedLogin records a failed attempt for ip.
+// RecordFailedLogin records a failed attempt for ip and prunes stale IP entries.
 func (m *Manager) RecordFailedLogin(ip string) {
 	m.failedLoginsMu.Lock()
 	defer m.failedLoginsMu.Unlock()
-	m.failedLogins[ip] = append(m.failedLogins[ip], time.Now())
+	now := time.Now()
+	cutoff := now.Add(-loginWindowDur)
+	for k, attempts := range m.failedLogins {
+		valid := attempts[:0]
+		for _, t := range attempts {
+			if t.After(cutoff) {
+				valid = append(valid, t)
+			}
+		}
+		if len(valid) == 0 {
+			delete(m.failedLogins, k)
+		} else {
+			m.failedLogins[k] = valid
+		}
+	}
+	m.failedLogins[ip] = append(m.failedLogins[ip], now)
 }
 
 // LooksLikeSessionToken reports whether raw is shaped like an HMAC session token.
@@ -202,20 +223,50 @@ func (m *Manager) ResetFailedLogins() {
 	m.failedTokensMu.Unlock()
 }
 
-// CreateSessionToken creates a signed HMAC session token.
+// CreateSessionToken creates a signed HMAC session token with a unique random nonce.
 func (m *Manager) CreateSessionToken(duration time.Duration) (string, int64) {
 	m.secretMu.RLock()
 	secret := m.secret
 	m.secretMu.RUnlock()
 
+	var nonce [16]byte
+	_, _ = rand.Read(nonce[:])
+
 	expires := time.Now().Add(duration).Unix()
-	msg := fmt.Sprintf("session:%d", expires)
+	msg := fmt.Sprintf("session:%x:%d", nonce[:], expires)
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(msg))
 	sig := mac.Sum(nil)
 	payload := fmt.Sprintf("%s|%x", msg, sig)
 	token := base64.URLEncoding.EncodeToString([]byte(payload))
 	return token, expires * 1000
+}
+
+// parseSessionPayload extracts the expiry unix timestamp from "session:<nonce>:<expires>" or legacy "session:<expires>".
+func parseSessionPayload(msg string) (expires int64, ok bool) {
+	if !strings.HasPrefix(msg, "session:") {
+		return 0, false
+	}
+	rest := strings.TrimPrefix(msg, "session:")
+	if idx := strings.LastIndexByte(rest, ':'); idx >= 0 {
+		nonceHex, expStr := rest[:idx], rest[idx+1:]
+		if len(nonceHex) == 0 {
+			return 0, false
+		}
+		if _, err := hex.DecodeString(nonceHex); err != nil {
+			return 0, false
+		}
+		exp, err := strconv.ParseInt(expStr, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return exp, true
+	}
+	exp, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return exp, true
 }
 
 // CheckSessionToken validates the signature and expiry of a session token.
@@ -239,8 +290,8 @@ func (m *Manager) CheckSessionToken(token string) (TokenStatus, int64) {
 	if !hmac.Equal([]byte(parts[1]), []byte(expectedSig)) {
 		return TokenInvalid, 0
 	}
-	var expires int64
-	if _, err := fmt.Sscanf(parts[0], "session:%d", &expires); err != nil {
+	expires, ok := parseSessionPayload(parts[0])
+	if !ok {
 		return TokenInvalid, 0
 	}
 	expiresMs := expires * 1000
@@ -321,6 +372,29 @@ func HeaderCredentials(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("Authorization")) != "" ||
 		strings.TrimSpace(r.Header.Get("X-CloudVault-Token")) != "" ||
 		strings.TrimSpace(r.Header.Get("X-API-Key")) != ""
+}
+
+// ExtractHeaderCredential returns the raw credential presented in request headers.
+func ExtractHeaderCredential(r *http.Request) string {
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		if tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")); tok != "" {
+			return tok
+		}
+	}
+	if user, pass, ok := r.BasicAuth(); ok {
+		if pass != "" {
+			return pass
+		}
+		return user
+	}
+	if tok := strings.TrimSpace(r.Header.Get("X-CloudVault-Token")); tok != "" {
+		return tok
+	}
+	if tok := strings.TrimSpace(r.Header.Get("X-API-Key")); tok != "" {
+		return tok
+	}
+	return ""
 }
 
 // Global convenience wrappers that delegate to DefaultManager
