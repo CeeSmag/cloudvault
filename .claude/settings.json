@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "sh -c 'go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.0 check -q internal/dashboard 1>&2 || exit 2'",
+            "type": "command"
+          }
+        ],
+        "matcher": "Edit|Write|MultiEdit"
+      }
+    ]
+  }
+}
