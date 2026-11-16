@@ -14,4 +14,14 @@ Template for an entry:
 - **Shortest API that would have avoided it:** ...
 - **Would a second application use it?** ...
 
-(No gaps recorded yet.)
+## "Nothing on this key" hint
+
+- **Needed:** the old dashboard told the user, in the footer, which keys do
+  work when an unbound key is pressed ("Nothing on [z]. Use [Tab] to switch
+  pages, [1-6] for setup, [7-19] for actions, [99], or [q].").
+- **Did instead:** left out.
+- **Shortest API that would have avoided it:** `Config.OnUnboundKey
+  func(*Context[S], key string) string`, a footer hint for a key nothing
+  handles.
+- **Would a second application use it?** Yes: any dashboard with numbered
+  rows, where a mistyped key otherwise does nothing visible.

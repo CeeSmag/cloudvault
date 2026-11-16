@@ -1,6 +1,6 @@
 # CloudVault — Terminal-Executed Self-Hosted Web File Manager
 
-CloudVault is a lightweight, zero-dependency, self-hosted personal cloud storage and web file manager. It compiles into a single static Go binary with an embedded Vue 3 Single Page Application (SPA), a `btop`-inspired Bubble Tea v2 terminal dashboard, an embedded Tailscale node (`tsnet`), a desktop system-tray indicator, and a self-installer.
+CloudVault is a lightweight, zero-dependency, self-hosted personal cloud storage and web file manager. It compiles into a single static Go binary with an embedded Vue 3 Single Page Application (SPA), a `btop`-inspired terminal dashboard (built on the dashygotui library), an embedded Tailscale node (`tsnet`), a desktop system-tray indicator, and a self-installer.
 
 ---
 
@@ -19,19 +19,21 @@ cloudvault
 
 ## 2. Interactive Terminal Dashboard (`btop`-Style)
 
-Running `cloudvault` with no flags opens a four-page Bubble Tea v2 dashboard:
+Running `cloudvault` with no flags opens a three-tab dashboard:
 
-1. **Page 1 — Monitor (`1`)**: Real-time system telemetry (`CloudVault System`), Tailscale status (`Endpoint`, connected `Peers`, `SSL Cert`), `Network Monitor` Braille throughput waveform, and `Disk I/O Activity`.
-2. **Page 2 — Setup & Actions (`2`)**:
-   - **First-Time Setup (`[1]`–`[6]`)**: Sequential checklist with status badges (`✓`, `✗`, `⚠`, `○`).
-   - **Quick Actions**: `[7]` Open Web App (`o`), `[8]` Restart Server (`r`), `[9]` Stop Server (`x`), `[12]` Trash, `[16]` Diagnostics & Logs (`d`).
-   - **Settings**: `[10]` Storage Limits, `[11]` Keep Deleted Files, `[13]` Video Transcoding, `[14]` Junk File Filter, `[15]` Web App Toggle, `[18]` Upload Workers, `[17]` Reset All Settings, `[99]` Uninstall CloudVault.
-3. **Page 3 — Theme (`3`)**: Color palette selector, border style, and `[19]` Section Gap slider (`0`–`10` spaces).
+1. **Monitor**: `CloudVault System` (CPU, RAM, disk, storage, network, the service and uptime), Tailscale status (`Endpoint`, `Peers`, `SSL Cert`), `Network Monitor` and `Disk I/O Activity` live graphs, in a 2x2 grid (a compact summary on small terminals).
+2. **First-Time Setup**:
+   - **Setup steps (`[1]`–`[6]`)**: master password, storage folder, start the server (`s`), start at boot, Local Network Access (a window with the listen address and the ufw firewall), Remote Access (a window with the Tailscale settings and a live QR-code login; `t`).
+   - **Quick Actions**: `[7]` Open Web App (`o`), `[8]` Restart Server (`r`), `[9]` Stop Server (`x`).
+   - **Settings**: `[10]` Storage Limits, `[11]` Keep Deleted Files, `[12]` Trash, `[13]` Video Transcoding, `[14]` Junk File Filter, `[15]` Web App, `[16]` Diagnostics & Logs (a window; `d`), `[17]` Reset All Settings, `[18]` Upload Workers, and `[99]` Uninstall CloudVault.
+3. **Theme**: `[19]` spacing and `[20]` colour theme.
+
+Rows that need administrator rights ask for the sudo password in the terminal first. Settings the server reads at start (storage limits, junk filter, transcoding, upload workers) restart a running server when saved; a row marked `[not applied]` waits for a restart.
 
 ### Navigation & Shortcuts
 - `Tab` / `Shift+Tab`: Switch pages.
 - `↑`/`↓` (or `j`/`k`), `←`/`→`: Move highlight across menu rows and side-by-side panels; `Enter` opens the selected item.
-- Number jump: Type any option number (`1`–`19`, `99`) from anywhere to jump straight to that item.
+- Number jump: Type any option number (`1`–`20`, `99`) from anywhere to jump straight to that item, then `Enter`.
 - `o` Open Web App · `r` Restart Server (via `SIGUSR1` without sudo when running under systemd) · `d` Diagnostics & Logs · `l` Follow `journalctl` logs · `+`/`-` Adjust refresh rate · `Ctrl+Q` Stop service, tray & exit · `q` Quit dashboard (service keeps running).
 
 ---

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
-	"cloudvault/internal/tui"
+	"cloudvault/internal/system"
 )
 
 var (
@@ -209,7 +209,12 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 			fmt.Printf("\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, systemBinTarget, ansiReset)
 			fmt.Printf("%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
 			fmt.Printf("%s[Step 2/2] Configuring systemd service for automatic startup on reboot...%s\n", ansiBold+colCyan, ansiReset)
-			tui.InstallOrEnableSystemdService(config.LoadConfig())
+			fmt.Printf("\n%s[8] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+			if err := system.InstallService(*config.LoadConfig(), os.Stdout); err != nil {
+				fmt.Printf("Error installing the systemd service: %v\n", err)
+			} else {
+				fmt.Printf("%sCloudVault service configured and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
+			}
 			time.Sleep(2 * time.Second)
 		} else {
 			fmt.Println("\nSystem-wide installation could not be completed. Continuing to dashboard...")

@@ -1,0 +1,69 @@
+package system
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Privileged commands. Two ways to run one with sudo:
+//
+//   - runPrivileged attaches the terminal, so sudo can ask for the password.
+//     It is for code that owns the terminal: the installer, the launch checks
+//     before the dashboard opens, and the uninstaller after it closed.
+//   - runPrivilegedQuiet runs `sudo -n`, never asks, and captures the output.
+//     It is for the dashboard's actions, which run while the dashboard owns
+//     the terminal; the dashboard makes sure sudo's credentials are cached
+//     first (SudoReady, SudoCommand).
+//
+// Both are variables so tests record or refuse them; TestMain stubs them.
+var (
+	runPrivileged = func(args ...string) error {
+		cmd := exec.Command("sudo", args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+
+	runPrivilegedQuiet = func(args ...string) error {
+		out, err := exec.Command("sudo", append([]string{"-n"}, args...)...).CombinedOutput()
+		return sudoError(err, out)
+	}
+
+	// sudoReady reports whether sudo can run without asking for a password.
+	sudoReady = func() bool {
+		return exec.Command("sudo", "-n", "true").Run() == nil
+	}
+
+	// systemctlQuery runs an unprivileged `systemctl <verb> --quiet cloudvault`
+	// check (is-active, is-failed, is-enabled).
+	systemctlQuery = func(verb string) bool {
+		return exec.Command("systemctl", verb, "--quiet", "cloudvault").Run() == nil
+	}
+)
+
+// sudoPrompt is what sudo asks with when the dashboard needs the password.
+const sudoPrompt = "CloudVault needs administrator rights (sudo) for this action.\nPassword for %u: "
+
+// SudoReady reports whether sudo's credentials are cached, so a privileged
+// action can run without asking for the password.
+func SudoReady() bool { return sudoReady() }
+
+// SudoCommand is `sudo -v`: run in the terminal, it asks for the password once
+// and caches the credentials for the privileged action that follows.
+func SudoCommand() *exec.Cmd {
+	return exec.Command("sudo", "-v", "-p", sudoPrompt)
+}
+
+// sudoError turns a failed command's output into a one-line error.
+func sudoError(err error, out []byte) error {
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(string(bytes.TrimSpace(out))), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		return errors.New(last)
+	}
+	return err
+}

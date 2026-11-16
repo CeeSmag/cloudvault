@@ -127,6 +127,9 @@ type Config struct {
 	SectionOptionGap *int `json:"section_option_gap,omitempty"`
 	// ColorPalette is the color theme for the dashboard ("default", "catppuccin", "dracula", "nord").
 	ColorPalette string `json:"color_palette,omitempty"`
+	// DashboardIntervalMS is how often the terminal dashboard refreshes, in
+	// milliseconds (0 = the dashboard's default).
+	DashboardIntervalMS int `json:"dashboard_interval_ms,omitempty"`
 }
 
 // DefaultRescanMinutes is the default of Config.RescanMinutes.

@@ -2,6 +2,7 @@ package system
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,14 +18,18 @@ import (
 const FirewallRuleComment = "cloudvault"
 
 var (
-	UFWConfPath         = "/etc/ufw/ufw.conf"
-	UFWRulesPaths       = []string{"/etc/ufw/user.rules", "/etc/ufw/user6.rules"}
-	UFWBinary           = "ufw"
-	RunPrivilegedOutput = func(args ...string) (string, error) {
-		cmd := exec.Command("sudo", args...)
-		cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
+	UFWConfPath   = "/etc/ufw/ufw.conf"
+	UFWRulesPaths = []string{"/etc/ufw/user.rules", "/etc/ufw/user6.rules"}
+	UFWBinary     = "ufw"
+	// runPrivilegedOutput runs `sudo -n` and returns the output: the firewall
+	// changes run inside the dashboard, after it cached sudo's credentials,
+	// so sudo must never ask (a variable so tests never run ufw).
+	runPrivilegedOutput = func(args ...string) (string, error) {
+		var stderr bytes.Buffer
+		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...)
+		cmd.Stderr = &stderr
 		out, err := cmd.Output()
-		return string(out), err
+		return string(out), sudoError(err, stderr.Bytes())
 	}
 )
 
@@ -201,7 +206,7 @@ func FirewallAllowPort(port string) ([]string, error) {
 		return nil, ErrNoLAN
 	}
 	for _, s := range subnets {
-		if _, err := RunPrivilegedOutput(UFWBinary, "allow", "from", s, "to", "any", "port", port, "proto", "tcp", "comment", FirewallRuleComment); err != nil {
+		if _, err := runPrivilegedOutput(UFWBinary, "allow", "from", s, "to", "any", "port", port, "proto", "tcp", "comment", FirewallRuleComment); err != nil {
 			return nil, fmt.Errorf("ufw allow from %s failed: %w", s, err)
 		}
 	}
@@ -209,7 +214,7 @@ func FirewallAllowPort(port string) ([]string, error) {
 }
 
 func FirewallBlockPort(port string) ([]string, error) {
-	out, err := RunPrivilegedOutput(UFWBinary, "status", "numbered")
+	out, err := runPrivilegedOutput(UFWBinary, "status", "numbered")
 	if err != nil {
 		return nil, fmt.Errorf("ufw status failed: %w", err)
 	}
@@ -222,7 +227,7 @@ func FirewallBlockPort(port string) ([]string, error) {
 	sort.Slice(match, func(i, j int) bool { return match[i].Num > match[j].Num })
 	var removed []string
 	for _, r := range match {
-		if _, err := RunPrivilegedOutput(UFWBinary, "--force", "delete", strconv.Itoa(r.Num)); err != nil {
+		if _, err := runPrivilegedOutput(UFWBinary, "--force", "delete", strconv.Itoa(r.Num)); err != nil {
 			return removed, fmt.Errorf("ufw delete %d failed: %w", r.Num, err)
 		}
 		removed = append(removed, r.Line)

@@ -4,7 +4,7 @@
       {
         "hooks": [
           {
-            "command": "sh -c 'go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.0 check -q internal/dashboard 1>&2 || exit 2'",
+            "command": "sh -c '[ -d internal/dashboard ] || exit 0; go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.1 check -q internal/dashboard 1>&2 || exit 2'",
             "type": "command"
           }
         ],

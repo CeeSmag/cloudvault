@@ -1,0 +1,194 @@
+package system
+
+// The dashboard's service actions. Each has the shape the dashboard's task
+// runner wants, func(context.Context) (string, error), or for one that takes
+// a value, func(context.Context, string) (string, error); each reads the
+// current config itself and returns the message for the footer.
+//
+// The privileged ones run `sudo -n`: the dashboard caches sudo's credentials
+// first when ServiceState.NeedsSudo says so.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/tailscale"
+)
+
+// Service runs the dashboard's actions on the CloudVault service, the boot
+// setting, the listen address and the firewall. Its zero value is ready.
+type Service struct{}
+
+// loadConfig reads the settings an action works on (a variable so tests can
+// hand in a config without a file).
+var loadConfig = func() config.Config { return *config.LoadConfig() }
+
+// Start repairs the installation and starts the service, and confirms it
+// answers.
+func (Service) Start(context.Context) (string, error) {
+	cfg := loadConfig()
+	if serviceOnline(cfg.ListenAddr) {
+		return "CloudVault is already running. Use [8] Restart Server to restart it.", nil
+	}
+	var log bytes.Buffer
+	problems := repairInstallation(cfg, runPrivilegedQuiet, &log)
+	if err := startVerified(cfg, runPrivilegedQuiet); err != nil {
+		return "", err
+	}
+	msg := "CloudVault is running at " + config.LocalWebURL(cfg.ListenAddr) + "."
+	if len(problems) > 0 {
+		msg += " Note: " + problems[0].Error()
+	}
+	return msg, nil
+}
+
+// Stop stops the service; startup at boot is left as it is.
+func (Service) Stop(context.Context) (string, error) {
+	cfg := loadConfig()
+	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
+	switch {
+	case err != nil:
+		return "", err
+	case !stopped:
+		return "", fmt.Errorf("CloudVault still answers on %s: it is not stopped", config.FormatListenAddr(cfg.ListenAddr))
+	}
+	return "CloudVault stopped. Startup at boot is unchanged.", nil
+}
+
+// StopForExit stops the service and the tray for Ctrl+Q (stop and exit), and
+// remembers to start them again on the next launch.
+func (Service) StopForExit(context.Context) (string, error) {
+	cfg := loadConfig()
+	if err := os.WriteFile(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
+	}
+	stopTray()
+	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
+	switch {
+	case err != nil:
+		return "", err
+	case !stopped:
+		return "", errors.New("the service may still be running; check it with: systemctl status cloudvault")
+	}
+	return "CloudVault is stopped.", nil
+}
+
+// Restart restarts the service: by asking it to restart itself (no sudo),
+// or with sudo systemctl restart when it cannot.
+func (Service) Restart(context.Context) (string, error) {
+	cfg := loadConfig()
+	err := selfRestart(cfg)
+	switch {
+	case err == nil:
+		return "CloudVault restarted.", nil
+	case !errors.Is(err, errNoSelfRestart):
+		return "", fmt.Errorf("restart failed: %w", err)
+	}
+	if err := runPrivilegedQuiet("systemctl", "restart", "cloudvault"); err != nil {
+		return "", fmt.Errorf("restart failed: %w", err)
+	}
+	return "CloudVault restarted.", nil
+}
+
+// ToggleBoot turns start-at-boot on when it is off, and off when it is on.
+func (Service) ToggleBoot(context.Context) (string, error) {
+	return setBoot(loadConfig(), runPrivilegedQuiet, !serviceStatus().Enabled)
+}
+
+// OpenWeb opens the web app in the desktop's browser.
+func (Service) OpenWeb(context.Context) (string, error) {
+	cfg := loadConfig()
+	if !cfg.WebappEnabled {
+		return "", errors.New("the web app is disabled; enable it in Settings ([15]) first")
+	}
+	if !serviceOnline(cfg.ListenAddr) {
+		return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
+	}
+	u := config.LocalWebURL(cfg.ListenAddr)
+	if err := openURL(u); err != nil {
+		return "", fmt.Errorf("could not open a browser (%w); open %s yourself", err, u)
+	}
+	return "Opened " + u + " in the browser.", nil
+}
+
+// OpenLoginLink opens the Tailscale login link in the browser and tells the
+// server, so it records how the login was done.
+func (Service) OpenLoginLink(ctx context.Context) (string, error) {
+	st := tailscale.Read(ctx, loadConfig())
+	url := st.Service.AuthURL
+	if url == "" {
+		return "", errors.New("there is no login link yet; wait for it or press r for a new one")
+	}
+	if err := openURL(url); err != nil {
+		return "", fmt.Errorf("could not open a browser (%w); open the link on any device", err)
+	}
+	// Best effort: only the recorded login method depends on it.
+	_ = tailscale.OpenedLink(ctx)
+	return "Opened the login link in the browser.", nil
+}
+
+// AllowPort allows the listen port from the local networks in ufw.
+func (Service) AllowPort(context.Context) (string, error) {
+	port := ListenPort(loadConfig().ListenAddr)
+	subnets, err := firewallAllow(port)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Port %s allowed from your home network: %s.", port, strings.Join(subnets, ", ")), nil
+}
+
+// BlockPort removes the ufw rules that allow the listen port.
+func (Service) BlockPort(context.Context) (string, error) {
+	port := ListenPort(loadConfig().ListenAddr)
+	removed, err := firewallBlock(port)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Port %s blocked (%d firewall rule(s) removed).", port, len(removed)), nil
+}
+
+// SetListen saves the listen address (host:port).
+func (Service) SetListen(_ context.Context, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	_, port, err := net.SplitHostPort(value)
+	if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
+		return "", errors.New("use host:port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
+	}
+	cfg := loadConfig()
+	old := cfg.ListenAddr
+	cfg.ListenAddr = value
+	if err := config.SaveConfig(&cfg); err != nil {
+		return "", fmt.Errorf("could not save the settings: %w", err)
+	}
+	msg := "Listen address set to " + value + ". Restart the service (r) to use it."
+	if op, np := ListenPort(old), ListenPort(value); op != np && op != "" {
+		msg += fmt.Sprintf(" The port changed (%s to %s): allow the new port in [5] Local Network Access, [2].", op, np)
+	}
+	return msg, nil
+}
+
+// SudoReady reports whether sudo's credentials are cached.
+func (Service) SudoReady() bool { return sudoReady() }
+
+// SudoCommand is `sudo -v`, run in the terminal to ask for the password.
+func (Service) SudoCommand() *exec.Cmd { return SudoCommand() }
+
+// JournalCommand follows the service's journal in the terminal.
+func (Service) JournalCommand() *exec.Cmd {
+	return exec.Command("journalctl", "-u", "cloudvault", "-f")
+}
+
+// Firewall changes (variables so tests never run ufw).
+var (
+	firewallAllow = FirewallAllowPort
+	firewallBlock = FirewallBlockPort
+)

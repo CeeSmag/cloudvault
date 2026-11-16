@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"embed"
 	"flag"
 	"fmt"
@@ -11,12 +12,12 @@ import (
 	"slices"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/dashboard"
+	"cloudvault/internal/dashboard/addons"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tray"
-	"cloudvault/internal/tui"
-	_ "cloudvault/internal/tui/addons"
 )
 
 // uiFS holds the web UI. scripts/build.sh (or `npm run build` in web/)
@@ -205,11 +206,24 @@ func runDashboardMode(cfg *config.Config) {
 		fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
 		os.Exit(1)
 	}
-	tui.LaunchChecks(cfg, os.Stdout)
+	system.LaunchChecks(*cfg, os.Stdout)
+	var startView []string
 	if forceDebug || forceLiveLogs {
-		tui.RunBubbleDashboard(cfg, tui.WithLiveLogs())
-	} else {
-		tui.RunBubbleDashboard(cfg)
+		startView = []string{"diagnostics", "logs"}
+	}
+	restore := dashboard.Logs.Divert(log.Default())
+	info, err := dashboard.Run(context.Background(), config.DashboardStore{}, dashboard.Real(), addons.Map(), startView...)
+	restore()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "The dashboard stopped with an error: %v\n", err)
+		os.Exit(1)
+	}
+	if info.Message != "" {
+		fmt.Println(info.Message)
+	}
+	switch info.Reason {
+	case "uninstall", "uninstall-delete-storage":
+		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", os.Stdin, os.Stdout)
 	}
 }
 

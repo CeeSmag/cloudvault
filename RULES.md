@@ -28,7 +28,7 @@ cloudvault/
 │   ├── system/              # Firewall (ufw) inspection/toggling, service unit helpers
 │   ├── tailscale/           # Embedded tsnet node, QR login flow, TLS certificate listener
 │   ├── tray/                # Desktop system tray integration (Fyne systray & stubs)
-│   └── tui/                 # Bubble Tea interactive terminal dashboard (btop-style)
+│   └── dashboard/           # Terminal dashboard on dashygotui: dashboard.go (frame) + addons/ (one file per feature, the map)
 ├── web/                     # Vue 3 + TypeScript + Vite + Tailwind Single Page Application
 ├── scripts/                 # Operational scripts (build.sh, smoke-test.sh, status.sh)
 └── docs/                    # Architectural guides, tokens, and client API specification
@@ -64,7 +64,7 @@ Code must be organized strictly by the domain responsibility it serves:
 - **Authentication & Security**: Placed in `internal/auth` (e.g. `session.go`, `tokens.go`, `limiter.go`).
 - **HTTP Transport**: Placed in `internal/api` (e.g. `server.go`, `routes.go`, `middleware.go`, `fs_handlers.go`).
 - **System & OS Interactions**: Placed in `internal/system` (e.g. `firewall.go`, `process.go`).
-- **Terminal UI**: Placed in `internal/tui` using Bubble Tea components.
+- **Terminal UI**: Placed in `internal/dashboard`, built on the dashygotui library and following its rules exactly (`go tool dashygotui rules`). `dashboard.go` holds no application logic; what the dashboard knows and does lives in the domain packages above.
 
 ### Package Cohesion & Dependency Rules
 - Each package must have a clear, single responsibility.

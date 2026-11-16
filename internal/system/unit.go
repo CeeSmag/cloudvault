@@ -1,0 +1,254 @@
+package system
+
+// Installing the systemd unit, and the low-level service control the
+// dashboard's actions build on: stop and check, boot on/off, the sudo-free
+// restart (SIGUSR1), and stopping stray server processes.
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"cloudvault/internal/config"
+)
+
+// Reading and signalling the service (variables so tests never touch the
+// real one; TestMain stubs them).
+var (
+	serviceStatus = CloudVaultServiceStatus
+	serviceOnline = func(addr string) bool { online, _ := CloudVaultOnline(addr); return online }
+	signalProcess = func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
+	// serverPIDs lists standalone `cloudvault --server` processes.
+	serverPIDs = func() []int {
+		out, err := exec.Command("pgrep", "-f", "cloudvault.*--server").Output()
+		if err != nil {
+			return nil
+		}
+		var pids []int
+		for _, f := range strings.Fields(string(out)) {
+			if p, err := strconv.Atoi(f); err == nil {
+				pids = append(pids, p)
+			}
+		}
+		return pids
+	}
+)
+
+// installUnit writes the cloudvault unit (running the installed copy),
+// reloads systemd and adds the tray to the user's login.
+func installUnit(cfg config.Config, run func(...string) error, out io.Writer) error {
+	currentUser, err := user.Current()
+	if err != nil {
+		return fmt.Errorf("unable to detect current user: %w", err)
+	}
+	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
+		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
+			currentUser = u
+		}
+	}
+
+	// The service runs the fixed installed copy, never a build inside a
+	// project or download folder that may move.
+	if _, err := SyncInstalledBinary(CurrentExecutable()); err != nil {
+		fmt.Fprintf(out, "%sWarning: %v%s\n", ansiYellow, err, ansiReset)
+	}
+	realExe := installedOrCurrent()
+	if realExe == "" {
+		return errors.New("unable to detect the executable path")
+	}
+	// The tray entry belongs to the invoking user ($HOME, or SUDO_USER's home under sudo).
+	userHome := config.GetUserHome()
+	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
+		userHome = currentUser.HomeDir
+	}
+	workDir := currentUser.HomeDir
+	if workDir == "" {
+		workDir = config.GetUserHome()
+	}
+	if workDir == "" || workDir == "/home" {
+		workDir = "/home/" + currentUser.Username
+	}
+	groupName := currentUser.Username
+	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
+		groupName = g.Name
+	}
+	desktopEnv := os.Getenv("XDG_CURRENT_DESKTOP")
+	if desktopEnv == "" {
+		desktopEnv = "KDE"
+	}
+
+	// The config file must exist in the user's ~/.config before the service starts.
+	if err := config.SaveConfig(&cfg); err != nil {
+		return fmt.Errorf("could not save the config file: %w", err)
+	}
+
+	unit := ServiceUnit(ServiceUnitParams{
+		User:       currentUser.Username,
+		Group:      groupName,
+		WorkDir:    workDir,
+		Home:       currentUser.HomeDir,
+		Desktop:    desktopEnv,
+		UID:        currentUser.Uid,
+		Executable: realExe,
+	})
+
+	// A private temporary file (not a fixed name in the shared /tmp).
+	tmp, err := os.CreateTemp("", "cloudvault-*.service")
+	if err != nil {
+		return fmt.Errorf("writing the temporary service file: %w", err)
+	}
+	tmpFile := tmp.Name()
+	defer os.Remove(tmpFile)
+	if _, err := tmp.WriteString(unit); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("writing the temporary service file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("writing the temporary service file: %w", err)
+	}
+
+	fmt.Fprintf(out, "Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
+	if err := run("cp", tmpFile, serviceUnitPath); err != nil {
+		return fmt.Errorf("installing the service file: %w", err)
+	}
+	if err := run("systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload failed: %w", err)
+	}
+
+	// Desktop users get a tray icon showing whether the server is running.
+	uid, gid := -1, -1
+	if os.Geteuid() == 0 {
+		uid, _ = strconv.Atoi(currentUser.Uid) // numeric on Linux; -1 keeps the owner
+		gid, _ = strconv.Atoi(currentUser.Gid)
+	}
+	if err := installTrayAutostart(userHome, realExe, uid, gid); err != nil {
+		fmt.Fprintf(out, "%sWarning: could not add the tray to your login: %v%s\n", ansiYellow, err, ansiReset)
+	} else if os.Geteuid() != 0 {
+		startTrayNow(realExe)
+	}
+	return nil
+}
+
+// InstallService installs the unit and enables and starts it, asking for the
+// sudo password on the terminal. It is the installer's last step.
+func InstallService(cfg config.Config, out io.Writer) error {
+	if err := installUnit(cfg, runPrivileged, out); err != nil {
+		return fmt.Errorf("installing the systemd unit: %w", err)
+	}
+	if err := runPrivileged("systemctl", "enable", "--now", "cloudvault"); err != nil {
+		return fmt.Errorf("enabling the service: %w", err)
+	}
+	return nil
+}
+
+// stopAndCheck stops the service (never disabling startup at boot) and
+// reports whether CloudVault stopped answering.
+func stopAndCheck(cfg config.Config, run func(...string) error) (bool, error) {
+	if err := run("systemctl", "stop", "cloudvault"); err != nil {
+		return false, fmt.Errorf("systemctl stop failed: %w", err)
+	}
+	stopStrayServers(run)
+	time.Sleep(stopSettle)
+	return !serviceOnline(cfg.ListenAddr), nil
+}
+
+// stopSettle is how long a stopped service gets before it is checked.
+var stopSettle = 500 * time.Millisecond
+
+// stopStrayServers ends standalone `cloudvault --server` processes started
+// outside systemd, which would keep answering after a stop.
+func stopStrayServers(run func(...string) error) {
+	self := os.Getpid()
+	for _, pid := range serverPIDs() {
+		if pid != self && pid > 1 {
+			// Best effort: a process that is already gone needs no signal.
+			_ = run("kill", "-15", strconv.Itoa(pid))
+		}
+	}
+}
+
+// setBoot turns start-at-boot on or off, installing the unit first when needed.
+func setBoot(cfg config.Config, run func(...string) error, on bool) (string, error) {
+	if !on {
+		if err := run("systemctl", "disable", "cloudvault"); err != nil {
+			return "", fmt.Errorf("could not disable the startup service: %w", err)
+		}
+		return "Startup service OFF: CloudVault will not start at boot.", nil
+	}
+	if _, err := os.Stat(serviceUnitPath); err != nil {
+		if err := installUnit(cfg, run, io.Discard); err != nil {
+			return "", fmt.Errorf("could not install the service: %w", err)
+		}
+	}
+	if err := run("systemctl", "enable", "cloudvault"); err != nil {
+		return "", fmt.Errorf("could not enable the startup service: %w", err)
+	}
+	return "Startup service ON: CloudVault starts at boot.", nil
+}
+
+// Restarting the server without sudo. The service runs as the same user as
+// the dashboard, and a process may signal another of its own user, so the
+// dashboard sends the server SIGUSR1: it shuts down cleanly and exits with
+// code 75, and systemd (Restart=on-failure) starts it again. No password, no
+// system file changed. When that cannot work (the service is stopped, the
+// signal is refused, the process does not go away) the restart falls back to
+// sudo systemctl restart.
+
+// errNoSelfRestart means the server could not be asked to restart itself; the
+// sudo restart is the way left.
+var errNoSelfRestart = errors.New("the server cannot restart itself")
+
+// restartTiming bounds the self-restart (a variable so tests do not wait).
+var restartTiming = struct {
+	poll time.Duration
+	// stopWithin covers the server's wait in its first 15 s (so systemd does
+	// not give up on a unit restarted too often) plus its clean shutdown.
+	stopWithin time.Duration
+	// upWithin covers systemd's RestartSec (5 s) and the start-up.
+	upWithin time.Duration
+}{poll: 250 * time.Millisecond, stopWithin: 25 * time.Second, upWithin: 30 * time.Second}
+
+// canSelfRestart reports whether the running service can be asked to
+// restart itself, so no sudo is needed.
+func canSelfRestart(st ServiceStatus) bool { return st.Active && st.PID > 0 }
+
+// selfRestart asks the running service to restart itself and waits until a new
+// process answers. errNoSelfRestart means nothing happened.
+func selfRestart(cfg config.Config) error {
+	st := serviceStatus()
+	if !canSelfRestart(st) {
+		return errNoSelfRestart
+	}
+	if err := signalProcess(st.PID, syscall.SIGUSR1); err != nil {
+		return fmt.Errorf("%w: %w", errNoSelfRestart, err)
+	}
+	if !waitFor(restartTiming.stopWithin, func() bool { return serviceStatus().PID != st.PID }) {
+		// Too old to know the request, or stuck: the sudo restart still works.
+		return fmt.Errorf("%w: it did not stop within %s", errNoSelfRestart, restartTiming.stopWithin)
+	}
+	if !waitFor(restartTiming.upWithin, func() bool { return serviceOnline(cfg.ListenAddr) }) {
+		return fmt.Errorf("the server stopped but did not answer again within %s; see [16] Diagnostics", restartTiming.upWithin)
+	}
+	return nil
+}
+
+// waitFor polls ok until it is true or d has passed.
+func waitFor(d time.Duration, ok func() bool) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if ok() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(restartTiming.poll)
+	}
+}

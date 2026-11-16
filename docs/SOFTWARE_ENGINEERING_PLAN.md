@@ -193,7 +193,7 @@ statically linked Go binary** that is at the same time:
  │  internal/auth   internal/storage (+ journal, itemindex/SQLite, trash, junk)   │
  │  internal/tailscale (tsnet)   internal/system (systemd, ufw, network, eval)    │
  │  internal/config   internal/diag (log ring, doctor checks)                     │
- │  internal/tui (Bubble Tea dashboard)   internal/tray (fyne systray)            │
+ │  internal/dashboard (dashygotui)       internal/tray (fyne systray)            │
  └──────────┬───────────────────────────┬───────────────────────┬─────────────────┘
             ▼                           ▼                       ▼
      Storage folder on disk       systemd / ufw / PATH     Tailscale control plane
@@ -551,7 +551,7 @@ verify `/api/ping` version (or let the dashboard's self-heal do the install step
 | `SECURITY.md` | Users, researchers | Security model, reporting |
 | `RULES.md`, `CONTRIBUTING.md` | Contributors | Layout, coding, testing, versioning rules |
 | `CLAUDE.md`, `AGENTS.md` | AI agents | Commands, safety, conventions |
-| `internal/tui/README.md`, `RULES.md` | TUI contributors | Dashboard engine and addon model |
+| `go tool dashygotui rules`, `GAPS.md` | Dashboard contributors | The dashboard library's rules, and what it lacks |
 | `docs/design-tokens.md` | UI contributors | Visual tokens |
 | Design plans (e.g. `ITEM_IDS_PLAN.md`) | Maintainers | Rationale for large changes |
 | This document | Maintainers, reviewers | Engineering overview and roadmap |

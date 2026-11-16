@@ -1,0 +1,161 @@
+package system
+
+// The first-time setup checklist: six steps, each done, still to do, done but
+// wrong, or deliberately not used.
+
+import (
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/tailscale"
+)
+
+// StepState is how far one setup step has got.
+type StepState int
+
+// The step states.
+const (
+	StepDone     StepState = iota // finished
+	StepTodo                      // still to do
+	StepWrong                     // done, but something is off
+	StepOptional                  // deliberately not used
+)
+
+// Step is one setup step with its current state.
+type Step struct {
+	State  StepState
+	Detail string // a few words: "Running", "Port 8080 open", "Not set"
+}
+
+// IsDone reports whether the step is finished.
+func (s Step) IsDone() bool { return s.State == StepDone }
+
+// IsTodo reports whether the step is still to do.
+func (s Step) IsTodo() bool { return s.State == StepTodo }
+
+// IsWrong reports whether the step was done but something is off.
+func (s Step) IsWrong() bool { return s.State == StepWrong }
+
+// IsOptional reports whether the step is deliberately not used.
+func (s Step) IsOptional() bool { return s.State == StepOptional }
+
+// Setup is the checklist.
+type Setup struct {
+	Password, Storage, Server, Boot, Network, Remote Step
+}
+
+// Steps lists the steps in order.
+func (s Setup) Steps() []Step {
+	return []Step{s.Password, s.Storage, s.Server, s.Boot, s.Network, s.Remote}
+}
+
+// Ready counts the steps that need no further attention, out of all of them.
+func (s Setup) Ready() (ok, total int) {
+	for _, st := range s.Steps() {
+		if st.IsDone() || st.IsOptional() {
+			ok++
+		}
+	}
+	return ok, len(s.Steps())
+}
+
+// ReadSetup works out the checklist from the config and what was probed.
+func ReadSetup(cfg config.Config, svc ServiceState, ts tailscale.Status) Setup {
+	return Setup{
+		Password: passwordStep(cfg, ts),
+		Storage:  storageStep(cfg, svc),
+		Server:   serverStep(svc),
+		Boot:     bootStep(svc),
+		Network:  networkStep(svc),
+		Remote:   remoteStep(cfg, svc, ts),
+	}
+}
+
+func passwordStep(cfg config.Config, ts tailscale.Status) Step {
+	switch {
+	case cfg.MasterPassword == "":
+		return Step{StepTodo, "Not set"}
+	case ts.StalePassword:
+		return Step{StepWrong, "Server uses old one - [8]"}
+	}
+	return Step{StepDone, "Set"}
+}
+
+func storageStep(cfg config.Config, svc ServiceState) Step {
+	switch svc.StorageProblem {
+	case "":
+		return Step{StepDone, ShortPath(cfg.StorageDir, 18)}
+	case "not set", "folder missing":
+		return Step{StepTodo, capitalize(svc.StorageProblem)}
+	}
+	return Step{StepWrong, capitalize(svc.StorageProblem)}
+}
+
+func serverStep(svc ServiceState) Step {
+	switch {
+	case svc.Online:
+		return Step{StepDone, "Running"}
+	case svc.Unit.Active:
+		return Step{StepWrong, "Not responding"}
+	}
+	return Step{StepTodo, "Stopped"}
+}
+
+func bootStep(svc ServiceState) Step {
+	if svc.Unit.Enabled {
+		return Step{StepDone, "On"}
+	}
+	return Step{StepTodo, "Off"}
+}
+
+func networkStep(svc ServiceState) Step {
+	switch {
+	case !svc.OnNetwork:
+		return Step{StepOptional, "This PC only"}
+	case svc.Firewall.Installed && svc.Firewall.Enabled && len(svc.Firewall.Allowed) == 0:
+		return Step{StepWrong, "Firewall blocks " + svc.Port}
+	}
+	return Step{StepDone, "Port " + svc.Port + " open"}
+}
+
+func remoteStep(cfg config.Config, svc ServiceState, ts tailscale.Status) Step {
+	switch {
+	case !cfg.TailscaleEnabled:
+		return Step{StepOptional, "Off - optional"}
+	case ts.Err != "" && !svc.Online:
+		return Step{StepTodo, "Start server first"}
+	case ts.Service.LoginActive || ts.Service.AuthURL != "":
+		return Step{StepTodo, "Approve login"}
+	case !ts.LoggedIn && !ts.Mesh.Connected:
+		return Step{StepTodo, "Log in needed"}
+	case cfg.TailscaleHTTPS && !ts.Mesh.ServeActive:
+		return Step{StepWrong, "HTTPS not active"}
+	}
+	return Step{StepDone, "Connected"}
+}
+
+// ShortPath shortens a path for a badge: the home folder becomes ~, and
+// anything still longer than n keeps only its last element.
+func ShortPath(path string, n int) string {
+	if path == "" {
+		return "not set"
+	}
+	if home := config.GetUserHome(); home != "" && strings.HasPrefix(path, home) {
+		path = "~" + strings.TrimPrefix(path, home)
+	}
+	if len([]rune(path)) <= n {
+		return path
+	}
+	return ".../" + filepath.Base(path)
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
+}
