@@ -6,13 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
-- **Terminal dashboard on dashygotui v0.6.1 (`internal/dashboard`)**: the in-tree dashboard engine (`internal/tui`) is replaced by the dashygotui library. `internal/dashboard/dashboard.go` is the frame, and every feature is one file in `internal/dashboard/addons/`, placed by the map (`addons.go`, `*_map.go`). The tabs, numbers and keys are the same; the differences you can see:
+- **Terminal dashboard on dashygotui v0.6.2 (`internal/dashboard`)**: the in-tree dashboard engine (`internal/tui`) is replaced by the dashygotui library. `internal/dashboard/dashboard.go` is the frame, and every feature is one file in `internal/dashboard/addons/`, placed by the map (`addons.go`, `*_map.go`). The tabs, numbers and keys are the same; the differences you can see:
   - The Theme tab has the library's spacing menu (`[19]`), colour theme picker (`[20]`), refresh rate (`[21]`), display mode (`[22]`, Unicode or the Linux-console set), background (`[23]`) and transparent background switch (`[24]`); all of them are saved in `~/.config/couldvault-config.json` (new there: `dashboard_interval_ms`, `dashboard_glyphs`, `dashboard_background`, `dashboard_background_before_transparent`).
   - `[11]` Keep Deleted Files is now between 1 and 3650 days (it had no upper limit).
   - Sizes are written like `20.0 GB` instead of `20 GB`.
   - The Tailscale login pop-up shows "Logged in as ..." when the login is approved and closes with `Esc`, instead of closing by itself.
   - `[6]` Save Diagnostic Report says where the file was written in the footer instead of a pop-up.
-  - An unbound key no longer shows a "Nothing on this key" hint (the library has no hook for it yet; see `GAPS.md`).
+  - An unbound key shows a "Nothing on this key" footer hint again (`Config.OnUnboundKey` in dashygotui v0.6.2).
 - **Docs reorganised**: `README.md` is for people (install, dashboard, config, flags), `CLAUDE.md` for agents (commands and the project map, with `AGENTS.md` pointing at it), `RULES.md` holds the rules; each says its part once. Removed what is done or no longer needed: `CONTRIBUTING.md`, `docs/SOFTWARE_ENGINEERING_PLAN.md`, `docs/item-ids-plan.md` (item IDs are built; `docs/client-api.md` documents them), `docs/handoff-client.md` (the integrity work is done; its wire details are in `docs/client-api.md`), and the GitHub issue and pull request templates (the repository takes no pull requests).
 - **The dashboard's backend moved into the domain packages**: metrics, service control, self-repair, the installer and the uninstaller to `internal/system`; Tailscale status and actions to `internal/tailscale`; the health report and journal to `internal/diag`; the client of the local server API to the new `internal/api/localapi`; the dashboard's settings store to `internal/config` (`DashboardStore`). The firewall and the dashboard's actions now always run `sudo -n` after the password was asked once, and the uninstaller's sudo and pacman calls go through the same stubbable runner (`TestMain` stubs them).
 

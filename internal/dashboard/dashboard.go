@@ -189,6 +189,9 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Header:    header,
 		StartView: startView,
 		AltScroll: true,
+		OnUnboundKey: func(_ *Ctx, key string) string {
+			return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-18] for actions, [19-24] for theme, [99], or [q].", key)
+		},
 	}
 }
 
