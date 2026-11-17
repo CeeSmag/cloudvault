@@ -319,6 +319,23 @@ func TestSettingsLiveInTheConfigFile(t *testing.T) {
 	if p := config.LoadConfig().ColorPalette; p == "" {
 		t.Fatal("the colour theme is saved")
 	}
+	d.Type("21") // Refresh Rate: the slowest
+	d.Press("enter", "end", "enter")
+	d.Type("22") // Display Mode: TTY
+	d.Press("enter", "3", "enter")
+	d.Type("23") // Background: Paint
+	d.Press("enter", "2", "enter")
+	d.Type("24") // Transparent Background: on, remembering Paint
+	d.Press("enter")
+	cfg := config.LoadConfig()
+	if cfg.DashboardGlyphs != "tty" || cfg.DashboardBackground != "off" || cfg.DashboardBackgroundBeforeTransparent != "paint" {
+		t.Fatalf("display %q, background %q, before transparent %q", cfg.DashboardGlyphs, cfg.DashboardBackground, cfg.DashboardBackgroundBeforeTransparent)
+	}
+	d.Type("24") // off again: Paint comes back
+	d.Press("enter")
+	if got := config.LoadConfig().DashboardBackground; got != "paint" {
+		t.Fatalf("transparency off restored %q, want paint", got)
+	}
 	if strings.Contains(d.Screen(), "not saved") {
 		t.Fatalf("a setting was not saved:\n%s", d.Screen())
 	}

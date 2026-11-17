@@ -27,8 +27,12 @@ func Map() dashboard.Map {
 			setupPage(),
 			{Title: "Theme", Panels: []dashboard.Panel{
 				{Title: "Theme", Number: 19, Items: []dashboard.Addon{
-					stdaddons.SpacingMenu[dashboard.State]{}, // [19]
-					stdaddons.ThemePicker[dashboard.State]{}, // [20]
+					stdaddons.SpacingMenu[dashboard.State]{},        // [19]
+					stdaddons.ThemePicker[dashboard.State]{},        // [20]
+					stdaddons.RefreshRatePicker[dashboard.State]{},  // [21]
+					stdaddons.DisplayPicker[dashboard.State]{},      // [22]
+					stdaddons.BackgroundPicker[dashboard.State]{},   // [23]
+					stdaddons.TransparencyToggle[dashboard.State]{}, // [24]
 				}},
 			}},
 		},

@@ -96,4 +96,8 @@ func TestNumbersAndTabs(t *testing.T) {
 		requireRow(t, d, n, label)
 	}
 	d.RequireContains("6/6 ready")
+	d.Press("tab")
+	for n, label := range map[int]string{19: "Section Gap", 20: "Color Theme", 21: "Refresh Rate", 22: "Display Mode", 23: "Background", 24: "Transparent Background"} {
+		requireRow(t, d, n, label)
+	}
 }

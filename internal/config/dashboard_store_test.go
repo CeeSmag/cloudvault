@@ -28,7 +28,7 @@ type librarySpacing struct {
 func TestDashboardStoreMissingKeys(t *testing.T) {
 	isolatedHome(t)
 	var s DashboardStore
-	for _, key := range []string{DashboardKeySpacing, DashboardKeyPalette, DashboardKeyInterval, "dashygotui.glyphs", "dashygotui.background", "other"} {
+	for _, key := range []string{DashboardKeySpacing, DashboardKeyPalette, DashboardKeyInterval, DashboardKeyGlyphs, DashboardKeyBG, DashboardKeyBGBefore, "other"} {
 		var dst any
 		if found, err := s.Get(key, &dst); found || err != nil {
 			t.Errorf("Get(%q) on a fresh config = %v, %v; want not found", key, found, err)
@@ -79,19 +79,32 @@ func TestDashboardStoreRoundTrips(t *testing.T) {
 	}
 }
 
+func TestDashboardStoreModes(t *testing.T) {
+	isolatedHome(t)
+	var s DashboardStore
+	for key, mode := range map[string]string{DashboardKeyGlyphs: "tty", DashboardKeyBG: "off", DashboardKeyBGBefore: "paint"} {
+		if err := s.Set(key, mode); err != nil {
+			t.Fatalf("Set(%q, %q): %v", key, mode, err)
+		}
+		var got string
+		if found, err := s.Get(key, &got); !found || err != nil || got != mode {
+			t.Fatalf("Get(%q) = %q, %v, %v", key, got, found, err)
+		}
+	}
+	cfg := LoadConfig()
+	if cfg.DashboardGlyphs != "tty" || cfg.DashboardBackground != "off" || cfg.DashboardBackgroundBeforeTransparent != "paint" {
+		t.Fatalf("saved %+v", cfg)
+	}
+}
+
 func TestDashboardStoreRefuses(t *testing.T) {
 	isolatedHome(t)
 	var s DashboardStore
-	for key, v := range map[string]any{
-		"dashygotui.glyphs":     "tty",
-		"dashygotui.background": "paint",
-		"unknown":               1,
-	} {
-		if err := s.Set(key, v); !errors.Is(err, ErrNotStored) {
-			t.Errorf("Set(%q) = %v, want ErrNotStored", key, err)
-		}
+	if err := s.Set("unknown", 1); !errors.Is(err, ErrNotStored) {
+		t.Errorf("Set(unknown) = %v, want ErrNotStored", err)
 	}
-	for key, v := range map[string]any{DashboardKeyInterval: 0, DashboardKeyTrashDays: -1, DashboardKeySpacing: "x"} {
+	for key, v := range map[string]any{DashboardKeyInterval: 0, DashboardKeyTrashDays: -1, DashboardKeySpacing: "x",
+		DashboardKeyGlyphs: "fancy", DashboardKeyBG: 3} {
 		if err := s.Set(key, v); err == nil {
 			t.Errorf("Set(%q, %v) must be refused", key, v)
 		}

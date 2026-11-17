@@ -130,6 +130,15 @@ type Config struct {
 	// DashboardIntervalMS is how often the terminal dashboard refreshes, in
 	// milliseconds (0 = the dashboard's default).
 	DashboardIntervalMS int `json:"dashboard_interval_ms,omitempty"`
+	// DashboardGlyphs is the dashboard's symbol set: "auto" (the plain set on
+	// the Linux console), "unicode" or "tty" ("" = auto).
+	DashboardGlyphs string `json:"dashboard_glyphs,omitempty"`
+	// DashboardBackground is whether the theme colours the terminal: "terminal",
+	// "paint" or "off" (transparent; "" = terminal).
+	DashboardBackground string `json:"dashboard_background,omitempty"`
+	// DashboardBackgroundBeforeTransparent is the background mode the
+	// transparency switch restores when it is turned off again.
+	DashboardBackgroundBeforeTransparent string `json:"dashboard_background_before_transparent,omitempty"`
 }
 
 // DefaultRescanMinutes is the default of Config.RescanMinutes.

@@ -8,17 +8,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
-// Keys DashboardStore understands. The dashygotui.* keys are the dashboard
-// library's own; cloudvault.* keys are settings the dashboard edits with the
-// library's ready-made setting rows.
+// Keys DashboardStore understands. The dashygotui.* and stdaddons.* keys are
+// the dashboard library's own (its theme, spacing, refresh rate, display and
+// background rows); cloudvault.* keys are settings the dashboard edits with
+// the library's ready-made setting rows.
 const (
 	DashboardKeySpacing   = "dashygotui.spacing"
 	DashboardKeyPalette   = "dashygotui.palette"
 	DashboardKeyInterval  = "dashygotui.interval_ms"
+	DashboardKeyGlyphs    = "dashygotui.glyphs"
+	DashboardKeyBG        = "dashygotui.background"
+	DashboardKeyBGBefore  = "stdaddons.transparency.previous"
 	DashboardKeyTrashDays = "cloudvault.trash_days"
 )
+
+// dashboardModes are the values the dashboard saves for its display and
+// background modes; anything else is refused rather than saved.
+var dashboardModes = map[string][]string{
+	DashboardKeyGlyphs:   {"auto", "unicode", "tty"},
+	DashboardKeyBG:       {"terminal", "paint", "off"},
+	DashboardKeyBGBefore: {"terminal", "paint", "off"},
+}
 
 // ErrNotStored is returned when the dashboard tries to save a setting this
 // config file has no place for.
@@ -70,6 +83,12 @@ func (DashboardStore) Get(key string, dst any) (bool, error) {
 			return false, nil
 		}
 		v = cfg.TrashTTLDays
+	case DashboardKeyGlyphs, DashboardKeyBG, DashboardKeyBGBefore:
+		mode := *dashboardMode(cfg, key)
+		if mode == "" {
+			return false, nil
+		}
+		v = mode
 	default:
 		return false, nil
 	}
@@ -114,6 +133,12 @@ func (DashboardStore) Set(key string, v any) error {
 			return fmt.Errorf("reading the trash retention: %v is not a positive number of days", v)
 		}
 		cfg.TrashTTLDays = days
+	case DashboardKeyGlyphs, DashboardKeyBG, DashboardKeyBGBefore:
+		var mode string
+		if err := convert(v, &mode); err != nil || !slices.Contains(dashboardModes[key], mode) {
+			return fmt.Errorf("reading %s: %v is not one of %v", key, v, dashboardModes[key])
+		}
+		*dashboardMode(cfg, key) = mode
 	default:
 		return fmt.Errorf("%s: %w", key, ErrNotStored)
 	}
@@ -121,6 +146,17 @@ func (DashboardStore) Set(key string, v any) error {
 		return fmt.Errorf("saving the settings: %w", err)
 	}
 	return nil
+}
+
+// dashboardMode is the config field that keeps a display or background mode.
+func dashboardMode(cfg *Config, key string) *string {
+	switch key {
+	case DashboardKeyGlyphs:
+		return &cfg.DashboardGlyphs
+	case DashboardKeyBG:
+		return &cfg.DashboardBackground
+	}
+	return &cfg.DashboardBackgroundBeforeTransparent
 }
 
 // convert copies v into dst through JSON, the way the dashboard's own stores

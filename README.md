@@ -26,14 +26,14 @@ Running `cloudvault` with no flags opens a three-tab dashboard:
    - **Setup steps (`[1]`–`[6]`)**: master password, storage folder, start the server (`s`), start at boot, Local Network Access (a window with the listen address and the ufw firewall), Remote Access (a window with the Tailscale settings and a live QR-code login; `t`).
    - **Quick Actions**: `[7]` Open Web App (`o`), `[8]` Restart Server (`r`), `[9]` Stop Server (`x`).
    - **Settings**: `[10]` Storage Limits, `[11]` Keep Deleted Files, `[12]` Trash, `[13]` Video Transcoding, `[14]` Junk File Filter, `[15]` Web App, `[16]` Diagnostics & Logs (a window; `d`), `[17]` Reset All Settings, `[18]` Upload Workers, and `[99]` Uninstall CloudVault.
-3. **Theme**: `[19]` spacing and `[20]` colour theme.
+3. **Theme**: `[19]` spacing, `[20]` colour theme, `[21]` refresh rate, `[22]` display mode (Unicode, or the plain set for the Linux console; auto-detected by default), `[23]` background (the theme colours the terminal, paints every cell, or leaves it alone) and `[24]` a one-key transparent background. Pickers preview as you move and save on Enter, in `~/.config/couldvault-config.json`.
 
 Rows that need administrator rights ask for the sudo password in the terminal first. Settings the server reads at start (storage limits, junk filter, transcoding, upload workers) restart a running server when saved; a row marked `[not applied]` waits for a restart.
 
 ### Navigation & Shortcuts
 - `Tab` / `Shift+Tab`: Switch pages.
 - `↑`/`↓` (or `j`/`k`), `←`/`→`: Move highlight across menu rows and side-by-side panels; `Enter` opens the selected item.
-- Number jump: Type any option number (`1`–`20`, `99`) from anywhere to jump straight to that item, then `Enter`.
+- Number jump: Type any option number (`1`–`24`, `99`) from anywhere to jump straight to that item, then `Enter`.
 - `o` Open Web App · `r` Restart Server (via `SIGUSR1` without sudo when running under systemd) · `d` Diagnostics & Logs · `l` Follow `journalctl` logs · `+`/`-` Adjust refresh rate · `Ctrl+Q` Stop service, tray & exit · `q` Quit dashboard (service keeps running).
 
 ---
