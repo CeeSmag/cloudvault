@@ -46,6 +46,9 @@ type ServiceStatus struct {
 	LoginActive      bool     `json:"login_active"`
 	LoginError       string   `json:"login_error"`
 	LoginMethod      string   `json:"login_method"`
+	RatesReady       bool     `json:"rates_ready"`
+	RxRate           float64  `json:"rx_rate"` // inbound bytes/sec from peers
+	TxRate           float64  `json:"tx_rate"` // outbound bytes/sec to peers
 }
 
 // LoggedIn reports whether the node runs. A service from before

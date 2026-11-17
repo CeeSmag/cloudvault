@@ -312,6 +312,9 @@ func Typical() dashboard.Snapshot {
 		Tailscale: tailscale.Status{
 			Hostname: "cloudvault",
 			Mesh:     tailscale.Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up with [6] Remote Access"},
+			Service: tailscale.ServiceStatus{
+				RatesReady: true, RxRate: 20_000, TxRate: 5_000,
+			},
 		},
 		Diag: diag.Snapshot{
 			Ready:  true,

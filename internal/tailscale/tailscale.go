@@ -33,6 +33,10 @@ type LiveInfo struct {
 	BackendState     string   `json:"backend_state"`
 	LoginName        string   `json:"login_name"`
 	Tailnet          string   `json:"tailnet"`
+	// RatesReady is false until two successful UserMetrics samples exist.
+	RatesReady bool    `json:"rates_ready"`
+	RxRate     float64 `json:"rx_rate"` // inbound bytes per second from peers
+	TxRate     float64 `json:"tx_rate"` // outbound bytes per second to peers
 }
 
 const (
@@ -67,6 +71,11 @@ type Manager struct {
 	started      chan struct{}
 	handler      http.Handler
 	cfg          *config.Config
+
+	trafficAt                    time.Time
+	trafficIn, trafficOut        uint64
+	trafficRxRate, trafficTxRate float64
+	trafficReady                 bool
 
 	logInfo  LogFunc
 	logWarn  LogFunc
@@ -344,6 +353,7 @@ func (m *Manager) monitorStatus(ctx context.Context) {
 			if err != nil {
 				continue
 			}
+			metrics, metricsErr := lc.UserMetrics(ctx)
 
 			var activeList, onlineList []string
 			if st.Peer != nil {
@@ -412,6 +422,13 @@ func (m *Manager) monitorStatus(ctx context.Context) {
 			}
 			m.status.ServeActive = m.status.Connected && m.status.ServeURL != ""
 
+			if metricsErr == nil {
+				m.sampleTraffic(metrics)
+			}
+			m.status.RatesReady = m.trafficReady
+			m.status.RxRate = m.trafficRxRate
+			m.status.TxRate = m.trafficTxRate
+
 			if m.status.Connected && !announced && m.status.ServeURL != "" {
 				announced = true
 				if m.logInfo != nil {
@@ -421,6 +438,28 @@ func (m *Manager) monitorStatus(ctx context.Context) {
 			m.mu.Unlock()
 		}
 	}
+}
+
+// sampleTraffic updates peer traffic rates from a UserMetrics Prometheus dump.
+// Caller must hold m.mu.
+func (m *Manager) sampleTraffic(metrics []byte) {
+	in, out, ok := parseUserMetricBytes(string(metrics))
+	if !ok {
+		return
+	}
+	now := time.Now()
+	if !m.trafficAt.IsZero() {
+		if dur := now.Sub(m.trafficAt).Seconds(); dur > 0 {
+			if in >= m.trafficIn {
+				m.trafficRxRate = float64(in-m.trafficIn) / dur
+			}
+			if out >= m.trafficOut {
+				m.trafficTxRate = float64(out-m.trafficOut) / dur
+			}
+		}
+		m.trafficReady = true
+	}
+	m.trafficIn, m.trafficOut, m.trafficAt = in, out, now
 }
 
 func (m *Manager) Stop() {
@@ -436,6 +475,12 @@ func (m *Manager) Stop() {
 		_ = m.listenerHTTP.Close()
 	}
 	s := m.server
+	m.trafficAt = time.Time{}
+	m.trafficIn, m.trafficOut = 0, 0
+	m.trafficRxRate, m.trafficTxRate = 0, 0
+	m.trafficReady = false
+	m.status.RatesReady = false
+	m.status.RxRate, m.status.TxRate = 0, 0
 	m.mu.Unlock()
 
 	if s != nil {

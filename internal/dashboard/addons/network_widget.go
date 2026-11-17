@@ -13,29 +13,29 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Network Monitor: received and sent bytes per second as a mirrored live
-// graph, download above the axis and upload below.
+// Network Monitor: Tailscale peer traffic as a mirrored live graph,
+// download above the axis and upload below.
 var networkWidget = dashboard.Widget{
 	Title:     "Network Monitor",
-	Subtitle:  "traffic throughput",
+	Subtitle:  "Tailscale traffic",
 	MinHeight: 6,
 	Badge: func(c *dashboard.Ctx) string {
-		th, h := c.Theme(), c.State().Snap.Host
-		if h.RxRate+h.TxRate > 1024 {
+		th, ts := c.Theme(), c.State().Snap.Tailscale.Service
+		if ts.RxRate+ts.TxRate > 1024 {
 			return th.Green.Render(th.G.Bullet + " ACTIVE")
 		}
 		return th.Muted.Render(th.G.Bullet + " IDLE")
 	},
 	Tick: func(c *dashboard.Ctx, _ time.Time) tea.Cmd {
-		if h := c.State().Snap.Host; c.Ready() && h.RatesReady {
-			networkTraffic(c).Push(h.RxRate, h.TxRate)
+		if ts := c.State().Snap.Tailscale.Service; c.Ready() && ts.RatesReady {
+			networkTraffic(c).Push(ts.RxRate, ts.TxRate)
 		}
 		return nil
 	},
 	Render: func(c *dashboard.Ctx, size dashygotui.Size) []string {
-		th, h := c.Theme(), c.State().Snap.Host
-		rows := []string{panel.Row(th, "Traffic", th.Cyan.Render(th.G.Down)+" "+text.Rate(h.RxRate)+"   "+
-			th.Green.Render(th.G.Up)+" "+text.Rate(h.TxRate))}
+		th, ts := c.Theme(), c.State().Snap.Tailscale.Service
+		rows := []string{panel.Row(th, "Traffic", th.Cyan.Render(th.G.Down)+" "+text.Rate(ts.RxRate)+"   "+
+			th.Green.Render(th.G.Up)+" "+text.Rate(ts.TxRate))}
 		if size.Rows-len(rows) < 2 {
 			return rows
 		}

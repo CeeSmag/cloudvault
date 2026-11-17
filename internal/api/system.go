@@ -298,6 +298,9 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 			"login_active":       active,
 			"login_error":        loginErr,
 			"login_method":       cfg.TailscaleLoginMethod,
+			"rates_ready":        info.RatesReady,
+			"rx_rate":            info.RxRate,
+			"tx_rate":            info.TxRate,
 		})
 		return
 	}

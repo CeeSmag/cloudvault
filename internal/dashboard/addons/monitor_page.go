@@ -25,12 +25,13 @@ func monitorFallback(c *dashboard.Ctx, size dashygotui.Size) []string {
 	if s.Tailscale.Mesh.Connected {
 		mesh = th.Green.Render("connected")
 	}
+	ts := s.Tailscale.Service
 	rows := []string{
 		panel.Row(th, "Service", state),
 		panel.Row(th, "CPU", fmt.Sprintf("%s  %5.1f%%", chart.Meter(th, h.CPUPct, mw), h.CPUPct)),
 		panel.Row(th, "RAM", fmt.Sprintf("%s  %5.1f%%", chart.Meter(th, h.MemPct, mw), h.MemPct)),
 		panel.Row(th, "Disk", fmt.Sprintf("%s  %5.1f%%", chart.Meter(th, s.Settings.Disk.Pct, mw), s.Settings.Disk.Pct)),
-		panel.Row(th, "Net", fmt.Sprintf("%s %s   %s %s", th.Green.Render(th.G.Up), text.Rate(h.TxRate), th.Cyan.Render(th.G.Down), text.Rate(h.RxRate))),
+		panel.Row(th, "Net", fmt.Sprintf("%s %s   %s %s", th.Green.Render(th.G.Up), text.Rate(ts.TxRate), th.Cyan.Render(th.G.Down), text.Rate(ts.RxRate))),
 		panel.Row(th, "Tailscale", mesh),
 	}
 	return rows[:min(len(rows), max(size.Rows, 0))]
