@@ -6,7 +6,6 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
-- **Network Monitor shows Tailscale traffic only**: the Monitor tab graph (and its small-terminal Net line) charts embedded tsnet peer throughput from Tailscale UserMetrics (`rx_rate` / `tx_rate` on `GET /api/system/tailscale`), not host-wide `/proc/net/dev` totals. The CloudVault System panel’s Net row still uses host rates.
 - **Terminal dashboard on dashygotui v0.6.3 (`internal/dashboard`)**: the in-tree dashboard engine (`internal/tui`) is replaced by the dashygotui library. `internal/dashboard/dashboard.go` is the frame, and every feature is one file in `internal/dashboard/addons/`, placed by the map (`addons.go`, `*_map.go`). The tabs, numbers and keys are the same; the differences you can see:
   - The Theme tab has the library's spacing menu (`[19]`), colour theme picker (`[20]`), refresh rate (`[21]`), display mode (`[22]`, Unicode or the Linux-console set), background (`[23]`) and transparent background switch (`[24]`); all of them are saved in `~/.config/couldvault-config.json` (new there: `dashboard_interval_ms`, `dashboard_glyphs`, `dashboard_background`, `dashboard_background_before_transparent`).
   - `[11]` Keep Deleted Files is now between 1 and 3650 days (it had no upper limit).
