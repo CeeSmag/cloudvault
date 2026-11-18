@@ -1,9 +1,14 @@
 package system
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/tailscale"
 )
 
 func TestIsSafeToDeleteStorage(t *testing.T) {
@@ -47,5 +52,50 @@ func TestIsSafeToDeleteStorage(t *testing.T) {
 	}
 	if resolved != safeStorage {
 		t.Errorf("resolved path = %q, want %q", resolved, safeStorage)
+	}
+}
+
+func TestUninstallRemovesEmbeddedTailscaleOnly(t *testing.T) {
+	storageDir := filepath.Join(t.TempDir(), "storage")
+	if err := os.MkdirAll(storageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tsDir := tailscale.DefaultStateDir()
+	if err := os.MkdirAll(tsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := config.ConfigFilePath()
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"storage_dir":"`+storageDir+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var cmds [][]string
+	prev := runPrivileged
+	runPrivileged = func(args ...string) error {
+		cmds = append(cmds, append([]string(nil), args...))
+		return nil
+	}
+	t.Cleanup(func() { runPrivileged = prev })
+
+	var out bytes.Buffer
+	Uninstall(config.Config{StorageDir: storageDir}, false, &out)
+
+	for _, args := range cmds {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "tailscaled") || strings.Contains(joined, "tailscale") {
+			t.Fatalf("uninstall must not touch system Tailscale: %v", args)
+		}
+	}
+	if _, err := os.Stat(tsDir); !os.IsNotExist(err) {
+		t.Fatal("embedded Tailscale state must be removed")
+	}
+	if _, err := os.Stat(storageDir); err != nil {
+		t.Fatal("storage must be kept when deleteStorage is false")
+	}
+	if !strings.Contains(out.String(), "CloudVault was uninstalled") {
+		t.Fatalf("missing success line: %s", out.String())
 	}
 }

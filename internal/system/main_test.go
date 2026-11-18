@@ -81,8 +81,6 @@ func stubSystem(dir string) {
 	stopTray = func() {}
 	installTrayAutostart = func(string, string, int, int) error { return nil }
 	removeTrayAutostart = func(string) {}
-	lookPath = func(name string) (string, error) { return "", errBlocked("lookPath", name) }
-	packageInstalled = func(string) bool { return false }
 	detectDevices = func() []storage.TranscodeDevice { return nil }
 	launchPause = func(time.Duration) {}
 	stopSettle = 0

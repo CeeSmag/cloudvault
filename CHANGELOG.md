@@ -32,6 +32,7 @@ All notable changes to this project are documented here. The format follows
   - Attached an `*os.Root` handle (`os.OpenRoot`) to `storage.Storage` and routed file opens, stats, reads, copies, and zip archiving through `*os.Root` (`Open`, `OpenFull`, `StatFull`, `LstatFull`), closing TOCTOU symlink race windows between `SafePath` validation and file access.
 
 ### Fixed
+- **Uninstall no longer touches system Tailscale (`internal/system/uninstall.go`)**: CloudVault uses an embedded tsnet node, so uninstall stopped calling `systemctl` on `tailscaled`, running the `tailscale` CLI, or offering to remove the pacman Tailscale package. It still deletes `~/.config/cloudvault-tsnet` with the other settings.
 - **Logout, Argon2id and `--password` follow-ups (`internal/auth/auth.go`, `internal/config/password.go`, `cmd/cloudvault/main.go`)**:
   - `POST /api/logout` only remembers a token this server signed and that has not expired; before, the public route stored any token-shaped string with the expiry it claimed, so the revocation list could be grown without bound.
   - At most two Argon2id password checks (64 MiB each) run at once, so a burst of parallel logins or Basic-auth requests cannot take gigabytes of memory, and a session token sent as a Basic-auth password is checked as a token before any password hash runs.

@@ -5,11 +5,9 @@ package system
 // "uninstall", then chose to keep or delete the stored files).
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -18,19 +16,15 @@ import (
 	"cloudvault/internal/tailscale"
 )
 
-// lookPath finds a program (a variable so tests decide what is installed).
-var lookPath = exec.LookPath
-
 // sessionKeyPath is the server's session signing key file.
 var sessionKeyPath = auth.SessionKeyPath
 
-// Uninstall removes CloudVault, its service, links, settings and Tailscale
-// state, and the stored files when deleteStorage is set. It may ask on in
-// (whether to remove the Tailscale package) and runs sudo with the terminal.
-// Every step is attempted even when an earlier one failed: a half-removed
-// installation is worse than one with a leftover file.
-func Uninstall(cfg config.Config, deleteStorage bool, in io.Reader, out io.Writer) {
-	reader := bufio.NewReader(in)
+// Uninstall removes CloudVault, its service, links, settings and the
+// embedded Tailscale identity, and the stored files when deleteStorage is
+// set. It runs sudo with the terminal. Every step is attempted even when an
+// earlier one failed: a half-removed installation is worse than one with a
+// leftover file.
+func Uninstall(cfg config.Config, deleteStorage bool, out io.Writer) {
 	home := config.GetUserHome()
 	// sudo is best effort here: a unit or link that is already gone makes its
 	// removal fail, which changes nothing.
@@ -46,7 +40,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, in io.Reader, out io.Write
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out)
 
-	fmt.Fprintln(out, "[Step 1/6] Stopping and removing the CloudVault service...")
+	fmt.Fprintln(out, "[Step 1/3] Stopping and removing the CloudVault service...")
 	sudo("systemctl", "stop", "cloudvault")
 	sudo("systemctl", "disable", "cloudvault")
 	sudo("rm", "-f", serviceUnitPath)
@@ -59,25 +53,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, in io.Reader, out io.Write
 	stopTray()
 	fmt.Fprintf(out, "  %s✓ cloudvault.service stopped, disabled and removed.%s\n\n", ansiGreen, ansiReset)
 
-	fmt.Fprintln(out, "[Step 2/6] Resetting Tailscale Serve and disconnecting the node...")
-	if _, err := lookPath("tailscale"); err == nil {
-		sudo("tailscale", "serve", "reset")
-		sudo("tailscale", "down")
-		fmt.Fprintf(out, "  %s✓ Tailscale Serve reset and the node disconnected.%s\n\n", ansiGreen, ansiReset)
-	} else {
-		fmt.Fprintln(out, "  Tailscale command not found (skipped).")
-		fmt.Fprintln(out)
-	}
-
-	fmt.Fprintln(out, "[Step 3/6] Stopping and disabling tailscaled.service...")
-	sudo("systemctl", "stop", "tailscaled")
-	sudo("systemctl", "disable", "tailscaled")
-	fmt.Fprintf(out, "  %s✓ tailscaled.service stopped and disabled.%s\n\n", ansiGreen, ansiReset)
-
-	fmt.Fprintln(out, "[Step 4/6] Tailscale package...")
-	uninstallTailscalePackage(reader, out, sudo)
-
-	fmt.Fprintln(out, "[Step 5/6] Removing the cloudvault commands and the installed copy...")
+	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands and the installed copy...")
 	sudo("rm", "-f", systemCommandLink)
 	if home != "" {
 		// Already gone is fine; anything else is reported by the next launch.
@@ -86,7 +62,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, in io.Reader, out io.Write
 	}
 	fmt.Fprintf(out, "  %s✓ Commands and the installed copy removed.%s\n\n", ansiGreen, ansiReset)
 
-	fmt.Fprintln(out, "[Step 6/6] Removing the settings and the storage folder...")
+	fmt.Fprintln(out, "[Step 3/3] Removing the settings and the storage folder...")
 	for _, p := range settingsFiles() {
 		if err := os.RemoveAll(p); err != nil {
 			fmt.Fprintf(out, "  %sCould not remove %s: %v%s\n", ansiRed, p, err, ansiReset)
@@ -115,41 +91,6 @@ func Uninstall(cfg config.Config, deleteStorage bool, in io.Reader, out io.Write
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out, "Thank you for using CloudVault!")
 	fmt.Fprintln(out)
-}
-
-// uninstallTailscalePackage offers to remove the tailscale package when
-// pacman installed it.
-func uninstallTailscalePackage(reader *bufio.Reader, out io.Writer, sudo func(...string)) {
-	if _, err := lookPath("pacman"); err != nil {
-		fmt.Fprintln(out, "  pacman not found (skipped).")
-		fmt.Fprintln(out)
-		return
-	}
-	if !packageInstalled("tailscale") {
-		fmt.Fprintln(out, "  Tailscale is not installed with pacman (skipped).")
-		fmt.Fprintln(out)
-		return
-	}
-	fmt.Fprintln(out, "Do you also want to uninstall the Tailscale package and remove all")
-	fmt.Fprintln(out, "Tailscale state (/var/lib/tailscale)? If you use Tailscale for anything")
-	fmt.Fprintln(out, "else, press Enter to keep it.")
-	fmt.Fprint(out, "Uninstall the Tailscale package? [y/N]: ")
-	answer, _ := reader.ReadString('\n') // no answer (EOF) keeps the package
-	if strings.ToLower(strings.TrimSpace(answer)) != "y" {
-		fmt.Fprintf(out, "  %s✓ The Tailscale package is kept.%s\n\n", ansiGreen, ansiReset)
-		return
-	}
-	if runPrivileged("pacman", "-Rns", "--noconfirm", "tailscale") != nil {
-		sudo("pacman", "-R", "--noconfirm", "tailscale")
-	}
-	sudo("rm", "-rf", "/var/lib/tailscale")
-	fmt.Fprintf(out, "  %s✓ Tailscale uninstalled and /var/lib/tailscale removed.%s\n\n", ansiGreen, ansiReset)
-}
-
-// packageInstalled asks pacman whether a package is installed (a variable so
-// tests never run pacman).
-var packageInstalled = func(name string) bool {
-	return exec.Command("pacman", "-Qi", name).Run() == nil
 }
 
 // settingsFiles are the files Reset All and the uninstaller remove: the

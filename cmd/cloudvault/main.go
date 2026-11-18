@@ -223,7 +223,7 @@ func runDashboardMode(cfg *config.Config) {
 	}
 	switch info.Reason {
 	case "uninstall", "uninstall-delete-storage":
-		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", os.Stdin, os.Stdout)
+		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", os.Stdout)
 	}
 }
 
