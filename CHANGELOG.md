@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 - **Kernel-Enforced Symlink Containment via `os.Root` (`internal/storage/paths.go`, `internal/storage/storage.go`, `internal/api/raw.go`, `internal/api/media.go`)**:
   - Attached an `*os.Root` handle (`os.OpenRoot`) to `storage.Storage` and routed file opens, stats, reads, copies, and zip archiving through `*os.Root` (`Open`, `OpenFull`, `StatFull`, `LstatFull`), closing TOCTOU symlink race windows between `SafePath` validation and file access.
 
+### Changed
+- **First-run install prompt (`cmd/cloudvault/install.go`)**: option `[1]` (and the default) is now install for the current user (`~/.local/bin`), marked Recommended; system-wide install is `[2]`.
+
 ### Fixed
 - **Uninstall no longer touches system Tailscale (`internal/system/uninstall.go`)**: CloudVault uses an embedded tsnet node, so uninstall stopped calling `systemctl` on `tailscaled`, running the `tailscale` CLI, or offering to remove the pacman Tailscale package. It still deletes `~/.config/cloudvault-tsnet` with the other settings.
 - **Logout, Argon2id and `--password` follow-ups (`internal/auth/auth.go`, `internal/config/password.go`, `cmd/cloudvault/main.go`)**:

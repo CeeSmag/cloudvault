@@ -10,8 +10,8 @@ self-installer. VaultDrive is its desktop client.
 cloudvault
 ```
 
-- Started from outside your `PATH`, it offers to install itself (`/usr/local/bin` or `~/.local/bin`)
-  and to set up the `cloudvault` systemd service.
+- Started from outside your `PATH`, it offers to install itself (recommended: `~/.local/bin`, or
+  system-wide `/usr/local/bin` with the `cloudvault` systemd service).
 - On first launch, and after Reset All Settings, it asks for a master password before it serves
   any file.
 - The service and the tray always run the installed copy, `~/.local/lib/cloudvault/cloudvault`.

@@ -150,13 +150,13 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 		displayPath = "~" + strings.TrimPrefix(displayPath, homeDir)
 	}
 
-	line1 := fmt.Sprintf("  %s[1]%s Install system-wide (/usr/local/bin/cloudvault) %s[Recommended]%s",
+	line1 := fmt.Sprintf("  %s[1]%s Install for current user (~/.local/bin/cloudvault) %s[Recommended]%s",
 		ansiBold+colCyan, ansiReset, ansiBold+colNeonGreen, ansiReset)
-	line1Sub := "      Available to all users • Auto-starts on boot via systemd (requires sudo)"
+	line1Sub := "      No sudo required • User-level installation"
 
-	line2 := fmt.Sprintf("  %s[2]%s Install for current user only (~/.local/bin/cloudvault)",
+	line2 := fmt.Sprintf("  %s[2]%s Install system-wide (/usr/local/bin/cloudvault)",
 		ansiBold+colCyan, ansiReset)
-	line2Sub := "      No sudo required • User-level installation"
+	line2Sub := "      Available to all users • Auto-starts on boot via systemd (requires sudo)"
 
 	line3 := fmt.Sprintf("  %s[3]%s Run once without installing (Skip)",
 		ansiBold+colCyan, ansiReset)
@@ -203,6 +203,18 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 
 	switch strings.ToLower(input) {
 	case "1":
+		fmt.Printf("\n%s[Step 1/1] Installing CloudVault for current user to ~/.local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
+		installed := installToUserLocal(exePath, userBinTarget, isGitWorkspace)
+		if installed {
+			fmt.Printf("\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, userBinTarget, ansiReset)
+			fmt.Printf("%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
+			time.Sleep(2 * time.Second)
+		} else {
+			fmt.Println("\nUser installation could not be completed. Continuing to dashboard...")
+			time.Sleep(2 * time.Second)
+		}
+
+	case "2":
 		fmt.Printf("\n%s[Step 1/2] Installing CloudVault system-wide to /usr/local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
 		installed := installToSystemWide(exePath, systemBinTarget, isGitWorkspace)
 		if installed {
@@ -218,18 +230,6 @@ func promptSelfInstall(exePath, userBinTarget, systemBinTarget string) {
 			time.Sleep(2 * time.Second)
 		} else {
 			fmt.Println("\nSystem-wide installation could not be completed. Continuing to dashboard...")
-			time.Sleep(2 * time.Second)
-		}
-
-	case "2":
-		fmt.Printf("\n%s[Step 1/1] Installing CloudVault for current user to ~/.local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
-		installed := installToUserLocal(exePath, userBinTarget, isGitWorkspace)
-		if installed {
-			fmt.Printf("\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, userBinTarget, ansiReset)
-			fmt.Printf("%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
-			time.Sleep(2 * time.Second)
-		} else {
-			fmt.Println("\nUser installation could not be completed. Continuing to dashboard...")
 			time.Sleep(2 * time.Second)
 		}
 
