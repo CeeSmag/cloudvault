@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"cloudvault/internal/storage/junk"
 )
 
 // journalFileRel is where the persistent change journal lives, below the
@@ -62,7 +60,7 @@ func (s *Storage) journalPath(full string) (string, bool) {
 		return "", false
 	}
 	for _, seg := range segs {
-		if isTempName(seg) || junk.IsOSJunk(seg) {
+		if isTempName(seg) || s.IsOSJunk(seg) {
 			return "", false
 		}
 	}

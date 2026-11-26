@@ -3,8 +3,6 @@ package storage
 import (
 	"os"
 	"path/filepath"
-
-	"cloudvault/internal/storage/junk"
 )
 
 // StorageStats summarizes disk space, vault file counts, trash statistics, and the space uploads may still use.
@@ -39,7 +37,7 @@ func (s *Storage) VaultTotals() (totalBytes int64, fileCount, dirCount int) {
 		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
 			return filepath.SkipDir
 		}
-		if junk.IsOSJunk(info.Name()) {
+		if s.IsOSJunk(info.Name()) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}

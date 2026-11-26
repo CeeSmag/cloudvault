@@ -17,7 +17,6 @@ import (
 	"cloudvault/internal/dashboard/addons"
 	dashstore "cloudvault/internal/dashboard/store"
 	"cloudvault/internal/diag"
-	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
 	"cloudvault/internal/tray"
@@ -179,7 +178,6 @@ func applyFlagOverrides(cfg *config.Config, ignoreOSJunkGiven, webappGiven bool)
 	if ignoreOSJunkGiven {
 		cfg.IgnoreOSJunk = flagIgnoreOSJunk
 	}
-	junk.SetIgnoreOSJunk(cfg.IgnoreOSJunk)
 	if webappGiven {
 		cfg.WebappEnabled = flagWebapp
 	}

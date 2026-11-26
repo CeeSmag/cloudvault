@@ -16,7 +16,6 @@ import (
 
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
-	"cloudvault/internal/storage/junk"
 )
 
 func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +229,7 @@ func (s *Server) validateResumePreconditions(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 
-	if junk.IsOSJunk(active.Filename) {
+	if s.storage.IsOSJunk(active.Filename) {
 		s.dropUpload(active)
 		s.respondSkippedOnly(w, uploadID, []string{active.Filename})
 		return false

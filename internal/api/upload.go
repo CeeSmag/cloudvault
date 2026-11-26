@@ -16,7 +16,6 @@ import (
 
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
-	"cloudvault/internal/storage/junk"
 )
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +256,7 @@ func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
 
 	// Desktop junk (Thumbs.db, .DS_Store, ...) is read and dropped when the
 	// filter is on; the client is told it was skipped.
-	if junk.IsOSJunk(cleanFilename) {
+	if u.s.storage.IsOSJunk(cleanFilename) {
 		if _, err := io.Copy(io.Discard, part); err != nil {
 			u.cleanup()
 			u.s.failUpload(u.w, u.r, err)

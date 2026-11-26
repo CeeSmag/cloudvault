@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"cloudvault/internal/storage"
-	"cloudvault/internal/storage/junk"
 )
 
 // allEvents reads every event the journal still holds.
@@ -175,7 +174,7 @@ func TestJournal_UploadRecordsAddOrChange(t *testing.T) {
 
 func TestJournal_NeverRecordsTrashCacheTempOrJunk(t *testing.T) {
 	st, root := newTestStorage(t)
-	defer junk.SetIgnoreOSJunk(true)
+	defer st.SetIgnoreOSJunk(true)
 
 	quiet := func(name string, fn func()) {
 		t.Helper()
@@ -194,13 +193,13 @@ func TestJournal_NeverRecordsTrashCacheTempOrJunk(t *testing.T) {
 	})
 	quiet("junk file (filter on)", func() { must(t, st.CreateFile(bg, "/Thumbs.db", nil)); must(t, st.CreateFile(bg, "/._x", nil)) })
 
-	junk.SetIgnoreOSJunk(false)
+	st.SetIgnoreOSJunk(false)
 	wantEvents(t, eventsAfter(t, st, func() {
 		must(t, st.CreateFile(bg, "/Thumbs.db.keep", nil))
 		must(t, st.CreateFile(bg, "/.DS_Store", nil))
 	}),
 		"add /Thumbs.db.keep", "add /.DS_Store")
-	junk.SetIgnoreOSJunk(true)
+	st.SetIgnoreOSJunk(true)
 
 	// a rename into the unjournaled trash folder is a remove for the clients
 	must(t, st.CreateFile(bg, "/going.txt", []byte("g")))

@@ -14,7 +14,6 @@ import (
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
-	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/tailscale"
 )
 
@@ -500,7 +499,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(localapi.SettingsSnapshot{
 		StorageLimitMB:    s.storage.LimitBytes() >> 20,
 		DiskReserveMB:     s.storage.ReserveBytes() >> 20,
-		IgnoreOSJunk:      junk.GetIgnoreOSJunk(),
+		IgnoreOSJunk:      s.storage.GetIgnoreOSJunk(),
 		WebappEnabled:     s.config().WebappEnabled,
 		HardwareAccel:     config.NormalizeHardwareAccel(s.config().HardwareAccel),
 		UploadWorkers:     config.NormalizeUploadWorkers(s.config().UploadWorkers),

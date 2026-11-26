@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"cloudvault/internal/storage/junk"
 )
 
 // Mkdir creates a directory at relPath (and any necessary parent directories).
@@ -396,7 +394,7 @@ func (s *Storage) Search(startPath, query, mode string) ([]FileInfo, error) {
 		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
 			return filepath.SkipDir
 		}
-		if junk.IsOSJunk(info.Name()) {
+		if s.IsOSJunk(info.Name()) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}

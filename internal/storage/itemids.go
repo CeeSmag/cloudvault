@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"cloudvault/internal/storage/itemindex"
-	"cloudvault/internal/storage/junk"
 )
 
 // Every file and folder has a permanent ID (see ITEM_IDS_PLAN.md and package
@@ -214,7 +213,7 @@ func (s *Storage) indexLog(x *itemindex.Index, what string, err error) {
 func (s *Storage) walkOptions() itemindex.WalkOptions {
 	return itemindex.WalkOptions{
 		Skip: func(dir, name string) bool {
-			if isTempName(name) || junk.IsOSJunk(name) {
+			if isTempName(name) || s.IsOSJunk(name) {
 				return true
 			}
 			return filepath.Clean(dir) == s.rootDir && (name == ".trash" || name == ".cache")

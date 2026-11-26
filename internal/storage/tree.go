@@ -6,8 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-
-	"cloudvault/internal/storage/junk"
 )
 
 // TreeEntry is one item of a recursive listing.
@@ -83,7 +81,7 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 		ids := s.newDirIDs(dirFull)
 		for _, e := range entries {
 			name := e.Name()
-			if dirFull == s.rootDir && (name == ".trash" || name == ".cache") || isTempName(name) || junk.IsOSJunk(name) {
+			if dirFull == s.rootDir && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
 				continue
 			}
 			var sub []string

@@ -25,6 +25,7 @@ type Storage struct {
 	storageLimitMB int64 // 0 = Max Storage (see quota.go)
 	diskReserveMB  int64
 	trashTTLDays   int
+	junkFilter     junk.Filter
 	trashMu        sync.Mutex
 	// nsMu serialises every change to the folder tree that checks something
 	// and then acts on it (create, rename, move, copy commit, trash, restore,
@@ -85,7 +86,6 @@ func New(opts Options) (*Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open storage root: %w", err)
 	}
-	junk.SetIgnoreOSJunk(opts.IgnoreOSJunk)
 
 	st := &Storage{
 		root:           root,
@@ -96,6 +96,7 @@ func New(opts Options) (*Storage, error) {
 		trashTTLDays:   ttl,
 		journalOpts:    opts.Journal,
 	}
+	st.junkFilter.SetEnabled(opts.IgnoreOSJunk)
 	st.use.dirty = make(chan struct{}, 1)
 	st.journal.Store(NewJournal(opts.Journal))
 	return st, nil
@@ -140,11 +141,16 @@ func (s *Storage) ToRelPath(fullPath string) string {
 }
 
 func (s *Storage) SetIgnoreOSJunk(v bool) {
-	junk.SetIgnoreOSJunk(v)
+	s.junkFilter.SetEnabled(v)
 }
 
 func (s *Storage) GetIgnoreOSJunk() bool {
-	return junk.GetIgnoreOSJunk()
+	return s.junkFilter.Enabled()
+}
+
+// IsOSJunk reports whether name is filtered as OS metadata junk for this vault.
+func (s *Storage) IsOSJunk(name string) bool {
+	return s.junkFilter.IsOSJunk(name)
 }
 
 // ResolveMimeType determines the MIME type from a file name or extension.
@@ -271,7 +277,7 @@ func (s *Storage) fileInfoFull(fullPath, relPath string, includeItemCount bool) 
 		if includeItemCount {
 			if entries, err := os.ReadDir(fullPath); err == nil {
 				for _, e := range entries {
-					if e.Name() != ".trash" && e.Name() != ".cache" && !junk.IsOSJunk(e.Name()) {
+					if e.Name() != ".trash" && e.Name() != ".cache" && !s.IsOSJunk(e.Name()) {
 						itemCount++
 					}
 				}
@@ -351,7 +357,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		if isTempName(entry.Name()) {
 			continue
 		}
-		if junk.IsOSJunk(entry.Name()) {
+		if s.IsOSJunk(entry.Name()) {
 			continue
 		}
 

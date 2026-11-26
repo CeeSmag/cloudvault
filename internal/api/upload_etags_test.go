@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"cloudvault/internal/storage"
-	"cloudvault/internal/storage/junk"
 )
 
 // etagsOf returns the "etags" map of an upload answer; it must be a JSON
@@ -92,8 +91,7 @@ func TestUploadAnswerNamesTheETagOfEveryStoredFile(t *testing.T) {
 
 func TestUploadAnswerWithNothingStoredHasEmptyETags(t *testing.T) {
 	c := newIntegrityClient(t)
-	junk.SetIgnoreOSJunk(true) // after storage.New, which sets it from the options
-	t.Cleanup(func() { junk.SetIgnoreOSJunk(false) })
+	c.store.SetIgnoreOSJunk(true)
 
 	rec := c.upload([][2]string{{"path", "/pics"}}, "Thumbs.db", []byte("junk"), nil)
 	expectCode(t, rec, http.StatusOK, "")

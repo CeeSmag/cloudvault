@@ -8,8 +8,6 @@ import (
 	"sort"
 	"sync"
 	"time"
-
-	"cloudvault/internal/storage/junk"
 )
 
 // Files can also be put into or taken out of the storage folder on the machine
@@ -389,7 +387,7 @@ func (s *Storage) rescanDir(ctx context.Context, dir string, rd *rescanRound) (e
 				}
 			}
 			name := e.Name()
-			if dir == "/" && (name == ".trash" || name == ".cache") || isTempName(name) || junk.IsOSJunk(name) {
+			if dir == "/" && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
 				continue
 			}
 			info, err := os.Stat(filepath.Join(full, name))

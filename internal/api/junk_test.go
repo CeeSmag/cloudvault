@@ -6,15 +6,12 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
-
-	"cloudvault/internal/storage/junk"
 )
 
-// withJunkFilter turns the ignore_os_junk setting on for one test.
-func withJunkFilter(t *testing.T, on bool) {
+// withJunkFilter turns the ignore_os_junk setting on for one test server.
+func withJunkFilter(t *testing.T, c *integrityClient, on bool) {
 	t.Helper()
-	junk.SetIgnoreOSJunk(on)
-	t.Cleanup(func() { junk.SetIgnoreOSJunk(false) })
+	c.store.SetIgnoreOSJunk(on)
 }
 
 func stringsOf(t *testing.T, v any) []string {
@@ -51,7 +48,7 @@ func (c *integrityClient) uploadFiles(fields [][2]string, files [][2]string, hea
 
 func TestUploadedJunkIsDiscardedAndReportedWhenFilterIsOn(t *testing.T) {
 	c := newIntegrityClient(t)
-	withJunkFilter(t, true)
+	withJunkFilter(t, c, true)
 
 	// a request with only junk
 	rec := c.upload([][2]string{{"path", "/pics"}}, "Thumbs.db", []byte("junk"), nil)
@@ -83,7 +80,7 @@ func TestUploadedJunkIsDiscardedAndReportedWhenFilterIsOn(t *testing.T) {
 
 func TestResumableUploadOfJunkIsSkippedWithoutSession(t *testing.T) {
 	c := newIntegrityClient(t)
-	withJunkFilter(t, true)
+	withJunkFilter(t, c, true)
 
 	id := "junk-session-1"
 	rec := c.upload([][2]string{{"path", "/pics"}}, ".DS_Store", []byte("0123"), map[string]string{"Upload-ID": id, "Upload-Length": "10"})
@@ -99,12 +96,12 @@ func TestResumableUploadOfJunkIsSkippedWithoutSession(t *testing.T) {
 // A session started while the filter was off, continued after it was switched on.
 func TestResumeOfJunkNamedSessionIsSkippedWhenFilterTurnsOn(t *testing.T) {
 	c := newIntegrityClient(t)
-	withJunkFilter(t, false)
+	withJunkFilter(t, c, false)
 
 	id := "junk-session-2"
 	expectCode(t, c.upload([][2]string{{"path", "/pics"}}, "Thumbs.db", []byte("0123"), map[string]string{"Upload-ID": id, "Upload-Length": "10"}), http.StatusAccepted, "")
 
-	junk.SetIgnoreOSJunk(true)
+	c.store.SetIgnoreOSJunk(true)
 	rec := c.chunk(id, 4, []byte("456789"), nil)
 	expectCode(t, rec, http.StatusOK, "")
 	if !slices.Equal(stringsOf(t, decode(t, rec)["skipped"]), []string{"Thumbs.db"}) {
@@ -117,7 +114,7 @@ func TestResumeOfJunkNamedSessionIsSkippedWhenFilterTurnsOn(t *testing.T) {
 
 func TestJunkIsStoredNormallyWhenFilterIsOff(t *testing.T) {
 	c := newIntegrityClient(t)
-	withJunkFilter(t, false)
+	withJunkFilter(t, c, false)
 
 	rec := c.upload([][2]string{{"path", "/pics"}}, "Thumbs.db", []byte("junk"), nil)
 	expectCode(t, rec, http.StatusOK, "")
@@ -157,11 +154,11 @@ func TestPingAnnouncesJunkFilterOnlyWhileItIsOn(t *testing.T) {
 	has := func() bool {
 		return slices.Contains(stringsOf(t, pingResponse(t, c)["features"]), "os-junk-filter")
 	}
-	withJunkFilter(t, false)
+	withJunkFilter(t, c, false)
 	if has() {
 		t.Fatal("os-junk-filter announced while ignore_os_junk is off")
 	}
-	junk.SetIgnoreOSJunk(true)
+	c.store.SetIgnoreOSJunk(true)
 	if !has() {
 		t.Fatal("os-junk-filter not announced while ignore_os_junk is on")
 	}

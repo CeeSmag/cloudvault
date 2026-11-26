@@ -14,19 +14,22 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"cloudvault/internal/storage"
 )
 
 type integrityClient struct {
 	t       *testing.T
 	handler http.Handler
+	store   *storage.Storage
 	token   string
 	root    string
 }
 
 func newIntegrityClient(t *testing.T) *integrityClient {
 	t.Helper()
-	_, handler, pass, root := setupTestServer(t)
-	return &integrityClient{t: t, handler: handler, token: loginAndGetToken(t, handler, pass), root: root}
+	_, store, handler, pass, root := setupTestServerWith(t, storage.Options{})
+	return &integrityClient{t: t, handler: handler, store: store, token: loginAndGetToken(t, handler, pass), root: root}
 }
 
 func (c *integrityClient) do(method, target string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
