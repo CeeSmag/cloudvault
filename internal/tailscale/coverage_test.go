@@ -26,7 +26,7 @@ func TestTailscale_StatusHostMeshAndRemoteActions(t *testing.T) {
 			t.Fatalf("empty loginMethodText for %q", m)
 		}
 	}
-	if maskKey("") != "" || maskKey("short") != "*****" || !strings.HasPrefix(maskKey("tskey-auth-1234567890"), "tskey-au") {
+	if maskKey("") != "" || maskKey("short") != "*****" || !strings.HasPrefix(maskKey("tskey-auth-abcdefgh1234"), "tskey-au") {
 		t.Fatal("maskKey mismatch")
 	}
 
@@ -86,7 +86,7 @@ func TestTailscale_StatusHostMeshAndRemoteActions(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.ListenAddr = listen
 	cfg.TailscaleEnabled = true
-	cfg.TailscaleAuthKey = "tskey-auth-1234567890"
+	cfg.TailscaleAuthKey = "tskey-auth-abcdefgh1234"
 	if err := config.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}

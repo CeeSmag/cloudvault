@@ -12,6 +12,7 @@ tags = ["secret", "tailscale"]
 regexTarget = "match"
 regexes = [
   '''tskey-auth-abcdefgh1234''',
+  '''tskey-auth-1234567890''',
 ]
 
 [[rules]]
