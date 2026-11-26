@@ -1,0 +1,63 @@
+title = "CloudVault Gitleaks & Privacy Rules (RULES.md §5)"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cloudvault-tailscale-key"
+description = "Tailscale auth/API/client key"
+regex = '''tskey-(?:auth|api|client)-[A-Za-z0-9]{10,}'''
+tags = ["secret", "tailscale"]
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = [
+  '''tskey-auth-abcdefgh1234''',
+]
+
+[[rules]]
+id = "cloudvault-real-tailnet"
+description = "Real Tailscale tailnet domain committed (use example.ts.net per RULES.md §5)"
+regex = '''(?i)[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b'''
+tags = ["privacy", "tailscale"]
+[[rules.allowlists]]
+regexes = [
+  '''(?i)example\.ts\.net''',
+  '''(?i)tail[0-9a-f]+\.ts\.net''',
+  '''(?i)mock\.ts\.net''',
+  '''(?i)test\.ts\.net''',
+]
+
+[[rules]]
+id = "cloudvault-real-config-file"
+description = "Committed CloudVault config file with password hash"
+path = '''(?i)(^|/)couldvault-config\.json$'''
+tags = ["secret", "config"]
+
+[[allowlists]]
+description = "Allow documentation examples, test fixtures, build outputs, and lockfiles"
+paths = [
+  '''web/package-lock\.json''',
+  '''web/node_modules/''',
+  '''cmd/cloudvault/ui/dist/''',
+  '''go\.sum''',
+  '''coverage/''',
+  '''web/reports/''',
+]
+regexes = [
+  '''192\.0\.2\.\d{1,3}''',
+  '''user@example\.com''',
+  '''test-password''',
+  '''correct-master-password''',
+]
+
+[[allowlists]]
+description = "Synthetic example token and Idempotency-Key headers in docs/client-api.md"
+condition = "AND"
+paths = [
+  '''docs/client-api\.md''',
+]
+regexTarget = "line"
+regexes = [
+  '''"token":\s*"[A-Za-z0-9+/=_-]+"''',
+  '''Idempotency-Key:\s*[A-Za-z0-9_-]+''',
+]

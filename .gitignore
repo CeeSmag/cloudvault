@@ -52,4 +52,10 @@ web/test-results/
 web/playwright-report/
 web/blob-report/
 web/.playwright/
+web/.features-gen/
+
+# QA, coverage and mutation reports
+web/reports/
+web/.stryker-tmp/
+qa-reports/
 

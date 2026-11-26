@@ -1,0 +1,63 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - gocyclo
+    - gocognit
+    - gosec
+    - govet
+    - misspell
+    - staticcheck
+    - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        - -QF*
+        - -ST1000
+        - -ST1020
+        - -ST1021
+        - -ST1022
+    gocyclo:
+      min-complexity: 40
+    gocognit:
+      min-complexity: 95
+    gosec:
+      excludes:
+        - G104 # Intentional best-effort closes/writes documented per RULES.md
+        - G114 # Server timeouts configured on http.Server where applicable
+        - G115 # Bounded size/mode integer conversions
+        - G124 # LAN HTTP cookies set Secure dynamically from request TLS state
+        - G204 # Controlled ffmpeg/systemctl/ufw subprocess invocations
+        - G301 # Standard 0755 storage directory permissions
+        - G302 # Standard 0644 storage file permissions
+        - G304 # Storage opens are sandboxed through os.Root (RESOLVE_BENEATH)
+        - G306 # Config/storage write permissions are verified by tests
+        - G702 # Controlled subprocess taint analysis false positives
+        - G703 # Path traversal guarded by SafePath + os.Root (RESOLVE_BENEATH)
+        - G705 # API responses carry strict CSP and Content-Type headers
+        - G710 # Controlled file/log outputs
+  exclusions:
+    paths:
+      - web/node_modules
+    rules:
+      - path: internal/api/fs\.go
+        linters:
+          - gocyclo
+        text: dispatchFSAPI
+      - path: _test\.go
+        linters:
+          - gocyclo
+          - gocognit
+          - gosec
+          - bodyclose
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
