@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
 import { useToastStore } from '../stores/toast'
-import { collectDropped } from '../utils/uploadSources'
+import { useFileDropZone } from '../composables/useFileDropZone'
+import { useExplorerShortcuts } from '../composables/useExplorerShortcuts'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
 import FileListItem from '../components/files/FileListItem.vue'
@@ -72,7 +73,15 @@ const fileUploadInput = ref<HTMLInputElement | null>(null)
 const folderUploadInput = ref<HTMLInputElement | null>(null)
 
 // Drag and drop state
-const isDragging = ref(false)
+const {
+  isDragging,
+  handleDragEnter,
+  handleDragOver,
+  handleDragLeave,
+  handleDrop
+} = useFileDropZone(({ sources, emptyDirs }) => {
+  uploadStore.enqueueSources(sources, fileStore.currentPath, emptyDirs)
+})
 
 // The open folder comes from the URL (#/?path=...), so refresh, Back/Forward
 // and deep links all land in the right place.
@@ -82,24 +91,13 @@ watch(
   { immediate: true }
 )
 
-onMounted(() => {
-  window.addEventListener('keydown', handleGlobalKeydown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleGlobalKeydown)
-})
-
-function handleGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+useExplorerShortcuts({
+  onEscape: () => {
     fileStore.clearSelection()
     contextMenu.value.visible = false
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key === 'a' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
-    e.preventDefault()
-    fileStore.selectAll()
-  }
-}
+  },
+  onSelectAll: () => fileStore.selectAll()
+})
 
 function ariaSort(key: string): 'ascending' | 'descending' | 'none' {
   if (fileStore.sortKey !== key) return 'none'
@@ -182,47 +180,6 @@ function handlePreview(item: FileItem) {
     return
   }
   previewingItem.value = item
-}
-
-/** True for a drag that carries files (not selected text or a link). */
-function hasFiles(e: DragEvent): boolean {
-  const types = e.dataTransfer?.types
-  return !!types && Array.from(types).includes('Files')
-}
-
-// dragenter/dragleave also fire while the pointer crosses rows inside the
-// page, so they are counted: the overlay only disappears once the drag has
-// really left the window (it used to flicker over every row).
-let dragDepth = 0
-
-function handleDragEnter(e: DragEvent) {
-  if (!hasFiles(e)) return
-  dragDepth++
-  isDragging.value = true
-}
-
-function handleDragOver(e: DragEvent) {
-  if (!hasFiles(e)) return
-  e.preventDefault()
-  isDragging.value = true
-}
-
-function handleDragLeave(e: DragEvent) {
-  if (!hasFiles(e)) return
-  dragDepth = Math.max(0, dragDepth - 1)
-  if (dragDepth === 0) isDragging.value = false
-}
-
-async function handleDrop(e: DragEvent) {
-  e.preventDefault()
-  dragDepth = 0
-  isDragging.value = false
-  if (!e.dataTransfer) return
-  // Dropped folders are walked so their subfolders are kept.
-  const { sources, emptyDirs } = await collectDropped(e.dataTransfer)
-  if (sources.length || emptyDirs.length) {
-    uploadStore.enqueueSources(sources, fileStore.currentPath, emptyDirs)
-  }
 }
 
 async function handlePaste() {

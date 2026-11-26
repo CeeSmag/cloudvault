@@ -1,10 +1,11 @@
-import { defineStore } from 'pinia'
+import { defineStore, storeToRefs } from 'pinia'
 import { ref, computed } from 'vue'
 import { api } from '../api/client'
 import type { FileItem, ViewMode, SortKey, SortOrder } from '../types'
 import { getFileCategory } from '../utils'
 import { errorMessage } from '@/utils'
 import { router } from '../router'
+import { useSelectionStore } from './selection'
 import { useSystemStore } from './system'
 
 /** Canonical folder path: leading slash, no duplicate or trailing slashes. */
@@ -16,10 +17,11 @@ export function normalizePath(p: unknown): string {
 }
 
 export const useFileStore = defineStore('files', () => {
+  const selection = useSelectionStore()
+  const { selectedPaths, selectedCount, clipboard } = storeToRefs(selection)
+
   const currentPath = ref<string>('/')
   const rawItems = ref<FileItem[]>([])
-  const selectedPaths = ref<Set<string>>(new Set())
-  const lastSelectedPath = ref<string | null>(null)
   const searchQuery = ref<string>('')
   const isLoading = ref<boolean>(false)
   const error = ref<string | null>(null)
@@ -28,12 +30,6 @@ export const useFileStore = defineStore('files', () => {
   const viewMode = ref<ViewMode>((localStorage.getItem('cloudvault_view_mode') as ViewMode) || 'list')
   const sortKey = ref<SortKey>((localStorage.getItem('cloudvault_sort_key') as SortKey) || 'name')
   const sortOrder = ref<SortOrder>((localStorage.getItem('cloudvault_sort_order') as SortOrder) || 'asc')
-
-  // Clipboard
-  const clipboard = ref<{ op: 'copy' | 'cut' | null; paths: string[] }>({
-    op: null,
-    paths: []
-  })
 
   // Preview state
   const previewItem = ref<FileItem | null>(null)
@@ -90,7 +86,6 @@ export const useFileStore = defineStore('files', () => {
     return list
   })
 
-  const selectedCount = computed(() => selectedPaths.value.size)
   const isAllSelected = computed(
     () => sortedItems.value.length > 0 && selectedPaths.value.size === sortedItems.value.length
   )
@@ -117,8 +112,7 @@ export const useFileStore = defineStore('files', () => {
     const seq = ++loadSeq
     isLoading.value = true
     error.value = null
-    selectedPaths.value.clear()
-    lastSelectedPath.value = null
+    selection.clearSelection()
     if (path !== currentPath.value) {
       searchQuery.value = ''
       isServerSearching.value = false
@@ -209,120 +203,55 @@ export const useFileStore = defineStore('files', () => {
   }
 
   function toggleSelect(path: string, event?: MouseEvent) {
-    if (event?.shiftKey && lastSelectedPath.value) {
-      // Range selection
-      const items = sortedItems.value
-      const lastIdx = items.findIndex((i) => i.path === lastSelectedPath.value)
-      const currentIdx = items.findIndex((i) => i.path === path)
-
-      if (lastIdx !== -1 && currentIdx !== -1) {
-        const start = Math.min(lastIdx, currentIdx)
-        const end = Math.max(lastIdx, currentIdx)
-        for (let i = start; i <= end; i++) {
-          selectedPaths.value.add(items[i].path)
-        }
-        lastSelectedPath.value = path
-        return
-      }
-    }
-
-    if (event?.ctrlKey || event?.metaKey) {
-      // Toggle single
-      if (selectedPaths.value.has(path)) {
-        selectedPaths.value.delete(path)
-      } else {
-        selectedPaths.value.add(path)
-        lastSelectedPath.value = path
-      }
-      return
-    }
-
-    // Normal click toggle
-    if (selectedPaths.value.has(path)) {
-      selectedPaths.value.delete(path)
-    } else {
-      selectedPaths.value.add(path)
-      lastSelectedPath.value = path
-    }
+    selection.toggleSelect(path, sortedItems.value, event)
   }
 
   function selectSingle(path: string) {
-    selectedPaths.value.clear()
-    selectedPaths.value.add(path)
-    lastSelectedPath.value = path
+    selection.selectSingle(path)
   }
 
   function selectAll() {
-    if (isAllSelected.value) {
-      selectedPaths.value.clear()
-    } else {
-      sortedItems.value.forEach((item) => selectedPaths.value.add(item.path))
-    }
+    selection.selectAll(sortedItems.value)
   }
 
   function clearSelection() {
-    selectedPaths.value.clear()
-    lastSelectedPath.value = null
+    selection.clearSelection()
   }
 
   // Single-item clipboard & file operations (used by context menu without requiring item selection)
   function copyItem(item: FileItem) {
-    clipboard.value = {
-      op: 'copy',
-      paths: [item.path]
-    }
+    selection.setClipboard('copy', [item.path])
   }
 
   function cutItem(item: FileItem) {
-    clipboard.value = {
-      op: 'cut',
-      paths: [item.path]
-    }
+    selection.setClipboard('cut', [item.path])
   }
 
   function downloadItem(item: FileItem) {
     if (!item.is_dir) {
-      const a = document.createElement('a')
-      a.href = api.getDownloadUrl(item.path)
-      a.download = item.name
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
+      triggerDownload(api.getDownloadUrl(item.path), item.name)
     } else {
-      const archiveUrl = api.getArchiveDownloadUrl([item.path])
-      const a = document.createElement('a')
-      a.href = archiveUrl
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
+      triggerDownload(api.getArchiveDownloadUrl([item.path]))
     }
   }
 
   async function deleteItem(path: string) {
     await api.moveToTrash(path)
-    selectedPaths.value.delete(path)
+    selection.removeSelected(path)
     await refresh()
   }
 
   // Clipboard operations
   function copySelected() {
-    if (selectedPaths.value.size === 0) return
-    clipboard.value = {
-      op: 'copy',
-      paths: Array.from(selectedPaths.value)
-    }
+    selection.copySelected()
   }
 
   function cutSelected() {
-    if (selectedPaths.value.size === 0) return
-    clipboard.value = {
-      op: 'cut',
-      paths: Array.from(selectedPaths.value)
-    }
+    selection.cutSelected()
   }
 
   function clearClipboard() {
-    clipboard.value = { op: null, paths: [] }
+    selection.clearClipboard()
   }
 
   async function pasteClipboard(destPath: string = currentPath.value, overwrite?: boolean) {
@@ -337,7 +266,7 @@ export const useFileStore = defineStore('files', () => {
           : await api.moveItems(paths, destPath)
       if (res.failed && res.failed.length > 0) {
         const failedPaths = new Set(res.failed.map((f) => f.path))
-        clipboard.value.paths = clipboard.value.paths.filter((p) => failedPaths.has(p))
+        selection.retainClipboardPaths(failedPaths)
         if (res.failed.length === paths.length) {
           const err = Object.assign(
             new Error(res.failed[0].error || 'Destination item already exists'),
@@ -346,7 +275,7 @@ export const useFileStore = defineStore('files', () => {
           throw err
         }
       } else {
-        clipboard.value = { op: null, paths: [] }
+        selection.clearClipboard()
       }
     }
     await refresh()

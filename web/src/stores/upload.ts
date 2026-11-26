@@ -14,6 +14,14 @@ import {
   topFolder,
   uniqueName
 } from '@/utils/uploadSources'
+import {
+  type UploadRoom,
+  DEFAULT_BATCH_LIMITS,
+  computeSmoothedSpeed,
+  computeEtaSeconds,
+  formatNoRoomMessage,
+  collectBatchCandidates
+} from '@/utils/uploadMetrics'
 import { normalizePath } from './files'
 
 export const useUploadStore = defineStore('upload', () => {
@@ -70,16 +78,8 @@ export const useUploadStore = defineStore('upload', () => {
       const timeDelta = (now - lastTimestamp) / 1000
       if (timeDelta > 0.5) {
         const bytesDelta = sentBytes.value - lastBytesTransferred
-        const currentSpeed = Math.max(0, bytesDelta / timeDelta)
-        // Exponential moving average for smooth display
-        speed.value = Math.round(speed.value * 0.4 + currentSpeed * 0.6)
-
-        const remaining = totalBytes.value - sentBytes.value
-        if (speed.value > 0) {
-          eta.value = Math.max(0, Math.round(remaining / speed.value))
-        } else {
-          eta.value = 0
-        }
+        speed.value = computeSmoothedSpeed(speed.value, bytesDelta, timeDelta)
+        eta.value = computeEtaSeconds(totalBytes.value - sentBytes.value, speed.value)
 
         lastBytesTransferred = sentBytes.value
         lastTimestamp = now
@@ -94,12 +94,6 @@ export const useUploadStore = defineStore('upload', () => {
     }
     speed.value = 0
     eta.value = 0
-  }
-
-  interface UploadRoom {
-    available: number
-    reserve: number
-    limit: number
   }
 
   /**
@@ -118,20 +112,6 @@ export const useUploadStore = defineStore('upload', () => {
       reserve: stats?.disk_reserve_bytes ?? 0,
       limit: stats?.storage_mode === 'limit' ? stats.storage_limit_bytes : 0
     }
-  }
-
-  function noRoomMessage(size: number, room: UploadRoom) {
-    if (room.limit > 0 && room.available === 0) {
-      return `Storage is full: the ${formatBytes(room.limit)} storage limit is reached. Delete files or empty the trash.`
-    }
-    const base = `Not enough space (${formatBytes(size)}): only ${formatBytes(room.available)} is left`
-    if (room.limit > 0) {
-      return `${base} under the ${formatBytes(room.limit)} storage limit`
-    }
-    if (room.reserve > 0) {
-      return `${base} on the server, after the ${formatBytes(room.reserve)} kept for the system`
-    }
-    return `${base} on the server`
   }
 
   /** Files from a file/folder picker (folders keep their structure). */
@@ -235,7 +215,7 @@ export const useUploadStore = defineStore('upload', () => {
       // A file the server cannot store fails here, before a byte is sent.
       if (room.available >= 0 && s.file.size > room.available) {
         task.status = 'failed'
-        task.error = noRoomMessage(s.file.size, room)
+        task.error = formatNoRoomMessage(s.file.size, room)
       }
       newTasks.push(task)
     }
@@ -261,9 +241,6 @@ export const useUploadStore = defineStore('upload', () => {
 
   // Parallel workers; small files for the same folder share one request.
   const DEFAULT_PARALLEL = 4
-  const BATCH_MAX_FILES = 25
-  const BATCH_SMALL_FILE = 2 * 1024 * 1024
-  const BATCH_MAX_BYTES = 8 * 1024 * 1024
 
   const maxParallel = computed(() => {
     const system = useSystemStore()
@@ -328,17 +305,15 @@ export const useUploadStore = defineStore('upload', () => {
       }
 
       const tasks = [first]
-      if (first.totalBytes <= BATCH_SMALL_FILE) {
-        const names = existingNamesFor(first.path)
-        let bytes = first.totalBytes
-        for (const t of queue.value) {
-          if (tasks.length >= BATCH_MAX_FILES) break
-          if (t.status !== 'pending' || t.path !== first.path || t.totalBytes > BATCH_SMALL_FILE) continue
-          if (names.has(t.name.toLowerCase()) || bytes + t.totalBytes > BATCH_MAX_BYTES) continue
-          t.status = 'uploading'
-          tasks.push(t)
-          bytes += t.totalBytes
-        }
+      const extra = collectBatchCandidates(
+        queue.value,
+        first,
+        new Set(existingNamesFor(first.path).keys()),
+        DEFAULT_BATCH_LIMITS
+      )
+      for (const t of extra) {
+        t.status = 'uploading'
+        tasks.push(t)
       }
       return { tasks, mode }
     }
