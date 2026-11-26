@@ -1,4 +1,4 @@
-package storage
+package journal
 
 import (
 	"bufio"
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Change operations carried by ChangeEvent.Op.
+// Change operations carried by Event.Op.
 const (
 	OpAdd    = "add"
 	OpChange = "change"
@@ -26,23 +26,23 @@ const (
 	OpRename = "rename"
 )
 
-// Defaults of the change journal (see JournalOptions).
+// Defaults of the change journal (see Options).
 const (
-	DefaultJournalRing         = 50000
-	DefaultJournalMaxFileBytes = 16 << 20
-	DefaultJournalFlush        = 100 * time.Millisecond
+	DefaultRing         = 50000
+	DefaultMaxFileBytes = 16 << 20
+	DefaultFlush        = 100 * time.Millisecond
 
-	journalVersion = 1
-	// MaxJournalWaiters is how many requests may wait for news at once.
-	MaxJournalWaiters = 64
+	formatVersion = 1
+	// MaxWaiters is how many requests may wait for news at once.
+	MaxWaiters = 64
 )
 
-// ErrJournalLocked means another process holds the journal file.
-var ErrJournalLocked = errors.New("change journal is in use by another process")
+// ErrLocked means another process holds the journal file.
+var ErrLocked = errors.New("change journal is in use by another process")
 
-// ChangeEvent is one entry of the change journal: something that changed in
+// Event is one entry of the change journal: something that changed in
 // the storage folder, spelled the way the API spells paths.
-type ChangeEvent struct {
+type Event struct {
 	Seq     int64  `json:"seq"`
 	Op      string `json:"op"`
 	Path    string `json:"path"`
@@ -65,8 +65,8 @@ type ChangeEvent struct {
 	Origin string `json:"origin,omitempty"`
 }
 
-// JournalOptions tunes the journal; zero values mean the defaults.
-type JournalOptions struct {
+// Options tunes the journal; zero values mean the defaults.
+type Options struct {
 	// RingSize is how many of the latest events are kept (memory and file).
 	RingSize int
 	// MaxFileBytes is the size at which the file is compacted down to the
@@ -77,33 +77,33 @@ type JournalOptions struct {
 	FlushInterval time.Duration
 }
 
-func (o JournalOptions) withDefaults() JournalOptions {
+func (o Options) withDefaults() Options {
 	if o.RingSize <= 0 {
-		o.RingSize = DefaultJournalRing
+		o.RingSize = DefaultRing
 	}
 	if o.MaxFileBytes <= 0 {
-		o.MaxFileBytes = DefaultJournalMaxFileBytes
+		o.MaxFileBytes = DefaultMaxFileBytes
 	}
 	if o.FlushInterval <= 0 {
-		o.FlushInterval = DefaultJournalFlush
+		o.FlushInterval = DefaultFlush
 	}
 	return o
 }
 
-// Journal numbers changes and keeps the latest ones in a ring. Persisted
+// Log numbers changes and keeps the latest ones in a ring. Persisted
 // (OpenJournalFile), it also appends them to a file that is fsynced in
 // batches, so the numbers and the epoch survive a restart.
 //
 // Recording never touches the disk: the event is stored in memory and queued,
 // and a background writer appends the queue to the file. No lock is held
 // across disk I/O.
-type Journal struct {
-	opts JournalOptions
+type Log struct {
+	opts Options
 
 	mu      sync.Mutex
 	epoch   string
 	seq     int64
-	ring    []ChangeEvent // circular; len(ring) <= opts.RingSize
+	ring    []Event       // circular; len(ring) <= opts.RingSize
 	start   int           // index of the oldest event once the ring is full
 	changed chan struct{} // closed (and replaced) whenever an event is appended
 	pending []byte        // encoded lines not yet written to the file
@@ -115,14 +115,14 @@ type Journal struct {
 
 func newEpoch() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error on supported platforms
 	return hex.EncodeToString(b[:])
 }
 
-// NewJournal returns an empty in-memory journal with a new epoch.
-func NewJournal(opts JournalOptions) *Journal {
+// New returns an empty in-memory journal with a new epoch.
+func New(opts Options) *Log {
 	opts = opts.withDefaults()
-	return &Journal{opts: opts, epoch: newEpoch(), changed: make(chan struct{}), down: make(chan struct{})}
+	return &Log{opts: opts, epoch: newEpoch(), changed: make(chan struct{}), down: make(chan struct{})}
 }
 
 // WakeWaiters tells every request waiting for news (and every one that starts
@@ -130,20 +130,20 @@ func NewJournal(opts JournalOptions) *Journal {
 // down, so that a long-poll does not hold the shutdown for its whole wait; the
 // answer is the usual one (no events, the same epoch and seq) and the client
 // simply asks again. It changes nothing in the journal itself.
-func (j *Journal) WakeWaiters() { j.downMu.Do(func() { close(j.down) }) }
+func (j *Log) WakeWaiters() { j.downMu.Do(func() { close(j.down) }) }
 
 // ShuttingDown is closed once WakeWaiters was called.
-func (j *Journal) ShuttingDown() <-chan struct{} { return j.down }
+func (j *Log) ShuttingDown() <-chan struct{} { return j.down }
 
 // State returns the epoch and the latest sequence number.
-func (j *Journal) State() (epoch string, seq int64) {
+func (j *Log) State() (epoch string, seq int64) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.epoch, j.seq
 }
 
 // Append numbers ev and stores it. It returns the event with its seq.
-func (j *Journal) Append(ev ChangeEvent) ChangeEvent {
+func (j *Log) Append(ev Event) Event {
 	j.mu.Lock()
 	j.seq++
 	ev.Seq = j.seq
@@ -171,11 +171,11 @@ func encodeLine(v any) []byte {
 	return append(b, '\n')
 }
 
-// ReadResult is the answer of Journal.Read.
+// ReadResult is the answer of Log.Read.
 type ReadResult struct {
 	Epoch  string
 	Seq    int64
-	Events []ChangeEvent
+	Events []Event
 	// More says the limit cut the events short.
 	More bool
 	// Reset says the caller cannot continue from what it has: its epoch is not
@@ -195,10 +195,10 @@ type ReadResult struct {
 // bootstrap), at most limit of them. epoch is the one the caller last saw
 // ("" if unknown). Everything is read under one lock, so Wake cannot miss an
 // event that arrives after Events was taken.
-func (j *Journal) Read(since *int64, epoch string, limit int) ReadResult {
+func (j *Log) Read(since *int64, epoch string, limit int) ReadResult {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	res := ReadResult{Epoch: j.epoch, Seq: j.seq, Wake: j.changed, Events: []ChangeEvent{}}
+	res := ReadResult{Epoch: j.epoch, Seq: j.seq, Wake: j.changed, Events: []Event{}}
 	if since == nil {
 		return res
 	}
@@ -215,7 +215,7 @@ func (j *Journal) Read(since *int64, epoch string, limit int) ReadResult {
 	if limit > 0 && n > int64(limit) {
 		n, res.More = int64(limit), true
 	}
-	res.Events = make([]ChangeEvent, 0, n)
+	res.Events = make([]Event, 0, n)
 	for seq := *since + 1; seq < *since+1+n; seq++ {
 		// index of seq: the oldest event sits at start, and has seq oldest
 		idx := (j.start + int(seq-oldest)) % len(j.ring)
@@ -224,9 +224,9 @@ func (j *Journal) Read(since *int64, epoch string, limit int) ReadResult {
 	return res
 }
 
-// AcquireWaiter reserves one of the MaxJournalWaiters waiting places.
-func (j *Journal) AcquireWaiter() bool {
-	if j.waiters.Add(1) > MaxJournalWaiters {
+// AcquireWaiter reserves one of the MaxWaiters waiting places.
+func (j *Log) AcquireWaiter() bool {
+	if j.waiters.Add(1) > MaxWaiters {
 		j.waiters.Add(-1)
 		return false
 	}
@@ -234,14 +234,14 @@ func (j *Journal) AcquireWaiter() bool {
 }
 
 // WaitersNow is how many requests are waiting for news right now.
-func (j *Journal) WaitersNow() int { return int(j.waiters.Load()) }
+func (j *Log) WaitersNow() int { return int(j.waiters.Load()) }
 
 // ReleaseWaiter gives back a place taken by AcquireWaiter.
-func (j *Journal) ReleaseWaiter() { j.waiters.Add(-1) }
+func (j *Log) ReleaseWaiter() { j.waiters.Add(-1) }
 
 // snapshotLocked copies the ring, oldest first.
-func (j *Journal) snapshotLocked() []ChangeEvent {
-	out := make([]ChangeEvent, 0, len(j.ring))
+func (j *Log) snapshotLocked() []Event {
+	out := make([]Event, 0, len(j.ring))
 	for i := range j.ring {
 		out = append(out, j.ring[(j.start+i)%len(j.ring)])
 	}
@@ -272,16 +272,16 @@ type journalLine struct {
 	V      int    `json:"v,omitempty"`
 	Epoch  string `json:"epoch,omitempty"`
 	Closed bool   `json:"closed,omitempty"`
-	ChangeEvent
+	Event
 }
 
 func headerLine(epoch string) []byte {
-	return encodeLine(journalLine{V: journalVersion, Epoch: epoch})
+	return encodeLine(journalLine{V: formatVersion, Epoch: epoch})
 }
 
 type journalLoad struct {
 	epoch    string
-	events   []ChangeEvent
+	events   []Event
 	endOff   int64 // end of the last header/event line
 	clean    bool  // the last line is the closed marker
 	fileSize int64
@@ -314,7 +314,7 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 		}
 		switch {
 		case first:
-			if l.V != journalVersion || len(l.Epoch) != 32 {
+			if l.V != formatVersion || len(l.Epoch) != 32 {
 				return res, errors.New("change journal has no valid header")
 			}
 			res.epoch = l.Epoch
@@ -327,9 +327,9 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 			if n := len(res.events); n > 0 && l.Seq != res.events[n-1].Seq+1 {
 				return res, errors.New("change journal has a gap in its sequence")
 			}
-			res.events = append(res.events, l.ChangeEvent)
+			res.events = append(res.events, l.Event)
 			if len(res.events) > ring*2 {
-				res.events = append([]ChangeEvent(nil), res.events[len(res.events)-ring:]...)
+				res.events = append([]Event(nil), res.events[len(res.events)-ring:]...)
 			}
 			res.endOff = off
 			lastClosed = false
@@ -347,10 +347,23 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 	return res, nil
 }
 
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("opening directory for sync: %w", err)
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, syscall.ENOTSUP) {
+		return fmt.Errorf("syncing directory: %w", syncErr)
+	}
+	return closeErr
+}
+
 func lockFile(f *os.File) error {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return ErrJournalLocked
+			return ErrLocked
 		}
 		return fmt.Errorf("locking change journal: %w", err)
 	}
@@ -359,7 +372,7 @@ func lockFile(f *os.File) error {
 
 // rewriteJournal atomically replaces the file at path with a header and the
 // given events, and returns it open for appending and locked.
-func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, error) {
+func rewriteJournal(path, epoch string, events []Event) (*os.File, int64, error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -372,8 +385,8 @@ func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, 
 		buf.Write(encodeLine(ev))
 	}
 	fail := func(err error) (*os.File, int64, error) {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = tmp.Close()       // best-effort cleanup on write error
+		_ = os.Remove(tmpName) // best-effort cleanup on write error
 		return nil, 0, err
 	}
 	if _, err := tmp.Write(buf.Bytes()); err != nil {
@@ -386,14 +399,14 @@ func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, 
 		return fail(fmt.Errorf("syncing change journal: %w", err))
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // best-effort cleanup on close error
 		return nil, 0, fmt.Errorf("closing change journal: %w", err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // best-effort cleanup on rename error
 		return nil, 0, fmt.Errorf("replacing change journal: %w", err)
 	}
-	if err := SyncDir(dir); err != nil {
+	if err := syncDir(dir); err != nil {
 		return nil, 0, err
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0600)
@@ -401,7 +414,7 @@ func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, 
 		return nil, 0, fmt.Errorf("reopening change journal: %w", err)
 	}
 	if err := lockFile(f); err != nil {
-		_ = f.Close()
+		_ = f.Close() // releasing reopened handle after lock failure
 		return nil, 0, err
 	}
 	return f, int64(buf.Len()), nil
@@ -412,7 +425,7 @@ func rewriteJournal(path, epoch string, events []ChangeEvent) (*os.File, int64, 
 // (the process died, so events the clients saw may not have been written)
 // starts a new journal with a new epoch; otherwise the events and the epoch
 // are loaded. Call it before the first event is recorded.
-func (j *Journal) OpenJournalFile(path string) error {
+func (j *Log) OpenJournalFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("creating change journal folder: %w", err)
 	}
@@ -421,19 +434,19 @@ func (j *Journal) OpenJournalFile(path string) error {
 		return fmt.Errorf("opening change journal: %w", err)
 	}
 	if err := lockFile(f); err != nil {
-		_ = f.Close()
+		_ = f.Close() // releasing handle after lock failure
 		return err
 	}
 	st, statErr := f.Stat()
 	if statErr != nil {
-		_ = f.Close()
+		_ = f.Close() // releasing handle after stat failure
 		return fmt.Errorf("checking change journal: %w", statErr)
 	}
 	loaded, parseErr := parseJournal(io.NewSectionReader(f, 0, st.Size()), j.opts.RingSize)
 
 	var (
 		epoch   string
-		events  []ChangeEvent
+		events  []Event
 		size    int64
 		compact int64
 	)
@@ -447,7 +460,7 @@ func (j *Journal) OpenJournalFile(path string) error {
 		}
 		epoch = newEpoch()
 		nf, n, err := rewriteJournal(path, epoch, nil)
-		_ = f.Close()
+		_ = f.Close() // replaced by reopened file handle
 		if err != nil {
 			return err
 		}
@@ -456,7 +469,7 @@ func (j *Journal) OpenJournalFile(path string) error {
 	case loaded.fileSize > j.opts.MaxFileBytes:
 		epoch, events = loaded.epoch, loaded.events
 		nf, n, err := rewriteJournal(path, epoch, events)
-		_ = f.Close()
+		_ = f.Close() // replaced by compacted file handle
 		if err != nil {
 			return err
 		}
@@ -467,7 +480,7 @@ func (j *Journal) OpenJournalFile(path string) error {
 		// the file must not look as if it ended cleanly.
 		epoch, events = loaded.epoch, loaded.events
 		if err := f.Truncate(loaded.endOff); err != nil {
-			_ = f.Close()
+			_ = f.Close() // releasing handle after truncate failure
 			return fmt.Errorf("truncating change journal: %w", err)
 		}
 		size, compact = loaded.endOff, loaded.endOff
@@ -489,7 +502,7 @@ func (j *Journal) OpenJournalFile(path string) error {
 	return nil
 }
 
-func (j *Journal) flushLoop(jf *journalFile) {
+func (j *Log) flushLoop(jf *journalFile) {
 	defer close(jf.done)
 	t := time.NewTicker(j.opts.FlushInterval)
 	defer t.Stop()
@@ -506,7 +519,7 @@ func (j *Journal) flushLoop(jf *journalFile) {
 // flush appends the queued events to the file and fsyncs it; when the file has
 // outgrown its cap it is rewritten with just the ring instead. Only the writer
 // goroutine (and Close, once it has stopped) calls it.
-func (j *Journal) flush(jf *journalFile) {
+func (j *Log) flush(jf *journalFile) {
 	j.mu.Lock()
 	if len(j.pending) == 0 || jf.broken {
 		j.mu.Unlock()
@@ -514,7 +527,7 @@ func (j *Journal) flush(jf *journalFile) {
 	}
 	limit := max(j.opts.MaxFileBytes, 2*jf.compactedSize)
 	var buf []byte
-	var snap []ChangeEvent
+	var snap []Event
 	compact := jf.size+int64(len(j.pending)) > limit
 	if compact {
 		snap = j.snapshotLocked()
@@ -531,7 +544,7 @@ func (j *Journal) flush(jf *journalFile) {
 			jf.fail(err)
 			return
 		}
-		_ = jf.f.Close()
+		_ = jf.f.Close() // replaced by newly compacted handle
 		jf.f, jf.size, jf.compactedSize = nf, n, n
 		return
 	}
@@ -553,7 +566,7 @@ func (jf *journalFile) fail(err error) {
 
 // Close writes what is queued and the closed marker, and closes the file. The
 // journal keeps working in memory afterwards. A memory-only journal ignores it.
-func (j *Journal) Close() error {
+func (j *Log) Close() error {
 	j.mu.Lock()
 	jf := j.file
 	j.mu.Unlock()

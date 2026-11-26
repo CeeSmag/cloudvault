@@ -34,8 +34,6 @@ var idExempt = map[string]string{
 	"internal/storage/durable.go:SyncFile":                         "opens the file only to fsync it",
 	"internal/storage/durable.go:WriteFileAtomic":                  "writes manifests and sidecars; items are saved by Storage.WriteFile",
 	"internal/storage/durable.go:writeTemp":                        "hidden temp file; its callers tag it",
-	"internal/storage/journal.go:Journal.OpenJournalFile":          "the journal's own file in .cache/journal",
-	"internal/storage/journal.go:rewriteJournal":                   "the journal's own file in .cache/journal",
 	"internal/storage/replace.go:Storage.rename":                   "the single os.Rename wrapper; the callers handle IDs",
 	"internal/storage/replace.go:Storage.renameNoReplace":          "the single no-clobber rename wrapper; the callers handle IDs",
 	"internal/storage/replace.go:Storage.moveNew":                  "moveReplacing places the moved item",

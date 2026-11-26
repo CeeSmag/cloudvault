@@ -4,7 +4,39 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"cloudvault/internal/storage/journal"
 )
+
+// Change operations carried by ChangeEvent.Op.
+const (
+	OpAdd    = journal.OpAdd
+	OpChange = journal.OpChange
+	OpRemove = journal.OpRemove
+	OpRename = journal.OpRename
+)
+
+// Defaults of the change journal (see JournalOptions).
+const (
+	DefaultJournalRing         = journal.DefaultRing
+	DefaultJournalMaxFileBytes = journal.DefaultMaxFileBytes
+	DefaultJournalFlush        = journal.DefaultFlush
+	MaxJournalWaiters          = journal.MaxWaiters
+)
+
+// ErrJournalLocked means another process holds the journal file.
+var ErrJournalLocked = journal.ErrLocked
+
+// Aliases to the standalone internal/storage/journal package.
+type (
+	Journal        = journal.Log
+	ChangeEvent    = journal.Event
+	JournalOptions = journal.Options
+	ReadResult     = journal.ReadResult
+)
+
+// NewJournal returns an empty in-memory journal with a new epoch.
+func NewJournal(opts JournalOptions) *Journal { return journal.New(opts) }
 
 // journalFileRel is where the persistent change journal lives, below the
 // storage root. .cache is hidden from listings, left out of the storage

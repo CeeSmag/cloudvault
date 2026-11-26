@@ -47,8 +47,6 @@ var unjournaled = map[string]string{
 	"internal/api/media.go:writeAndServeThumbnail":                 "thumbnail cache in .cache",
 	"internal/api/media.go:Server.serveExternalThumb":              "thumbnail cache in .cache",
 	"internal/storage/durable.go:SyncFile":                         "opens the file only to fsync it, nothing changes",
-	"internal/storage/journal.go:Journal.OpenJournalFile":          "the journal's own file in .cache/journal",
-	"internal/storage/journal.go:rewriteJournal":                   "the journal's own file in .cache/journal",
 	"internal/storage/replace.go:Storage.rename":                   "the single os.Rename wrapper; the callers record",
 	"internal/storage/replace.go:Storage.renameNoReplace":          "the single no-clobber rename wrapper; the callers record",
 	"internal/storage/replace.go:Storage.moveNew":                  "the callers (moveReplacing) record the move",
