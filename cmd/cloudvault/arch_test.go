@@ -44,6 +44,16 @@ var outerAdapterPrefixes = []string{
 	"internal/install",
 }
 
+// forbiddenDirectDeps locks in adapter decoupling boundaries so removed
+// cross-adapter imports cannot creep back in.
+var forbiddenDirectDeps = map[string][]string{
+	"internal/dashboard":   {"internal/api", "internal/auth", "internal/config"},
+	"internal/diag":        {"internal/storage"},
+	"internal/system":      {"internal/auth", "internal/tailscale"},
+	"internal/media":       {"internal/api", "internal/storage", "internal/config", "internal/auth", "internal/diag"},
+	"internal/idempotency": {"internal/api", "internal/storage", "internal/config", "internal/auth", "internal/diag"},
+}
+
 func matchesPkgPrefix(rel string, prefixes []string) bool {
 	for _, p := range prefixes {
 		if rel == p || strings.HasPrefix(rel, p+"/") {
@@ -105,7 +115,9 @@ func TestArchitectureDAG(t *testing.T) {
 			if forbiddenPkgNames[f.Name.Name] {
 				t.Errorf("forbidden package name %q in %s (RULES.md §2)", f.Name.Name, path)
 			}
-			if !matchesPkgPrefix(relDir, innerDomainPrefixes) {
+			isInner := matchesPkgPrefix(relDir, innerDomainPrefixes)
+			disallowed := forbiddenDirectDeps[relDir]
+			if !isInner && len(disallowed) == 0 {
 				return nil
 			}
 			for _, imp := range f.Imports {
@@ -114,9 +126,12 @@ func TestArchitectureDAG(t *testing.T) {
 					continue
 				}
 				dep := strings.TrimPrefix(raw, modulePrefix)
-				if matchesPkgPrefix(dep, outerAdapterPrefixes) {
-					relFile, _ := filepath.Rel(root, path) // best effort for error reporting
+				relFile, _ := filepath.Rel(root, path) // best effort for error reporting
+				if isInner && matchesPkgPrefix(dep, outerAdapterPrefixes) {
 					t.Errorf("DAG violation (RULES.md §1): inner package %s (%s) imports outer package %s", relDir, relFile, dep)
+				}
+				if len(disallowed) > 0 && matchesPkgPrefix(dep, disallowed) {
+					t.Errorf("decoupling violation (RULES.md §1): %s (%s) must not import %s", relDir, relFile, dep)
 				}
 			}
 			return nil

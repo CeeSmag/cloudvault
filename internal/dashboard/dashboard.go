@@ -19,9 +19,6 @@ import (
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/panel"
 
-	"cloudvault/internal/api/localapi"
-	"cloudvault/internal/auth"
-	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
@@ -141,53 +138,12 @@ type Settings interface {
 
 // Deps are the services, and Read, which fills the snapshot on every poll.
 type Deps struct {
+	Version   string
 	Service   Service
 	Tailscale Tailscale
 	Diag      Diag
 	Settings  Settings
 	Read      func(context.Context) Snapshot
-}
-
-// Real wires the dashboard to the real system.
-func Real() Deps {
-	apiClient := localapi.NewClient(localapi.WithDebugLog(func(format string, args ...any) {
-		if diag.IsVerboseDebug() {
-			diag.LogDebug("IPC", format, args...)
-		}
-	}))
-	var sampler system.Sampler
-	center := diag.Center{API: apiClient}
-	settings := system.Settings{
-		Vault:             &system.VaultMeter{},
-		API:               apiClient,
-		ExtraCleanupPaths: []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()},
-	}
-	return Deps{
-		Service:   system.Service{},
-		Tailscale: tailscale.Remote{API: apiClient, OpenURL: system.OpenBrowser},
-		Diag:      &center,
-		Settings:  settings,
-		Read: func(ctx context.Context) Snapshot {
-			cfg := *config.LoadConfig()
-			svc := system.ReadServiceStateWith(ctx, cfg, apiClient)
-			ts := tailscale.ReadWith(ctx, cfg, apiClient)
-			remote := system.RemoteStatus{
-				Err:           ts.Err,
-				StalePassword: ts.StalePassword,
-				LoginPending:  ts.Service.LoginActive || ts.Service.AuthURL != "",
-				Connected:     ts.LoggedIn || ts.Mesh.Connected,
-				ServeActive:   ts.Mesh.ServeActive,
-			}
-			return Snapshot{
-				Host:      sampler.Sample(svc.Unit.PID),
-				Service:   svc,
-				Settings:  settings.ReadSettings(cfg),
-				Setup:     system.ReadSetup(cfg, svc, remote),
-				Tailscale: ts,
-				Diag:      center.Read(ctx, cfg),
-			}
-		},
-	}
 }
 
 // Config is the dashboard's configuration: st keeps the user's dashboard
@@ -202,7 +158,7 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Initial:   State{Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings},
 		Poll:      poll(deps),
 		Interval:  time.Second,
-		Header:    header,
+		Header:    header(deps.Version),
 		StartView: startView,
 		AltScroll: true,
 		OnUnboundKey: func(_ *Ctx, key string) string {
@@ -238,14 +194,19 @@ func poll(deps Deps) func(context.Context) (State, error) {
 }
 
 // header is the top line: version, host, OS, load and clock.
-func header(c *Ctx) []panel.Segment {
-	th, h := c.Theme(), c.State().Snap.Host
-	return []panel.Segment{
-		{Text: th.White.Render("CloudVault v" + config.Version), Prio: 100},
-		{Text: th.Cyan.Render(h.Hostname), Prio: 60},
-		{Text: th.Muted.Render(fmt.Sprintf("%s (%d Cores)", h.OSName, max(h.Cores, 1))), Prio: 20},
-		{Text: th.Muted.Render(fmt.Sprintf("Load: %.2f", h.Load1)), Prio: 40},
-		{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
+func header(version string) func(*Ctx) []panel.Segment {
+	if version == "" {
+		version = "dev"
+	}
+	return func(c *Ctx) []panel.Segment {
+		th, h := c.Theme(), c.State().Snap.Host
+		return []panel.Segment{
+			{Text: th.White.Render("CloudVault v" + version), Prio: 100},
+			{Text: th.Cyan.Render(h.Hostname), Prio: 60},
+			{Text: th.Muted.Render(fmt.Sprintf("%s (%d Cores)", h.OSName, max(h.Cores, 1))), Prio: 20},
+			{Text: th.Muted.Render(fmt.Sprintf("Load: %.2f", h.Load1)), Prio: 40},
+			{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
+		}
 	}
 }
 
