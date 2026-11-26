@@ -419,6 +419,15 @@ func (s *Storage) PurgeExpiredTrash() int {
 	return purgedCount
 }
 
+// TrashCount returns the number of items currently in the trash bin.
+func (s *Storage) TrashCount() (int, error) {
+	items, err := s.ListTrash()
+	if err != nil {
+		return 0, err
+	}
+	return len(items), nil
+}
+
 // StartTrashCleanerWorker runs initial purge and schedules hourly background cleanup.
 func (s *Storage) StartTrashCleanerWorker(stopCh <-chan struct{}) {
 	s.ReapDeleting()

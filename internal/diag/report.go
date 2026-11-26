@@ -22,15 +22,6 @@ import (
 	"cloudvault/internal/config"
 )
 
-// IsError reports whether the entry is an error.
-func (e LogEntry) IsError() bool { return e.Level == LevelError }
-
-// IsWarn reports whether the entry is a warning.
-func (e LogEntry) IsWarn() bool { return e.Level == LevelWarn }
-
-// IsInfo reports whether the entry is informational.
-func (e LogEntry) IsInfo() bool { return e.Level == LevelInfo }
-
 // JournalLine is one line of the service's journal.
 type JournalLine struct {
 	Level LogLevel // read from a [LEVEL] tag in the line; empty when it has none
