@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
-	"cloudvault/internal/storage"
+	"cloudvault/internal/media"
 )
 
 // testHome is the temporary home every test runs in.
@@ -81,7 +81,7 @@ func stubSystem(dir string) {
 	stopTray = func() {}
 	installTrayAutostart = func(string, string, int, int) error { return nil }
 	removeTrayAutostart = func(string) {}
-	detectDevices = func() []storage.TranscodeDevice { return nil }
+	detectDevices = func() []media.Device { return nil }
 	launchPause = func(time.Duration) {}
 	stopSettle = 0
 	startTiming.poll, startTiming.tries = time.Millisecond, 2

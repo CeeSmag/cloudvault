@@ -31,8 +31,6 @@ var idExempt = map[string]string{
 	"internal/storage/upload.go:Storage.DeleteUploadMeta":          "sidecar in .cache/uploads",
 	"internal/storage/upload.go:Storage.reconcileSpool":            "spool file in .cache/uploads",
 	"internal/storage/quota.go:Storage.RemoveSpool":                "spool file in .cache/uploads",
-	"internal/storage/media.go:GenerateExternalThumb":              "thumbnail cache in .cache",
-	"internal/storage/media.go:pdfThumb":                           "thumbnail cache in .cache",
 	"internal/storage/durable.go:SyncFile":                         "opens the file only to fsync it",
 	"internal/storage/durable.go:WriteFileAtomic":                  "writes manifests and sidecars; items are saved by Storage.WriteFile",
 	"internal/storage/durable.go:writeTemp":                        "hidden temp file; its callers tag it",

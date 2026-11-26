@@ -3,8 +3,6 @@ package storage_test
 import (
 	"bytes"
 	"errors"
-	"image"
-	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,20 +302,6 @@ func TestStorage_ZipArchive(t *testing.T) {
 	}
 	if buf.Len() == 0 {
 		t.Fatalf("Expected non-empty zip buffer")
-	}
-}
-
-func TestStorage_ResizeImage(t *testing.T) {
-	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
-	for y := 0; y < 100; y++ {
-		for x := 0; x < 100; x++ {
-			img.Set(x, y, color.RGBA{R: 255, G: 0, B: 0, A: 255})
-		}
-	}
-
-	resized := storage.ResizeImage(img, 50, 50)
-	if resized.Bounds().Dx() != 50 || resized.Bounds().Dy() != 50 {
-		t.Fatalf("Expected resized dimensions 50x50, got %dx%d", resized.Bounds().Dx(), resized.Bounds().Dy())
 	}
 }
 

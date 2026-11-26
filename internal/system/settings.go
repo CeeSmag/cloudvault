@@ -17,7 +17,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
-	"cloudvault/internal/storage"
+	"cloudvault/internal/media"
 )
 
 // Settings runs the dashboard's settings actions. Vault is the meter whose
@@ -535,22 +535,19 @@ func (Settings) TranscodeChoices() []TranscodeChoice {
 }
 
 // detectDevices lists the hardware encoders (a variable so tests decide).
-var detectDevices = storage.DetectAvailableTranscodeDevices
+var detectDevices = media.DetectAvailableDevices
 
 // manualDevices is the detected encoders, with CPU added when missing.
-func manualDevices() []storage.TranscodeDevice {
+func manualDevices() []media.Device {
 	devs := detectDevices()
-	out := make([]storage.TranscodeDevice, 0, len(devs)+1)
+	out := make([]media.Device, 0, len(devs)+1)
 	hasCPU := false
 	for _, d := range devs {
 		hasCPU = hasCPU || d.ID == "cpu"
 		out = append(out, d)
 	}
 	if !hasCPU {
-		out = append(out, storage.TranscodeDevice{
-			ID: "cpu", Name: "CPU", Vendor: "CPU", Kind: "CPU", Encoder: "cpu",
-			Detail: "Universal software encoding (libx264)",
-		})
+		out = append(out, media.CPUDevice())
 	}
 	return out
 }
@@ -559,11 +556,11 @@ func manualDevices() []storage.TranscodeDevice {
 func transcodeName(mode string) string {
 	switch mode {
 	case "auto":
-		return storage.ResolveTranscodeDeviceFromList("auto", manualDevices()).Device.Name
+		return media.ResolveDevice("auto", manualDevices()).Device.Name
 	case "cpu":
 		return "CPU"
 	}
-	res := storage.ResolveTranscodeDeviceFromList(mode, manualDevices())
+	res := media.ResolveDevice(mode, manualDevices())
 	if !res.Fallback {
 		return res.Device.Name
 	}

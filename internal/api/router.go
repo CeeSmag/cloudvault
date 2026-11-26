@@ -11,6 +11,7 @@ import (
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/media"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/tailscale"
 )
@@ -19,6 +20,8 @@ type ServerOptions struct {
 	Storage     *storage.Storage
 	AuthManager *auth.Manager
 	Tailscale   *tailscale.Manager
+	HLS         *media.HLSManager
+	Thumbs      *media.Thumbnailer
 	Config      *config.Config
 	UIFS        fs.FS
 	OnReset     func() error
@@ -32,6 +35,8 @@ type Server struct {
 	storage        *storage.Storage
 	authMgr        *auth.Manager
 	tailscale      *tailscale.Manager
+	hls            *media.HLSManager
+	thumbs         *media.Thumbnailer
 	cfgMu          sync.RWMutex
 	cfg            *config.Config
 	locked         atomic.Bool
@@ -58,11 +63,30 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
+	hlsMgr := opts.HLS
+	if hlsMgr == nil {
+		hlsMgr = media.NewHLSManager(media.HLSOptions{
+			RegisterStream: diag.GlobalStreamTracker.RegisterStream,
+			LogWarn:        func(f string, a ...any) { diag.LogWarn("VIDEO", f, a...) },
+			LogError:       func(err error, f string, a ...any) { diag.LogError("VIDEO", err, f, a...) },
+			LogDebug: func(f string, a ...any) {
+				if diag.IsVerboseDebug() {
+					diag.LogDebug("VIDEO", f, a...)
+				}
+			},
+		})
+	}
+	thumbs := opts.Thumbs
+	if thumbs == nil {
+		thumbs = media.NewThumbnailer(0)
+	}
 
 	s := &Server{
 		storage:        opts.Storage,
 		authMgr:        opts.AuthManager,
 		tailscale:      opts.Tailscale,
+		hls:            hlsMgr,
+		thumbs:         thumbs,
 		cfg:            cfg,
 		startTime:      time.Now(),
 		uiFS:           opts.UIFS,

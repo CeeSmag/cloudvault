@@ -17,6 +17,7 @@ import (
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/media"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
@@ -42,10 +43,24 @@ func runServer(cfg *config.Config) {
 			profile.OptimalWorkers, profile.DriveDescription, profile.NetworkDesc, profile.CPUThreads)
 	}
 
+	hlsMgr := media.NewHLSManager(media.HLSOptions{
+		Devices:        media.NewDeviceDetector(),
+		RegisterStream: diag.GlobalStreamTracker.RegisterStream,
+		LogWarn:        func(f string, a ...any) { diag.LogWarn("VIDEO", f, a...) },
+		LogError:       func(err error, f string, a ...any) { diag.LogError("VIDEO", err, f, a...) },
+		LogDebug: func(f string, a ...any) {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("VIDEO", f, a...)
+			}
+		},
+	})
+
 	server, err := api.NewServer(api.ServerOptions{
 		Storage:        store,
 		AuthManager:    authMgr,
 		Tailscale:      tsMgr,
+		HLS:            hlsMgr,
+		Thumbs:         media.NewThumbnailer(0),
 		Config:         cfg,
 		UIFS:           uiFS,
 		OnReset:        func() error { return nil },
@@ -187,6 +202,7 @@ func watchServerShutdown(sigChan <-chan os.Signal, stopCleaners chan struct{}, h
 		if err := httpServer.Shutdown(ctx); err != nil {
 			diag.LogWarn("SYSTEM", "Requests still running after 5s were cut off: %v", err)
 		}
+		server.CloseMedia()
 		if err := server.CloseIdempotency(); err != nil {
 			diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
 		}

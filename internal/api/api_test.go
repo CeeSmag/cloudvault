@@ -16,6 +16,7 @@ import (
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/media"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/tailscale"
 )
@@ -505,7 +506,7 @@ func TestHLSStreamingAndSeekAndSubtitles(t *testing.T) {
 	if infoRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from /api/fs/video/info, got %d: %s", infoRec.Code, infoRec.Body.String())
 	}
-	var meta storage.VideoMetadata
+	var meta media.VideoMetadata
 	if err := json.Unmarshal(infoRec.Body.Bytes(), &meta); err != nil {
 		t.Fatalf("failed to decode VideoMetadata: %v", err)
 	}

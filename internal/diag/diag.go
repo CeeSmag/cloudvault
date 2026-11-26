@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/media"
 	"cloudvault/internal/storage"
 )
 
@@ -405,8 +406,8 @@ func BuildVideoTranscodingCheck(hwAccel string) DoctorCheckItem {
 		}
 	}
 
-	available := storage.DetectAvailableTranscodeDevices()
-	res := storage.ResolveTranscodeDeviceFromList(hwAccel, available)
+	available := media.DetectAvailableDevices()
+	res := media.ResolveDevice(hwAccel, available)
 
 	names := make([]string, 0, len(available))
 	for _, d := range available {
