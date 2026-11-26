@@ -47,10 +47,6 @@ linters:
     paths:
       - web/node_modules
     rules:
-      - path: internal/api/fs\.go
-        linters:
-          - gocyclo
-        text: dispatchFSAPI
       - path: _test\.go
         linters:
           - gocyclo

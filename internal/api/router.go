@@ -126,9 +126,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/ping", AllowMethods(s.handlePing, http.MethodGet, http.MethodHead))
 	mux.Handle("/api/session", s.AuthMiddleware(AllowMethods(s.handleSession, http.MethodGet, http.MethodHead)))
 
-	// Protected file system API dispatcher
-	mux.Handle("/api/fs", s.AuthMiddleware(http.HandlerFunc(s.dispatchFSAPI)))
-	mux.Handle("/api/fs/", s.AuthMiddleware(http.HandlerFunc(s.dispatchFSAPI)))
+	// Protected file system API sub-router
+	fsHandler := s.AuthMiddleware(s.buildFSHandler())
+	mux.Handle("/api/fs", fsHandler)
+	mux.Handle("/api/fs/", fsHandler)
 
 	// System diagnostics, logs, debug toggle and Tailscale control
 	system := func(h http.HandlerFunc) http.Handler { return s.LocalOnly(s.AuthMiddleware(h)) }

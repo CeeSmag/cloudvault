@@ -17,104 +17,104 @@ import (
 	"cloudvault/internal/storage"
 )
 
-// longFSRoutes are the /api/fs routes that stream, hash, transcode or wait:
-// they do not count as short requests the background rescan makes way for.
-var longFSRoutes = []string{"/upload", "/raw", "/download", "/archive", "/thumbnail", "/video", "/stream",
-	"/changes", "/abort-stream", "/cancel-stream", "/checksum", "/batch"}
-
-func isShortFSRoute(subpath string) bool {
-	for _, p := range longFSRoutes {
-		if subpath == p || strings.HasPrefix(subpath, p+"/") {
-			return false
-		}
+// shortOp wraps fast metadata/tree routes so background rescans yield while they run.
+func (s *Server) shortOp(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer s.storage.BeginOp()()
+		next(w, r)
 	}
-	return true
 }
 
-func (s *Server) dispatchFSAPI(w http.ResponseWriter, r *http.Request) {
-	subpath := strings.TrimPrefix(r.URL.Path, "/api/fs")
-	isGetOrHead := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if isShortFSRoute(subpath) {
-		defer s.storage.BeginOp()() // the rescan waits while short requests run
-	}
-
-	if subpath == "" || subpath == "/" {
-		if isGetOrHead {
-			s.handleListDir(w, r)
+// dispatchMethods routes by HTTP method and answers unknown methods with JSON 404,
+// matching the historical /api/fs contract for routes that do not emit 405.
+func dispatchMethods(handlers map[string]http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := handlers[r.Method]; ok {
+			h(w, r)
 			return
 		}
 		WriteError(w, r, http.StatusNotFound, "Not found")
-		return
+	}
+}
+
+func getOrHead(h http.HandlerFunc) http.HandlerFunc {
+	return dispatchMethods(map[string]http.HandlerFunc{
+		http.MethodGet:  h,
+		http.MethodHead: h,
+	})
+}
+
+func postOnly(h http.HandlerFunc) http.HandlerFunc {
+	return dispatchMethods(map[string]http.HandlerFunc{http.MethodPost: h})
+}
+
+func deleteOnly(h http.HandlerFunc) http.HandlerFunc {
+	return dispatchMethods(map[string]http.HandlerFunc{http.MethodDelete: h})
+}
+
+// buildFSHandler mounts every /api/fs/* endpoint onto a dedicated ServeMux.
+func (s *Server) buildFSHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	register := func(h http.HandlerFunc, paths ...string) {
+		for _, p := range paths {
+			mux.HandleFunc(p, h)
+		}
 	}
 
-	switch {
-	case subpath == "/list" && isGetOrHead:
-		s.handleListDir(w, r)
-	case subpath == "/changes" && isGetOrHead:
-		s.handleChanges(w, r)
-	case subpath == "/tree" && isGetOrHead:
-		s.handleTree(w, r)
-	case subpath == "/stat" && r.Method == http.MethodPost:
-		s.handleStat(w, r)
-	case (subpath == "/upload" || subpath == "/upload/abort") && (r.Method == http.MethodDelete || (r.Method == http.MethodPost && subpath == "/upload/abort")):
-		s.handleUploadAbort(w, r)
-	case (subpath == "/upload/status" || subpath == "/upload/resume") && isGetOrHead:
-		s.handleUploadStatus(w, r)
-	case subpath == "/upload" && r.Method == http.MethodHead:
-		s.handleUploadStatus(w, r)
-	case (subpath == "/upload" || subpath == "/upload/resume") && r.Method == http.MethodPost:
-		s.handleUpload(w, r)
-	// These routes honour Idempotency-Key (idempotency.go); uploads do not, they
-	// have their own resume logic.
-	case (subpath == "/new" || subpath == "/mkdir") && r.Method == http.MethodPost:
-		s.idempotent(s.handleNewItem)(w, r)
-	case subpath == "/batch":
-		AllowMethods(s.idempotent(s.handleBatch), http.MethodPost)(w, r)
-	case subpath == "/rename" && r.Method == http.MethodPost:
-		s.idempotent(s.handleRename)(w, r)
-	case subpath == "/copy" && r.Method == http.MethodPost:
-		s.idempotent(s.handleCopy)(w, r)
-	case subpath == "/cut" && r.Method == http.MethodPost:
-		s.idempotent(s.handleCut)(w, r)
-	case strings.HasPrefix(subpath, "/trash"):
-		AllowMethods(s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)(w, r)
-	case (subpath == "/permanent" || subpath == "/delete"):
-		AllowMethods(s.idempotent(s.handlePermanentDelete), http.MethodPost, http.MethodDelete)(w, r)
-	case (subpath == "/abort-stream" || subpath == "/cancel-stream" || subpath == "/stream/abort"):
-		AllowMethods(s.handleAbortStream, http.MethodPost, http.MethodDelete)(w, r)
-	case (subpath == "/download" || subpath == "/archive") && isGetOrHead:
-		s.handleDownloadArchive(w, r)
-	case (subpath == "/raw" || strings.HasPrefix(subpath, "/raw/")) && isGetOrHead:
-		s.handleRawFile(w, r)
-	case subpath == "/thumbnail" && isGetOrHead:
-		s.handleThumbnail(w, r)
-	case (subpath == "/touch" || subpath == "/times") && r.Method == http.MethodPost:
-		s.handleSetTimes(w, r)
-	case subpath == "/properties" && isGetOrHead:
-		s.handleProperties(w, r)
-	case subpath == "/checksum":
-		AllowMethods(s.handleChecksum, http.MethodGet, http.MethodHead, http.MethodPost)(w, r)
-	case subpath == "/content":
-		AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)(w, r)
-	case (subpath == "/video/stream" || subpath == "/stream") && isGetOrHead:
-		s.handleVideoStream(w, r)
-	case (subpath == "/video/info" || subpath == "/video-info") && isGetOrHead:
-		s.handleVideoInfo(w, r)
-	case (subpath == "/video/hls/index.m3u8" || subpath == "/video/hls/master.m3u8") && isGetOrHead:
-		s.handleHLSPlaylist(w, r)
-	case subpath == "/video/hls/segment" && isGetOrHead:
-		s.handleHLSSegment(w, r)
-	case subpath == "/video/hls" && r.Method == http.MethodDelete:
-		s.handleHLSStop(w, r)
-	case subpath == "/video/subtitles" && isGetOrHead:
-		s.handleVideoSubtitles(w, r)
-	case subpath == "/search" && isGetOrHead:
-		s.handleSearch(w, r)
-	case subpath == "/stats" && isGetOrHead:
-		s.handleStats(w, r)
-	default:
+	// Short metadata & tree routes (rescan yields via shortOp)
+	register(s.shortOp(getOrHead(s.handleListDir)), "/api/fs", "/api/fs/{$}", "/api/fs/list")
+	register(s.shortOp(getOrHead(s.handleTree)), "/api/fs/tree")
+	register(s.shortOp(postOnly(s.handleStat)), "/api/fs/stat")
+	register(s.shortOp(postOnly(s.idempotent(s.handleNewItem))), "/api/fs/new", "/api/fs/mkdir")
+	register(s.shortOp(postOnly(s.idempotent(s.handleRename))), "/api/fs/rename")
+	register(s.shortOp(postOnly(s.idempotent(s.handleCopy))), "/api/fs/copy")
+	register(s.shortOp(postOnly(s.idempotent(s.handleCut))), "/api/fs/cut")
+	register(s.shortOp(AllowMethods(s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)),
+		"/api/fs/trash", "/api/fs/trash/")
+	register(s.shortOp(AllowMethods(s.idempotent(s.handlePermanentDelete), http.MethodPost, http.MethodDelete)),
+		"/api/fs/permanent", "/api/fs/delete")
+	register(s.shortOp(postOnly(s.handleSetTimes)), "/api/fs/touch", "/api/fs/times")
+	register(s.shortOp(getOrHead(s.handleProperties)), "/api/fs/properties")
+	register(s.shortOp(AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)), "/api/fs/content")
+	register(s.shortOp(getOrHead(s.handleSearch)), "/api/fs/search")
+	register(s.shortOp(getOrHead(s.handleStats)), "/api/fs/stats")
+
+	// Long streaming, upload, batch, checksum, media & long-poll routes
+	register(getOrHead(s.handleChanges), "/api/fs/changes")
+	register(AllowMethods(s.idempotent(s.handleBatch), http.MethodPost), "/api/fs/batch")
+	register(dispatchMethods(map[string]http.HandlerFunc{
+		http.MethodHead:   s.handleUploadStatus,
+		http.MethodPost:   s.handleUpload,
+		http.MethodDelete: s.handleUploadAbort,
+	}), "/api/fs/upload")
+	register(dispatchMethods(map[string]http.HandlerFunc{
+		http.MethodPost:   s.handleUploadAbort,
+		http.MethodDelete: s.handleUploadAbort,
+	}), "/api/fs/upload/abort")
+	register(getOrHead(s.handleUploadStatus), "/api/fs/upload/status")
+	register(dispatchMethods(map[string]http.HandlerFunc{
+		http.MethodGet:  s.handleUploadStatus,
+		http.MethodHead: s.handleUploadStatus,
+		http.MethodPost: s.handleUpload,
+	}), "/api/fs/upload/resume")
+	register(AllowMethods(s.handleAbortStream, http.MethodPost, http.MethodDelete),
+		"/api/fs/abort-stream", "/api/fs/cancel-stream", "/api/fs/stream/abort")
+	register(getOrHead(s.handleDownloadArchive), "/api/fs/download", "/api/fs/archive")
+	register(getOrHead(s.handleRawFile), "/api/fs/raw", "/api/fs/raw/")
+	register(getOrHead(s.handleThumbnail), "/api/fs/thumbnail")
+	register(AllowMethods(s.handleChecksum, http.MethodGet, http.MethodHead, http.MethodPost), "/api/fs/checksum")
+	register(getOrHead(s.handleVideoStream), "/api/fs/video/stream", "/api/fs/stream")
+	register(getOrHead(s.handleVideoInfo), "/api/fs/video/info", "/api/fs/video-info")
+	register(getOrHead(s.handleHLSPlaylist), "/api/fs/video/hls/index.m3u8", "/api/fs/video/hls/master.m3u8")
+	register(getOrHead(s.handleHLSSegment), "/api/fs/video/hls/segment")
+	register(deleteOnly(s.handleHLSStop), "/api/fs/video/hls")
+	register(getOrHead(s.handleVideoSubtitles), "/api/fs/video/subtitles")
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusNotFound, "Not found")
-	}
+	})
+	return mux
 }
 
 func (s *Server) handleListDir(w http.ResponseWriter, r *http.Request) {
