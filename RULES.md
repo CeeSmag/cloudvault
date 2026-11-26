@@ -15,8 +15,9 @@
 - Names of files, packages, types, functions, methods, and variables MUST be short, domain-specific, and self-explanatory.
 - **Forbidden package names**: `utils`, `helpers`, `common`, `shared`, `misc`, `base`. Avoid package-name stutter (`storage.Store`, not `storage.StorageStore`).
 
-## 3. Go & Web Coding Standards
+## 3. Go, Linux & Web Standards
 - **Go**: follow Effective Go & Go Code Review Comments; accept interfaces, return structs; `context.Context` first; guard clauses (keep nesting <= 3); split functions > ~50 lines; replace magic literals with named constants.
+- **Linux**: follow Linux/POSIX, XDG Base Directory, FHS, and systemd standards: honor `XDG_*` paths, least-privilege permissions (`0600` secrets, `0700` private dirs), atomic rename + `fsync` durability, `os.Root` (`RESOLVE_BENEATH`) sandboxing, graceful `SIGTERM`/`SIGINT` handling, and standard POSIX exit codes.
 - **Errors**: wrap with `%w` (`fmt.Errorf("opening %s: %w", p, err)`); inspect with `errors.Is`/`errors.As`; use domain sentinel errors mapped to API JSON error codes; never `panic` in domain code; `_ = f()` requires an inline why comment.
 - **Concurrency & resources**: every goroutine MUST have an owner and stop condition (`ctx.Done()` / `sync.WaitGroup`); close all files/bodies/rows; protect shared state with mutexes or atomics (`-race` clean).
 - **Web (`web/src`)**: all HTTP calls live ONLY in `api/client.ts`; business/async state belongs in Pinia stores (keep `.vue` components thin); strict TS (no `any`); never raw `v-html`.
