@@ -47,6 +47,7 @@ type AuthResult struct {
 // Manager handles session secrets, token issuance, revocation, and login rate-limiting.
 type Manager struct {
 	secret         []byte
+	keyPath        string
 	secretMu       sync.RWMutex
 	failedLoginsMu sync.Mutex
 	failedLogins   map[string][]time.Time
@@ -96,6 +97,7 @@ func (m *Manager) Init(keyPath ...string) error {
 
 	if data, err := os.ReadFile(target); err == nil && len(data) == 32 {
 		m.secret = data
+		m.keyPath = target
 		return nil
 	}
 
@@ -108,6 +110,7 @@ func (m *Manager) Init(keyPath ...string) error {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
 	m.secret = secret
+	m.keyPath = target
 	return nil
 }
 
@@ -301,13 +304,18 @@ func (m *Manager) isRevoked(token string) bool {
 }
 
 // RotateSecret generates and saves a fresh 32-byte session secret, invalidating all active tokens.
+// When called without an explicit keyPath, it rotates the key file previously
+// passed to Init (falling back to SessionKeyPath only if Init was never called).
 func (m *Manager) RotateSecret(keyPath ...string) error {
 	m.secretMu.Lock()
 	defer m.secretMu.Unlock()
 
-	target := SessionKeyPath()
+	target := m.keyPath
 	if len(keyPath) > 0 && keyPath[0] != "" {
 		target = keyPath[0]
+	}
+	if target == "" {
+		target = SessionKeyPath()
 	}
 
 	secret := make([]byte, 32)
@@ -318,6 +326,7 @@ func (m *Manager) RotateSecret(keyPath ...string) error {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
 	m.secret = secret
+	m.keyPath = target
 	return nil
 }
 
