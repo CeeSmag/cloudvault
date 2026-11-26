@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -248,4 +252,203 @@ func TestAuthenticateCandidateChecksATokenBeforeThePassword(t *testing.T) {
 	if res := mgr.AuthenticateCandidate("wrong-password", hash); res.Status != StatusBadPassword {
 		t.Fatalf("wrong password = %+v, want bad password", res)
 	}
+}
+
+func TestInitReloadAndRotateSecret(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "nested", "session.key")
+	mgr := NewManager()
+	if err := mgr.Init(keyPath); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	first := mgr.GetSecret()
+	if len(first) != 32 {
+		t.Fatalf("secret length = %d, want 32", len(first))
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("stat key file: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0600 {
+		t.Fatalf("key permissions = %o, want 0600", perm)
+	}
+
+	// Reloading from disk returns the exact same 32-byte secret.
+	mgr2 := NewManager()
+	if err := mgr2.Init(keyPath); err != nil {
+		t.Fatalf("second Init failed: %v", err)
+	}
+	if !bytes.Equal(first, mgr2.GetSecret()) {
+		t.Fatalf("reloaded secret does not match saved key")
+	}
+
+	// Rotating replaces the key and invalidates previously issued tokens.
+	tok, _ := mgr.CreateSessionToken(time.Hour, "test-password")
+	if err := mgr.RotateSecret(keyPath); err != nil {
+		t.Fatalf("RotateSecret failed: %v", err)
+	}
+	rotated := mgr.GetSecret()
+	if bytes.Equal(first, rotated) {
+		t.Fatalf("RotateSecret kept identical secret")
+	}
+	if st, _ := mgr.CheckSessionToken(tok, "test-password"); st != TokenInvalid {
+		t.Fatalf("old token after rotation = %v, want TokenInvalid", st)
+	}
+}
+
+func TestHeaderExtractorsAndAuthModes(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	pw := "test-password"
+	tok, _ := mgr.CreateSessionToken(time.Hour, pw)
+
+	// X-CloudVault-Token
+	reqCV := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqCV.Header.Set("X-CloudVault-Token", tok)
+	if !HeaderCredentials(reqCV) {
+		t.Errorf("HeaderCredentials(X-CloudVault-Token) = false, want true")
+	}
+	if got := ExtractRequestToken(reqCV); got != tok {
+		t.Errorf("ExtractRequestToken(X-CloudVault-Token) = %q, want %q", got, tok)
+	}
+	if got := ExtractHeaderCredential(reqCV); got != tok {
+		t.Errorf("ExtractHeaderCredential(X-CloudVault-Token) = %q, want %q", got, tok)
+	}
+	if res := mgr.AuthenticateRequest(reqCV, pw); res.Status != StatusValid {
+		t.Errorf("X-CloudVault-Token auth = %v, want StatusValid", res.Status)
+	}
+
+	// X-API-Key
+	reqAPI := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqAPI.Header.Set("X-API-Key", tok)
+	if !HeaderCredentials(reqAPI) {
+		t.Errorf("HeaderCredentials(X-API-Key) = false, want true")
+	}
+	if got := ExtractRequestToken(reqAPI); got != tok {
+		t.Errorf("ExtractRequestToken(X-API-Key) = %q, want %q", got, tok)
+	}
+	if got := ExtractHeaderCredential(reqAPI); got != tok {
+		t.Errorf("ExtractHeaderCredential(X-API-Key) = %q, want %q", got, tok)
+	}
+	if res := mgr.AuthenticateRequest(reqAPI, pw); res.Status != StatusValid {
+		t.Errorf("X-API-Key auth = %v, want StatusValid", res.Status)
+	}
+
+	// Cookie extraction
+	reqCookie := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqCookie.AddCookie(&http.Cookie{Name: "cv_session", Value: tok})
+	if HeaderCredentials(reqCookie) {
+		t.Errorf("HeaderCredentials(cookie only) = true, want false")
+	}
+	if got := ExtractRequestToken(reqCookie); got != tok {
+		t.Errorf("ExtractRequestToken(cookie) = %q, want %q", got, tok)
+	}
+
+	// Basic Auth with password in username field (empty password field)
+	reqBasicUser := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqBasicUser.SetBasicAuth(pw, "")
+	if got := ExtractHeaderCredential(reqBasicUser); got != pw {
+		t.Errorf("ExtractHeaderCredential(basic user-only) = %q, want %q", got, pw)
+	}
+	if res := mgr.AuthenticateRequest(reqBasicUser, pw); res.Status != StatusValid {
+		t.Errorf("Basic auth user-only = %v, want StatusValid", res.Status)
+	}
+
+	// Basic Auth with password in password field
+	reqBasicPass := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqBasicPass.SetBasicAuth("user", pw)
+	if got := ExtractHeaderCredential(reqBasicPass); got != pw {
+		t.Errorf("ExtractHeaderCredential(basic pass) = %q, want %q", got, pw)
+	}
+
+	// Empty request
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/", nil)
+	if got := ExtractRequestToken(reqEmpty); got != "" {
+		t.Errorf("ExtractRequestToken(empty) = %q, want empty", got)
+	}
+	if got := ExtractHeaderCredential(reqEmpty); got != "" {
+		t.Errorf("ExtractHeaderCredential(empty) = %q, want empty", got)
+	}
+	if res := mgr.AuthenticateRequest(reqEmpty, pw); res.Status != StatusNoPassword {
+		t.Errorf("empty request auth = %v, want StatusNoPassword", res.Status)
+	}
+
+	// ClientIP
+	reqIP := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIP.RemoteAddr = "192.0.2.15:54321"
+	if got := ClientIP(reqIP); got != "192.0.2.15" {
+		t.Errorf("ClientIP(host:port) = %q, want 192.0.2.15", got)
+	}
+	reqIP.RemoteAddr = "192.0.2.16"
+	if got := ClientIP(reqIP); got != "192.0.2.16" {
+		t.Errorf("ClientIP(host only) = %q, want 192.0.2.16", got)
+	}
+}
+
+func TestParseSessionPayloadEdgeCases(t *testing.T) {
+	cases := []struct {
+		in     string
+		wantOK bool
+		want   int64
+	}{
+		{"session:deadbeef:1700000000", true, 1700000000},
+		{"session:1700000000", true, 1700000000},
+		{"other:deadbeef:1700000000", false, 0},
+		{"session::1700000000", false, 0},
+		{"session:nothex!:1700000000", false, 0},
+		{"session:deadbeef:notanumber", false, 0},
+		{"session:notanumber", false, 0},
+	}
+	for _, tc := range cases {
+		got, ok := parseSessionPayload(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("parseSessionPayload(%q) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestResetFailedLoginsAndVerifyMasterPassword(t *testing.T) {
+	mgr := NewManager()
+	ip := "192.0.2.200"
+	for range 12 {
+		mgr.RecordFailedLogin(ip)
+	}
+	if mgr.LoginRetryAfter(ip) <= 0 {
+		t.Fatalf("expected ip to be throttled before reset")
+	}
+	mgr.ResetFailedLogins()
+	if wait := mgr.LoginRetryAfter(ip); wait != 0 {
+		t.Fatalf("LoginRetryAfter after reset = %v, want 0", wait)
+	}
+	if !mgr.VerifyMasterPassword("test-password", "test-password") {
+		t.Errorf("VerifyMasterPassword(matching) = false, want true")
+	}
+	if mgr.VerifyMasterPassword("wrong", "test-password") {
+		t.Errorf("VerifyMasterPassword(wrong) = true, want false")
+	}
+}
+
+func TestConcurrentTokenOperations(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetSecret([]byte("01234567890123456789012345678901"))
+	pw := "test-password"
+
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			tok, _ := mgr.CreateSessionToken(time.Hour, pw)
+			if st, _ := mgr.CheckSessionToken(tok, pw); st != TokenValid {
+				t.Errorf("worker %d: expected valid token, got %v", id, st)
+			}
+			mgr.RevokeToken(tok, pw)
+			if st, _ := mgr.CheckSessionToken(tok, pw); st != TokenInvalid {
+				t.Errorf("worker %d: expected revoked token, got %v", id, st)
+			}
+			ip := fmt.Sprintf("192.0.2.%d", (id%10)+1)
+			mgr.RecordFailedCredentialLogin(ip, "bad-pass")
+			_ = mgr.LoginRetryAfter(ip)
+		}(i)
+	}
+	wg.Wait()
 }

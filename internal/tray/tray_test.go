@@ -61,6 +61,28 @@ func TestTrayAutostartEntry(t *testing.T) {
 	}
 }
 
+func TestHasGraphicalSessionAndDesktopExecQuote(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if tray.HasGraphicalSession() {
+		t.Errorf("expected false when neither DISPLAY nor WAYLAND_DISPLAY is set")
+	}
+	// StartTrayNow must be a safe no-op with no graphical session.
+	tray.StartTrayNow("/nonexistent/cloudvault")
+
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if !tray.HasGraphicalSession() {
+		t.Errorf("expected true when WAYLAND_DISPLAY is set")
+	}
+
+	if got := tray.DesktopExecQuote("/usr/bin/cloudvault"); got != "/usr/bin/cloudvault" {
+		t.Errorf("plain path was modified: %q", got)
+	}
+	if got := tray.DesktopExecQuote(`/opt/my "vault"/$bin`); got != `"/opt/my \"vault\"/\$bin"` {
+		t.Errorf("quoted path = %q", got)
+	}
+}
+
 func TestTrayDisabledWithoutDesktop(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
