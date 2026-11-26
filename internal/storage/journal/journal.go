@@ -385,7 +385,7 @@ func rewriteJournal(path, epoch string, events []Event) (*os.File, int64, error)
 		buf.Write(encodeLine(ev))
 	}
 	fail := func(err error) (*os.File, int64, error) {
-		_ = tmp.Close()       // best-effort cleanup on write error
+		_ = tmp.Close()        // best-effort cleanup on write error
 		_ = os.Remove(tmpName) // best-effort cleanup on write error
 		return nil, 0, err
 	}
