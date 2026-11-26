@@ -80,4 +80,22 @@ func TestWriteFileAtomicCreatesPermissionsAndReplaces(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 file in dir, got %d", len(entries))
 	}
+
+	// Rename failure (target is an existing directory) returns error and cleans up temp file.
+	dirTarget := filepath.Join(dir, "existing-dir")
+	if err := os.MkdirAll(dirTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomic(dirTarget, []byte("fail"), 0o600); err == nil {
+		t.Fatal("expected WriteFileAtomic to fail when target is a directory")
+	}
+	leftovers, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range leftovers {
+		if filepath.Ext(e.Name()) == ".tmp" || len(e.Name()) > 0 && e.Name()[0] == '.' {
+			t.Fatalf("leftover temp file after failed rename: %s", e.Name())
+		}
+	}
 }

@@ -19,6 +19,8 @@ GO_MUTATION_TARGETS=(
     "./internal/api/localapi"
     "./internal/idempotency"
     "./internal/storage/journal"
+    "./internal/tray"
+    "./internal/system"
 )
 
 run_go_mutation() {
