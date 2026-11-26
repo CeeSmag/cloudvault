@@ -38,6 +38,7 @@
 - Run **one heavy test suite at a time**. Run `just qa` after every major change; run `just mutate` (`gremlins` + `Stryker`) after major logic changes and refactors.
 
 ## 7. Hard-Stop NEVERs
+- **NEVER** apply workarounds, band-aids, or cheap/hacky fixes; always fix the root cause with a principled software engineering solution (log missing upstream library capabilities in `GAPS.md`, never hack around them).
 - **NEVER** weaken assertions, delete/skip failing tests, lower coverage/mutation floors, or add `//nolint` without an inline reason.
 - **NEVER** use `time.Sleep` for synchronization in tests (use channels, waitgroups, or polling assertions).
 - **NEVER** put business logic in HTTP handlers, `cmd/`, or `.vue` templates.
