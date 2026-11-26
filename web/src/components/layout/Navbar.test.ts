@@ -98,7 +98,7 @@ describe('desktop toolbar', () => {
   it('sorts by any of the eight orders from one menu', async () => {
     const w = navbar()
     const store = useFileStore()
-    await w.get('button[aria-label="Sort files"]').trigger('click')
+    await w.get('button[aria-label^="Sort files"]').trigger('click')
     const options = w.findAll('button').filter((b) => b.text().includes('File Size (Largest first)'))
     expect(options.length).toBeGreaterThan(0)
     await options[0].trigger('click')

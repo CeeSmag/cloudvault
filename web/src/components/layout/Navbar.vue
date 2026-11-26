@@ -320,7 +320,7 @@ function navigateUp() {
             @click="isDesktopSortOpen = !isDesktopSortOpen"
             :aria-expanded="isDesktopSortOpen"
             aria-haspopup="menu"
-            aria-label="Sort files"
+            :aria-label="`Sort files: ${currentSortLabel}`"
             class="px-2.5 py-1.5 bg-vault-950/70 hover:bg-vault-800 border border-vault-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors"
             title="Sort files"
           >
