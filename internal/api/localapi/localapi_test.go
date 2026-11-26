@@ -2,6 +2,7 @@ package localapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -56,19 +57,120 @@ func serve(t *testing.T, h http.HandlerFunc) config.Config {
 	return cfg
 }
 
-func TestCallSendsAToken(t *testing.T) {
+func TestCallSendsATokenAndReusesAuthManager(t *testing.T) {
 	t.Parallel()
-	var got string
+	var tokens []string
 	cfg := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Get("Authorization")
+		tokens = append(tokens, r.Header.Get("Authorization"))
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
-	data, status, err := localapi.CallFor(context.Background(), time.Second, cfg, http.MethodGet, "/api/system/health", nil)
-	if err != nil || status != http.StatusOK || string(data) != `{"ok":true}` {
-		t.Fatalf("Call = %q, %d, %v", data, status, err)
+	var logs []string
+	c := localapi.NewClient(localapi.WithDebugLog(func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}))
+	t.Cleanup(c.CloseIdleConnections)
+
+	for range 2 {
+		data, status, err := c.CallFor(context.Background(), time.Second, cfg, http.MethodGet, "/api/system/health", nil)
+		if err != nil || status != http.StatusOK || string(data) != `{"ok":true}` {
+			t.Fatalf("Call = %q, %d, %v", data, status, err)
+		}
 	}
-	if !strings.HasPrefix(got, "Bearer ") || len(got) < 20 {
-		t.Fatalf("Authorization = %q, want a bearer token", got)
+	if len(tokens) != 2 {
+		t.Fatalf("got %d requests, want 2", len(tokens))
+	}
+	for _, tok := range tokens {
+		if !strings.HasPrefix(tok, "Bearer ") || len(tok) < 20 {
+			t.Fatalf("Authorization = %q, want a bearer token", tok)
+		}
+	}
+	if len(logs) != 2 {
+		t.Fatalf("debug logs = %v, want 2 entries", logs)
+	}
+	for _, line := range logs {
+		if strings.Contains(line, "Bearer") || strings.Contains(line, "test-password") {
+			t.Fatalf("debug log leaked credentials: %q", line)
+		}
+	}
+}
+
+func TestTypedEndpoints(t *testing.T) {
+	t.Parallel()
+	var seen []string
+	cfg := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/api/system/settings":
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(localapi.SettingsSnapshot{StorageLimitMB: 1024, WebappEnabled: true})
+				return
+			}
+			var u localapi.SettingsUpdate
+			if err := json.NewDecoder(r.Body).Decode(&u); err != nil || u.WebappEnabled == nil || *u.WebappEnabled {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/api/system/tailscale":
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{Enabled: true, Connected: true, Hostname: "cloudvault-host"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(localapi.TailscaleUpdateResponse{Success: true, Hostname: "cloudvault-host"})
+		case "/api/system/tailscale/login":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/system/debug":
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"overall_status":"HEALTHY"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/fs/trash", "/api/system/reset":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	c := localapi.NewClient()
+	t.Cleanup(c.CloseIdleConnections)
+
+	snap, err := c.GetSettings(context.Background(), cfg)
+	if err != nil || snap.StorageLimitMB != 1024 || !snap.WebappEnabled {
+		t.Fatalf("GetSettings = %+v, %v", snap, err)
+	}
+	if err := c.SetWebapp(context.Background(), cfg, false); err != nil {
+		t.Fatalf("SetWebapp: %v", err)
+	}
+	ts, err := c.GetTailscale(context.Background(), cfg)
+	if err != nil || !ts.Connected || ts.Hostname != "cloudvault-host" {
+		t.Fatalf("GetTailscale = %+v, %v", ts, err)
+	}
+	hn := "cloudvault-host"
+	upd, err := c.UpdateTailscale(context.Background(), cfg, localapi.TailscaleUpdate{Hostname: &hn})
+	if err != nil || upd.Hostname != "cloudvault-host" {
+		t.Fatalf("UpdateTailscale = %+v, %v", upd, err)
+	}
+	if err := c.TailscaleLogin(context.Background(), time.Second, cfg, localapi.TailscaleLoginRequest{Cancel: true}); err != nil {
+		t.Fatalf("TailscaleLogin: %v", err)
+	}
+	var dbg struct {
+		Status string `json:"overall_status"`
+	}
+	if err := c.GetDebugReport(context.Background(), cfg, &dbg); err != nil || dbg.Status != "HEALTHY" {
+		t.Fatalf("GetDebugReport = %+v, %v", dbg, err)
+	}
+	if err := c.SetDebug(context.Background(), cfg, true); err != nil {
+		t.Fatalf("SetDebug: %v", err)
+	}
+	if err := c.EmptyTrash(context.Background(), cfg); err != nil {
+		t.Fatalf("EmptyTrash: %v", err)
+	}
+	if err := c.ResetAll(context.Background(), cfg); err != nil {
+		t.Fatalf("ResetAll: %v", err)
+	}
+	if len(seen) != 9 {
+		t.Fatalf("expected 9 requests, got %d: %v", len(seen), seen)
 	}
 }
 
@@ -85,6 +187,8 @@ func TestCallErrors(t *testing.T) {
 		{name: "server message", status: http.StatusBadRequest, body: `{"error":"storage limit too small"}`, wantErr: "storage limit too small"},
 		{name: "no message", status: http.StatusInternalServerError, body: `oops`, wantErr: "the service answered 500 Internal Server Error"},
 	}
+	c := localapi.NewClient()
+	t.Cleanup(c.CloseIdleConnections)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -92,7 +196,7 @@ func TestCallErrors(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = w.Write([]byte(tt.body))
 			})
-			_, status, err := localapi.CallFor(context.Background(), time.Second, cfg, http.MethodPost, "/api/system/x", map[string]bool{"a": true})
+			_, status, err := c.CallFor(context.Background(), time.Second, cfg, http.MethodPost, "/api/system/x", map[string]bool{"a": true})
 			if status != tt.status {
 				t.Fatalf("status = %d, want %d", status, tt.status)
 			}
@@ -118,7 +222,9 @@ func TestCallWhenNothingListens(t *testing.T) {
 	}
 	cfg := *config.DefaultConfig()
 	cfg.ListenAddr = addr
-	_, _, err = localapi.CallFor(context.Background(), time.Second, cfg, http.MethodGet, "/api/system/health", nil)
+	c := localapi.NewClient()
+	t.Cleanup(c.CloseIdleConnections)
+	_, _, err = c.CallFor(context.Background(), time.Second, cfg, http.MethodGet, "/api/system/health", nil)
 	if !errors.Is(err, localapi.ErrServiceDown) {
 		t.Fatalf("err = %v, want ErrServiceDown", err)
 	}

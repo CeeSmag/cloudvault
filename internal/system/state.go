@@ -4,12 +4,9 @@ package system
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"os"
 	"strings"
 	"syscall"
-	"time"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
@@ -69,6 +66,15 @@ func (p Pending) Any() bool {
 
 // ReadServiceState probes the service, the firewall and the storage folder.
 func ReadServiceState(ctx context.Context, cfg config.Config) ServiceState {
+	return ReadServiceStateWith(ctx, cfg, localapi.NewClient())
+}
+
+// ReadServiceStateWith probes the service, firewall, and storage folder using
+// client for local IPC.
+func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *localapi.Client) ServiceState {
+	if client == nil {
+		client = localapi.NewClient()
+	}
 	unit := serviceStatus()
 	port := ListenPort(cfg.ListenAddr)
 	storageDir := config.ResolveStorageDir(cfg.StorageDir)
@@ -90,7 +96,7 @@ func ReadServiceState(ctx context.Context, cfg config.Config) ServiceState {
 	}
 	st.Uptime = processUptime(unit.PID, st.Online || unit.Active, unit.ActiveEnter)
 	if st.Online {
-		st.Pending = readPending(ctx, cfg)
+		st.Pending = readPending(ctx, cfg, client)
 	}
 	return st
 }
@@ -98,21 +104,9 @@ func ReadServiceState(ctx context.Context, cfg config.Config) ServiceState {
 // readPending asks the running server which settings it uses (a local-only
 // endpoint). A server that does not answer, is too old to know the endpoint
 // or refuses the password leaves everything not pending.
-func readPending(ctx context.Context, cfg config.Config) Pending {
-	data, status, err := localapi.CallFor(ctx, 5*time.Second, cfg, http.MethodGet, "/api/system/settings", nil)
-	if err != nil || status != http.StatusOK {
-		return Pending{}
-	}
-	var a struct {
-		StorageLimitMB    int64  `json:"storage_limit_mb"`
-		DiskReserveMB     int64  `json:"disk_reserve_mb"`
-		IgnoreOSJunk      bool   `json:"ignore_os_junk"`
-		WebappEnabled     bool   `json:"webapp_enabled"`
-		HardwareAccel     string `json:"hardware_accel"`
-		UploadWorkers     int    `json:"upload_workers"`
-		UploadWorkersMode string `json:"upload_workers_mode"`
-	}
-	if json.Unmarshal(data, &a) != nil {
+func readPending(ctx context.Context, cfg config.Config, client *localapi.Client) Pending {
+	a, err := client.GetSettings(ctx, cfg)
+	if err != nil {
 		return Pending{}
 	}
 	workers := a.UploadWorkers != config.NormalizeUploadWorkers(cfg.UploadWorkers)

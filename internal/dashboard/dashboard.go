@@ -19,6 +19,7 @@ import (
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/panel"
 
+	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/system"
@@ -148,20 +149,23 @@ type Deps struct {
 
 // Real wires the dashboard to the real system.
 func Real() Deps {
-	var (
-		sampler system.Sampler
-		center  diag.Center
-	)
-	settings := system.Settings{Vault: &system.VaultMeter{}}
+	apiClient := localapi.NewClient(localapi.WithDebugLog(func(format string, args ...any) {
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("IPC", format, args...)
+		}
+	}))
+	var sampler system.Sampler
+	center := diag.Center{API: apiClient}
+	settings := system.Settings{Vault: &system.VaultMeter{}, API: apiClient}
 	return Deps{
 		Service:   system.Service{},
-		Tailscale: tailscale.Remote{},
+		Tailscale: tailscale.Remote{API: apiClient},
 		Diag:      &center,
 		Settings:  settings,
 		Read: func(ctx context.Context) Snapshot {
 			cfg := *config.LoadConfig()
-			svc := system.ReadServiceState(ctx, cfg)
-			ts := tailscale.Read(ctx, cfg)
+			svc := system.ReadServiceStateWith(ctx, cfg, apiClient)
+			ts := tailscale.ReadWith(ctx, cfg, apiClient)
 			return Snapshot{
 				Host:      sampler.Sample(svc.Unit.PID),
 				Service:   svc,

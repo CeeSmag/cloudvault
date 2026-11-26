@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"sort"
@@ -24,38 +23,8 @@ import (
 	"cloudvault/internal/config"
 )
 
-// ServiceStatus is GET /api/system/tailscale.
-type ServiceStatus struct {
-	Enabled          bool     `json:"enabled"`
-	Connected        bool     `json:"connected"`
-	IP               string   `json:"ip"`
-	MagicDNS         string   `json:"magic_dns"`
-	ServeURL         string   `json:"serve_url"`
-	ServeActive      bool     `json:"serve_active"`
-	AuthURL          string   `json:"auth_url"`
-	Hostname         string   `json:"hostname"`
-	HTTPSEnabled     bool     `json:"https_enabled"`
-	HasAuthKey       bool     `json:"has_auth_key"`
-	BackendState     string   `json:"backend_state"`
-	LoginName        string   `json:"login_name"`
-	Tailnet          string   `json:"tailnet"`
-	PeersCount       int      `json:"peers_count"`
-	PeersList        []string `json:"peers_list"`
-	ActivePeersCount int      `json:"active_peers_count"`
-	ActivePeersList  []string `json:"active_peers_list"`
-	LoginActive      bool     `json:"login_active"`
-	LoginError       string   `json:"login_error"`
-	LoginMethod      string   `json:"login_method"`
-	RatesReady       bool     `json:"rates_ready"`
-	RxRate           float64  `json:"rx_rate"` // inbound bytes/sec from peers
-	TxRate           float64  `json:"tx_rate"` // outbound bytes/sec to peers
-}
-
-// LoggedIn reports whether the node runs. A service from before
-// backend_state existed only reports "connected", which means the same.
-func (s ServiceStatus) LoggedIn() bool {
-	return s.BackendState == StateRunning || (s.BackendState == "" && s.Connected)
-}
+// ServiceStatus is GET /api/system/tailscale, shared with localapi.
+type ServiceStatus = localapi.TailscaleStatus
 
 // Mesh is the remote-access summary the Monitor tab shows.
 type Mesh struct {
@@ -112,6 +81,14 @@ func Invalidate() {
 // Read asks the running server for the node's state and adds the saved
 // settings.
 func Read(ctx context.Context, cfg config.Config) Status {
+	return ReadWith(ctx, cfg, localapi.NewClient())
+}
+
+// ReadWith queries the running server using client and merges the saved settings.
+func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) Status {
+	if client == nil {
+		client = localapi.NewClient()
+	}
 	st := Status{
 		Enabled:   cfg.TailscaleEnabled,
 		HTTPS:     cfg.TailscaleHTTPS,
@@ -119,13 +96,10 @@ func Read(ctx context.Context, cfg config.Config) Status {
 		KeySaved:  cfg.TailscaleAuthKey != "",
 		KeyMasked: maskKey(cfg.TailscaleAuthKey),
 	}
-	data, status, err := localapi.CallFor(ctx, 3*time.Second, cfg, http.MethodGet, "/api/system/tailscale", nil)
-	if err == nil && status == http.StatusOK {
-		if jerr := json.Unmarshal(data, &st.Service); jerr != nil {
-			err = fmt.Errorf("unexpected answer from the service: %w", jerr)
-		}
-	}
-	if err != nil {
+	svc, err := client.GetTailscale(ctx, cfg)
+	if err == nil {
+		st.Service = svc
+	} else {
 		st.Err = err.Error()
 		st.StalePassword = errors.Is(err, localapi.ErrStalePassword)
 	}

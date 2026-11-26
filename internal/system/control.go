@@ -163,10 +163,8 @@ func (Service) SetListen(_ context.Context, value string) (string, error) {
 	if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
 		return "", errors.New("use host:port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
 	}
-	cfg := loadConfig()
-	old := cfg.ListenAddr
-	cfg.ListenAddr = value
-	if err := config.SaveConfig(&cfg); err != nil {
+	old := loadConfig().ListenAddr
+	if err := config.Update(func(c *config.Config) { c.ListenAddr = value }); err != nil {
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	msg := "Listen address set to " + value + ". Restart the service (r) to use it."

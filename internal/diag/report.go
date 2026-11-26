@@ -7,9 +7,7 @@ package diag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,8 +65,16 @@ type Snapshot struct {
 // Center runs the Diagnostics window's probes. Its zero value is ready to use
 // and it is safe for concurrent use.
 type Center struct {
+	API   *localapi.Client
 	mu    sync.Mutex
 	wants int // the screens that want the probes now
+}
+
+func (c *Center) client() *localapi.Client {
+	if c != nil && c.API != nil {
+		return c.API
+	}
+	return localapi.NewClient()
 }
 
 // Want(true) is called by each screen that needs the probes when it opens,
@@ -97,7 +103,7 @@ func (c *Center) Read(ctx context.Context, cfg config.Config) Snapshot {
 	if c == nil || !c.wanted() {
 		return Snapshot{}
 	}
-	rep := Report(ctx, cfg)
+	rep := reportWith(ctx, cfg, c.client())
 	s := Snapshot{
 		Ready:   true,
 		Report:  rep,
@@ -135,17 +141,10 @@ func (r DoctorReport) MetricFloat(key string) float64 {
 }
 
 // fetchReport asks the running server for its health report.
-func fetchReport(ctx context.Context, cfg config.Config) (DoctorReport, error) {
-	data, status, err := localapi.CallFor(ctx, 2*time.Second, cfg, http.MethodGet, "/api/system/debug", nil)
-	if err != nil {
-		return DoctorReport{}, fmt.Errorf("fetching the server diagnostics: %w", err)
-	}
-	if status != http.StatusOK {
-		return DoctorReport{}, fmt.Errorf("server returned HTTP %d", status)
-	}
+func fetchReport(ctx context.Context, cfg config.Config, client *localapi.Client) (DoctorReport, error) {
 	var rep DoctorReport
-	if err := json.Unmarshal(data, &rep); err != nil {
-		return DoctorReport{}, fmt.Errorf("reading the server diagnostics: %w", err)
+	if err := client.GetDebugReport(ctx, cfg, &rep); err != nil {
+		return DoctorReport{}, err
 	}
 	return rep, nil
 }
@@ -153,7 +152,11 @@ func fetchReport(ctx context.Context, cfg config.Config) (DoctorReport, error) {
 // Report is the running server's health report, or, when it does not answer,
 // the little this program can check itself.
 func Report(ctx context.Context, cfg config.Config) DoctorReport {
-	if rep, err := fetchReport(ctx, cfg); err == nil {
+	return reportWith(ctx, cfg, localapi.NewClient())
+}
+
+func reportWith(ctx context.Context, cfg config.Config, client *localapi.Client) DoctorReport {
+	if rep, err := fetchReport(ctx, cfg, client); err == nil {
 		return rep
 	}
 	hw := cfg.HardwareAccel
@@ -249,13 +252,15 @@ func (c *Center) ToggleDebug(ctx context.Context) (string, error) {
 	cfg := *config.LoadConfig()
 	on := !(cfg.Debug || IsVerboseDebug())
 	SetVerboseDebug(on)
-	cfg.Debug = on
-	if err := config.SaveConfig(&cfg); err != nil {
+	if err := config.Update(func(saved *config.Config) {
+		saved.Debug = on
+	}); err != nil {
 		return "", fmt.Errorf("could not save the debug setting: %w", err)
 	}
+	cfg.Debug = on
 	// Best effort: a server that is not running has no debug mode to update,
 	// and reads the saved setting when it starts.
-	_, _, _ = localapi.CallFor(ctx, time.Second, cfg, http.MethodPost, "/api/system/debug", map[string]bool{"verbose": on})
+	_ = c.client().SetDebug(ctx, cfg, on)
 	if on {
 		return "Verbose debug mode enabled.", nil
 	}
@@ -265,7 +270,7 @@ func (c *Center) ToggleDebug(ctx context.Context) (string, error) {
 // ExportReport writes the full diagnostic report to the home folder.
 func (c *Center) ExportReport(ctx context.Context) (string, error) {
 	cfg := *config.LoadConfig()
-	text := GenerateDiagnosticReport(Report(ctx, cfg), cfg)
+	text := GenerateDiagnosticReport(reportWith(ctx, cfg, c.client()), cfg)
 	name := fmt.Sprintf("cloudvault-diagnostics-%s.txt", time.Now().Format("20060102-150405"))
 	path := filepath.Join(config.GetUserHome(), name)
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {

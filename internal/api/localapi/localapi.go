@@ -1,9 +1,8 @@
-// Package localapi is the client the terminal dashboard uses to talk to the
-// CloudVault server running on this machine: its local-only /api/system/*
-// endpoints and the few /api/fs/* calls the dashboard makes. Requests carry a
-// short-lived session token made from the master password in the config, and
-// errors are worded for the user (not running, no answer in time, wrong
-// password, or the server's own message).
+// Package localapi is the typed loopback HTTP client the terminal dashboard
+// uses to talk to the CloudVault server running on this machine: its
+// local-only /api/system/* endpoints and /api/fs/trash cleanup. Requests carry
+// a short-lived HMAC Bearer token minted from the master password in the
+// config, using a pooled HTTP transport and cached session key.
 package localapi
 
 import (
@@ -15,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,13 +30,96 @@ var ErrServiceDown = errors.New("CloudVault service is not running; start it on 
 // it still runs with an older master password.
 var ErrStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it with [r]")
 
-// tokenLifetime is how long the token made for one request stays valid.
-const tokenLifetime = 5 * time.Minute
+const (
+	tokenLifetime       = 5 * time.Minute
+	maxResponseBytes    = 1 << 20
+	settingsTimeout     = 5 * time.Second
+	tailscaleReadLimit  = 3 * time.Second
+	tailscaleWriteLimit = 15 * time.Second
+	debugReadLimit      = 2 * time.Second
+	debugWriteLimit     = time.Second
+	trashEmptyLimit     = 5 * time.Minute
+	resetLimit          = 30 * time.Second
+)
+
+// ClientOption configures a Client constructed with NewClient.
+type ClientOption func(*Client)
+
+// WithHTTPClient injects a custom HTTP client (primarily for tests).
+func WithHTTPClient(hc *http.Client) ClientOption {
+	return func(c *Client) {
+		if hc != nil {
+			c.httpClient = hc
+		}
+	}
+}
+
+// WithDebugLog registers an optional debug logger called at IPC boundaries.
+// Callers must guard verbose formatting; tokens and auth keys are never logged.
+func WithDebugLog(fn func(format string, args ...any)) ClientOption {
+	return func(c *Client) {
+		c.debugLog = fn
+	}
+}
+
+// Client talks to the local CloudVault daemon over loopback HTTP with a
+// dedicated connection pool and cached session-key signer.
+type Client struct {
+	httpClient *http.Client
+	debugLog   func(format string, args ...any)
+
+	authMu      sync.Mutex
+	authMgr     *auth.Manager
+	authKeyPath string
+}
+
+// NewClient constructs a pooled local IPC client.
+func NewClient(opts ...ClientOption) *Client {
+	tr := &http.Transport{
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
+	}
+	c := &Client{
+		httpClient: &http.Client{Transport: tr},
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// CloseIdleConnections releases any pooled keep-alive sockets.
+func (c *Client) CloseIdleConnections() {
+	if c != nil && c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
+}
+
+func (c *Client) tokenFor(masterPassword string) string {
+	if masterPassword == "" {
+		return ""
+	}
+	keyPath := auth.SessionKeyPath()
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	if c.authMgr == nil || c.authKeyPath != keyPath {
+		mgr := auth.NewManager()
+		if err := mgr.Init(); err != nil {
+			return ""
+		}
+		c.authMgr = mgr
+		c.authKeyPath = keyPath
+	}
+	// The second value is the expiry timestamp, not needed by the caller.
+	tok, _ := c.authMgr.CreateSessionToken(tokenLifetime, masterPassword)
+	return tok
+}
 
 // Call sends one request to the local CloudVault service and returns the
-// response body and status. A payload, when not nil, is sent as JSON. ctx
-// bounds the whole request; give it a deadline.
-func Call(ctx context.Context, cfg config.Config, method, path string, payload any) ([]byte, int, error) {
+// response body and HTTP status. A non-nil payload is encoded as JSON.
+func (c *Client) Call(ctx context.Context, cfg config.Config, method, path string, payload any) ([]byte, int, error) {
+	started := time.Now()
 	var body io.Reader
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -50,52 +133,161 @@ func Call(ctx context.Context, cfg config.Config, method, path string, payload a
 		return nil, 0, fmt.Errorf("building the request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if cfg.MasterPassword != "" {
-		mgr := auth.NewManager()
-		if err := mgr.Init(); err == nil {
-			tok, _ := mgr.CreateSessionToken(tokenLifetime, cfg.MasterPassword) // the second value is the expiry, not needed here
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
+	if tok := c.tokenFor(cfg.MasterPassword); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	resp, err := http.DefaultClient.Do(req)
+
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		var opErr *net.OpError
-		switch {
-		case errors.Is(err, syscall.ECONNREFUSED), errors.As(err, &opErr) && opErr.Op == "dial":
-			return nil, 0, ErrServiceDown
-		case errors.Is(err, context.DeadlineExceeded):
-			return nil, 0, errors.New("the CloudVault service did not answer in time")
-		}
-		return nil, 0, fmt.Errorf("could not reach the CloudVault service: %w", err)
+		c.logDebug("%s %s failed (%s): %v", method, path, time.Since(started).Round(time.Millisecond), err)
+		return nil, 0, classifyTransportErr(err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("reading the service's answer: %w", err)
 	}
-	if resp.StatusCode >= 400 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		// A body that is not JSON just has no message to show.
-		_ = json.Unmarshal(data, &e)
-		switch {
-		case resp.StatusCode == http.StatusUnauthorized:
-			return data, resp.StatusCode, ErrStalePassword
-		case e.Error != "":
-			return data, resp.StatusCode, errors.New(e.Error)
-		default:
-			return data, resp.StatusCode, fmt.Errorf("the service answered %s", resp.Status)
-		}
+	c.logDebug("%s %s -> %d (%s)", method, path, resp.StatusCode, time.Since(started).Round(time.Millisecond))
+
+	if resp.StatusCode >= http.StatusBadRequest {
+		return data, resp.StatusCode, classifyHTTPError(resp.StatusCode, resp.Status, data)
 	}
 	return data, resp.StatusCode, nil
 }
 
-// CallFor is Call with a timeout of its own.
-func CallFor(ctx context.Context, timeout time.Duration, cfg config.Config, method, path string, payload any) ([]byte, int, error) {
+// CallFor is Call with a bounded timeout derived from ctx.
+func (c *Client) CallFor(ctx context.Context, timeout time.Duration, cfg config.Config, method, path string, payload any) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return Call(ctx, cfg, method, path, payload)
+	return c.Call(ctx, cfg, method, path, payload)
+}
+
+func (c *Client) logDebug(format string, args ...any) {
+	if c.debugLog != nil {
+		c.debugLog(format, args...)
+	}
+}
+
+func classifyTransportErr(err error) error {
+	var opErr *net.OpError
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED), errors.As(err, &opErr) && opErr.Op == "dial":
+		return ErrServiceDown
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("the CloudVault service did not answer in time")
+	default:
+		return fmt.Errorf("could not reach the CloudVault service: %w", err)
+	}
+}
+
+func classifyHTTPError(statusCode int, statusText string, data []byte) error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	// A body that is not JSON just has no message to show.
+	_ = json.Unmarshal(data, &e)
+	switch {
+	case statusCode == http.StatusUnauthorized:
+		return ErrStalePassword
+	case e.Error != "":
+		return errors.New(e.Error)
+	default:
+		return fmt.Errorf("the service answered %s", statusText)
+	}
+}
+
+// GetSettings queries GET /api/system/settings.
+func (c *Client) GetSettings(ctx context.Context, cfg config.Config) (SettingsSnapshot, error) {
+	data, status, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodGet, "/api/system/settings", nil)
+	if err != nil {
+		return SettingsSnapshot{}, err
+	}
+	if status != http.StatusOK {
+		return SettingsSnapshot{}, fmt.Errorf("server returned HTTP %d", status)
+	}
+	var snap SettingsSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return SettingsSnapshot{}, fmt.Errorf("decoding settings snapshot: %w", err)
+	}
+	return snap, nil
+}
+
+// SetWebapp sends POST /api/system/settings to toggle the web UI live.
+func (c *Client) SetWebapp(ctx context.Context, cfg config.Config, enabled bool) error {
+	_, _, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodPost, "/api/system/settings", SettingsUpdate{
+		WebappEnabled: &enabled,
+	})
+	return err
+}
+
+// GetTailscale queries GET /api/system/tailscale.
+func (c *Client) GetTailscale(ctx context.Context, cfg config.Config) (TailscaleStatus, error) {
+	data, status, err := c.CallFor(ctx, tailscaleReadLimit, cfg, http.MethodGet, "/api/system/tailscale", nil)
+	if err != nil {
+		return TailscaleStatus{}, err
+	}
+	if status != http.StatusOK {
+		return TailscaleStatus{}, fmt.Errorf("server returned HTTP %d", status)
+	}
+	var st TailscaleStatus
+	if err := json.Unmarshal(data, &st); err != nil {
+		return TailscaleStatus{}, fmt.Errorf("unexpected answer from the service: %w", err)
+	}
+	return st, nil
+}
+
+// UpdateTailscale posts updated Tailscale settings to POST /api/system/tailscale.
+func (c *Client) UpdateTailscale(ctx context.Context, cfg config.Config, req TailscaleUpdate) (TailscaleUpdateResponse, error) {
+	data, _, err := c.CallFor(ctx, tailscaleWriteLimit, cfg, http.MethodPost, "/api/system/tailscale", req)
+	if err != nil {
+		return TailscaleUpdateResponse{}, err
+	}
+	var resp TailscaleUpdateResponse
+	// An answer without a JSON body leaves fields zero; caller falls back to sent hostname.
+	_ = json.Unmarshal(data, &resp)
+	return resp, nil
+}
+
+// TailscaleLogin controls interactive login on POST /api/system/tailscale/login.
+func (c *Client) TailscaleLogin(ctx context.Context, timeout time.Duration, cfg config.Config, req TailscaleLoginRequest) error {
+	_, _, err := c.CallFor(ctx, timeout, cfg, http.MethodPost, "/api/system/tailscale/login", req)
+	return err
+}
+
+// GetDebugReport queries GET /api/system/debug and decodes the response into dst.
+func (c *Client) GetDebugReport(ctx context.Context, cfg config.Config, dst any) error {
+	data, status, err := c.CallFor(ctx, debugReadLimit, cfg, http.MethodGet, "/api/system/debug", nil)
+	if err != nil {
+		return fmt.Errorf("fetching the server diagnostics: %w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("server returned HTTP %d", status)
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return fmt.Errorf("reading the server diagnostics: %w", err)
+	}
+	return nil
+}
+
+// SetDebug toggles verbose debug mode on POST /api/system/debug.
+func (c *Client) SetDebug(ctx context.Context, cfg config.Config, verbose bool) error {
+	_, _, err := c.CallFor(ctx, debugWriteLimit, cfg, http.MethodPost, "/api/system/debug", DebugToggleRequest{
+		Verbose: &verbose,
+	})
+	return err
+}
+
+// EmptyTrash asks the running server to purge all items in the trash.
+func (c *Client) EmptyTrash(ctx context.Context, cfg config.Config) error {
+	_, _, err := c.CallFor(ctx, trashEmptyLimit, cfg, http.MethodDelete, "/api/fs/trash?all=true", nil)
+	return err
+}
+
+// ResetAll asks the running server to reset all settings and lock access.
+func (c *Client) ResetAll(ctx context.Context, cfg config.Config) error {
+	_, _, err := c.CallFor(ctx, resetLimit, cfg, http.MethodPost, "/api/system/reset", struct{}{})
+	return err
 }
 
 // Applied reports whether a change saved to the config reached the running

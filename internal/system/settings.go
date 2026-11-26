@@ -9,13 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
@@ -27,6 +25,14 @@ import (
 // size as unknown.
 type Settings struct {
 	Vault *VaultMeter
+	API   *localapi.Client
+}
+
+func (s Settings) apiClient() *localapi.Client {
+	if s.API != nil {
+		return s.API
+	}
+	return localapi.NewClient()
 }
 
 // SettingsState is what the settings rows show, derived from the config.
@@ -228,9 +234,10 @@ func (s Settings) Limits() (StorageLimits, error) {
 	}, nil
 }
 
-// save writes cfg; the error is the one the dashboard shows.
-func save(cfg *config.Config) error {
-	if err := config.SaveConfig(cfg); err != nil {
+// updateSettings atomically applies mut to the config file; the error is
+// formatted for the dashboard footer.
+func updateSettings(mut func(*config.Config)) error {
+	if err := config.Update(mut); err != nil {
 		return fmt.Errorf("could not save the settings: %w", err)
 	}
 	return nil
@@ -260,9 +267,7 @@ func (Settings) SetPassword(_ context.Context, value string) (string, error) {
 	if value == "" {
 		return "", errors.New("the password cannot be empty")
 	}
-	cfg := loadConfig()
-	cfg.MasterPassword = value
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.MasterPassword = value }); err != nil {
 		return "", err
 	}
 	return "Master password saved. Restart the service (r) so it uses the new one.", nil
@@ -278,12 +283,13 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("could not create %s: %w", dir, err)
 	}
-	cfg := loadConfig()
-	cfg.StorageDir, cfg.TrashDir = dir, filepath.Join(dir, ".trash")
-	if err := os.MkdirAll(cfg.TrashDir, 0o755); err != nil {
+	trashDir := filepath.Join(dir, ".trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
 		return "", fmt.Errorf("could not create the trash folder: %w", err)
 	}
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) {
+		c.StorageDir, c.TrashDir = dir, trashDir
+	}); err != nil {
 		return "", err
 	}
 	return "Storage directory set to " + dir + ". Restart the service (r) to use it.", nil
@@ -307,10 +313,10 @@ func (s Settings) SetStorageLimit(_ context.Context, value string) (string, erro
 			return "", err
 		}
 	}
-	cfg.StorageLimitMB = mb
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.StorageLimitMB = mb }); err != nil {
 		return "", err
 	}
+	cfg.StorageLimitMB = mb
 	msg := fmt.Sprintf("Storage limit set to %s.", config.FormatMB(mb))
 	if mb == 0 {
 		msg = fmt.Sprintf("Max Storage: the folder may use the free disk space minus the %s reserve.", config.FormatMB(cfg.DiskReserveMB))
@@ -333,10 +339,10 @@ func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error
 	if err := config.CheckReserve(mb, f); err != nil {
 		return "", err
 	}
-	cfg.DiskReserveMB = mb
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.DiskReserveMB = mb }); err != nil {
 		return "", err
 	}
+	cfg.DiskReserveMB = mb
 	return applyByRestart(cfg, fmt.Sprintf("Reserve set to %s of free disk space.", config.FormatMB(mb)))
 }
 
@@ -351,10 +357,10 @@ func (Settings) SetTranscode(_ context.Context, value string) (string, error) {
 	if mode == config.NormalizeHardwareAccel(cfg.HardwareAccel) {
 		return "Video transcoding is already set to " + transcodeLabel(mode) + ".", nil
 	}
-	cfg.HardwareAccel = mode
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.HardwareAccel = mode }); err != nil {
 		return "", err
 	}
+	cfg.HardwareAccel = mode
 	return applyByRestart(cfg, "Video transcoding set to "+transcodeLabel(mode)+".")
 }
 
@@ -369,10 +375,10 @@ func (Settings) SetJunk(_ context.Context, value string) (string, error) {
 	if on == cfg.IgnoreOSJunk {
 		return "The junk file filter is already " + onOff(on) + ".", nil
 	}
-	cfg.IgnoreOSJunk = on
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.IgnoreOSJunk = on }); err != nil {
 		return "", err
 	}
+	cfg.IgnoreOSJunk = on
 	msg := "Junk file filter is OFF: junk files are stored and shown like any other file."
 	if on {
 		msg = "Junk file filter is ON: junk files are hidden and dropped on upload."
@@ -382,7 +388,7 @@ func (Settings) SetJunk(_ context.Context, value string) (string, error) {
 
 // SetWebapp turns the browser web app "on" or "off". A running server is told
 // at once and saves it itself; otherwise the config is saved.
-func (Settings) SetWebapp(ctx context.Context, value string) (string, error) {
+func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	on, err := parseOnOff(value)
 	if err != nil {
 		return "", err
@@ -391,12 +397,11 @@ func (Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	if on == cfg.WebappEnabled {
 		return "The web app is already " + onOff(on) + ".", nil
 	}
-	cfg.WebappEnabled = on
 	if serviceOnline(cfg.ListenAddr) {
-		if _, _, err := localapi.CallFor(ctx, 5*time.Second, cfg, http.MethodPost, "/api/system/settings", map[string]bool{"webapp_enabled": on}); err != nil {
+		if err := s.apiClient().SetWebapp(ctx, cfg, on); err != nil {
 			return "", fmt.Errorf("could not update the web app setting: %w", err)
 		}
-	} else if err := save(&cfg); err != nil {
+	} else if err := updateSettings(func(c *config.Config) { c.WebappEnabled = on }); err != nil {
 		return "", err
 	}
 	if on {
@@ -412,11 +417,14 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	profile := EvaluateSystem(cfg.StorageDir)
 	v := strings.ToLower(strings.TrimSpace(value))
 	if v == "auto" {
-		cfg.UploadWorkersMode = config.UploadWorkersModeAuto
-		cfg.UploadWorkers = profile.OptimalWorkers
-		if err := save(&cfg); err != nil {
+		if err := updateSettings(func(c *config.Config) {
+			c.UploadWorkersMode = config.UploadWorkersModeAuto
+			c.UploadWorkers = profile.OptimalWorkers
+		}); err != nil {
 			return "", err
 		}
+		cfg.UploadWorkersMode = config.UploadWorkersModeAuto
+		cfg.UploadWorkers = profile.OptimalWorkers
 		return applyByRestart(cfg, fmt.Sprintf("Upload workers set to Auto (%d workers evaluated).", profile.OptimalWorkers))
 	}
 	n, err := strconv.Atoi(v)
@@ -427,11 +435,14 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("checking the worker count: %w", err)
 	}
-	cfg.UploadWorkersMode = config.UploadWorkersModeManual
-	cfg.UploadWorkers = val
-	if err := save(&cfg); err != nil {
+	if err := updateSettings(func(c *config.Config) {
+		c.UploadWorkersMode = config.UploadWorkersModeManual
+		c.UploadWorkers = val
+	}); err != nil {
 		return "", err
 	}
+	cfg.UploadWorkersMode = config.UploadWorkersModeManual
+	cfg.UploadWorkers = val
 	return applyByRestart(cfg, fmt.Sprintf("Upload workers set to %d.", val))
 }
 
@@ -463,7 +474,7 @@ func (Settings) Evaluate() SystemProfile {
 func (s Settings) EmptyTrash(ctx context.Context) (string, error) {
 	cfg := loadConfig()
 	before, _ := measureVault(cfg) // unknown counts as not empty
-	_, _, err := localapi.CallFor(ctx, 5*time.Minute, cfg, http.MethodDelete, "/api/fs/trash?all=true", nil)
+	err := s.apiClient().EmptyTrash(ctx, cfg)
 	switch {
 	case err == nil:
 	case errors.Is(err, localapi.ErrServiceDown):
@@ -485,9 +496,9 @@ func (s Settings) EmptyTrash(ctx context.Context) (string, error) {
 // ResetAll clears every setting and the Tailscale identity. A running server
 // does it itself (and locks until a new password is set); otherwise the files
 // are removed directly.
-func (Settings) ResetAll(ctx context.Context) (string, error) {
+func (s Settings) ResetAll(ctx context.Context) (string, error) {
 	cfg := loadConfig()
-	_, _, err := localapi.CallFor(ctx, 30*time.Second, cfg, http.MethodPost, "/api/system/reset", map[string]any{})
+	err := s.apiClient().ResetAll(ctx, cfg)
 	switch {
 	case err == nil:
 	case errors.Is(err, localapi.ErrServiceDown):

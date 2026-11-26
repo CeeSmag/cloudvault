@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage/junk"
@@ -197,9 +198,7 @@ func (s *Server) handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
-		var payload struct {
-			Verbose *bool `json:"verbose"`
-		}
+		var payload localapi.DebugToggleRequest
 		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil && payload.Verbose != nil {
 			diag.SetVerboseDebug(*payload.Verbose)
 		} else {
@@ -277,43 +276,37 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		cfg := s.config()
 		info := s.tailscale.Status()
 		active, loginErr := s.tailscaleLoginProgress()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"enabled":            cfg.TailscaleEnabled,
-			"connected":          info.Connected,
-			"ip":                 info.IP,
-			"magic_dns":          info.MagicDNS,
-			"serve_url":          info.ServeURL,
-			"serve_active":       info.ServeActive,
-			"auth_url":           info.AuthURL,
-			"hostname":           cfg.TailscaleHostname,
-			"https_enabled":      cfg.TailscaleHTTPS,
-			"has_auth_key":       cfg.TailscaleAuthKey != "",
-			"backend_state":      info.BackendState,
-			"login_name":         info.LoginName,
-			"tailnet":            info.Tailnet,
-			"peers_count":        info.PeersCount,
-			"peers_list":         info.PeersList,
-			"active_peers_count": info.ActivePeersCount,
-			"active_peers_list":  info.ActivePeersList,
-			"login_active":       active,
-			"login_error":        loginErr,
-			"login_method":       cfg.TailscaleLoginMethod,
-			"rates_ready":        info.RatesReady,
-			"rx_rate":            info.RxRate,
-			"tx_rate":            info.TxRate,
+		_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{
+			Enabled:          cfg.TailscaleEnabled,
+			Connected:        info.Connected,
+			IP:               info.IP,
+			MagicDNS:         info.MagicDNS,
+			ServeURL:         info.ServeURL,
+			ServeActive:      info.ServeActive,
+			AuthURL:          info.AuthURL,
+			Hostname:         cfg.TailscaleHostname,
+			HTTPSEnabled:     cfg.TailscaleHTTPS,
+			HasAuthKey:       cfg.TailscaleAuthKey != "",
+			BackendState:     info.BackendState,
+			LoginName:        info.LoginName,
+			Tailnet:          info.Tailnet,
+			PeersCount:       info.PeersCount,
+			PeersList:        info.PeersList,
+			ActivePeersCount: info.ActivePeersCount,
+			ActivePeersList:  info.ActivePeersList,
+			LoginActive:      active,
+			LoginError:       loginErr,
+			LoginMethod:      cfg.TailscaleLoginMethod,
+			RatesReady:       info.RatesReady,
+			RxRate:           info.RxRate,
+			TxRate:           info.TxRate,
 		})
 		return
 	}
 
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		var req struct {
-			AuthKey   *string `json:"auth_key"`
-			Enabled   *bool   `json:"enabled"`
-			Hostname  *string `json:"hostname"`
-			HTTPS     *bool   `json:"https"`
-			ResetNode bool    `json:"reset_node"`
-		}
+		var req localapi.TailscaleUpdate
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 			return
@@ -382,14 +375,14 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		}
 
 		info := s.tailscale.Status()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success":   true,
-			"enabled":   cfg.TailscaleEnabled,
-			"connected": info.Connected,
-			"ip":        info.IP,
-			"magic_dns": info.MagicDNS,
-			"serve_url": info.ServeURL,
-			"hostname":  cfg.TailscaleHostname,
+		_ = json.NewEncoder(w).Encode(localapi.TailscaleUpdateResponse{
+			Success:   true,
+			Enabled:   cfg.TailscaleEnabled,
+			Connected: info.Connected,
+			IP:        info.IP,
+			MagicDNS:  info.MagicDNS,
+			ServeURL:  info.ServeURL,
+			Hostname:  cfg.TailscaleHostname,
 		})
 		return
 	}
@@ -491,11 +484,7 @@ func (s *Server) beginTailscaleLogin(clearAuthKey bool) {
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	var req struct {
-		Force      bool `json:"force"`
-		Cancel     bool `json:"cancel"`
-		OpenedLink bool `json:"opened_link"`
-	}
+	var req localapi.TailscaleLoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
@@ -583,9 +572,7 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 // such as WebappEnabled without requiring a service restart.
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
-		var req struct {
-			WebappEnabled *bool `json:"webapp_enabled"`
-		}
+		var req localapi.SettingsUpdate
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			WriteError(w, r, http.StatusBadRequest, "Invalid JSON")
 			return
@@ -601,14 +588,14 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"storage_limit_mb":    s.storage.LimitBytes() >> 20,
-		"disk_reserve_mb":     s.storage.ReserveBytes() >> 20,
-		"ignore_os_junk":      junk.GetIgnoreOSJunk(),
-		"webapp_enabled":      s.config().WebappEnabled,
-		"hardware_accel":      config.NormalizeHardwareAccel(s.config().HardwareAccel),
-		"upload_workers":      config.NormalizeUploadWorkers(s.config().UploadWorkers),
-		"upload_workers_mode": config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
+	_ = json.NewEncoder(w).Encode(localapi.SettingsSnapshot{
+		StorageLimitMB:    s.storage.LimitBytes() >> 20,
+		DiskReserveMB:     s.storage.ReserveBytes() >> 20,
+		IgnoreOSJunk:      junk.GetIgnoreOSJunk(),
+		WebappEnabled:     s.config().WebappEnabled,
+		HardwareAccel:     config.NormalizeHardwareAccel(s.config().HardwareAccel),
+		UploadWorkers:     config.NormalizeUploadWorkers(s.config().UploadWorkers),
+		UploadWorkersMode: config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
 	})
 }
 
