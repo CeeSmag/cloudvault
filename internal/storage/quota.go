@@ -369,8 +369,14 @@ func (s *Storage) measureFolder() int64 {
 // StartUsageWorker measures the storage folder now, again every few minutes,
 // and shortly after files went away (UsageChanged).
 func (s *Storage) StartUsageWorker(stopCh <-chan struct{}) {
-	go func() {
+	refresh := func(reason string) {
+		started := time.Now()
 		s.RefreshUsage()
+		used, _ := s.UsedBytes()
+		s.emitDebug("Usage refresh (%s): %d bytes in %s", reason, used, time.Since(started).Round(time.Millisecond))
+	}
+	go func() {
+		refresh("startup")
 		ticker := time.NewTicker(usageRewalkInterval)
 		defer ticker.Stop()
 		for {
@@ -378,14 +384,14 @@ func (s *Storage) StartUsageWorker(stopCh <-chan struct{}) {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				s.RefreshUsage()
+				refresh("periodic")
 			case <-s.use.dirty:
 				select {
 				case <-stopCh:
 					return
 				case <-time.After(usageSettle):
 				}
-				s.RefreshUsage()
+				refresh("dirty")
 			}
 		}
 	}()

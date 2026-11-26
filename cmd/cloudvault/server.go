@@ -198,6 +198,13 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 		DiskReserveMB:  cfg.DiskReserveMB,
 		TrashTTLDays:   ttlDays,
 		IgnoreOSJunk:   cfg.IgnoreOSJunk,
+		LogInfo:        func(f string, a ...any) { diag.LogInfo("STORAGE", f, a...) },
+		LogWarn:        func(f string, a ...any) { diag.LogWarn("STORAGE", f, a...) },
+		LogDebug: func(f string, a ...any) {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("STORAGE", f, a...)
+			}
+		},
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("storage init: %w", err)
@@ -228,7 +235,11 @@ func startStorageWorkers(ctx context.Context, wg *sync.WaitGroup, store *storage
 		for {
 			select {
 			case <-ticker.C:
+				started := time.Now()
 				store.ReapStaleUploadSpools()
+				if diag.IsVerboseDebug() {
+					diag.LogDebug("UPLOAD", "Stale upload spool sweep completed in %s", time.Since(started).Round(time.Millisecond))
+				}
 			case <-stopCleaners:
 				return
 			case <-ctx.Done():
@@ -243,7 +254,11 @@ func newTailscaleManager() *tailscale.Manager {
 		LogInfo:  func(f string, a ...any) { diag.LogInfo("TSNET", f, a...) },
 		LogWarn:  func(f string, a ...any) { diag.LogWarn("TSNET", f, a...) },
 		LogError: func(err error, f string, a ...any) { diag.LogError("TSNET", err, f, a...) },
-		LogDebug: func(f string, a ...any) { diag.LogDebug("TSNET", f, a...) },
+		LogDebug: func(f string, a ...any) {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("TSNET", f, a...)
+			}
+		},
 	})
 }
 

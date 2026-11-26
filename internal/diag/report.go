@@ -95,14 +95,18 @@ func (c *Center) Read(ctx context.Context, cfg config.Config) Snapshot {
 		return Snapshot{}
 	}
 	rep := reportWith(ctx, cfg, c.client())
+	debugOn := cfg.Debug || IsVerboseDebug()
+	if rep.OverallStatus != "UNKNOWN" {
+		debugOn = rep.VerboseDebug
+	}
 	s := Snapshot{
 		Ready:   true,
 		Report:  rep,
 		Trashed: countTrash(cfg),
 		Journal: journal(ctx, 200),
-		Own:     GlobalLogBuffer.GetEntries(300, LevelDebug, ""),
+		Own:     GetLogEntries(300, LevelDebug, "", "all"),
 		Recent:  rep.RecentErrors,
-		Debug:   cfg.Debug || IsVerboseDebug(),
+		Debug:   debugOn,
 	}
 	if len(s.Recent) == 0 {
 		s.Recent = GlobalLogBuffer.GetErrors(25)
@@ -237,11 +241,15 @@ func printable(line string) string {
 	}, line)
 }
 
-// ToggleDebug turns verbose debug logging on or off, saves it, and tells the
-// running server.
+// ToggleDebug turns detailed debug logging on or off, saves it, and pushes
+// the live state to the running server without requiring a restart.
 func (c *Center) ToggleDebug(ctx context.Context) (string, error) {
 	cfg := *config.LoadConfig()
-	on := !(cfg.Debug || IsVerboseDebug())
+	current := cfg.Debug || IsVerboseDebug()
+	if rep, err := fetchReport(ctx, cfg, c.client()); err == nil {
+		current = rep.VerboseDebug
+	}
+	on := !current
 	SetVerboseDebug(on)
 	if err := config.Update(func(saved *config.Config) {
 		saved.Debug = on
@@ -253,9 +261,9 @@ func (c *Center) ToggleDebug(ctx context.Context) (string, error) {
 	// and reads the saved setting when it starts.
 	_ = c.client().SetDebug(ctx, cfg, on)
 	if on {
-		return "Verbose debug mode enabled.", nil
+		return "Detailed debug logging enabled.", nil
 	}
-	return "Verbose debug mode disabled.", nil
+	return "Detailed debug logging disabled.", nil
 }
 
 // ExportReport writes the full diagnostic report to the home folder.

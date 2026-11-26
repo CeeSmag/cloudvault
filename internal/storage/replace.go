@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -176,7 +175,7 @@ func (s *Storage) restoreReplaced(item *TrashItem, dest string) error {
 	trashPath := filepath.Join(s.trashDir, item.ID)
 	if err := s.rename(trashPath, dest); err != nil {
 		if copyErr := s.copyThenRemove(trashPath, dest); copyErr != nil {
-			log.Printf("Warning: could not put %s back from the trash: %v", item.ID, copyErr)
+			s.emitWarn("could not put %s back from the trash: %v", item.ID, copyErr)
 			return copyErr
 		}
 	}

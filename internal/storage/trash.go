@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,7 +322,7 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 	res := RestoreResult{Path: s.ToRelPath(destPath), Renamed: renamed, ItemID: itemID}
 
 	if err := os.Remove(manifestPath); err != nil {
-		log.Printf("Warning: restored %s but could not remove its trash manifest: %v", id, err)
+		s.emitWarn("restored %s but could not remove its trash manifest: %v", id, err)
 	}
 	s.UsageChanged()
 	return res, s.syncDirs(filepath.Dir(destPath), s.trashDir)
@@ -371,6 +370,7 @@ func (s *Storage) EmptyTrash() error {
 
 // PurgeExpiredTrash deletes items older than the configured TTL (default 30 days).
 func (s *Storage) PurgeExpiredTrash() int {
+	started := time.Now()
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
@@ -412,9 +412,14 @@ func (s *Storage) PurgeExpiredTrash() int {
 				s.idxRetireTrash(itemID)
 				purgedCount++
 				s.UsageChanged()
-				log.Printf("[Trash Cleaner] Purged expired trash item: %s (original: %s, deleted: %s)", item.Name, item.OriginalPath, time.Unix(item.DeletedAt, 0).Format(time.RFC3339))
 			}
 		}
+	}
+	dur := time.Since(started).Round(time.Millisecond)
+	if purgedCount > 0 {
+		s.emitInfo("[Trash Cleaner] Purged %d expired trash item(s) in %s", purgedCount, dur)
+	} else {
+		s.emitDebug("Trash expiry sweep finished: 0 expired items (%s)", dur)
 	}
 	return purgedCount
 }
@@ -431,10 +436,7 @@ func (s *Storage) TrashCount() (int, error) {
 // StartTrashCleanerWorker runs initial purge and schedules hourly background cleanup.
 func (s *Storage) StartTrashCleanerWorker(stopCh <-chan struct{}) {
 	s.ReapDeleting()
-	purged := s.PurgeExpiredTrash()
-	if purged > 0 {
-		log.Printf("[Trash Cleaner] Initial startup check purged %d expired item(s)", purged)
-	}
+	s.PurgeExpiredTrash()
 
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)

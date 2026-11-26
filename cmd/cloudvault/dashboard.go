@@ -14,6 +14,11 @@ import (
 
 // newDashboardDeps wires the terminal dashboard to the live system adapters.
 func newDashboardDeps() dashboard.Deps {
+	system.DebugLog = func(format string, args ...any) {
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("SYSTEM", format, args...)
+		}
+	}
 	apiClient := localapi.NewClient(localapi.WithDebugLog(func(format string, args ...any) {
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("IPC", format, args...)

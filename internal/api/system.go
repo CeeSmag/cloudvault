@@ -199,11 +199,17 @@ func (s *Server) handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 		} else {
 			diag.SetVerboseDebug(!diag.IsVerboseDebug())
 		}
+		enabled := diag.IsVerboseDebug()
+		if enabled {
+			diag.LogInfo("SYSTEM", "Detailed debug logging enabled (live trace active)")
+		} else {
+			diag.LogInfo("SYSTEM", "Detailed debug logging disabled (standard operation logging)")
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"success":       true,
-			"verbose_debug": diag.IsVerboseDebug(),
+			"verbose_debug": enabled,
 		})
 		return
 	}
@@ -246,7 +252,8 @@ func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	category := r.URL.Query().Get("category")
-	logs := diag.GlobalLogBuffer.GetEntries(limit, minLevel, category)
+	stream := r.URL.Query().Get("stream")
+	logs := diag.GetLogEntries(limit, minLevel, category, stream)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -256,7 +263,7 @@ func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSystemLogsClear(w http.ResponseWriter, r *http.Request) {
-	diag.GlobalLogBuffer.Clear()
+	diag.ClearLogs()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"success": true,

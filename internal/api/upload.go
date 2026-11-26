@@ -19,11 +19,15 @@ import (
 )
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	uploadID, uploadOffset, ok := uploadTarget(w, r)
 	if !ok {
 		return
 	}
 	if uploadID != "" && uploadOffset > 0 {
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("UPLOAD", "Resuming upload %s at offset %d [request_id=%s]", uploadID, uploadOffset, RequestID(r))
+		}
 		s.handleResumeUpload(w, r, uploadID, uploadOffset)
 		return
 	}
@@ -37,6 +41,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	incoming := max(r.ContentLength, 0)
 	if declSize > 0 {
 		incoming = declSize
+	}
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("UPLOAD", "Upload started (id=%q, bytes=%d) [request_id=%s]", uploadID, incoming, RequestID(r))
 	}
 	res := s.reserveUpload(w, r, incoming)
 	if res == nil {
@@ -100,6 +107,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.sess != nil {
 		s.storage.RemoveActiveUpload(uploadID)
+	}
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("UPLOAD", "Upload committed (%d file(s), dest=%q, skipped=%d, %s) [request_id=%s]",
+			len(u.spooled), destDir, len(u.skipped), time.Since(started).Round(time.Millisecond), RequestID(r))
 	}
 	u.respond(result)
 }

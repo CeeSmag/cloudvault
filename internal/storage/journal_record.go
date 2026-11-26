@@ -51,8 +51,14 @@ func (s *Storage) Journal() *Journal { return s.journal.Load() }
 // Call it once, right after New, in the process that serves the API: a second
 // Storage on the same folder (the dashboard's) keeps a memory-only journal.
 func (s *Storage) OpenJournal(opts JournalOptions) error {
-	if opts == (JournalOptions{}) {
+	if opts.IsZero() {
 		opts = s.journalOpts
+	}
+	if opts.LogWarn == nil {
+		opts.LogWarn = s.emitWarn
+	}
+	if opts.LogDebug == nil {
+		opts.LogDebug = s.emitDebug
 	}
 	j := NewJournal(opts)
 	if err := j.OpenJournalFile(filepath.Join(s.rootDir, journalFileRel)); err != nil {

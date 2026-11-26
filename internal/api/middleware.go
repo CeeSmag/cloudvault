@@ -239,16 +239,18 @@ func DebugLoggingMiddleware(next http.Handler) http.Handler {
 		}
 
 		defer func() {
+			verbose := diag.IsVerboseDebug()
+			if rec.statusCode < 400 && !verbose {
+				return
+			}
 			latency := time.Since(start).Milliseconds()
 			clientIP := auth.ClientIP(r)
 
-			level := diag.LevelInfo
+			level := diag.LevelDebug
 			if rec.statusCode >= 500 {
 				level = diag.LevelError
 			} else if rec.statusCode >= 400 {
 				level = diag.LevelWarn
-			} else if strings.HasPrefix(r.URL.Path, "/assets/") {
-				level = diag.LevelDebug
 			}
 
 			category := "HTTP"
@@ -262,17 +264,17 @@ func DebugLoggingMiddleware(next http.Handler) http.Handler {
 				category = "AUTH"
 			}
 
-			entry := diag.LogEntry{
+			diag.RecordHTTP(diag.LogEntry{
 				Level:      level,
 				Category:   category,
 				Message:    fmt.Sprintf("%s %s", r.Method, r.URL.Path),
+				RequestID:  RequestID(r),
 				StatusCode: rec.statusCode,
 				LatencyMs:  latency,
 				ClientIP:   clientIP,
 				Method:     r.Method,
 				Path:       r.URL.Path,
-			}
-			diag.GlobalLogBuffer.Add(entry)
+			})
 		}()
 
 		next.ServeHTTP(rec, r)
@@ -317,6 +319,9 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		throttled := auth.HeaderCredentials(r) && !isDirectLocalRequest(r)
 		if throttled {
 			if wait := s.authMgr.LoginRetryAfter(ip); wait > 0 {
+				if diag.IsVerboseDebug() {
+					diag.LogDebug("AUTH", "Rate-limited %s %s from %s (retry in %s) [request_id=%s]", r.Method, r.URL.Path, ip, wait.Round(time.Second), RequestID(r))
+				}
 				WriteRateLimited(w, r, wait, "Too many failed sign-in attempts. Please wait before retrying.")
 				return
 			}
@@ -330,6 +335,9 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		if authRes.Status == auth.StatusExpired {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("AUTH", "Expired session token on %s %s from %s [request_id=%s]", r.Method, r.URL.Path, ip, RequestID(r))
+			}
 			WriteErrorCode(w, r, http.StatusUnauthorized, "Session token expired", "token_expired")
 			return
 		}
@@ -339,6 +347,9 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 			code = "no_password"
 		} else if throttled {
 			s.authMgr.RecordFailedCredentialLogin(ip, auth.ExtractHeaderCredential(r))
+		}
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("AUTH", "Unauthorized %s %s from %s (code=%s) [request_id=%s]", r.Method, r.URL.Path, ip, code, RequestID(r))
 		}
 		WriteErrorCode(w, r, http.StatusUnauthorized, "Unauthorized: authentication required", code)
 	})

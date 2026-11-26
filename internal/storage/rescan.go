@@ -503,7 +503,9 @@ func (s *Storage) StartRescanWorker(stopCh <-chan struct{}, interval time.Durati
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				started := time.Now()
 				s.RescanOnce(ctx)
+				s.emitDebug("Storage rescan completed in %s", time.Since(started).Round(time.Millisecond))
 			}
 		}
 	}()

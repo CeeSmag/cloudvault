@@ -7,6 +7,7 @@ import (
 
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
+	"cloudvault/internal/diag"
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -19,6 +20,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	ip := auth.ClientIP(r)
 	if wait := s.authMgr.LoginRetryAfter(ip); wait > 0 {
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("AUTH", "Login rate-limited for %s (retry in %s) [request_id=%s]", ip, wait.Round(time.Second), RequestID(r))
+		}
 		WriteRateLimited(w, r, wait, "Too many failed sign-in attempts. Please wait 1 minute.")
 		return
 	}
@@ -34,6 +38,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	masterPass := s.masterPassword()
 	if !s.authMgr.VerifyMasterPassword(req.Password, masterPass) {
 		s.authMgr.RecordFailedLogin(ip)
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("AUTH", "Login rejected (bad password) from %s [request_id=%s]", ip, RequestID(r))
+		}
 		WriteErrorCode(w, r, http.StatusUnauthorized, "Invalid master password", "bad_password")
 		return
 	}
@@ -41,6 +48,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, expiresAtMs := s.authMgr.CreateSessionToken(7*24*time.Hour, masterPass)
 
 	secureCookie := r.TLS != nil
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("AUTH", "Login succeeded for %s (tls=%v) [request_id=%s]", ip, secureCookie, RequestID(r))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cv_session",
 		Value:    token,
@@ -63,6 +73,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 	if tok := auth.ExtractRequestToken(r); tok != "" {
 		s.authMgr.RevokeToken(tok, s.masterPassword())
+	}
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("AUTH", "Logout completed for %s [request_id=%s]", auth.ClientIP(r), RequestID(r))
 	}
 
 	http.SetCookie(w, &http.Cookie{

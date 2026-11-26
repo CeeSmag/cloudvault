@@ -99,6 +99,10 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			diag.LogWarn("SYSTEM", "Change feed catch-up failed, answering reset: %v", err)
 		} else if ok {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("FS", "Change feed catch-up answered (events=%d, seq=%d, more=%v) [request_id=%s]",
+					len(caught.Events), caught.Seq, caught.More, RequestID(r))
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(changesResponse{
 				Epoch: res.Epoch, Seq: caught.Seq, Events: caught.Events, More: caught.More, Catchup: true,
@@ -111,19 +115,34 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 			WriteRateLimited(w, r, time.Second, "Too many clients are waiting for changes. Try again shortly.")
 			return
 		}
+		waitStarted := time.Now()
 		timer := time.NewTimer(wait)
+		wakeReason := "event"
 		select {
 		case <-res.Wake:
 		case <-j.ShuttingDown(): // the server is stopping: answer now, the client asks again
+			wakeReason = "shutdown"
 		case <-timer.C:
+			wakeReason = "timeout"
 		case <-r.Context().Done(): // the client went away: nobody is left to answer
 			timer.Stop()
 			j.ReleaseWaiter()
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("FS", "Change feed long-poll client disconnected after %s [request_id=%s]",
+					time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
+			}
 			return
 		}
 		timer.Stop()
 		j.ReleaseWaiter()
 		res = j.Read(since, epoch, limit)
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("FS", "Change feed long-poll woke (%s, events=%d, waited=%s) [request_id=%s]",
+				wakeReason, len(res.Events), time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
+		}
+	}
+	if res.Reset && diag.IsVerboseDebug() {
+		diag.LogDebug("FS", "Change feed reset (since=%v, seq=%d) [request_id=%s]", hasSince, res.Seq, RequestID(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

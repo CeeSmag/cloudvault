@@ -98,11 +98,30 @@ func TestSystemEndpoints_HealthDebugLogsTailscaleSettingsAndReset(t *testing.T) 
 		t.Fatalf("debug POST toggle = %d verbose=%v", rec.Code, diag.IsVerboseDebug())
 	}
 
-	// GET /api/system/logs & POST /api/system/logs/clear
+	// GET /api/system/logs (stream=ops|debug|all) & POST /api/system/logs/clear
+	diag.ClearLogs()
+	diag.SetVerboseDebug(true)
 	diag.LogError("TEST", errors.New("err"), "sample error")
+	diag.LogDebug("TEST", "sample debug trace")
 	if rec := doLocal(http.MethodGet, "/api/system/logs?limit=10&level=error&category=TEST", ""); rec.Code != http.StatusOK {
 		t.Fatalf("logs GET = %d", rec.Code)
 	}
+	if rec := doLocal(http.MethodGet, "/api/system/logs?limit=10&stream=ops&category=TEST", ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "sample debug trace") {
+		t.Fatalf("logs stream=ops leaked debug: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doLocal(http.MethodGet, "/api/system/logs?limit=10&stream=debug&category=TEST", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sample debug trace") {
+		t.Fatalf("logs stream=debug missing debug: %d %s", rec.Code, rec.Body.String())
+	}
+	// Login in debug mode must never log the master password or bearer token.
+	loginRec := doLocal(http.MethodPost, "/api/login", `{"password":"sys-test-password"}`)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	allLogsRec := doLocal(http.MethodGet, "/api/system/logs?limit=50&stream=all", "")
+	if strings.Contains(allLogsRec.Body.String(), "sys-test-password") || strings.Contains(allLogsRec.Body.String(), tok) {
+		t.Fatalf("secret leaked into logs: %s", allLogsRec.Body.String())
+	}
+	diag.SetVerboseDebug(false)
 	if rec := doLocal(http.MethodPost, "/api/system/logs/clear", ""); rec.Code != http.StatusOK {
 		t.Fatalf("logs clear = %d", rec.Code)
 	}

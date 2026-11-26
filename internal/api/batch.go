@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"cloudvault/internal/diag"
 	"cloudvault/internal/idempotency"
 	"cloudvault/internal/storage"
 )
@@ -99,6 +100,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	started := time.Now()
 	results := make([]batchResult, 0, len(req.Ops))
 	applied, stopped := 0, false
 	for _, op := range req.Ops {
@@ -113,6 +115,10 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 			stopped = true
 		}
 		results = append(results, res)
+	}
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("FS", "Batch completed (ops=%d, applied=%d, stop_on_error=%v, %s) [request_id=%s]",
+			len(req.Ops), applied, req.StopOnError, time.Since(started).Round(time.Millisecond), RequestID(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -37,11 +37,12 @@ func NewRingBuffer(capacity int) *RingBuffer {
 	return logbuf.NewRingBuffer(capacity)
 }
 
-// DefaultLogger, GlobalLogBuffer, and GlobalStreamTracker back process-level
-// diagnostics for the running server or dashboard process.
+// DefaultLogger, GlobalLogBuffer (normal operation logs), GlobalDebugBuffer
+// (verbose debug traces), and GlobalStreamTracker back process-level diagnostics.
 var (
 	DefaultLogger       = logbuf.NewLogger(logbuf.NewRingBuffer(1000))
 	GlobalLogBuffer     = DefaultLogger.Buffer()
+	GlobalDebugBuffer   = DefaultLogger.DebugBuffer()
 	GlobalStreamTracker = logbuf.NewStreamTracker(DefaultLogger)
 )
 
@@ -54,6 +55,11 @@ func LogWarn(category, format string, args ...any)  { DefaultLogger.Warn(categor
 func LogError(category string, err error, format string, args ...any) {
 	DefaultLogger.Error(category, err, format, args...)
 }
+func RecordHTTP(entry LogEntry) { DefaultLogger.RecordHTTP(entry) }
+func GetLogEntries(limit int, minLevel LogLevel, category, stream string) []LogEntry {
+	return DefaultLogger.GetEntries(limit, minLevel, category, stream)
+}
+func ClearLogs() { DefaultLogger.Clear() }
 
 // StorageProbe is the minimal read-only storage interface needed by the health
 // doctor, decoupling diag from the concrete internal/storage implementation.
@@ -173,6 +179,8 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
 	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
+	report.Metrics["ops_log_buffer_count"] = GlobalLogBuffer.Count()
+	report.Metrics["debug_log_buffer_count"] = GlobalDebugBuffer.Count()
 	report.Metrics["video_transcoding"] = vtCheck.Details
 
 	switch {

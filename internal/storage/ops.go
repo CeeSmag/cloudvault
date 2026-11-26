@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,7 +166,7 @@ func (s *Storage) RemovePermanently(ctx context.Context, relPath string) error {
 			syncErr := s.syncDirs(filepath.Dir(fullPath), filepath.Dir(parked))
 			s.nsMu.Unlock()
 			if err := os.RemoveAll(parked); err != nil {
-				log.Printf("Warning: could not finish deleting %s (it is gone from the folder; the rest is removed at the next start): %v", relPath, err)
+				s.emitWarn("could not finish deleting %s (it is gone from the folder; the rest is removed at the next start): %v", relPath, err)
 			}
 			return syncErr
 		}

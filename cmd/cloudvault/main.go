@@ -57,6 +57,10 @@ func main() {
 		return
 	}
 
+	config.WarnLogger = func(format string, args ...any) {
+		diag.LogWarn("CONFIG", format, args...)
+	}
+
 	cfg := config.LoadConfig()
 
 	if opts.forceTray {

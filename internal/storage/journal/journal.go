@@ -75,6 +75,29 @@ type Options struct {
 	MaxFileBytes int64
 	// FlushInterval is how often new events are written and fsynced.
 	FlushInterval time.Duration
+	// LogWarn receives journal damage/unclean-close warnings (defaults to log.Printf).
+	LogWarn func(format string, args ...any)
+	// LogDebug receives guarded debug lifecycle logs (no-op when nil).
+	LogDebug func(format string, args ...any)
+}
+
+// IsZero reports whether all option fields are unset.
+func (o Options) IsZero() bool {
+	return o.RingSize == 0 && o.MaxFileBytes == 0 && o.FlushInterval == 0 && o.LogWarn == nil && o.LogDebug == nil
+}
+
+func (j *Log) warnf(format string, args ...any) {
+	if j.opts.LogWarn != nil {
+		j.opts.LogWarn(format, args...)
+		return
+	}
+	log.Printf("Warning: "+format, args...)
+}
+
+func (j *Log) debugf(format string, args ...any) {
+	if j.opts.LogDebug != nil {
+		j.opts.LogDebug(format, args...)
+	}
 }
 
 func (o Options) withDefaults() Options {
@@ -266,6 +289,7 @@ type journalFile struct {
 	closed        bool
 	stop          chan struct{}
 	done          chan struct{}
+	warnf         func(format string, args ...any)
 }
 
 type journalLine struct {
@@ -454,9 +478,9 @@ func (j *Log) OpenJournalFile(path string) error {
 	case parseErr != nil || !loaded.clean:
 		switch {
 		case parseErr != nil && st.Size() > 0:
-			log.Printf("Warning: change journal %s is damaged (%v): starting a new one", path, parseErr)
+			j.warnf("change journal %s is damaged (%v): starting a new one", path, parseErr)
 		case parseErr == nil:
-			log.Printf("Change journal %s was not closed cleanly: starting a new epoch so clients re-list", path)
+			j.warnf("change journal %s was not closed cleanly: starting a new epoch so clients re-list", path)
 		}
 		epoch = newEpoch()
 		nf, n, err := rewriteJournal(path, epoch, nil)
@@ -468,6 +492,7 @@ func (j *Log) OpenJournalFile(path string) error {
 		compact = n
 	case loaded.fileSize > j.opts.MaxFileBytes:
 		epoch, events = loaded.epoch, loaded.events
+		j.debugf("Compacting change journal %s on open (size=%d, events=%d)", path, loaded.fileSize, len(events))
 		nf, n, err := rewriteJournal(path, epoch, events)
 		_ = f.Close() // replaced by compacted file handle
 		if err != nil {
@@ -487,7 +512,7 @@ func (j *Log) OpenJournalFile(path string) error {
 	}
 
 	jf := &journalFile{path: path, f: f, size: size, compactedSize: compact,
-		stop: make(chan struct{}), done: make(chan struct{})}
+		stop: make(chan struct{}), done: make(chan struct{}), warnf: j.warnf}
 	j.mu.Lock()
 	j.epoch = epoch
 	j.ring, j.start = events, 0
@@ -498,6 +523,7 @@ func (j *Log) OpenJournalFile(path string) error {
 	j.pending = nil
 	j.file = jf
 	j.mu.Unlock()
+	j.debugf("Opened change journal %s (epoch=%s, events=%d, seq=%d)", path, epoch, len(events), j.seq)
 	go j.flushLoop(jf)
 	return nil
 }
@@ -561,6 +587,10 @@ func (j *Log) flush(jf *journalFile) {
 
 func (jf *journalFile) fail(err error) {
 	jf.broken = true
+	if jf.warnf != nil {
+		jf.warnf("change journal stopped writing (%v); the next start begins a new epoch", err)
+		return
+	}
 	log.Printf("Warning: change journal stopped writing (%v); the next start begins a new epoch", err)
 }
 

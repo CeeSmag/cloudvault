@@ -174,17 +174,24 @@ func (st *Store) Begin(key, fingerprint string) (*Entry, State) {
 		if e.resp != nil && now.After(e.expires) {
 			st.removeLocked(e)
 		} else if e.fingerprint != fingerprint {
+			st.emitDebug("Idempotency fingerprint mismatch (key_len=%d)", len(key))
 			return e, StateMismatch
 		} else if e.resp != nil {
+			st.emitDebug("Idempotency replay hit (key_len=%d, status=%d)", len(key), e.resp.Status)
 			return e, StateReplay
 		} else {
+			st.emitDebug("Idempotency request already in flight (key_len=%d)", len(key))
 			return e, StateRunning
 		}
 	}
 	if len(st.m) >= st.limitEntries() {
 		st.dropExpiredLocked(now)
-		if len(st.m) >= st.limitEntries() && !st.evictOldestLocked() {
-			return nil, StateFull
+		if len(st.m) >= st.limitEntries() {
+			if !st.evictOldestLocked() {
+				st.emitDebug("Idempotency store full (%d in-flight entries)", len(st.m))
+				return nil, StateFull
+			}
+			st.emitDebug("Idempotency store evicted oldest entry (limit=%d)", st.limitEntries())
 		}
 	}
 	e := &Entry{key: key, fingerprint: fingerprint, created: now, done: make(chan struct{})}

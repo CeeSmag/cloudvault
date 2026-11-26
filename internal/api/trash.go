@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"cloudvault/internal/diag"
 	"cloudvault/internal/storage"
 )
 
@@ -47,6 +48,9 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			if res.ItemID != "" {
 				resp["restored_id"] = res.ItemID
 			}
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("TRASH", "Restored %s -> %s (renamed=%v) [request_id=%s]", req.ID, res.Path, res.Renamed, RequestID(r))
+			}
 			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
@@ -81,6 +85,9 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			resp := map[string]any{"success": true, "permanent": true}
 			addItemIDs(resp, storage.ItemRef{ID: result.ID}) // the ID the delete retired
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("TRASH", "Deleted %q permanently [request_id=%s]", target, RequestID(r))
+			}
 			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
@@ -99,6 +106,9 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			if err := s.storage.EmptyTrash(); err != nil {
 				ServerError(w, r, "Failed to empty trash", err)
 				return
+			}
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("TRASH", "Emptied trash bin [request_id=%s]", RequestID(r))
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Trash emptied"})
 			return

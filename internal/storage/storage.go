@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
 	"os"
 	"path/filepath"
@@ -49,6 +50,10 @@ type Storage struct {
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
 	// folder and its comparison with the snapshot.
 	rescanAfterRead func()
+
+	logInfo  func(format string, args ...any)
+	logWarn  func(format string, args ...any)
+	logDebug func(format string, args ...any)
 }
 
 type Options struct {
@@ -60,6 +65,10 @@ type Options struct {
 	IgnoreOSJunk   bool
 	// Journal tunes the change journal (zero values: the defaults).
 	Journal JournalOptions
+	// Optional injected loggers (inner domain never imports internal/diag).
+	LogInfo  func(format string, args ...any)
+	LogWarn  func(format string, args ...any)
+	LogDebug func(format string, args ...any)
 }
 
 // New creates and initializes a Storage instance.
@@ -95,11 +104,36 @@ func New(opts Options) (*Storage, error) {
 		diskReserveMB:  opts.DiskReserveMB,
 		trashTTLDays:   ttl,
 		journalOpts:    opts.Journal,
+		logInfo:        opts.LogInfo,
+		logWarn:        opts.LogWarn,
+		logDebug:       opts.LogDebug,
 	}
 	st.junkFilter.SetEnabled(opts.IgnoreOSJunk)
 	st.use.dirty = make(chan struct{}, 1)
 	st.journal.Store(NewJournal(opts.Journal))
 	return st, nil
+}
+
+func (s *Storage) emitInfo(format string, args ...any) {
+	if s.logInfo != nil {
+		s.logInfo(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
+func (s *Storage) emitWarn(format string, args ...any) {
+	if s.logWarn != nil {
+		s.logWarn(format, args...)
+		return
+	}
+	log.Printf("Warning: "+format, args...)
+}
+
+func (s *Storage) emitDebug(format string, args ...any) {
+	if s.logDebug != nil {
+		s.logDebug(format, args...)
+	}
 }
 
 // Root returns the kernel-confined *os.Root handle for the storage directory.

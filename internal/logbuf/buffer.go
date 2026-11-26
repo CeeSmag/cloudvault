@@ -1,7 +1,8 @@
-// Package logbuf provides an in-memory bounded ring buffer for structured
-// application logs, a concurrency-safe verbose-debug flag, and active media
-// stream tracking. It has zero internal dependencies so inner and outer
-// packages can share log and telemetry primitives without import cycles.
+// Package logbuf provides separated in-memory ring buffers for normal
+// operation logs (INFO/WARN/ERROR) and detailed debug trace logs (DEBUG), a
+// concurrency-safe verbose-debug flag, and active media stream tracking. It has
+// zero internal dependencies so inner and outer packages can share log and
+// telemetry primitives without import cycles.
 package logbuf
 
 import (
@@ -23,6 +24,13 @@ const (
 	LevelError Level = "ERROR"
 )
 
+// Stream names for querying separated operation and debug log buffers.
+const (
+	StreamAll   = "all"
+	StreamOps   = "ops"
+	StreamDebug = "debug"
+)
+
 // Entry is one structured log record stored in a RingBuffer.
 type Entry struct {
 	ID         int64     `json:"id"`
@@ -31,6 +39,7 @@ type Entry struct {
 	Category   string    `json:"category"`
 	Message    string    `json:"message"`
 	Details    string    `json:"details,omitempty"`
+	RequestID  string    `json:"request_id,omitempty"`
 	StatusCode int       `json:"status_code,omitempty"`
 	LatencyMs  int64     `json:"latency_ms,omitempty"`
 	ClientIP   string    `json:"client_ip,omitempty"`
@@ -47,7 +56,13 @@ func (e Entry) IsWarn() bool { return e.Level == LevelWarn }
 // IsInfo reports whether e has INFO severity.
 func (e Entry) IsInfo() bool { return e.Level == LevelInfo }
 
-const defaultCapacity = 1000
+// IsDebug reports whether e has DEBUG severity.
+func (e Entry) IsDebug() bool { return e.Level == LevelDebug }
+
+const (
+	defaultCapacity      = 1000
+	defaultDebugCapacity = 2000
+)
 
 // RingBuffer stores the most recent capacity log entries safely across goroutines.
 type RingBuffer struct {
@@ -70,9 +85,12 @@ func NewRingBuffer(capacity int) *RingBuffer {
 	}
 }
 
-// Add appends entry to the ring buffer, assigning a monotonic ID and timestamp.
+// Add appends entry to the ring buffer, assigning a monotonic ID (if unset)
+// and timestamp (if zero).
 func (rb *RingBuffer) Add(entry Entry) {
-	entry.ID = rb.nextID.Add(1)
+	if entry.ID == 0 {
+		entry.ID = rb.nextID.Add(1)
+	}
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now()
 	}
@@ -147,65 +165,179 @@ func levelWeight(lvl Level) int {
 	}
 }
 
-// Logger writes structured logs into a RingBuffer and optionally echoes to stdlib log.
+// Logger routes normal operation logs (INFO/WARN/ERROR and HTTP 4xx/5xx) to
+// opsBuf and verbose debug traces (DEBUG and HTTP 2xx/3xx) to a separate
+// debugBuf that is completely bypassed when verbose mode is off.
 type Logger struct {
-	buf     *RingBuffer
-	verbose atomic.Bool
+	buf      *RingBuffer // operation stream (never evicted by debug traces)
+	debugBuf *RingBuffer // debug trace stream (active only when verbose is on)
+	seq      atomic.Int64
+	verbose  atomic.Bool
 }
 
-// NewLogger constructs a Logger backed by buf (or a default RingBuffer if nil).
+// NewLogger constructs a Logger backed by buf for normal operation logs (or a
+// default RingBuffer if nil) and a dedicated debug RingBuffer.
 func NewLogger(buf *RingBuffer) *Logger {
 	if buf == nil {
 		buf = NewRingBuffer(defaultCapacity)
 	}
-	return &Logger{buf: buf}
+	return &Logger{
+		buf:      buf,
+		debugBuf: NewRingBuffer(defaultDebugCapacity),
+	}
 }
 
-// Buffer returns the underlying RingBuffer.
+// Buffer returns the normal operation RingBuffer (INFO/WARN/ERROR).
 func (l *Logger) Buffer() *RingBuffer { return l.buf }
 
-// SetVerbose enables or disables verbose debug logging to standard output.
+// DebugBuffer returns the separate debug trace RingBuffer (DEBUG).
+func (l *Logger) DebugBuffer() *RingBuffer { return l.debugBuf }
+
+// SetVerbose enables or disables detailed debug logging.
 func (l *Logger) SetVerbose(enabled bool) { l.verbose.Store(enabled) }
 
-// IsVerbose reports whether verbose debug logging is enabled.
+// IsVerbose reports whether detailed debug logging is enabled.
 func (l *Logger) IsVerbose() bool { return l.verbose.Load() }
 
-// Debug records a DEBUG entry and prints it when verbose mode is active.
-func (l *Logger) Debug(category, format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	l.buf.Add(Entry{Level: LevelDebug, Category: category, Message: msg})
-	if l.IsVerbose() {
-		log.Printf("[DEBUG][%s] %s", category, msg)
-	}
+// Clear empties both the operation and debug ring buffers.
+func (l *Logger) Clear() {
+	l.buf.Clear()
+	l.debugBuf.Clear()
 }
 
-// Info records an INFO entry and prints it when verbose mode is active.
+func (l *Logger) addEntry(target *RingBuffer, entry Entry) {
+	entry.ID = l.seq.Add(1)
+	if entry.Timestamp.IsZero() {
+		entry.Timestamp = time.Now()
+	}
+	target.Add(entry)
+}
+
+// Debug records a DEBUG entry into the debug buffer and prints it ONLY when
+// verbose mode is active. When verbose mode is off, this returns immediately
+// with zero formatting, zero allocations, and zero lock contention.
+func (l *Logger) Debug(category, format string, args ...any) {
+	if !l.verbose.Load() {
+		return
+	}
+	msg := fmt.Sprintf(format, args...)
+	l.addEntry(l.debugBuf, Entry{Level: LevelDebug, Category: category, Message: msg})
+	log.Printf("[DEBUG][%s] %s", category, msg)
+}
+
+// Info records an INFO operation milestone and prints it to the service log.
 func (l *Logger) Info(category, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
-	l.buf.Add(Entry{Level: LevelInfo, Category: category, Message: msg})
-	if l.IsVerbose() {
-		log.Printf("[INFO][%s] %s", category, msg)
-	}
+	l.addEntry(l.buf, Entry{Level: LevelInfo, Category: category, Message: msg})
+	log.Printf("[INFO][%s] %s", category, msg)
 }
 
-// Warn records a WARN entry and always prints it.
+// Warn records a WARN entry in the operation buffer and prints it.
 func (l *Logger) Warn(category, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
-	l.buf.Add(Entry{Level: LevelWarn, Category: category, Message: msg})
+	l.addEntry(l.buf, Entry{Level: LevelWarn, Category: category, Message: msg})
 	log.Printf("[WARN][%s] %s", category, msg)
 }
 
-// Error records an ERROR entry with optional cause and always prints it.
+// Error records an ERROR entry with optional cause in the operation buffer and prints it.
 func (l *Logger) Error(category string, err error, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	details := ""
 	if err != nil {
 		details = err.Error()
 	}
-	l.buf.Add(Entry{Level: LevelError, Category: category, Message: msg, Details: details})
+	l.addEntry(l.buf, Entry{Level: LevelError, Category: category, Message: msg, Details: details})
 	if details != "" {
 		log.Printf("[ERROR][%s] %s (Cause: %s)", category, msg, details)
 	} else {
 		log.Printf("[ERROR][%s] %s", category, msg)
 	}
+}
+
+// RecordHTTP records an HTTP request entry:
+//   - 4xx/5xx responses always go to the operation buffer (and echo in verbose mode).
+//   - 2xx/3xx responses are recorded ONLY in the debug buffer (and echoed) when
+//     verbose mode is active, avoiding hot-path overhead during normal operation.
+func (l *Logger) RecordHTTP(entry Entry) {
+	verbose := l.verbose.Load()
+	if entry.StatusCode >= 400 {
+		if entry.Level == "" {
+			if entry.StatusCode >= 500 {
+				entry.Level = LevelError
+			} else {
+				entry.Level = LevelWarn
+			}
+		}
+		l.addEntry(l.buf, entry)
+		if verbose {
+			log.Printf("[%s][%s] %s %s -> %d (%dms) [request_id=%s] [client=%s]",
+				entry.Level, entry.Category, entry.Method, entry.Path,
+				entry.StatusCode, entry.LatencyMs, entry.RequestID, entry.ClientIP)
+		}
+		return
+	}
+	if !verbose {
+		return
+	}
+	entry.Level = LevelDebug
+	l.addEntry(l.debugBuf, entry)
+	log.Printf("[DEBUG][%s] %s %s -> %d (%dms) [request_id=%s] [client=%s]",
+		entry.Category, entry.Method, entry.Path,
+		entry.StatusCode, entry.LatencyMs, entry.RequestID, entry.ClientIP)
+}
+
+// GetEntries returns up to limit entries (newest first) filtered by minLevel,
+// category, and stream ("ops", "debug", or "all"/"").
+func (l *Logger) GetEntries(limit int, minLevel Level, category, stream string) []Entry {
+	switch strings.ToLower(strings.TrimSpace(stream)) {
+	case StreamOps:
+		return l.buf.GetEntries(limit, minLevel, category)
+	case StreamDebug:
+		return l.debugBuf.GetEntries(limit, minLevel, category)
+	}
+	if levelWeight(minLevel) > levelWeight(LevelDebug) {
+		return l.buf.GetEntries(limit, minLevel, category)
+	}
+	ops := l.buf.GetEntries(limit, minLevel, category)
+	dbg := l.debugBuf.GetEntries(limit, minLevel, category)
+	if len(dbg) == 0 {
+		return ops
+	}
+	if len(ops) == 0 {
+		return dbg
+	}
+	return mergeNewestFirst(ops, dbg, limit)
+}
+
+func mergeNewestFirst(a, b []Entry, limit int) []Entry {
+	total := len(a) + len(b)
+	if limit > 0 && limit < total {
+		total = limit
+	}
+	out := make([]Entry, 0, total)
+	i, j := 0, 0
+	for len(out) < total && (i < len(a) || j < len(b)) {
+		switch {
+		case i >= len(a):
+			out = append(out, b[j])
+			j++
+		case j >= len(b):
+			out = append(out, a[i])
+			i++
+		case isNewer(a[i], b[j]):
+			out = append(out, a[i])
+			i++
+		default:
+			out = append(out, b[j])
+			j++
+		}
+	}
+	return out
+}
+
+func isNewer(a, b Entry) bool {
+	if a.ID != b.ID {
+		return a.ID > b.ID
+	}
+	return !a.Timestamp.Before(b.Timestamp)
 }

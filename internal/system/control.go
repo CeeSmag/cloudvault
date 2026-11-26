@@ -26,6 +26,17 @@ import (
 // setting, the listen address and the firewall. Its zero value is ready.
 type Service struct{}
 
+// DebugLog receives optional guarded debug trace logs from system service
+// actions (wired by cmd/cloudvault; nil is a no-op so internal/system never
+// imports internal/diag).
+var DebugLog func(format string, args ...any)
+
+func debugf(format string, args ...any) {
+	if DebugLog != nil {
+		DebugLog(format, args...)
+	}
+}
+
 // loadConfig reads the settings an action works on (a variable so tests can
 // hand in a config without a file).
 var loadConfig = func() config.Config { return *config.LoadConfig() }
@@ -33,6 +44,7 @@ var loadConfig = func() config.Config { return *config.LoadConfig() }
 // Start repairs the installation and starts the service, and confirms it
 // answers.
 func (Service) Start(context.Context) (string, error) {
+	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
 		return "CloudVault is already running. Use [8] Restart Server to restart it.", nil
@@ -40,8 +52,10 @@ func (Service) Start(context.Context) (string, error) {
 	var log bytes.Buffer
 	problems := repairInstallation(cfg, runPrivilegedQuiet, &log)
 	if err := startVerified(cfg, runPrivilegedQuiet); err != nil {
+		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
+	debugf("Service started in %s (repair_problems=%d)", time.Since(started).Round(time.Millisecond), len(problems))
 	msg := "CloudVault is running at " + config.LocalWebURL(cfg.ListenAddr) + "."
 	if len(problems) > 0 {
 		msg += " Note: " + problems[0].Error()
@@ -83,17 +97,23 @@ func (Service) StopForExit(context.Context) (string, error) {
 // Restart restarts the service: by asking it to restart itself (no sudo),
 // or with sudo systemctl restart when it cannot.
 func (Service) Restart(context.Context) (string, error) {
+	started := time.Now()
 	cfg := loadConfig()
 	err := selfRestart(cfg)
 	switch {
 	case err == nil:
+		debugf("Service restarted via SIGUSR1 (no sudo) in %s", time.Since(started).Round(time.Millisecond))
 		return "CloudVault restarted.", nil
 	case !errors.Is(err, errNoSelfRestart):
+		debugf("Service SIGUSR1 restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", fmt.Errorf("restart failed: %w", err)
 	}
+	debugf("Falling back to sudo systemctl restart cloudvault")
 	if err := runPrivilegedQuiet("systemctl", "restart", "cloudvault"); err != nil {
+		debugf("sudo systemctl restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", fmt.Errorf("restart failed: %w", err)
 	}
+	debugf("Service restarted via systemctl in %s", time.Since(started).Round(time.Millisecond))
 	return "CloudVault restarted.", nil
 }
 
