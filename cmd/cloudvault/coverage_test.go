@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"cloudvault/internal/api"
+	"cloudvault/internal/auth"
+	"cloudvault/internal/config"
+	"cloudvault/internal/diag"
+)
+
+func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	origTerm := stdinIsTerminal
+	stdinIsTerminal = func() bool { return false }
+	t.Cleanup(func() { stdinIsTerminal = origTerm })
+
+	// Already set -> immediate nil
+	cfgSet := config.DefaultConfig()
+	cfgSet.MasterPassword = "already-set"
+	var out bytes.Buffer
+	if err := ensureMasterPassword(cfgSet, bufio.NewReader(strings.NewReader("")), &out); err != nil {
+		t.Fatalf("already-set err = %v", err)
+	}
+
+	// Empty line, mismatch, then valid match -> saves hashed password
+	cfg := config.DefaultConfig()
+	input := "\npass1\npass2\nsecret123\nsecret123\n"
+	out.Reset()
+	if err := ensureMasterPassword(cfg, bufio.NewReader(strings.NewReader(input)), &out); err != nil {
+		t.Fatalf("ensureMasterPassword valid flow: %v", err)
+	}
+	if !config.VerifyPassword("secret123", cfg.MasterPassword) {
+		t.Fatal("saved password failed verification")
+	}
+
+	// EOF aborts
+	cfgEOF := config.DefaultConfig()
+	if err := ensureMasterPassword(cfgEOF, bufio.NewReader(strings.NewReader("")), &out); err != errSetupAborted {
+		t.Fatalf("EOF err = %v, want errSetupAborted", err)
+	}
+
+	// EOF on second prompt aborts
+	cfgEOF2 := config.DefaultConfig()
+	if err := ensureMasterPassword(cfgEOF2, bufio.NewReader(strings.NewReader("first\n")), &out); err != errSetupAborted {
+		t.Fatalf("second EOF err = %v, want errSetupAborted", err)
+	}
+
+	// 5 mismatches exhaust attempts
+	cfgFail := config.DefaultConfig()
+	if err := ensureMasterPassword(cfgFail, bufio.NewReader(strings.NewReader("a\nb\na\nb\na\nb\na\nb\na\nb\n")), &out); err != errSetupAborted {
+		t.Fatalf("exhausted attempts err = %v, want errSetupAborted", err)
+	}
+
+	// Unwritable config dir surfaces save error and clears password
+	badHome := t.TempDir()
+	t.Setenv("HOME", badHome)
+	_ = os.WriteFile(filepath.Join(badHome, ".config"), []byte("blocker"), 0600)
+	cfgSaveErr := config.DefaultConfig()
+	if err := ensureMasterPassword(cfgSaveErr, bufio.NewReader(strings.NewReader("ok\nok\n")), &out); err == nil || cfgSaveErr.MasterPassword != "" {
+		t.Fatalf("save error = (%v, pw=%q)", err, cfgSaveErr.MasterPassword)
+	}
+}
+
+func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Cleanup(func() {
+		masterPassword = ""
+		listenAddr = ""
+		rootDir = ""
+		trashDirPath = ""
+		storageLimitArg = ""
+		diskReserveArg = ""
+		forceDebug = false
+		flagIgnoreOSJunk = true
+		flagWebapp = true
+		diag.SetVerboseDebug(false)
+	})
+
+	cfg := config.DefaultConfig()
+	masterPassword = "new-flag-password"
+	listenAddr = "127.0.0.1:0"
+	rootDir = filepath.Join(home, "vault")
+	trashDirPath = filepath.Join(home, "trash")
+	storageLimitArg = "2GB"
+	diskReserveArg = "600MB"
+	forceDebug = true
+	flagIgnoreOSJunk = false
+	flagWebapp = false
+
+	if !applyFlagOverrides(cfg, true, true) {
+		t.Fatal("expected flagPasswordProvided=true")
+	}
+	if cfg.ListenAddr != "127.0.0.1:0" || cfg.StorageLimitMB != 2048 || cfg.DiskReserveMB != 600 || !cfg.Debug || cfg.IgnoreOSJunk || cfg.WebappEnabled {
+		t.Fatalf("applyFlagOverrides cfg = %+v", cfg)
+	}
+
+	// initServerStorage + startStorageWorkers + logServerStartupBanner + watchServerShutdown
+	store, ttlDays := initServerStorage(cfg)
+	if ttlDays != 30 {
+		t.Fatalf("ttlDays = %d, want 30", ttlDays)
+	}
+	if err := store.WaitIndex(); err != nil {
+		t.Fatalf("WaitIndex: %v", err)
+	}
+	logServerStartupBanner(store, ttlDays)
+
+	stopCleaners := make(chan struct{})
+	startStorageWorkers(store, cfg, stopCleaners)
+
+	tsMgr := newTailscaleManager()
+	srv, err := api.NewServer(api.ServerOptions{
+		Storage:     store,
+		AuthManager: auth.NewManager(),
+		Config:      cfg,
+		Tailscale:   tsMgr,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	httpSrv := &http.Server{Addr: "127.0.0.1:0", Handler: srv.Routes()}
+
+	sigCh := make(chan os.Signal, 1)
+	done := watchServerShutdown(sigCh, stopCleaners, httpSrv, srv, store, tsMgr)
+	sigCh <- syscall.SIGTERM
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchServerShutdown timed out")
+	}
+
+	// listenTCPWithKeepAlive on ephemeral loopback port
+	ln, err := listenTCPWithKeepAlive("127.0.0.1:0", 30*time.Second)
+	if err != nil {
+		t.Fatalf("listenTCPWithKeepAlive: %v", err)
+	}
+	_ = ln.Close()
+
+	// newDashboardDeps wires and reads cleanly against isolated temp HOME (service stopped)
+	cfg.ListenAddr = "127.0.0.1:1"
+	_ = config.SaveConfig(cfg)
+	deps := newDashboardDeps()
+	if deps.Service == nil || deps.Tailscale == nil || deps.Diag == nil || deps.Settings == nil || deps.Read == nil {
+		t.Fatalf("newDashboardDeps incomplete: %+v", deps)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = deps.Read(ctx)
+}
+
+func TestCmd_StoredPasswordAndKeepAliveErrors(t *testing.T) {
+	if got := storedPasswordForFlag("", "saved"); got != "saved" {
+		t.Fatalf("empty flag = %q", got)
+	}
+	hashed, err := config.HashPassword("pw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedPasswordForFlag("pw1", hashed); got != hashed {
+		t.Fatal("matching password should preserve existing hash")
+	}
+	if got := storedPasswordForFlag("pw2", hashed); !config.VerifyPassword("pw2", got) {
+		t.Fatal("different password should hash to verifiable pw2")
+	}
+	if _, err := listenTCPWithKeepAlive("256.256.256.256:0", time.Second); err == nil {
+		t.Fatal("expected error for invalid listen address")
+	}
+}
