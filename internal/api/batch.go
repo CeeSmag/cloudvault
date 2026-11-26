@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"cloudvault/internal/idempotency"
 	"cloudvault/internal/storage"
 )
 
@@ -188,7 +189,7 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 	if !ok {
 		return failedBatchResult(res, http.StatusBadRequest, "unknown_op", "op must be mkdir, rename, cut, copy or trash")
 	}
-	if op.Key != "" && !validIdemKey(op.Key) {
+	if op.Key != "" && !idempotency.ValidKey(op.Key) {
 		return failedBatchResult(res, http.StatusBadRequest, "invalid_idempotency_key",
 			"key must be 1 to 128 visible ASCII characters")
 	}
@@ -245,22 +246,22 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 
 	fp := idemFingerprint(sub, body)
 	for range 3 { // a run that fails hands its waiters a new turn
-		e, state := s.idem.begin(op.Key, fp)
+		e, state := s.idem.Begin(op.Key, fp)
 		switch state {
-		case idemMismatch:
+		case idempotency.StateMismatch:
 			return failedBatchResult(res, http.StatusUnprocessableEntity, "idempotency_key_reuse",
 				"This key was already used for a different request")
-		case idemFull:
+		case idempotency.StateFull:
 			return failedBatchResult(res, http.StatusTooManyRequests, "rate_limited",
 				"Too many requests are in progress. Try again shortly.")
-		case idemReplay:
-			res = batchResultOf(res, e.resp)
+		case idempotency.StateReplay:
+			res = batchResultOf(res, e.Response())
 			res.Replayed = true
 			return res
-		case idemRunning:
+		case idempotency.StateRunning:
 			timer := time.NewTimer(idemWait)
 			select {
-			case <-e.done:
+			case <-e.Done():
 				timer.Stop()
 				continue
 			case <-timer.C:
@@ -268,13 +269,13 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 					"A request with this key is still running")
 			}
 		}
-		// idemStarted
-		var kept *idemResponse
+		// idempotency.StateStarted
+		var kept *idempotency.Response
 		func() {
-			defer func() { s.idem.finish(op.Key, e, kept) }() // also if run panics
+			defer func() { s.idem.Finish(op.Key, e, kept) }() // also if run panics
 			cw := run()
 			resp := cw.response()
-			if resp.status < 500 && len(resp.body) <= idemMaxStored {
+			if resp.Status < 500 && len(resp.Body) <= idempotency.MaxStoredBody {
 				kept = resp
 			}
 			res = batchResultOf(res, resp)
@@ -285,12 +286,12 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 }
 
 // response is what the handler answered, in the form the store keeps.
-func (c *captureWriter) response() *idemResponse {
+func (c *captureWriter) response() *idempotency.Response {
 	status := c.status
 	if status == 0 {
 		status = http.StatusOK
 	}
-	return &idemResponse{status: status, header: c.header, body: bytes.Clone(c.body.Bytes())}
+	return &idempotency.Response{Status: status, Header: c.header, Body: bytes.Clone(c.body.Bytes())}
 }
 
 func failedBatchResult(res batchResult, status int, code, msg string) batchResult {
@@ -299,18 +300,18 @@ func failedBatchResult(res batchResult, status int, code, msg string) batchResul
 }
 
 // batchResultOf turns a single-request answer into the result of one operation.
-func batchResultOf(res batchResult, resp *idemResponse) batchResult {
-	res.Status = resp.status
-	res.OK = resp.status >= 200 && resp.status < 300
+func batchResultOf(res batchResult, resp *idempotency.Response) batchResult {
+	res.Status = resp.Status
+	res.OK = resp.Status >= 200 && resp.Status < 300
 	var m map[string]any
-	_ = json.Unmarshal(resp.body, &m) // the handlers answer JSON objects; anything else leaves the fields empty
+	_ = json.Unmarshal(resp.Body, &m) // the handlers answer JSON objects; anything else leaves the fields empty
 	if code, _ := m["code"].(string); code != "" {
 		res.Code = code
 	}
 	if msg, _ := m["error"].(string); msg != "" && !res.OK {
 		res.Error = msg
 	}
-	res.ETag = resp.header.Get("ETag")
+	res.ETag = resp.Header.Get("ETag")
 	if res.ETag == "" {
 		res.ETag, _ = m["etag"].(string)
 	}

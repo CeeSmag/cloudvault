@@ -11,6 +11,7 @@ import (
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/idempotency"
 	"cloudvault/internal/media"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/tailscale"
@@ -46,7 +47,7 @@ type Server struct {
 	onReset        func() error
 	onUpdateConfig func(func(*config.Config)) error
 	tsLogin        loginState
-	idem           idemStore
+	idem           *idempotency.Store
 	// idemBeforeRun, set by tests only, runs just before an idempotent request.
 	idemBeforeRun func()
 }
@@ -81,12 +82,24 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		thumbs = media.NewThumbnailer(0)
 	}
 
+	idemStore := idempotency.NewStore(idempotency.Options{
+		SyncDir: storage.SyncDir,
+		LogInfo: func(f string, a ...any) { diag.LogInfo("SYSTEM", f, a...) },
+		LogWarn: func(f string, a ...any) { diag.LogWarn("SYSTEM", f, a...) },
+		LogDebug: func(f string, a ...any) {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("SYSTEM", f, a...)
+			}
+		},
+	})
+
 	s := &Server{
 		storage:        opts.Storage,
 		authMgr:        opts.AuthManager,
 		tailscale:      opts.Tailscale,
 		hls:            hlsMgr,
 		thumbs:         thumbs,
+		idem:           idemStore,
 		cfg:            cfg,
 		startTime:      time.Now(),
 		uiFS:           opts.UIFS,

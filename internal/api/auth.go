@@ -98,7 +98,7 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	if s.storage.GetIgnoreOSJunk() {
 		features = append(features, featureOSJunkFilter)
 	}
-	if s.idem.persistent() {
+	if s.idem.Persistent() {
 		features = append(features, featureIdempotencyPersistent)
 	}
 
