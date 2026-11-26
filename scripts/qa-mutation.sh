@@ -14,6 +14,11 @@ GO_MUTATION_TARGETS=(
     "./internal/auth"
     "./internal/config"
     "./internal/storage/junk"
+    "./internal/logbuf"
+    "./internal/dashboard/store"
+    "./internal/api/localapi"
+    "./internal/idempotency"
+    "./internal/storage/journal"
 )
 
 run_go_mutation() {

@@ -83,7 +83,9 @@ if [ "$last" = "pipe:1" ]; then
   esac
   exit 0
 fi
-printf "JPEGTHUMB" > "$last"
+if [ "$last" != "-" ]; then
+  printf "JPEGTHUMB" > "$last"
+fi
 `)
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 
