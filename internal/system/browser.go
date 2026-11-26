@@ -18,6 +18,11 @@ type browserCheck struct {
 	Reason    string
 }
 
+// OpenBrowser opens url using the desktop's configured browser opener.
+func OpenBrowser(url string) error {
+	return openURL(url)
+}
+
 // openURL opens url with the desktop's opener and reports failure (it waits
 // for xdg-open, which exits non-zero when nothing could open it). It is a
 // variable so tests never open a real browser.

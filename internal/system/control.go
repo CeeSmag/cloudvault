@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
-	"cloudvault/internal/tailscale"
 )
 
 // Service runs the dashboard's actions on the CloudVault service, the boot
@@ -118,22 +117,6 @@ func (Service) OpenWeb(context.Context) (string, error) {
 		return "", fmt.Errorf("could not open a browser (%w); open %s yourself", err, u)
 	}
 	return "Opened " + u + " in the browser.", nil
-}
-
-// OpenLoginLink opens the Tailscale login link in the browser and tells the
-// server, so it records how the login was done.
-func (Service) OpenLoginLink(ctx context.Context) (string, error) {
-	st := tailscale.Read(ctx, loadConfig())
-	url := st.Service.AuthURL
-	if url == "" {
-		return "", errors.New("there is no login link yet; wait for it or press r for a new one")
-	}
-	if err := openURL(url); err != nil {
-		return "", fmt.Errorf("could not open a browser (%w); open the link on any device", err)
-	}
-	// Best effort: only the recorded login method depends on it.
-	_ = tailscale.OpenedLink(ctx)
-	return "Opened the login link in the browser.", nil
 }
 
 // AllowPort allows the listen port from the local networks in ufw.

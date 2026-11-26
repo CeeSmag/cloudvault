@@ -77,6 +77,8 @@ type Manager struct {
 	trafficRxRate, trafficTxRate float64
 	trafficReady                 bool
 
+	login loginController
+
 	logInfo  LogFunc
 	logWarn  LogFunc
 	logError func(err error, format string, args ...any)

@@ -1,17 +1,13 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
 	"net/http"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -275,7 +271,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		cfg := s.config()
 		info := s.tailscale.Status()
-		active, loginErr := s.tailscaleLoginProgress()
+		active, loginErr := s.tailscale.LoginProgress()
 		_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{
 			Enabled:          cfg.TailscaleEnabled,
 			Connected:        info.Connected,
@@ -356,7 +352,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 				ServerError(w, r, "Could not save the settings", err)
 				return
 			}
-			s.cancelTailscaleLogin(false)
+			s.tailscale.CancelLogin(false, nil, nil)
 			if err := s.tailscale.ResetState(); err != nil {
 				ServerError(w, r, "Could not delete the Tailscale identity", err)
 				return
@@ -390,97 +386,6 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 	WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 }
 
-// ---------------------------------------------------------------------------
-// Interactive Tailscale login
-// ---------------------------------------------------------------------------
-
-type loginState struct {
-	sync.Mutex
-	gen        int
-	active     bool
-	err        string
-	cancel     context.CancelFunc
-	openedLink bool
-}
-
-func (s *Server) tailscaleLoginProgress() (bool, string) {
-	s.tsLogin.Lock()
-	defer s.tsLogin.Unlock()
-	return s.tsLogin.active, s.tsLogin.err
-}
-
-func (s *Server) cancelTailscaleLogin(restore bool) {
-	s.tsLogin.Lock()
-	wasActive := s.tsLogin.active
-	if s.tsLogin.cancel != nil {
-		s.tsLogin.cancel()
-	}
-	s.tsLogin.gen++
-	s.tsLogin.active, s.tsLogin.err, s.tsLogin.cancel = false, "", nil
-	s.tsLogin.Unlock()
-
-	if !restore || !wasActive {
-		return
-	}
-	if st := s.tailscale.Status(); st.BackendState == tailscale.StateRunning {
-		return
-	}
-	if s.routesHandler != nil {
-		_ = s.tailscale.Restart(s.routesHandler, s.config())
-	}
-}
-
-func (s *Server) beginTailscaleLogin(clearAuthKey bool) {
-	s.tsLogin.Lock()
-	if s.tsLogin.cancel != nil {
-		s.tsLogin.cancel()
-	}
-	s.tsLogin.gen++
-	gen := s.tsLogin.gen
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	s.tsLogin.active, s.tsLogin.err, s.tsLogin.cancel, s.tsLogin.openedLink = true, "", cancel, false
-	s.tsLogin.Unlock()
-
-	go func() {
-		defer cancel()
-		err := tailscale.RunLoginFlow(ctx, s.tailscale, tailscale.DefaultLoginTimings, func() error {
-			cfg := s.config()
-			cfg.TailscaleEnabled = true
-			if clearAuthKey {
-				cfg.TailscaleAuthKey = ""
-			}
-			s.tsLogin.Lock()
-			cfg.TailscaleLoginMethod = "interactive"
-			if s.tsLogin.openedLink {
-				cfg.TailscaleLoginMethod = "web_link"
-			}
-			s.tsLogin.Unlock()
-			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
-				return fmt.Errorf("logged in, but setting could not be saved: %w", err)
-			}
-			diag.LogInfo("TSNET", "Tailscale login completed")
-			return nil
-		})
-
-		s.tsLogin.Lock()
-		defer s.tsLogin.Unlock()
-		if gen != s.tsLogin.gen {
-			return
-		}
-		s.tsLogin.active, s.tsLogin.cancel = false, nil
-		switch {
-		case err == nil, errors.Is(err, context.Canceled):
-		case errors.Is(err, context.DeadlineExceeded):
-			s.tsLogin.err = "the login was not completed within 15 minutes; start it again"
-		default:
-			s.tsLogin.err = err.Error()
-		}
-		if s.tsLogin.err != "" {
-			diag.LogWarn("TSNET", "Tailscale login failed: %s", s.tsLogin.err)
-		}
-	}()
-}
-
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -491,17 +396,13 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.OpenedLink {
-		s.tsLogin.Lock()
-		if s.tsLogin.active {
-			s.tsLogin.openedLink = true
-		}
-		s.tsLogin.Unlock()
+		s.tailscale.MarkLoginLinkOpened()
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 		return
 	}
 
 	if req.Cancel {
-		s.cancelTailscaleLogin(true)
+		s.tailscale.CancelLogin(true, s.routesHandler, s.config)
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "cancelled": true})
 		return
 	}
@@ -525,7 +426,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 
 	cfg := s.config()
 	if req.Force {
-		s.cancelTailscaleLogin(false)
+		s.tailscale.CancelLogin(false, nil, nil)
 		if err := s.tailscale.ResetState(); err != nil {
 			ServerError(w, r, "Could not delete the old Tailscale identity", err)
 			return
@@ -540,7 +441,15 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		ServerError(w, r, "Could not start Tailscale", err)
 		return
 	}
-	s.beginTailscaleLogin(req.Force)
+	s.tailscale.BeginLogin(req.Force, func(method string, clearAuthKey bool) error {
+		curCfg := s.config()
+		curCfg.TailscaleEnabled = true
+		if clearAuthKey {
+			curCfg.TailscaleAuthKey = ""
+		}
+		curCfg.TailscaleLoginMethod = method
+		return s.updateConfig(tailscaleSettingsOf(curCfg))
+	})
 
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "started": true})
@@ -548,7 +457,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	s.cancelTailscaleLogin(false)
+	s.tailscale.CancelLogin(false, nil, nil)
 	s.tailscale.Stop()
 
 	if s.onReset != nil {

@@ -106,7 +106,7 @@ func (m *tailscaleLoginModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) t
 			return nil
 		}
 		m.note = "Opened the link in the browser."
-		return c.RunTask("ts_open_link", "Opening the login link...", s.Service.OpenLoginLink)
+		return c.RunTask("ts_open_link", "Opening the login link...", s.Tailscale.OpenLoginLink)
 	}
 	return nil
 }

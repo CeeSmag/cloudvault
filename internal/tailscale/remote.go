@@ -18,7 +18,8 @@ import (
 
 // Remote runs the dashboard's remote-access actions. Its zero value is ready.
 type Remote struct {
-	API *localapi.Client
+	API     *localapi.Client
+	OpenURL func(string) error
 }
 
 func (r Remote) client() *localapi.Client {
@@ -120,6 +121,25 @@ func OpenedLink(ctx context.Context) error {
 // OpenedLink tells the server the login link was opened from the dashboard.
 func (r Remote) OpenedLink(ctx context.Context) error {
 	return r.client().TailscaleLogin(ctx, 5*time.Second, loadConfig(), localapi.TailscaleLoginRequest{OpenedLink: true})
+}
+
+// OpenLoginLink opens the active Tailscale login link in the browser and tells
+// the server so it records how the login was performed.
+func (r Remote) OpenLoginLink(ctx context.Context) (string, error) {
+	st := ReadWith(ctx, loadConfig(), r.client())
+	u := st.Service.AuthURL
+	if u == "" {
+		return "", errors.New("there is no login link yet; wait for it or press r for a new one")
+	}
+	if r.OpenURL == nil {
+		return "", errors.New("could not open a browser; open the link on any device")
+	}
+	if err := r.OpenURL(u); err != nil {
+		return "", fmt.Errorf("could not open a browser (%w); open the link on any device", err)
+	}
+	// Best effort: only the recorded login method depends on it.
+	_ = r.OpenedLink(ctx)
+	return "Opened the login link in the browser.", nil
 }
 
 // Forget deletes the node's identity, so it logs in fresh.

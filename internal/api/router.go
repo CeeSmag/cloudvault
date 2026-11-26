@@ -46,7 +46,6 @@ type Server struct {
 	routesHandler  http.Handler
 	onReset        func() error
 	onUpdateConfig func(func(*config.Config)) error
-	tsLogin        loginState
 	idem           *idempotency.Store
 	// idemBeforeRun, set by tests only, runs just before an idempotent request.
 	idemBeforeRun func()

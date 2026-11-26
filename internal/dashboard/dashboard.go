@@ -89,7 +89,6 @@ type Service interface {
 	Restart(context.Context) (string, error)
 	ToggleBoot(context.Context) (string, error)
 	OpenWeb(context.Context) (string, error)
-	OpenLoginLink(context.Context) (string, error)
 	AllowPort(context.Context) (string, error)
 	BlockPort(context.Context) (string, error)
 	SetListen(context.Context, string) (string, error)
@@ -105,6 +104,7 @@ type Tailscale interface {
 	Login(context.Context) (string, error)
 	LoginAgain(context.Context) (string, error)
 	CancelLogin(context.Context) (string, error)
+	OpenLoginLink(context.Context) (string, error)
 	Forget(context.Context) (string, error)
 	SetAuthKey(context.Context, string) (string, error)
 	ReplaceAuthKey(context.Context, string) (string, error)
@@ -159,7 +159,7 @@ func Real() Deps {
 	settings := system.Settings{Vault: &system.VaultMeter{}, API: apiClient}
 	return Deps{
 		Service:   system.Service{},
-		Tailscale: tailscale.Remote{API: apiClient},
+		Tailscale: tailscale.Remote{API: apiClient, OpenURL: system.OpenBrowser},
 		Diag:      &center,
 		Settings:  settings,
 		Read: func(ctx context.Context) Snapshot {
