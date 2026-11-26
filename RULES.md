@@ -1,95 +1,50 @@
-# Rules
+# RULES (AI-Agent Mandatory Spec)
 
-Mandatory for everyone who changes this repository, people and AI agents.
+## 1. Architecture & Dependency Direction
+- **Strict one-way DAG (zero cycles, no `pkg/`)**:
+  - `cmd/cloudvault` (wiring only: parse -> load -> construct -> start)
+  - -> outer adapters (`internal/api`, `internal/dashboard`, `internal/system`, `internal/tailscale`, `internal/tray`, `internal/diag`)
+  - -> inner domains (`internal/storage`, `internal/auth`, `internal/config`).
+  - Inner domains (`storage`, `auth`, `config`) **MUST NOT** import outer packages (`api`, `dashboard`, `diag`, `system`, `tailscale`, `tray`).
+- **Decoupling**: single responsibility per package/type; consumers define small interfaces (`1–3` methods); inject via `New*` constructors; no hidden mutable globals or `init()` side effects.
+- **No god-structs**: do not keep piling methods onto `api.Server` or `storage.Storage`; extract cohesive collaborators or domain subpackages.
+- **Pattern selection**: for each non-trivial job, pick the simplest, most idiomatic, optimized pattern (strategy, table-driven dispatch, functional options, port/adapter, worker pool, state machine) — avoid both ad-hoc hacks and premature abstraction.
+- **Dashboard**: `internal/dashboard` MUST pass `go tool dashygotui check internal/dashboard` (`dashboard.go` frame only, one feature file in `addons/`, map-only placement, missing library features go in `GAPS.md`).
 
-## 1. Layout
+## 2. Naming
+- Names of files, packages, types, functions, methods, and variables MUST be short, domain-specific, and self-explanatory.
+- **Forbidden package names**: `utils`, `helpers`, `common`, `shared`, `misc`, `base`. Avoid package-name stutter (`storage.Store`, not `storage.StorageStore`).
 
-```text
-cmd/cloudvault/   entrypoint: flags, bootstrap, mode dispatch, installer, first-run setup;
-                  ui/dist is the embedded web bundle (built, not committed), ui/fallback its stand-in
-internal/         all application code, one package per domain:
-  api/            HTTP routes, handlers, middleware, security headers; api/localapi is the
-                  dashboard's client of the local server
-  auth/           sessions, tokens, rate limiting
-  config/         the JSON config: load, save, normalise, migrate; the dashboard's settings store
-  dashboard/      the terminal dashboard on dashygotui: dashboard.go (the frame) and addons/
-  diag/           log buffer, health report, journal, diagnostics probes
-  storage/        files, uploads, trash, item IDs, change journal (storage/junk: OS junk files)
-  system/         service, unit, firewall, metrics, self-repair, uninstall, settings actions
-  tailscale/      embedded tsnet node, login, status and actions
-  tray/           desktop tray icon
-web/              the Vue 3 + TypeScript app and its tests
-scripts/          build.sh, version.sh, smoke-test.sh, status.sh
-docs/             client-api.md (the API contract), design-tokens.md (the web palette)
-```
+## 3. Go & Web Coding Standards
+- **Go**: follow Effective Go & Go Code Review Comments; accept interfaces, return structs; `context.Context` first; guard clauses (keep nesting <= 3); split functions > ~50 lines; replace magic literals with named constants.
+- **Errors**: wrap with `%w` (`fmt.Errorf("opening %s: %w", p, err)`); inspect with `errors.Is`/`errors.As`; use domain sentinel errors mapped to API JSON error codes; never `panic` in domain code; `_ = f()` requires an inline why comment.
+- **Concurrency & resources**: every goroutine MUST have an owner and stop condition (`ctx.Done()` / `sync.WaitGroup`); close all files/bodies/rows; protect shared state with mutexes or atomics (`-race` clean).
+- **Web (`web/src`)**: all HTTP calls live ONLY in `api/client.ts`; business/async state belongs in Pinia stores (keep `.vue` components thin); strict TS (no `any`); never raw `v-html`.
+- **Static gates**: `gofmt -l cmd internal` empty; `go vet`, `staticcheck`, `golangci-lint`, `dashygotui check`, `eslint`, `vue-tsc`, `shellcheck`, `shfmt`, `actionlint` MUST pass (`just lint`).
 
-- `cmd/` stays thin: parse, load, wire, start. Behaviour belongs in `internal/`.
-- No top-level `pkg/`.
+## 4. Debug Observability
+- When debug mode is on (`diag.IsVerboseDebug()`), log at every stage, service, handler, and background job boundary (start, key decision, outcome/latency, error).
+- Guard debug formatting behind `if debugEnabled` so debug-off has zero hot-path overhead; **NEVER** log inside tight per-item loops (`WalkTree`, `ListDir`, upload chunks).
+- Use `diag.LogDebug(category, ...)` in outer layers; inject a minimal logger func/interface into inner packages to prevent import cycles. **NEVER** log secrets, passwords, or tokens.
 
-## 2. Packages
+## 5. Refactor Protocol
+- Read target files and ALL callers before editing signatures; preserve client contracts (`HANDOFF.md`, `docs/client-api.md`, `ping_features_test.go`, `startup_flags_test.go`).
+- Execute refactors in order: **characterize with tests -> define consumer interface -> extract & migrate callers -> delete old path completely** (leave zero dual/legacy wrappers or dead code).
+- Separate structural refactors from behavior changes into small, green commits with minimal blast radius.
 
-- Name a package for its domain. Never `utils`, `helpers`, `common`, `shared`, `misc` or `base`.
-- One responsibility per package; dependencies go one way, never in a cycle. A sub-domain that
-  stands alone gets a sub-package (`storage/junk`).
-- The dashboard follows the dashygotui rules exactly (`go tool dashygotui rules`): `dashboard.go`
-  holds no application logic, each feature is one file in `addons/`, and only the map places
-  anything. What the dashboard knows and does lives in the domain packages. A missing library
-  feature is written in `GAPS.md` and raised with the owner, never worked around.
+## 6. Testing, Coverage & Mutation
+- **Isolation**: tests MUST NEVER touch live user/system state (`~/.config/couldvault-config.json`, `~/.config/cloudvault-tsnet`, `cloudvault` unit, port `8080`, `sudo`, `systemctl`, `ufw`, `/etc`, `/usr/local/bin`, tray). Use `TestMain` temp `HOME`/`XDG_*`/`TMPDIR`, cleared `DISPLAY`/`WAYLAND_DISPLAY`/`SUDO_USER`, stubbed privileged hooks, and `127.0.0.1:0` or throwaway high ports.
+- Every behavior change or bug fix ships with tests (unit, property, fuzz, or Gherkin BDD). Keep coverage high and ratcheting upward (`just coverage`, `docs/qa-procedures.md`).
+- Run **one heavy test suite at a time**. Run `just qa` after every major change; run `just mutate` (`gremlins` + `Stryker`) after major logic changes and refactors.
 
-## 3. Go code
+## 7. Hard-Stop NEVERs
+- **NEVER** weaken assertions, delete/skip failing tests, lower coverage/mutation floors, or add `//nolint` without an inline reason.
+- **NEVER** use `time.Sleep` for synchronization in tests (use channels, waitgroups, or polling assertions).
+- **NEVER** put business logic in HTTP handlers, `cmd/`, or `.vue` templates.
+- **NEVER** leak host paths, internal IPs, OS details, stack traces, or raw errors in HTTP responses (return generic JSON + `request_id`).
+- **NEVER** commit real hostnames, tailnet names, emails, private IPs, or passwords (use `192.0.2.x`, `example.ts.net`, `cloudvault-host`, `user@example.com`, `test-password`; enforced by `gitleaks` & `check:bundle`).
+- **NEVER** edit `web/package.json` `"version"`, hard-code binary versions, create git branches/worktrees/PRs, or rewrite pushed history.
 
-- Wrap errors with context and `%w`: `fmt.Errorf("setting permissions on %s: %w", path, err)`.
-  Inspect them with `errors.Is` / `errors.As`. Never drop one silently: a deliberate discard is
-  `_ = f()` with a comment saying why.
-- Domain failures are sentinel errors (`storage.ErrReserveExhausted`), mapped to JSON error codes
-  in API responses (`not_found`, `destination_exists`, `insufficient_storage`).
-- `gofmt -l .` prints nothing; `go vet ./...` and `staticcheck ./...` are clean.
-- No mutable package-level state without a mutex or atomics.
-
-## 4. Tests
-
-- `go test -race ./...` passes (CI runs `-race -short`).
-- Tests never touch the real system: `~/.config/couldvault-config.json`, `~/.config/cloudvault-tsnet`,
-  the `cloudvault` service, sudo, systemctl, ufw, `/etc`, `/usr/local/bin` or the tray.
-  - Each package that could reach them has a `TestMain` that points `HOME`, `XDG_*` and `TMPDIR`
-    at a temporary directory, clears `DISPLAY`, `WAYLAND_DISPLAY` and `SUDO_USER`, and stubs every
-    privileged command.
-  - Code that runs sudo, systemctl, ufw or writes system paths does it through a package-level
-    variable, and `TestMain` stubs it.
-  - Network tests listen on `127.0.0.1:0` or use `127.0.0.1:1`, never `0.0.0.0:8080`.
-- A behaviour change comes with its test.
-
-## 5. Security and privacy
-
-- API responses never reveal the host: no absolute paths, internal addresses, OS details, stack
-  traces or raw errors. Errors over HTTP are generic and carry a `request_id`; the cause is logged.
-- Never commit real hostnames, tailnet names, emails, IPs or passwords. Use `192.0.2.x`,
-  `example.ts.net`, `cloudvault-host`, `user@example.com` and `test-password`.
-
-## 6. Every change
-
-1. `gofmt -l .`, `go vet ./...`, `go test -race ./...`, and `go tool dashygotui check internal/dashboard`.
-2. For a web change: `(cd web && npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle)`.
-3. Commit (small, one concern, Conventional Commits: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
-4. `scripts/build.sh`, so `./cloudvault` is the committed version.
-5. Update `CHANGELOG.md` and `README.md` when what a user sees changes.
-
-## 7. Versions
-
-- A version is `YYYY.M.D.N`: the commit's UTC date, and its position among that day's commits on
-  `main` (first-parent). Nobody types one: `scripts/version.sh` derives it, `scripts/build.sh`
-  stamps it into the binary with the commit hash (`/api/ping` and the dashboard header show it).
-- Build after committing; a build with uncommitted changes is `-dirty`, and a plain `go build` is
-  `0.0.0-dev`. Never hard-code a version; tests never assert a real one.
-- The version never signals compatibility. Clients read the `features` list of `/api/ping`; a
-  contract change is announced there, in `CHANGELOG.md` and in `HANDOFF.md`.
-- `web/package.json` has its own npm version; leave it alone.
-- The count needs the full history: CI checks out with `fetch-depth: 0`.
-
-## 8. Branches and history
-
-- `main` is the only branch. Work on it directly: no feature branches, no worktrees, no merge
-  commits, no pull requests. `git pull --ff-only`.
-- Never rewrite pushed history (no force-push, no amending or rebasing a pushed commit): it would
-  renumber the versions.
-- If a branch turns up, do not merge it; delete it only when the owner says so.
+## 8. Git & Build
+- Commit directly on `main` (small, single-concern Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
+- Run `scripts/build.sh` (or `--backend` for non-web changes) after committing so `./cloudvault` stamps clean `YYYY.M.D.N`. Update `CHANGELOG.md`, `README.md`, and `HANDOFF.md` when user-visible behavior or contracts change.
