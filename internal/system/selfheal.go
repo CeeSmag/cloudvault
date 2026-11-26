@@ -120,32 +120,47 @@ func SameFileContent(a, b string) (bool, error) {
 	}
 }
 
-// CopyBinary copies src to dst through a temporary file and a rename, so a
-// running copy is never seen half written.
+// CopyBinary copies src to dst through a private temporary file, fsync, atomic
+// rename, and parent directory fsync, so a running copy is never seen half written.
 func CopyBinary(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("opening %s: %w", src, err)
 	}
 	defer in.Close()
-	tmp := dst + ".tmp"
-	_ = os.Remove(tmp) // a leftover from an interrupted copy, if any
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+
+	dir := filepath.Dir(dst)
+	out, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("creating %s: %w", tmp, err)
+		return fmt.Errorf("creating temp file in %s: %w", dir, err)
+	}
+	tmp := out.Name()
+	cleanup := func() {
+		_ = out.Close()      // best-effort cleanup on copy error
+		_ = os.Remove(tmp)   // remove partial temp binary
+	}
+	if err := out.Chmod(0o755); err != nil {
+		cleanup()
+		return fmt.Errorf("chmod %s: %w", tmp, err)
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return fmt.Errorf("copying to %s: %w", tmp, err)
 	}
+	if err := out.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("syncing %s: %w", tmp, err)
+	}
 	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) // remove unclosed temp binary
 		return fmt.Errorf("writing %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp) // rename failed; remove temp binary
 		return fmt.Errorf("installing %s: %w", dst, err)
 	}
+	// Best effort: ensure the directory entry rename is durable.
+	_ = config.SyncDir(dir)
 	return nil
 }
 
@@ -193,6 +208,12 @@ func UnitExecStart(unit string) string {
 	return ""
 }
 
+// UnitNeedsUpgrade reports whether a CloudVault systemd unit uses legacy
+// Type=simple and should be upgraded to Type=notify with systemd hardening.
+func UnitNeedsUpgrade(unit string) bool {
+	return strings.Contains(unit, "\nType=simple\n")
+}
+
 // UnitBelongsToHome reports whether a service unit was installed for home: its
 // Environment=HOME= must match when present.
 func UnitBelongsToHome(unit, home string) bool {
@@ -226,10 +247,32 @@ func serviceRunsBinary(path string) bool {
 	return err == nil && UnitExecStart(string(data)) == path
 }
 
-// resumeMarkerPath is written by Ctrl+Q (stop and exit); the next launch
-// starts the service and tray again and removes it.
+// resumeMarkerPath is written by Ctrl+Q (stop and exit) in $XDG_STATE_HOME/cloudvault;
+// the next launch starts the service and tray again and removes it.
 func resumeMarkerPath() string {
+	return filepath.Join(config.StateDir(), "resume-on-launch")
+}
+
+// legacyResumeMarkerPath is the pre-XDG-state location in ~/.config, checked on
+// launch so upgrades from older versions still resume seamlessly.
+func legacyResumeMarkerPath() string {
 	return filepath.Join(filepath.Dir(config.ConfigFilePath()), "cloudvault-resume-on-launch")
+}
+
+func hasResumeMarker() bool {
+	if _, err := os.Stat(resumeMarkerPath()); err == nil {
+		return true
+	}
+	if _, err := os.Stat(legacyResumeMarkerPath()); err == nil {
+		return true
+	}
+	return false
+}
+
+func clearResumeMarker() {
+	// Best effort: removing whichever marker(s) exist; a leftover only retries the check.
+	_ = os.Remove(resumeMarkerPath())
+	_ = os.Remove(legacyResumeMarkerPath())
 }
 
 // repairInstallation checks and fixes everything the service depends on. It
@@ -252,16 +295,30 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		return append(problems, fmt.Errorf("no installed copy at %s", installed))
 	}
 
-	// The service unit must run the installed copy. A unit that belongs to
-	// another home (or user) is someone else's installation: leave it alone.
+	// The service unit must run the installed copy and be world-readable (0644).
+	// A unit that belongs to another home (or user) is someone else's installation: leave it alone.
 	unit, unitErr := os.ReadFile(serviceUnitPath)
+	if errors.Is(unitErr, os.ErrPermission) {
+		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): repairing it to 0644%s\n", ansiYellow, ansiReset)
+		if err := installUnit(cfg, run, out); err != nil {
+			problems = append(problems, fmt.Errorf("could not repair the service permissions: %w", err))
+		} else {
+			fmt.Fprintf(out, "%s✓ Repaired %s permissions and updated the unit%s\n", ansiGreen, serviceUnitPath, ansiReset)
+			unit, unitErr = os.ReadFile(serviceUnitPath)
+		}
+	}
 	if unitErr == nil && UnitBelongsToHome(string(unit), home) {
-		if exe := UnitExecStart(string(unit)); exe != installed {
-			reason := "an old location"
-			if _, err := os.Stat(exe); err != nil {
-				reason = "a missing file"
+		exe := UnitExecStart(string(unit))
+		if exe != installed || UnitNeedsUpgrade(string(unit)) {
+			if exe != installed {
+				reason := "an old location"
+				if _, err := os.Stat(exe); err != nil {
+					reason = "a missing file"
+				}
+				fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): updating it%s\n", ansiYellow, exe, reason, ansiReset)
+			} else {
+				fmt.Fprintf(out, "%sUpdating the CloudVault systemd service unit (Type=notify & hardening)...%s\n", ansiYellow, ansiReset)
 			}
-			fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): updating it%s\n", ansiYellow, exe, reason, ansiReset)
 			if err := installUnit(cfg, run, out); err != nil {
 				problems = append(problems, fmt.Errorf("could not update the service: %w", err))
 			} else {
@@ -324,16 +381,16 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 func LaunchChecks(cfg config.Config, out io.Writer) {
 	problems := repairInstallation(cfg, runPrivileged, out)
 
-	if _, err := os.Stat(resumeMarkerPath()); err == nil {
+	if hasResumeMarker() {
 		if systemctlQuery("is-active") {
-			_ = os.Remove(resumeMarkerPath()) // a marker left behind only repeats this check
+			clearResumeMarker()
 		} else {
 			fmt.Fprintln(out, "Starting the CloudVault service again (it was stopped with Ctrl+Q)...")
 			if err := startVerified(cfg, runPrivileged); err != nil {
 				problems = append(problems, err)
 			} else {
 				fmt.Fprintf(out, "%s✓ CloudVault is running again%s\n", ansiGreen, ansiReset)
-				_ = os.Remove(resumeMarkerPath()) // as above
+				clearResumeMarker()
 			}
 		}
 	}
@@ -366,18 +423,20 @@ var startTiming = struct {
 }{poll: 500 * time.Millisecond, tries: 20}
 
 // startVerified starts the service and confirms it is running and answering,
-// instead of assuming success.
+// instead of assuming success. With Type=notify, the first check succeeds immediately.
 func startVerified(cfg config.Config, run func(...string) error) error {
 	if err := run("systemctl", "start", "cloudvault"); err != nil {
 		return fmt.Errorf("systemctl start failed: %w", err)
 	}
-	for range startTiming.tries {
-		time.Sleep(startTiming.poll)
+	for i := range startTiming.tries {
 		if serviceOnline(cfg.ListenAddr) {
 			return nil
 		}
 		if systemctlQuery("is-failed") {
 			break
+		}
+		if i+1 < startTiming.tries {
+			time.Sleep(startTiming.poll)
 		}
 	}
 	return errServiceNotStarted

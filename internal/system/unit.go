@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,21 +26,44 @@ var (
 	serviceStatus = CloudVaultServiceStatus
 	serviceOnline = func(addr string) bool { online, _ := CloudVaultOnline(addr); return online }
 	signalProcess = func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
-	// serverPIDs lists standalone `cloudvault --server` processes.
+	// serverPIDs lists standalone `cloudvault --server` processes owned by the current user.
 	serverPIDs = func() []int {
-		out, err := exec.Command("pgrep", "-f", "cloudvault.*--server").Output()
-		if err != nil {
-			return nil
-		}
-		var pids []int
-		for _, f := range strings.Fields(string(out)) {
-			if p, err := strconv.Atoi(f); err == nil {
-				pids = append(pids, p)
-			}
-		}
-		return pids
+		return listServerPIDs("/proc", os.Getpid(), uint32(os.Geteuid()))
 	}
 )
+
+// listServerPIDs scans procRoot for `cloudvault ... --server` processes owned
+// by wantUID (pure Go, no external pgrep dependency).
+func listServerPIDs(procRoot string, self int, wantUID uint32) []int {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 1 || pid == self {
+			continue
+		}
+		procDir := filepath.Join(procRoot, e.Name())
+		info, err := os.Stat(procDir)
+		if err != nil {
+			continue
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != wantUID {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(procDir, "cmdline"))
+		if err != nil {
+			continue
+		}
+		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+		if len(args) >= 2 && filepath.Base(args[0]) == "cloudvault" && slices.Contains(args[1:], "--server") {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
 
 // installUnit writes the cloudvault unit (running the installed copy),
 // reloads systemd and adds the tray to the user's login.
@@ -79,24 +103,25 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
 		groupName = g.Name
 	}
-	desktopEnv := os.Getenv("XDG_CURRENT_DESKTOP")
-	if desktopEnv == "" {
-		desktopEnv = "KDE"
+	xdgCfg := ""
+	if raw := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); raw != "" && filepath.IsAbs(raw) {
+		if os.Geteuid() != 0 || os.Getenv("SUDO_USER") == "" {
+			xdgCfg = filepath.Clean(raw)
+		}
 	}
 
-	// The config file must exist in the user's ~/.config before the service starts.
+	// The config file must exist in the user's config dir before the service starts.
 	if err := config.SaveConfig(&cfg); err != nil {
 		return fmt.Errorf("could not save the config file: %w", err)
 	}
 
 	unit := ServiceUnit(ServiceUnitParams{
-		User:       currentUser.Username,
-		Group:      groupName,
-		WorkDir:    workDir,
-		Home:       currentUser.HomeDir,
-		Desktop:    desktopEnv,
-		UID:        currentUser.Uid,
-		Executable: realExe,
+		User:          currentUser.Username,
+		Group:         groupName,
+		WorkDir:       workDir,
+		Home:          currentUser.HomeDir,
+		XDGConfigHome: xdgCfg,
+		Executable:    realExe,
 	})
 
 	// A private temporary file (not a fixed name in the shared /tmp).
@@ -105,17 +130,24 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 		return fmt.Errorf("writing the temporary service file: %w", err)
 	}
 	tmpFile := tmp.Name()
-	defer os.Remove(tmpFile)
+	defer func() {
+		// Best effort: remove temporary unit file after installation.
+		_ = os.Remove(tmpFile)
+	}()
 	if _, err := tmp.WriteString(unit); err != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() // best-effort close on write error
 		return fmt.Errorf("writing the temporary service file: %w", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close() // best-effort close on chmod error
+		return fmt.Errorf("setting permissions on temporary service file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("writing the temporary service file: %w", err)
 	}
 
 	fmt.Fprintf(out, "Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
-	if err := run("cp", tmpFile, serviceUnitPath); err != nil {
+	if err := run("install", "-m", "0644", tmpFile, serviceUnitPath); err != nil {
 		return fmt.Errorf("installing the service file: %w", err)
 	}
 	if err := run("systemctl", "daemon-reload"); err != nil {

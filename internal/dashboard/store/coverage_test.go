@@ -39,6 +39,7 @@ func TestStore_ErrorAndZeroValuePaths(t *testing.T) {
 	// Unwritable config directory surfaces config.Update error on Set.
 	badHome := t.TempDir()
 	t.Setenv("HOME", badHome)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	if err := os.WriteFile(filepath.Join(badHome, ".config"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}

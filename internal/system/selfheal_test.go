@@ -58,6 +58,21 @@ func (f *fakeSystem) run(t *testing.T) func(args ...string) error {
 				return err
 			}
 			return os.WriteFile(args[2], data, 0o644)
+		case "install":
+			// Expected shape: install -m 0644 <src> <dst>
+			if len(args) != 5 || args[1] != "-m" || args[2] != "0644" {
+				t.Errorf("unexpected install invocation: %v", args)
+				return os.ErrInvalid
+			}
+			data, err := os.ReadFile(args[3])
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(args[4]), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(args[4]) // replace unreadable/existing target
+			return os.WriteFile(args[4], data, 0o644)
 		case "ln":
 			_ = os.Remove(args[len(args)-1]) // ln -sfn replaces it
 			return os.Symlink(args[len(args)-2], args[len(args)-1])
@@ -305,5 +320,76 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	repairInstallation(cfg, runPrivilegedQuiet, &out)
 	if !sys.ran("systemctl restart cloudvault") {
 		t.Fatalf("own service not restarted after an update: %v", sys.cmds)
+	}
+}
+
+func TestRepairUpgradesLegacySimpleUnitAndFixesPermissions(t *testing.T) {
+	cfg := freshConfig(t)
+	sys := installFakeSystem(t)
+	installed := InstalledBinaryPath()
+	writeExe(t, installed, "cur", time.Now())
+
+	// 1. Legacy Type=simple unit belonging to this home gets upgraded to Type=notify.
+	if err := os.MkdirAll(filepath.Dir(serviceUnitPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := "[Service]\nType=simple\nEnvironment=HOME=" + testHome + "\nExecStart=" + installed + " --server\n"
+	if err := os.WriteFile(serviceUnitPath, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if problems := repairInstallation(cfg, runPrivilegedQuiet, &out); len(problems) != 0 {
+		t.Fatalf("legacy upgrade problems: %v", problems)
+	}
+	data, err := os.ReadFile(serviceUnitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Type=notify") || !sys.ran("install -m 0644") {
+		t.Fatalf("unit was not upgraded via install -m 0644:\ncmds=%v\nunit=%s", sys.cmds, data)
+	}
+
+	// 2. Unreadable 0000 unit (simulating root:root 0600 EACCES) is repaired to 0644.
+	if os.Geteuid() != 0 {
+		sys.cmds = nil
+		if err := os.Chmod(serviceUnitPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(serviceUnitPath, 0o644) })
+		out.Reset()
+		if problems := repairInstallation(cfg, runPrivilegedQuiet, &out); len(problems) != 0 {
+			t.Fatalf("permission repair problems: %v", problems)
+		}
+		info, err := os.Stat(serviceUnitPath)
+		if err != nil || info.Mode().Perm() != 0o644 {
+			t.Fatalf("repaired mode = %v err=%v, want 0644", info, err)
+		}
+	}
+}
+
+func TestListServerPIDsFiltersByUIDAndFlag(t *testing.T) {
+	fakeProc := t.TempDir()
+	mk := func(pid, cmd string) {
+		dir := filepath.Join(fakeProc, pid)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(cmd), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("10", "/usr/bin/cloudvault\x00--server\x00")
+	mk("20", "/opt/cloudvault\x00--debug\x00--server\x00")
+	mk("30", "/opt/cloudvault\x00--tray\x00")
+	mk("40", "/usr/bin/vim\x00cloudvault --server\x00")
+	mk("50", "/usr/bin/cloudvault\x00--server\x00") // self
+
+	got := listServerPIDs(fakeProc, 50, uint32(os.Geteuid()))
+	if len(got) != 2 || !((got[0] == 10 && got[1] == 20) || (got[0] == 20 && got[1] == 10)) {
+		t.Fatalf("listServerPIDs = %v, want [10 20]", got)
+	}
+	// Wrong UID filters everything out.
+	if empty := listServerPIDs(fakeProc, 50, uint32(os.Geteuid()+1)); len(empty) != 0 {
+		t.Fatalf("UID filter failed: %v", empty)
 	}
 }

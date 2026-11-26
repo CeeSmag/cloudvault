@@ -2,12 +2,16 @@ package tray
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"fyne.io/systray"
@@ -26,57 +30,168 @@ const (
 	trayWatcherWait  = 20 * time.Second
 )
 
-var trayPixOn, trayPixOff []byte
-
+// Callbacks connects the desktop tray icon to the application's status probe
+// and launch actions.
 type Callbacks struct {
 	CheckStatus func() (bool, error)
 	LaunchDash  func()
 	LaunchWeb   func()
+	LogWarn     func(format string, args ...any)
+	LogDebug    func(format string, args ...any)
 }
 
+// trayUI abstracts systray operations so the polling and menu state machine
+// can be tested without a live StatusNotifierHost.
+type trayUI interface {
+	setIcon(data []byte)
+	setTooltip(tip string)
+	setStatusTitle(title string)
+	quit()
+}
+
+type systrayUI struct {
+	statusItem *systray.MenuItem
+}
+
+func (u *systrayUI) setIcon(data []byte)        { systray.SetIcon(data) }
+func (u *systrayUI) setTooltip(tip string)      { systray.SetTooltip(tip) }
+func (u *systrayUI) setStatusTitle(title string) { u.statusItem.SetTitle(title) }
+func (u *systrayUI) quit()                      { systray.Quit() }
+
+// trayRunner owns the tray's icons, context, background goroutines, and D-Bus
+// ownership for a single Run invocation (zero mutable package globals).
+type trayRunner struct {
+	cb           Callbacks
+	pixOn        []byte
+	pixOff       []byte
+	pollInterval time.Duration
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+func newTrayRunner(parent context.Context, cb Callbacks) *trayRunner {
+	ctx, cancel := context.WithCancel(parent)
+	return &trayRunner{
+		cb:           cb,
+		pixOn:        SystrayIcon(trayIconOn),
+		pixOff:       SystrayIcon(trayIconOff),
+		pollInterval: trayPollInterval,
+		ctx:          ctx,
+		cancel:       cancel,
+	}
+}
+
+func (r *trayRunner) logWarn(format string, args ...any) {
+	if r.cb.LogWarn != nil {
+		r.cb.LogWarn(format, args...)
+	}
+}
+
+func (r *trayRunner) logDebug(format string, args ...any) {
+	if r.cb.LogDebug != nil {
+		r.cb.LogDebug(format, args...)
+	}
+}
+
+// Run starts the desktop system tray and blocks until the user quits via the
+// tray menu or the process receives SIGTERM/SIGINT.
 func Run(cb Callbacks) {
-	if reason := TrayUnavailableReason(); reason != "" {
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+
+	conn, reason := acquireTrayBus(sigCtx, trayWatcherWait, time.Second)
+	if reason != "" {
 		fmt.Fprintf(os.Stderr, "CloudVault tray disabled: %s\n", reason)
 		return
 	}
-	trayPixOn, trayPixOff = SystrayIcon(trayIconOn), SystrayIcon(trayIconOff)
-	systray.Run(func() {
-		onTrayReady(cb)
-	}, func() {})
+	defer releaseTrayBus(conn)
+
+	r := newTrayRunner(sigCtx, cb)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-sigCtx.Done():
+			r.logDebug("Received termination signal; shutting down system tray")
+			systray.Quit()
+		case <-done:
+		}
+	}()
+
+	systray.Run(r.onReady, func() {
+		r.onExit()
+		close(done)
+	})
 }
 
+// TrayUnavailableReason checks whether a desktop tray can be registered right
+// now, releasing any temporarily acquired bus name before returning.
 func TrayUnavailableReason() string {
+	conn, reason := acquireTrayBus(context.Background(), trayWatcherWait, time.Second)
+	if conn != nil {
+		releaseTrayBus(conn)
+	}
+	return reason
+}
+
+func acquireTrayBus(ctx context.Context, wait, interval time.Duration) (*dbus.Conn, string) {
 	if !HasGraphicalSession() {
-		return "no desktop session ($DISPLAY and $WAYLAND_DISPLAY are unset)"
+		return nil, "no desktop session ($DISPLAY and $WAYLAND_DISPLAY are unset)"
 	}
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		return "no D-Bus session bus"
+		return nil, "no D-Bus session bus"
 	}
 	reply, err := conn.RequestName(trayBusName, dbus.NameFlagDoNotQueue)
 	if err != nil {
-		return "could not register on D-Bus"
+		return nil, "could not register on D-Bus"
 	}
 	if reply != dbus.RequestNameReplyPrimaryOwner {
-		return "already running"
+		return nil, "already running"
 	}
-	deadline := time.Now().Add(trayWatcherWait)
-	for {
+	if err := waitForWatcher(ctx, wait, interval, func() (bool, error) {
 		var owned bool
-		err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&owned)
-		if err == nil && owned {
-			return ""
+		callErr := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&owned)
+		return owned, callErr
+	}); err != nil {
+		releaseTrayBus(conn)
+		return nil, err.Error()
+	}
+	return conn, ""
+}
+
+func releaseTrayBus(conn *dbus.Conn) {
+	if conn == nil {
+		return
+	}
+	// Best effort: release bus name so a restarted tray can claim it immediately.
+	_, _ = conn.ReleaseName(trayBusName)
+}
+
+func waitForWatcher(ctx context.Context, wait, interval time.Duration, hasOwner func() (bool, error)) error {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		if owned, err := hasOwner(); err == nil && owned {
+			return nil
 		}
-		if time.Now().After(deadline) {
-			return "the desktop has no system tray (on GNOME, enable the AppIndicator extension)"
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("shutdown requested while waiting for desktop tray")
+		case <-deadline.C:
+			return fmt.Errorf("the desktop has no system tray (on GNOME, enable the AppIndicator extension)")
+		case <-ticker.C:
 		}
-		time.Sleep(time.Second)
 	}
 }
 
-func onTrayReady(cb Callbacks) {
+func (r *trayRunner) onReady() {
 	systray.SetTitle("CloudVault")
-	systray.SetIcon(trayPixOff)
+	systray.SetIcon(r.pixOff)
 	systray.SetTooltip("CloudVault: checking…")
 
 	status := systray.AddMenuItem("Checking server…", "")
@@ -87,53 +202,89 @@ func onTrayReady(cb Callbacks) {
 	systray.AddSeparator()
 	quit := systray.AddMenuItem("Quit tray icon", "Hide this icon until the next login")
 
-	if cb.LaunchDash != nil {
-		systray.SetOnTapped(cb.LaunchDash)
+	if r.cb.LaunchDash != nil {
+		systray.SetOnTapped(r.cb.LaunchDash)
 	}
 
-	go func() {
-		for {
-			select {
-			case <-openDash.ClickedCh:
-				if cb.LaunchDash != nil {
-					cb.LaunchDash()
-				}
-			case <-openWeb.ClickedCh:
-				if cb.LaunchWeb != nil {
-					cb.LaunchWeb()
-				}
-			case <-quit.ClickedCh:
-				systray.Quit()
-				return
-			}
-		}
-	}()
+	ui := &systrayUI{statusItem: status}
 
+	r.wg.Add(2)
 	go func() {
-		last := false
-		for tick := 0; ; tick++ {
-			online := false
-			if cb.CheckStatus != nil {
-				ok, _ := cb.CheckStatus()
-				online = ok
-			}
-			if tick < 3 || tick%10 == 0 || online != last {
-				last = online
-				if online {
-					systray.SetIcon(trayPixOn)
-					systray.SetTooltip("CloudVault: server is running")
-					status.SetTitle("● Server is running")
-				} else {
-					systray.SetIcon(trayPixOff)
-					systray.SetTooltip("CloudVault: server is stopped")
-					status.SetTitle("● Server is stopped")
-				}
-			}
-			time.Sleep(trayPollInterval)
-		}
+		defer r.wg.Done()
+		r.handleMenuEvents(ui, openDash.ClickedCh, openWeb.ClickedCh, quit.ClickedCh)
+	}()
+	go func() {
+		defer r.wg.Done()
+		r.pollStatusLoop(ui)
 	}()
 }
 
+func (r *trayRunner) onExit() {
+	r.cancel()
+	r.wg.Wait()
+}
+
+func (r *trayRunner) handleMenuEvents(ui trayUI, dashCh, webCh, quitCh <-chan struct{}) {
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-dashCh:
+			if r.cb.LaunchDash != nil {
+				r.cb.LaunchDash()
+			}
+		case <-webCh:
+			if r.cb.LaunchWeb != nil {
+				r.cb.LaunchWeb()
+			}
+		case <-quitCh:
+			r.cancel()
+			ui.quit()
+			return
+		}
+	}
+}
+
+func (r *trayRunner) pollStatusLoop(ui trayUI) {
+	ticker := time.NewTicker(r.pollInterval)
+	defer ticker.Stop()
+
+	last := false
+	for tick := 0; ; tick++ {
+		online := false
+		if r.cb.CheckStatus != nil {
+			ok, err := r.cb.CheckStatus()
+			if err != nil {
+				r.logDebug("Tray status check failed: %v", err)
+			}
+			online = ok
+		}
+		if tick < 3 || tick%10 == 0 || online != last {
+			last = online
+			r.applyStatus(ui, online)
+		}
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *trayRunner) applyStatus(ui trayUI, online bool) {
+	if online {
+		ui.setIcon(r.pixOn)
+		ui.setTooltip("CloudVault: server is running")
+		ui.setStatusTitle("● Server is running")
+		return
+	}
+	ui.setIcon(r.pixOff)
+	ui.setTooltip("CloudVault: server is stopped")
+	ui.setStatusTitle("● Server is stopped")
+}
+
+// SystrayIcon converts an 8-bit PNG into a 16-bit premultiplication-safe
+// NRGBA64 PNG so KDE/GNOME SNI hosts preserve crisp icon colors.
 func SystrayIcon(data []byte) []byte {
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {

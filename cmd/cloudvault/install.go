@@ -2,14 +2,9 @@ package main
 
 import "cloudvault/internal/install"
 
-var (
-	forceInstall bool
-	noInstall    bool
-)
-
-func checkAndPromptSelfInstall() {
+func checkAndPromptSelfInstall(opts cliOptions) {
 	install.CheckAndPrompt(install.Options{
-		Force: forceInstall,
-		Skip:  forceServer || noInstall,
+		Force: opts.forceInstall,
+		Skip:  opts.forceServer || opts.noInstall,
 	})
 }

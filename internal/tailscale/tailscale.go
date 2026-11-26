@@ -94,16 +94,18 @@ type ManagerOptions struct {
 }
 
 // DefaultStateDir is where the embedded node keeps its login and keys for
-// the user running CloudVault (the SUDO_USER's home under sudo).
+// the user running CloudVault (honors $XDG_CONFIG_HOME, fallback ~/.config).
 func DefaultStateDir() string {
+	if cfgDir := config.ConfigDir(); cfgDir != "" {
+		return filepath.Join(cfgDir, "cloudvault-tsnet")
+	}
 	return filepath.Join(config.GetUserHome(), ".config", "cloudvault-tsnet")
 }
 
 func NewManager(opts ManagerOptions) *Manager {
 	stateDir := opts.StateDir
 	if stateDir == "" {
-		home, _ := os.UserHomeDir()
-		stateDir = filepath.Join(home, ".config", "cloudvault-tsnet")
+		stateDir = DefaultStateDir()
 	}
 	return &Manager{
 		stateDir: stateDir,

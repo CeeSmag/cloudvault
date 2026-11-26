@@ -5,6 +5,7 @@ package system
 // "uninstall", then chose to keep or delete the stored files).
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -87,20 +88,43 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 	fmt.Fprintln(out)
 }
 
-// settingsFiles returns the config file paths (both spellings) combined with
+// RemoveSettingsFiles deletes CloudVault's config files, transient resume
+// markers, and caller-provided state paths (session key, Tailscale state dir).
+// Shared by offline Settings.ResetAll and the running server's OnReset hook.
+func RemoveSettingsFiles(extra ...string) error {
+	var errs []error
+	for _, p := range settingsFiles(extra...) {
+		if err := os.RemoveAll(p); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, fmt.Errorf("could not delete %s: %w", p, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// settingsFiles returns the config file paths (both spellings, honoring
+// $XDG_CONFIG_HOME as well as legacy ~/.config), resume markers, and
 // caller-provided state paths (session key, Tailscale state dir) for Reset All
 // and Uninstall.
 func settingsFiles(extra ...string) []string {
 	var paths []string
-	if home := config.GetUserHome(); home != "" && home != "/home" {
-		paths = append(paths,
-			filepath.Join(home, ".config", "couldvault-config.json"),
-			filepath.Join(home, ".config", "cloudvault-config.json"))
-	}
-	for _, p := range append([]string{config.ConfigFilePath()}, extra...) {
+	add := func(p string) {
 		if p != "" && !contains(paths, p) {
 			paths = append(paths, p)
 		}
+	}
+	if cfgDir := config.ConfigDir(); cfgDir != "" {
+		add(filepath.Join(cfgDir, "couldvault-config.json"))
+		add(filepath.Join(cfgDir, "cloudvault-config.json"))
+	}
+	if home := config.GetUserHome(); home != "" && home != "/home" {
+		add(filepath.Join(home, ".config", "couldvault-config.json"))
+		add(filepath.Join(home, ".config", "cloudvault-config.json"))
+	}
+	add(config.ConfigFilePath())
+	add(resumeMarkerPath())
+	add(legacyResumeMarkerPath())
+	for _, p := range extra {
+		add(p)
 	}
 	return paths
 }

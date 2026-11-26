@@ -15,8 +15,6 @@ func TestServiceUnit(t *testing.T) {
 		Group:      "testgroup",
 		WorkDir:    "/home/testuser",
 		Home:       "/home/testuser",
-		Desktop:    "KDE",
-		UID:        "1000",
 		Executable: "/home/testuser/.local/lib/cloudvault/cloudvault",
 	})
 	if got := system.UnitExecStart(unit); got != "/home/testuser/.local/lib/cloudvault/cloudvault" {
@@ -25,20 +23,57 @@ func TestServiceUnit(t *testing.T) {
 	if !system.UnitBelongsToHome(unit, "/home/testuser") || system.UnitBelongsToHome(unit, "/home/otheruser") {
 		t.Fatal("Environment=HOME= must name the user's home")
 	}
+	if system.UnitNeedsUpgrade(unit) {
+		t.Fatal("freshly generated unit must not need upgrade")
+	}
 	for _, line := range []string{
+		"Type=notify",
 		"User=testuser",
 		"Group=testgroup",
 		"WorkingDirectory=/home/testuser",
-		"Environment=XDG_CURRENT_DESKTOP=KDE",
-		"Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+		"Environment=HOME=/home/testuser",
 		"ExecStart=/home/testuser/.local/lib/cloudvault/cloudvault --server",
 		"Restart=on-failure",
+		"TimeoutStartSec=30s",
+		"TimeoutStopSec=15s",
 		"SuccessExitStatus=75",      // the dashboard's restart (SIGUSR1) is not a failure
 		"RestartForceExitStatus=75", // and systemd starts it again
+		"SyslogIdentifier=cloudvault",
+		"NoNewPrivileges=true",
+		"PrivateTmp=true",
+		"ProtectSystem=full",
+		"ProtectControlGroups=true",
+		"ProtectKernelTunables=true",
+		"ProtectKernelModules=true",
+		"ProtectKernelLogs=true",
+		"LockPersonality=true",
+		"RestrictSUIDSGID=true",
 	} {
 		if !strings.Contains(unit, "\n"+line+"\n") {
 			t.Errorf("unit is missing %q", line)
 		}
+	}
+	for _, forbidden := range []string{
+		"XDG_CURRENT_DESKTOP",
+		"DBUS_SESSION_BUS_ADDRESS",
+		"XDG_CONFIG_HOME",
+	} {
+		if strings.Contains(unit, forbidden) {
+			t.Errorf("headless server unit must not contain %q when unset", forbidden)
+		}
+	}
+
+	// Custom XDG_CONFIG_HOME is propagated when explicitly provided.
+	customUnit := system.ServiceUnit(system.ServiceUnitParams{
+		User:          "testuser",
+		Group:         "testgroup",
+		WorkDir:       "/home/testuser",
+		Home:          "/home/testuser",
+		XDGConfigHome: "/custom/xdg",
+		Executable:    "/home/testuser/.local/lib/cloudvault/cloudvault",
+	})
+	if !strings.Contains(customUnit, "\nEnvironment=XDG_CONFIG_HOME=/custom/xdg\n") {
+		t.Errorf("expected XDG_CONFIG_HOME in custom unit:\n%s", customUnit)
 	}
 }
 

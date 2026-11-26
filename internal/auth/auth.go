@@ -72,12 +72,11 @@ func DefaultManager() *Manager {
 	return defaultManager
 }
 
-// SessionKeyPath locates the session key file in ~/.config/cloudvault-session.key
-// (falling back to os.UserConfigDir or os.TempDir, never the working directory).
+// SessionKeyPath locates the session key file in $XDG_CONFIG_HOME/cloudvault-session.key
+// (falling back to ~/.config, os.UserConfigDir or os.TempDir, never the working directory).
 func SessionKeyPath() string {
-	home := config.GetUserHome()
-	if home != "" && home != "/home" {
-		return filepath.Join(home, ".config", "cloudvault-session.key")
+	if cfgDir := config.ConfigDir(); cfgDir != "" {
+		return filepath.Join(cfgDir, "cloudvault-session.key")
 	}
 	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
 		return filepath.Join(cfgDir, "cloudvault-session.key")
@@ -105,10 +104,7 @@ func (m *Manager) Init(keyPath ...string) error {
 		return fmt.Errorf("failed to generate session secret: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return fmt.Errorf("failed to create session key folder: %w", err)
-	}
-	if err := os.WriteFile(target, secret, 0600); err != nil {
+	if err := config.WriteFileAtomic(target, secret, 0o600); err != nil {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
 	m.secret = secret
@@ -318,10 +314,7 @@ func (m *Manager) RotateSecret(keyPath ...string) error {
 	if _, err := rand.Read(secret); err != nil {
 		return fmt.Errorf("failed to generate session secret: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return fmt.Errorf("failed to create session key folder: %w", err)
-	}
-	if err := os.WriteFile(target, secret, 0600); err != nil {
+	if err := config.WriteFileAtomic(target, secret, 0o600); err != nil {
 		return fmt.Errorf("failed to save session secret: %w", err)
 	}
 	m.secret = secret

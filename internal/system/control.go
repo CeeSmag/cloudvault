@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -67,7 +66,7 @@ func (Service) Stop(context.Context) (string, error) {
 // remembers to start them again on the next launch.
 func (Service) StopForExit(context.Context) (string, error) {
 	cfg := loadConfig()
-	if err := os.WriteFile(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+	if err := config.WriteFileAtomic(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
 	}
 	stopTray()

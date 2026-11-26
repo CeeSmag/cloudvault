@@ -108,17 +108,20 @@ func CloudVaultOnline(addr string) (bool, string) {
 
 // ServiceUnitParams are the values written into the cloudvault systemd unit.
 type ServiceUnitParams struct {
-	User       string
-	Group      string
-	WorkDir    string
-	Home       string
-	Desktop    string // XDG_CURRENT_DESKTOP
-	UID        string
-	Executable string
+	User          string
+	Group         string
+	WorkDir       string
+	Home          string
+	XDGConfigHome string // optional absolute XDG_CONFIG_HOME
+	Executable    string
 }
 
 // ServiceUnit is the text of /etc/systemd/system/cloudvault.service.
 func ServiceUnit(p ServiceUnitParams) string {
+	xdgLine := ""
+	if p.XDGConfigHome != "" {
+		xdgLine = fmt.Sprintf("Environment=XDG_CONFIG_HOME=%s\n", p.XDGConfigHome)
+	}
 	return fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
 After=network.target network-online.target
@@ -127,23 +130,35 @@ StartLimitIntervalSec=60s
 StartLimitBurst=5
 
 [Service]
-Type=simple
+Type=notify
 User=%s
 Group=%s
 WorkingDirectory=%s
 Environment=HOME=%s
-Environment=XDG_CURRENT_DESKTOP=%s
-Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus
-ExecStart=%s --server
+%sExecStart=%s --server
 Restart=on-failure
 RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
 # Exit 75 is a restart the dashboard asked for (SIGUSR1, no sudo needed):
 # started again, and not logged as a failure.
 SuccessExitStatus=75
 RestartForceExitStatus=75
 LimitNOFILE=65536
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cloudvault
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target
-`, p.User, p.Group, p.WorkDir, p.Home, p.Desktop, p.UID, p.Executable)
+`, p.User, p.Group, p.WorkDir, p.Home, xdgLine, p.Executable)
 }

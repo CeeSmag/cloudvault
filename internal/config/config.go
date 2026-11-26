@@ -9,7 +9,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -53,6 +52,88 @@ func GetUserHome() string {
 		}
 	}
 	return "/home"
+}
+
+// ConfigDir returns the user's XDG configuration directory: $XDG_CONFIG_HOME
+// when set to an absolute path (per the XDG Base Directory Specification), or
+// $HOME/.config otherwise. Returns "" if no home directory can be determined.
+func ConfigDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" && filepath.IsAbs(xdg) {
+		return filepath.Clean(xdg)
+	}
+	if home := GetUserHome(); home != "" && home != "/home" {
+		return filepath.Join(home, ".config")
+	}
+	return ""
+}
+
+// StateDir returns CloudVault's XDG state directory: $XDG_STATE_HOME/cloudvault
+// when $XDG_STATE_HOME is an absolute path, or $HOME/.local/state/cloudvault
+// otherwise.
+func StateDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" && filepath.IsAbs(xdg) {
+		return filepath.Join(filepath.Clean(xdg), "cloudvault")
+	}
+	if home := GetUserHome(); home != "" && home != "/home" {
+		return filepath.Join(home, ".local", "state", "cloudvault")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("cloudvault-state-%d", os.Getuid()))
+}
+
+// SyncDir fsyncs a directory so renames inside it are durable across crashes.
+func SyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+// WriteFileAtomic writes data to path via a private temporary file in the same
+// directory, fsyncs the file, atomically renames it into place, and fsyncs the
+// parent directory. Parent directories are created with mode 0700 if missing.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()       // best-effort cleanup on write error
+		_ = os.Remove(tmpPath) // remove partial temp file
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath) // remove unclosed temp file
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath) // rename failed; remove temp file
+		return err
+	}
+	// Best effort: some virtual filesystems (e.g. FUSE/tmpfs variants) return EINVAL on dir fsync.
+	_ = SyncDir(dir)
+	return nil
 }
 
 // DefaultStorageDir is where a new install keeps its files: ~/VaultStorage.
@@ -352,26 +433,23 @@ func DefaultConfig() *Config {
 	}
 }
 
-// ConfigFilePath locates or defaults to /home/[user]/.config/couldvault-config.json.
+// ConfigFilePath locates or defaults to $XDG_CONFIG_HOME/couldvault-config.json
+// (falling back to ~/.config/couldvault-config.json when XDG_CONFIG_HOME is unset).
 func ConfigFilePath() string {
-	home := GetUserHome()
+	cfgDir := ConfigDir()
 
-	// 1. Primary default location: /home/[user]/.config/couldvault-config.json
-	if home != "" && home != "/home" {
-		primary := filepath.Join(home, ".config", "couldvault-config.json")
+	// 1. Primary default location: $XDG_CONFIG_HOME/couldvault-config.json
+	if cfgDir != "" {
+		primary := filepath.Join(cfgDir, "couldvault-config.json")
 		if _, err := os.Stat(primary); err == nil {
 			return primary
 		}
 		// Also accept cloudvault-config.json if existing
-		alt := filepath.Join(home, ".config", "cloudvault-config.json")
+		alt := filepath.Join(cfgDir, "cloudvault-config.json")
 		if _, err := os.Stat(alt); err == nil {
 			return alt
 		}
-	}
-
-	// 2. Default target for new users: /home/[user]/.config/couldvault-config.json
-	if home != "" && home != "/home" {
-		return filepath.Join(home, ".config", "couldvault-config.json")
+		return primary
 	}
 	return "couldvault-config.json"
 }
@@ -401,7 +479,14 @@ func loadConfigLocked() *Config {
 	target := ConfigFilePath()
 	data, err := os.ReadFile(target)
 	if err == nil {
-		_ = json.Unmarshal(data, cfg)
+		if uErr := json.Unmarshal(data, cfg); uErr != nil {
+			// UnmarshalTypeError is expected when storage_limit_mb / disk_reserve_mb
+			// use human strings like "2GB" (parsed below by decodeStorageSizes).
+			var syntaxErr *json.SyntaxError
+			if errors.As(uErr, &syntaxErr) {
+				logWarn("Could not parse config file %s (using defaults): %v", target, uErr)
+			}
+		}
 		for _, w := range decodeStorageSizes(data, cfg) {
 			logWarn("%s", w)
 		}
@@ -536,30 +621,5 @@ func saveConfigLocked(cfg *Config) error {
 		return err
 	}
 	target := ConfigFilePath()
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-
-	tmpTarget := target + ".tmp." + strconv.Itoa(os.Getpid())
-	f, err := os.OpenFile(tmpTarget, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpTarget)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpTarget)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpTarget)
-		return err
-	}
-
-	return os.Rename(tmpTarget, target)
+	return WriteFileAtomic(target, data, 0o600)
 }

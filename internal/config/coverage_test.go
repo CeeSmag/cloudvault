@@ -138,6 +138,7 @@ func TestConfig_LoadSaveMigrationAndAltPath(t *testing.T) {
 	// Legacy local config.json import when primary doesn't exist yet.
 	home2 := t.TempDir()
 	t.Setenv("HOME", home2)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	wd := t.TempDir()
 	t.Chdir(wd)
 	if err := os.WriteFile(filepath.Join(wd, "config.json"), []byte(`{"listen_addr":"127.0.0.1:9191"}`), 0600); err != nil {
@@ -151,6 +152,7 @@ func TestConfig_LoadSaveMigrationAndAltPath(t *testing.T) {
 	// SaveConfig error when ~/.config is a regular file (cannot MkdirAll).
 	home3 := t.TempDir()
 	t.Setenv("HOME", home3)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	if err := os.WriteFile(filepath.Join(home3, ".config"), []byte("blocker"), 0600); err != nil {
 		t.Fatal(err)
 	}

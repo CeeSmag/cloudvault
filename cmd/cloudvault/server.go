@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,18 +25,68 @@ import (
 	"cloudvault/internal/tailscale"
 )
 
-func runServer(cfg *config.Config) {
-	store, ttlDays := initServerStorage(cfg)
+const httpShutdownTimeout = 10 * time.Second
 
-	stopCleaners := make(chan struct{})
-	startStorageWorkers(store, cfg, stopCleaners)
+// runServer starts the CloudVault HTTP server, blocks until shutdown or
+// restart, tears down all owned resources deterministically, and returns the
+// POSIX process exit code (0 on clean stop, 75 on systemd restart, 1 on error).
+func runServer(cfg *config.Config) int {
+	store, ttlDays, err := initServerStorage(cfg)
+	if err != nil {
+		log.Printf("Failed to initialize storage: %v", err)
+		return 1
+	}
+
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	var (
+		wg          sync.WaitGroup
+		stopCleaners = make(chan struct{})
+		cleanOnce   sync.Once
+		server      *api.Server
+		tsMgr       *tailscale.Manager
+	)
+
+	// Deterministic resource teardown: runs both on normal shutdown and if any
+	// startup step (auth init, API init, TCP bind) fails, so the journal, index,
+	// idempotency flock, and HLS workers never exit dirty.
+	cleanupResources := func() {
+		cleanOnce.Do(func() {
+			close(stopCleaners)
+			store.WakeJournalWaiters()
+			if server != nil {
+				server.CloseMedia()
+				if err := server.CloseIdempotency(); err != nil {
+					diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
+				}
+			}
+			if err := store.CloseIndex(); err != nil {
+				diag.LogWarn("SYSTEM", "Item index was not closed cleanly: %v", err)
+			}
+			if err := store.CloseJournal(); err != nil {
+				diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
+			}
+			if err := store.Close(); err != nil {
+				diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
+			}
+			if tsMgr != nil {
+				tsMgr.Stop()
+			}
+			wg.Wait()
+		})
+	}
+	defer cleanupResources()
+
+	startStorageWorkers(ctx, &wg, store, cfg, stopCleaners)
 
 	authMgr := auth.NewManager()
 	if err := authMgr.Init(); err != nil {
-		log.Fatalf("Failed to initialize auth manager: %v", err)
+		log.Printf("Failed to initialize auth manager: %v", err)
+		return 1
 	}
 
-	tsMgr := newTailscaleManager()
+	tsMgr = newTailscaleManager()
 
 	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
 		profile := system.EvaluateSystem(cfg.StorageDir)
@@ -55,23 +107,33 @@ func runServer(cfg *config.Config) {
 		},
 	})
 
-	server, err := api.NewServer(api.ServerOptions{
-		Storage:        store,
-		AuthManager:    authMgr,
-		Tailscale:      tsMgr,
-		HLS:            hlsMgr,
-		Thumbs:         media.NewThumbnailer(0),
-		Config:         cfg,
-		UIFS:           uiFS,
-		OnReset:        func() error { return nil },
+	server, err = api.NewServer(api.ServerOptions{
+		Storage:     store,
+		AuthManager: authMgr,
+		Tailscale:   tsMgr,
+		HLS:         hlsMgr,
+		Thumbs:      media.NewThumbnailer(0),
+		Config:      cfg,
+		UIFS:        uiFS,
+		OnReset: func() error {
+			return system.RemoveSettingsFiles(auth.SessionKeyPath(), tailscale.DefaultStateDir())
+		},
 		OnUpdateConfig: config.Update,
 	})
 	if err != nil {
-		log.Fatalf("Failed to initialize API server: %v", err)
+		log.Printf("Failed to initialize API server: %v", err)
+		return 1
 	}
 
 	handler := server.Routes()
-	logServerStartupBanner(store, ttlDays)
+
+	ln, err := listenTCPWithKeepAlive(cfg.ListenAddr, 15*time.Second)
+	if err != nil {
+		log.Printf("Server failed to bind %s: %v", cfg.ListenAddr, err)
+		return 1
+	}
+
+	logServerStartupBanner(cfg, store, ttlDays)
 
 	if tsMgr != nil && cfg.TailscaleEnabled {
 		if err := tsMgr.Start(handler, cfg, false); err != nil {
@@ -82,7 +144,7 @@ func runServer(cfg *config.Config) {
 	}
 
 	httpServer := &http.Server{
-		Addr:              listenAddr,
+		Addr:              cfg.ListenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -90,32 +152,38 @@ func runServer(cfg *config.Config) {
 		// and big downloads and uploads.
 	}
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-	var restarting atomic.Bool
-	watchRestartRequests(sigChan, &restarting)
-	done := watchServerShutdown(sigChan, stopCleaners, httpServer, server, store, tsMgr)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 
-	ln, err := listenTCPWithKeepAlive(listenAddr, 15*time.Second)
-	if err != nil {
-		log.Fatalf("Server failed to bind %s: %v", listenAddr, err)
+	var restarting atomic.Bool
+	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
+	shutdownDone := watchServerShutdown(runCtx, httpServer, cleanupResources)
+
+	// Notify systemd (Type=notify) now that the TCP socket is bound and listening.
+	sdNotify(sdNotifyReady)
+
+	serveErr := httpServer.Serve(ln)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		log.Printf("Server terminated: %v", serveErr)
+		cancelRun()
+		<-shutdownDone
+		return 1
 	}
-	if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("Server terminated: %v", err)
-	}
-	<-done
+
+	<-shutdownDone
 	if restarting.Load() {
 		diag.LogInfo("SYSTEM", "Restarting: systemd starts CloudVault again")
-		os.Exit(restartExitCode)
+		return restartExitCode
 	}
+	return 0
 }
 
-func initServerStorage(cfg *config.Config) (*storage.Storage, int) {
-	rootDir = config.ResolveStorageDir(rootDir)
-	if trashDirPath == "" {
-		trashDirPath = filepath.Join(rootDir, ".trash")
+func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
+	cfg.StorageDir = config.ResolveStorageDir(cfg.StorageDir)
+	if cfg.TrashDir == "" {
+		cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
 	} else {
-		trashDirPath = config.ResolveStorageDir(trashDirPath)
+		cfg.TrashDir = config.ResolveStorageDir(cfg.TrashDir)
 	}
 
 	ttlDays := cfg.TrashTTLDays
@@ -124,15 +192,15 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int) {
 	}
 
 	store, err := storage.New(storage.Options{
-		RootDir:        rootDir,
-		TrashDir:       trashDirPath,
+		RootDir:        cfg.StorageDir,
+		TrashDir:       cfg.TrashDir,
 		StorageLimitMB: cfg.StorageLimitMB,
 		DiskReserveMB:  cfg.DiskReserveMB,
 		TrashTTLDays:   ttlDays,
 		IgnoreOSJunk:   cfg.IgnoreOSJunk,
 	})
 	if err != nil {
-		log.Fatalf("Failed to initialize storage: %v", err)
+		return nil, 0, fmt.Errorf("storage init: %w", err)
 	}
 
 	if err := store.OpenJournal(storage.JournalOptions{}); err != nil {
@@ -145,14 +213,16 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int) {
 		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
 	}
 
-	return store, ttlDays
+	return store, ttlDays, nil
 }
 
-func startStorageWorkers(store *storage.Storage, cfg *config.Config, stopCleaners chan struct{}) {
+func startStorageWorkers(ctx context.Context, wg *sync.WaitGroup, store *storage.Storage, cfg *config.Config, stopCleaners <-chan struct{}) {
 	store.StartTrashCleanerWorker(stopCleaners)
 	store.StartUsageWorker(stopCleaners)
 	store.StartRescanWorker(stopCleaners, time.Duration(cfg.RescanMinutes)*time.Minute)
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -160,6 +230,8 @@ func startStorageWorkers(store *storage.Storage, cfg *config.Config, stopCleaner
 			case <-ticker.C:
 				store.ReapStaleUploadSpools()
 			case <-stopCleaners:
+				return
+			case <-ctx.Done():
 				return
 			}
 		}
@@ -175,50 +247,36 @@ func newTailscaleManager() *tailscale.Manager {
 	})
 }
 
-func logServerStartupBanner(store *storage.Storage, ttlDays int) {
+func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays int) {
 	log.Printf("====================================================")
 	log.Printf("  CloudVault File Manager is running!               ")
-	log.Printf("  Address:    http://%s                             ", config.FormatListenAddr(listenAddr))
-	log.Printf("  Storage:    %s                                    ", rootDir)
-	log.Printf("  Trash:      %s (%d-day TTL)                       ", trashDirPath, ttlDays)
+	log.Printf("  Address:    http://%s                             ", config.FormatListenAddr(cfg.ListenAddr))
+	log.Printf("  Storage:    %s                                    ", cfg.StorageDir)
+	log.Printf("  Trash:      %s (%d-day TTL)                       ", cfg.TrashDir, ttlDays)
 	log.Printf("  Limit:      %s                                    ", store.DescribeLimit())
 	log.Printf("  Reserve:    %s kept free on the disk              ", store.DescribeReserve())
 	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
 	log.Printf("====================================================")
 
 	diag.LogInfo("SYSTEM", "CloudVault server started on http://%s (Storage: %s, Debug: %v)",
-		config.FormatListenAddr(listenAddr), rootDir, diag.IsVerboseDebug())
+		config.FormatListenAddr(cfg.ListenAddr), cfg.StorageDir, diag.IsVerboseDebug())
 }
 
-func watchServerShutdown(sigChan <-chan os.Signal, stopCleaners chan struct{}, httpServer *http.Server, server *api.Server, store *storage.Storage, tsMgr *tailscale.Manager) <-chan struct{} {
+func watchServerShutdown(ctx context.Context, httpServer *http.Server, cleanup func()) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
-		<-sigChan
+		defer close(done)
+		<-ctx.Done()
+		sdNotify(sdNotifyStopping)
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
-		close(stopCleaners)
-		store.WakeJournalWaiters()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		drainCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 		defer cancel()
-		if err := httpServer.Shutdown(ctx); err != nil {
-			diag.LogWarn("SYSTEM", "Requests still running after 5s were cut off: %v", err)
+		if err := httpServer.Shutdown(drainCtx); err != nil {
+			diag.LogWarn("SYSTEM", "Requests still running after %s were cut off: %v", httpShutdownTimeout, err)
 		}
-		server.CloseMedia()
-		if err := server.CloseIdempotency(); err != nil {
-			diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
+		if cleanup != nil {
+			cleanup()
 		}
-		if err := store.CloseIndex(); err != nil {
-			diag.LogWarn("SYSTEM", "Item index was not closed cleanly: %v", err)
-		}
-		if err := store.CloseJournal(); err != nil {
-			diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
-		}
-		if err := store.Close(); err != nil {
-			diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
-		}
-		if tsMgr != nil {
-			tsMgr.Stop()
-		}
-		close(done)
 	}()
 	return done
 }
@@ -243,31 +301,44 @@ func restartDelay(invocationID string, uptime time.Duration) (time.Duration, boo
 	return max(restartMinUptime-uptime, 0), true
 }
 
-// watchRestartRequests turns SIGUSR1 into a clean shutdown (through
-// shutdown, the channel the stop signals use) that ends in a restart.
-func watchRestartRequests(shutdown chan os.Signal, restarting *atomic.Bool) {
+// watchRestartRequests turns SIGUSR1 into a clean shutdown (via cancel) that
+// ends in a restart. Exits cleanly when ctx is cancelled (e.g. SIGTERM).
+func watchRestartRequests(ctx context.Context, wg *sync.WaitGroup, cancel context.CancelFunc, restarting *atomic.Bool) {
 	started := time.Now()
 	requests := make(chan os.Signal, 1)
 	signal.Notify(requests, syscall.SIGUSR1)
+	wg.Add(1)
 	go func() {
-		for range requests {
-			wait, ok := restartDelay(os.Getenv("INVOCATION_ID"), time.Since(started))
-			if !ok {
-				diag.LogWarn("SYSTEM", "A restart was requested, but CloudVault was not started by systemd, so it keeps running")
-				continue
-			}
-			if wait > 0 {
-				diag.LogInfo("SYSTEM", "Restart requested; waiting %s so systemd does not stop restarting the service", wait.Round(time.Second))
-				time.Sleep(wait)
-			}
-			restarting.Store(true)
+		defer wg.Done()
+		defer signal.Stop(requests)
+		for {
 			select {
-			case shutdown <- syscall.SIGUSR1:
-			default:
-				// A stop is already under way: let it stop, not restart.
-				restarting.Store(false)
+			case <-ctx.Done():
+				return
+			case <-requests:
+				wait, ok := restartDelay(os.Getenv("INVOCATION_ID"), time.Since(started))
+				if !ok {
+					diag.LogWarn("SYSTEM", "A restart was requested, but CloudVault was not started by systemd, so it keeps running")
+					continue
+				}
+				if wait > 0 {
+					diag.LogInfo("SYSTEM", "Restart requested; waiting %s so systemd does not stop restarting the service", wait.Round(time.Second))
+					timer := time.NewTimer(wait)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
+				}
+				if ctx.Err() != nil {
+					// A stop is already under way: let it stop, not restart.
+					return
+				}
+				restarting.Store(true)
+				cancel()
+				return
 			}
-			return
 		}
 	}()
 }

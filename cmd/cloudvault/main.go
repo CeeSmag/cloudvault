@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"slices"
 
 	"cloudvault/internal/auth"
@@ -28,57 +27,87 @@ import (
 //go:embed all:ui
 var uiFS embed.FS
 
-var (
-	masterPassword   string
-	listenAddr       string
-	rootDir          string
-	trashDirPath     string
-	storageLimitArg  string
-	diskReserveArg   string
-	forceDashboard   bool
-	forceServer      bool
-	forceDebug       bool
-	forceLiveLogs    bool
-	forceTray        bool
-	flagIgnoreOSJunk bool
-	flagWebapp       bool
-)
+// cliOptions holds parsed command-line flags without package-level mutable state.
+type cliOptions struct {
+	masterPassword    string
+	listenAddr        string
+	rootDir           string
+	trashDirPath      string
+	storageLimitArg   string
+	diskReserveArg    string
+	forceDashboard    bool
+	forceServer       bool
+	forceDebug        bool
+	forceLiveLogs     bool
+	forceInstall      bool
+	noInstall         bool
+	forceTray         bool
+	showVersion       bool
+	flagIgnoreOSJunk  bool
+	flagWebapp        bool
+	ignoreOSJunkGiven bool
+	webappGiven       bool
+}
 
 func main() {
-	cfg := config.LoadConfig()
-	ignoreOSJunkGiven, webappGiven := parseFlags()
+	opts := parseFlags()
 
-	if forceTray {
+	if opts.showVersion {
+		fmt.Printf("cloudvault %s (%s)\n", config.Version, config.Commit)
+		return
+	}
+
+	cfg := config.LoadConfig()
+
+	if opts.forceTray {
 		runTrayMode(cfg)
 		return
 	}
-	if forceInstall {
-		checkAndPromptSelfInstall()
+	if opts.forceInstall {
+		checkAndPromptSelfInstall(opts)
 		return
 	}
 
-	flagPasswordProvided := applyFlagOverrides(cfg, ignoreOSJunkGiven, webappGiven)
+	flagPasswordProvided, err := applyFlagOverrides(cfg, opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(2)
+	}
 
-	if forceDashboard || (!forceServer && !flagPasswordProvided) {
-		runDashboardMode(cfg)
+	if opts.forceDashboard || (!opts.forceServer && !flagPasswordProvided) {
+		runDashboardMode(opts, cfg)
 		return
 	}
 
-	masterPassword = cfg.MasterPassword
-	listenAddr = cfg.ListenAddr
-	rootDir = cfg.StorageDir
-	trashDirPath = cfg.TrashDir
-
-	if masterPassword == "" {
+	if cfg.MasterPassword == "" {
 		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
 		fmt.Fprintln(os.Stderr, "Run './cloudvault' in an interactive terminal to configure it, or pass --password <PASSWORD>.")
 		os.Exit(1)
 	}
 
-	runServer(cfg)
+	os.Exit(runServer(cfg))
 }
 
-func parseFlags() (ignoreOSJunkGiven, webappGiven bool) {
+func parseFlags() cliOptions {
+	var (
+		masterPassword   string
+		listenAddr       string
+		rootDir          string
+		trashDirPath     string
+		storageLimitArg  string
+		diskReserveArg   string
+		forceDashboard   bool
+		forceServer      bool
+		forceDebug       bool
+		forceLiveLogs    bool
+		forceInstall     bool
+		noInstall        bool
+		forceTray        bool
+		showVersion      bool
+		flagIgnoreOSJunk bool
+		flagWebapp       bool
+	)
+
 	flag.StringVar(&masterPassword, "password", "", "Master password for web access")
 	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
 	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
@@ -101,10 +130,12 @@ func parseFlags() (ignoreOSJunkGiven, webappGiven bool) {
 	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
 	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
+	flag.BoolVar(&showVersion, "version", false, "Print version and commit and exit")
 	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", true, "Hide OS metadata junk files like Thumbs.db and .DS_Store and drop them on upload for this run (--ignore-os-junk=false turns it off); without the flag the saved setting is used, on by default")
 	flag.BoolVar(&flagWebapp, "webapp", true, "Enable or disable web application UI (--webapp=false turns it off); without the flag the saved setting is used, on by default")
 	flag.Parse()
 
+	var ignoreOSJunkGiven, webappGiven bool
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "ignore-os-junk" {
 			ignoreOSJunkGiven = true
@@ -120,7 +151,26 @@ func parseFlags() (ignoreOSJunkGiven, webappGiven bool) {
 	if forceLiveLogs {
 		forceDebug = true
 	}
-	return ignoreOSJunkGiven, webappGiven
+	return cliOptions{
+		masterPassword:    masterPassword,
+		listenAddr:        listenAddr,
+		rootDir:           rootDir,
+		trashDirPath:      trashDirPath,
+		storageLimitArg:   storageLimitArg,
+		diskReserveArg:    diskReserveArg,
+		forceDashboard:    forceDashboard,
+		forceServer:       forceServer,
+		forceDebug:        forceDebug,
+		forceLiveLogs:     forceLiveLogs,
+		forceInstall:      forceInstall,
+		noInstall:         noInstall,
+		forceTray:         forceTray,
+		showVersion:       showVersion,
+		flagIgnoreOSJunk:  flagIgnoreOSJunk,
+		flagWebapp:        flagWebapp,
+		ignoreOSJunkGiven: ignoreOSJunkGiven,
+		webappGiven:       webappGiven,
+	}
 }
 
 // storedPasswordForFlag returns the master password value the server keeps
@@ -138,50 +188,48 @@ func storedPasswordForFlag(flagPassword, saved string) string {
 	return flagPassword
 }
 
-func applyFlagOverrides(cfg *config.Config, ignoreOSJunkGiven, webappGiven bool) bool {
-	flagPasswordProvided := masterPassword != ""
-	cfg.MasterPassword = storedPasswordForFlag(masterPassword, cfg.MasterPassword)
-	if listenAddr != "" {
-		cfg.ListenAddr = listenAddr
+func applyFlagOverrides(cfg *config.Config, opts cliOptions) (bool, error) {
+	flagPasswordProvided := opts.masterPassword != ""
+	cfg.MasterPassword = storedPasswordForFlag(opts.masterPassword, cfg.MasterPassword)
+	if opts.listenAddr != "" {
+		cfg.ListenAddr = opts.listenAddr
 	}
-	if rootDir != "" {
-		cfg.StorageDir = rootDir
+	if opts.rootDir != "" {
+		cfg.StorageDir = opts.rootDir
 	}
-	if trashDirPath != "" {
-		cfg.TrashDir = trashDirPath
+	if opts.trashDirPath != "" {
+		cfg.TrashDir = opts.trashDirPath
 	}
-	if storageLimitArg != "" {
-		mb, err := config.ParseSizeMB(storageLimitArg)
+	if opts.storageLimitArg != "" {
+		mb, err := config.ParseSizeMB(opts.storageLimitArg)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "--storage-limit: %v\n", err)
-			os.Exit(2)
+			return false, fmt.Errorf("--storage-limit: %w", err)
 		}
 		cfg.StorageLimitMB = mb
 	}
-	if diskReserveArg != "" {
-		mb, err := config.ParseSizeMB(diskReserveArg)
+	if opts.diskReserveArg != "" {
+		mb, err := config.ParseSizeMB(opts.diskReserveArg)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "--disk-reserve: %v\n", err)
-			os.Exit(2)
+			return false, fmt.Errorf("--disk-reserve: %w", err)
 		}
 		cfg.DiskReserveMB = mb
 	}
 	for _, w := range cfg.NormalizeStorage() {
 		log.Printf("Warning: %s", w)
 	}
-	if forceDebug {
+	if opts.forceDebug {
 		cfg.Debug = true
 	}
-	if forceDebug || cfg.Debug {
+	if opts.forceDebug || cfg.Debug {
 		diag.SetVerboseDebug(true)
 	}
-	if ignoreOSJunkGiven {
-		cfg.IgnoreOSJunk = flagIgnoreOSJunk
+	if opts.ignoreOSJunkGiven {
+		cfg.IgnoreOSJunk = opts.flagIgnoreOSJunk
 	}
-	if webappGiven {
-		cfg.WebappEnabled = flagWebapp
+	if opts.webappGiven {
+		cfg.WebappEnabled = opts.flagWebapp
 	}
-	return flagPasswordProvided
+	return flagPasswordProvided, nil
 }
 
 func runTrayMode(cfg *config.Config) {
@@ -191,25 +239,37 @@ func runTrayMode(cfg *config.Config) {
 			return online, nil
 		},
 		LaunchDash: func() {
-			_ = tray.OpenDashboardInTerminal()
+			if err := tray.OpenDashboardInTerminal(); err != nil {
+				diag.LogWarn("TRAY", "Could not open dashboard terminal: %v", err)
+			}
 		},
 		LaunchWeb: func() {
 			if cfg.WebappEnabled {
-				_ = openWebAppInBrowser(cfg.ListenAddr)
+				if err := system.OpenBrowser(config.LocalWebURL(cfg.ListenAddr)); err != nil {
+					diag.LogWarn("TRAY", "Could not open web app in browser: %v", err)
+				}
+			}
+		},
+		LogWarn: func(format string, args ...any) {
+			diag.LogWarn("TRAY", format, args...)
+		},
+		LogDebug: func(format string, args ...any) {
+			if diag.IsVerboseDebug() {
+				diag.LogDebug("TRAY", format, args...)
 			}
 		},
 	})
 }
 
-func runDashboardMode(cfg *config.Config) {
-	checkAndPromptSelfInstall()
+func runDashboardMode(opts cliOptions, cfg *config.Config) {
+	checkAndPromptSelfInstall(opts)
 	if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
 		os.Exit(1)
 	}
 	system.LaunchChecks(*cfg, os.Stdout)
 	var startView []string
-	if forceDebug || forceLiveLogs {
+	if opts.forceDebug || opts.forceLiveLogs {
 		startView = []string{"diagnostics", "logs"}
 	}
 	restore := dashboard.Logs.Divert(log.Default())
@@ -227,13 +287,4 @@ func runDashboardMode(cfg *config.Config) {
 		extra := []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()}
 		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", extra, os.Stdout)
 	}
-}
-
-func openWebAppInBrowser(listenAddr string) error {
-	opener := "xdg-open"
-	if p, err := exec.LookPath(opener); err == nil {
-		cmd := exec.Command(p, config.LocalWebURL(listenAddr))
-		return tray.StartDetached(cmd)
-	}
-	return fmt.Errorf("no browser opener found")
 }

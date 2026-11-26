@@ -8,7 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,7 +68,8 @@ func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
 	// Unwritable config dir surfaces save error and clears password
 	badHome := t.TempDir()
 	t.Setenv("HOME", badHome)
-	_ = os.WriteFile(filepath.Join(badHome, ".config"), []byte("blocker"), 0600)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	_ = os.WriteFile(filepath.Join(badHome, ".config"), []byte("blocker"), 0o600)
 	cfgSaveErr := config.DefaultConfig()
 	if err := ensureMasterPassword(cfgSaveErr, bufio.NewReader(strings.NewReader("ok\nok\n")), &out); err == nil || cfgSaveErr.MasterPassword != "" {
 		t.Fatalf("save error = (%v, pw=%q)", err, cfgSaveErr.MasterPassword)
@@ -78,49 +80,59 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Cleanup(func() {
-		masterPassword = ""
-		listenAddr = ""
-		rootDir = ""
-		trashDirPath = ""
-		storageLimitArg = ""
-		diskReserveArg = ""
-		forceDebug = false
-		flagIgnoreOSJunk = true
-		flagWebapp = true
-		diag.SetVerboseDebug(false)
-	})
+	t.Cleanup(func() { diag.SetVerboseDebug(false) })
 
 	cfg := config.DefaultConfig()
-	masterPassword = "new-flag-password"
-	listenAddr = "127.0.0.1:0"
-	rootDir = filepath.Join(home, "vault")
-	trashDirPath = filepath.Join(home, "trash")
-	storageLimitArg = "2GB"
-	diskReserveArg = "600MB"
-	forceDebug = true
-	flagIgnoreOSJunk = false
-	flagWebapp = false
+	opts := cliOptions{
+		masterPassword:    "new-flag-password",
+		listenAddr:        "127.0.0.1:0",
+		rootDir:           filepath.Join(home, "vault"),
+		trashDirPath:      filepath.Join(home, "trash"),
+		storageLimitArg:   "2GB",
+		diskReserveArg:    "600MB",
+		forceDebug:        true,
+		flagIgnoreOSJunk:  false,
+		flagWebapp:        false,
+		ignoreOSJunkGiven: true,
+		webappGiven:       true,
+	}
 
-	if !applyFlagOverrides(cfg, true, true) {
-		t.Fatal("expected flagPasswordProvided=true")
+	provided, err := applyFlagOverrides(cfg, opts)
+	if err != nil || !provided {
+		t.Fatalf("applyFlagOverrides = (%v, %v), want (true, nil)", provided, err)
 	}
 	if cfg.ListenAddr != "127.0.0.1:0" || cfg.StorageLimitMB != 2048 || cfg.DiskReserveMB != 600 || !cfg.Debug || cfg.IgnoreOSJunk || cfg.WebappEnabled {
 		t.Fatalf("applyFlagOverrides cfg = %+v", cfg)
 	}
 
+	// Invalid size flags return errors instead of calling os.Exit.
+	if _, err := applyFlagOverrides(config.DefaultConfig(), cliOptions{storageLimitArg: "not-a-size"}); err == nil {
+		t.Fatal("expected error for invalid --storage-limit")
+	}
+	if _, err := applyFlagOverrides(config.DefaultConfig(), cliOptions{diskReserveArg: "not-a-size"}); err == nil {
+		t.Fatal("expected error for invalid --disk-reserve")
+	}
+
 	// initServerStorage + startStorageWorkers + logServerStartupBanner + watchServerShutdown
-	store, ttlDays := initServerStorage(cfg)
+	store, ttlDays, err := initServerStorage(cfg)
+	if err != nil {
+		t.Fatalf("initServerStorage: %v", err)
+	}
 	if ttlDays != 30 {
 		t.Fatalf("ttlDays = %d, want 30", ttlDays)
 	}
 	if err := store.WaitIndex(); err != nil {
 		t.Fatalf("WaitIndex: %v", err)
 	}
-	logServerStartupBanner(store, ttlDays)
+	logServerStartupBanner(cfg, store, ttlDays)
 
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
 	stopCleaners := make(chan struct{})
-	startStorageWorkers(store, cfg, stopCleaners)
+	startStorageWorkers(runCtx, &wg, store, cfg, stopCleaners)
+
+	var restarting atomic.Bool
+	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
 
 	tsMgr := newTailscaleManager()
 	srv, err := api.NewServer(api.ServerOptions{
@@ -134,13 +146,27 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	}
 	httpSrv := &http.Server{Addr: "127.0.0.1:0", Handler: srv.Routes()}
 
-	sigCh := make(chan os.Signal, 1)
-	done := watchServerShutdown(sigCh, stopCleaners, httpSrv, srv, store, tsMgr)
-	sigCh <- syscall.SIGTERM
+	cleaned := false
+	done := watchServerShutdown(runCtx, httpSrv, func() {
+		close(stopCleaners)
+		store.WakeJournalWaiters()
+		srv.CloseMedia()
+		_ = srv.CloseIdempotency()
+		_ = store.CloseIndex()
+		_ = store.CloseJournal()
+		_ = store.Close()
+		tsMgr.Stop()
+		wg.Wait()
+		cleaned = true
+	})
+	cancelRun()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("watchServerShutdown timed out")
+	}
+	if !cleaned || restarting.Load() {
+		t.Fatalf("cleaned=%v restarting=%v", cleaned, restarting.Load())
 	}
 
 	// listenTCPWithKeepAlive on ephemeral loopback port
@@ -160,6 +186,22 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = deps.Read(ctx)
+}
+
+func TestCmd_RunServerBindFailureCleansUp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	cfg := config.DefaultConfig()
+	cfg.MasterPassword = "pw"
+	cfg.StorageDir = filepath.Join(home, "vault")
+	cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
+	cfg.ListenAddr = "256.256.256.256:0" // guaranteed bind failure
+
+	if code := runServer(cfg); code != 1 {
+		t.Fatalf("runServer bind failure exit code = %d, want 1", code)
+	}
 }
 
 func TestCmd_StoredPasswordAndKeepAliveErrors(t *testing.T) {

@@ -503,13 +503,7 @@ func (s Settings) ResetAll(ctx context.Context) (string, error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, localapi.ErrServiceDown):
-		var errs []error
-		for _, p := range settingsFiles(s.ExtraCleanupPaths...) {
-			if rerr := os.RemoveAll(p); rerr != nil && !os.IsNotExist(rerr) {
-				errs = append(errs, fmt.Errorf("could not delete %s: %w", p, rerr))
-			}
-		}
-		if err := errors.Join(errs...); err != nil {
+		if err := RemoveSettingsFiles(s.ExtraCleanupPaths...); err != nil {
 			return "", err
 		}
 	default:
