@@ -20,6 +20,7 @@ import (
 	"github.com/CeeSmag/dashygotui/panel"
 
 	"cloudvault/internal/api/localapi"
+	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/system"
@@ -156,7 +157,11 @@ func Real() Deps {
 	}))
 	var sampler system.Sampler
 	center := diag.Center{API: apiClient}
-	settings := system.Settings{Vault: &system.VaultMeter{}, API: apiClient}
+	settings := system.Settings{
+		Vault:             &system.VaultMeter{},
+		API:               apiClient,
+		ExtraCleanupPaths: []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()},
+	}
 	return Deps{
 		Service:   system.Service{},
 		Tailscale: tailscale.Remote{API: apiClient, OpenURL: system.OpenBrowser},
@@ -166,11 +171,18 @@ func Real() Deps {
 			cfg := *config.LoadConfig()
 			svc := system.ReadServiceStateWith(ctx, cfg, apiClient)
 			ts := tailscale.ReadWith(ctx, cfg, apiClient)
+			remote := system.RemoteStatus{
+				Err:           ts.Err,
+				StalePassword: ts.StalePassword,
+				LoginPending:  ts.Service.LoginActive || ts.Service.AuthURL != "",
+				Connected:     ts.LoggedIn || ts.Mesh.Connected,
+				ServeActive:   ts.Mesh.ServeActive,
+			}
 			return Snapshot{
 				Host:      sampler.Sample(svc.Unit.PID),
 				Service:   svc,
 				Settings:  settings.ReadSettings(cfg),
-				Setup:     system.ReadSetup(cfg, svc, ts),
+				Setup:     system.ReadSetup(cfg, svc, remote),
 				Tailscale: ts,
 				Diag:      center.Read(ctx, cfg),
 			}

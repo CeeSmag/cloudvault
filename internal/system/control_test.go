@@ -274,7 +274,7 @@ func TestResetAllWhileServiceDown(t *testing.T) {
 	if err := os.MkdirAll(tailscale.DefaultStateDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Settings{}).ResetAll(t.Context()); err != nil {
+	if _, err := (Settings{ExtraCleanupPaths: []string{tailscale.DefaultStateDir()}}).ResetAll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(tailscale.DefaultStateDir()); !os.IsNotExist(err) {

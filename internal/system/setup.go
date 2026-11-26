@@ -9,8 +9,17 @@ import (
 	"unicode"
 
 	"cloudvault/internal/config"
-	"cloudvault/internal/tailscale"
 )
+
+// RemoteStatus is the narrow remote-access view ReadSetup evaluates,
+// decoupling internal/system from internal/tailscale.
+type RemoteStatus struct {
+	Err           string
+	StalePassword bool
+	LoginPending  bool
+	Connected     bool
+	ServeActive   bool
+}
 
 // StepState is how far one setup step has got.
 type StepState int
@@ -62,22 +71,22 @@ func (s Setup) Ready() (ok, total int) {
 }
 
 // ReadSetup works out the checklist from the config and what was probed.
-func ReadSetup(cfg config.Config, svc ServiceState, ts tailscale.Status) Setup {
+func ReadSetup(cfg config.Config, svc ServiceState, remote RemoteStatus) Setup {
 	return Setup{
-		Password: passwordStep(cfg, ts),
+		Password: passwordStep(cfg, remote),
 		Storage:  storageStep(cfg, svc),
 		Server:   serverStep(svc),
 		Boot:     bootStep(svc),
 		Network:  networkStep(svc),
-		Remote:   remoteStep(cfg, svc, ts),
+		Remote:   remoteStep(cfg, svc, remote),
 	}
 }
 
-func passwordStep(cfg config.Config, ts tailscale.Status) Step {
+func passwordStep(cfg config.Config, remote RemoteStatus) Step {
 	switch {
 	case cfg.MasterPassword == "":
 		return Step{StepTodo, "Not set"}
-	case ts.StalePassword:
+	case remote.StalePassword:
 		return Step{StepWrong, "Server uses old one - [8]"}
 	}
 	return Step{StepDone, "Set"}
@@ -120,17 +129,17 @@ func networkStep(svc ServiceState) Step {
 	return Step{StepDone, "Port " + svc.Port + " open"}
 }
 
-func remoteStep(cfg config.Config, svc ServiceState, ts tailscale.Status) Step {
+func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
 	switch {
 	case !cfg.TailscaleEnabled:
 		return Step{StepOptional, "Off - optional"}
-	case ts.Err != "" && !svc.Online:
+	case remote.Err != "" && !svc.Online:
 		return Step{StepTodo, "Start server first"}
-	case ts.Service.LoginActive || ts.Service.AuthURL != "":
+	case remote.LoginPending:
 		return Step{StepTodo, "Approve login"}
-	case !ts.LoggedIn && !ts.Mesh.Connected:
+	case !remote.Connected:
 		return Step{StepTodo, "Log in needed"}
-	case cfg.TailscaleHTTPS && !ts.Mesh.ServeActive:
+	case cfg.TailscaleHTTPS && !remote.ServeActive:
 		return Step{StepWrong, "HTTPS not active"}
 	}
 	return Step{StepDone, "Connected"}

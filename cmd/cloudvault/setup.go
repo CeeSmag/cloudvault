@@ -14,15 +14,9 @@ import (
 
 const (
 	ansiReset       = "\033[0m"
-	ansiBold        = "\033[1m"
-	ansiDim         = "\033[2m"
 	ansiBrightCyan  = "\033[1;36m"
 	ansiBrightGreen = "\033[1;32m"
 	ansiBrightRed   = "\033[1;31m"
-	colNeonGreen    = "\033[38;2;48;209;88m"
-	colCyan         = "\033[38;2;100;210;255m"
-	colWhite        = "\033[38;2;255;255;255m"
-	colBorder       = "\033[38;2;72;72;74m"
 )
 
 var errSetupAborted = errors.New("no master password was set")

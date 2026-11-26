@@ -24,8 +24,9 @@ import (
 // last measurement the storage checks use; a nil Vault counts the folder's
 // size as unknown.
 type Settings struct {
-	Vault *VaultMeter
-	API   *localapi.Client
+	Vault             *VaultMeter
+	API               *localapi.Client
+	ExtraCleanupPaths []string
 }
 
 func (s Settings) apiClient() *localapi.Client {
@@ -503,7 +504,7 @@ func (s Settings) ResetAll(ctx context.Context) (string, error) {
 	case err == nil:
 	case errors.Is(err, localapi.ErrServiceDown):
 		var errs []error
-		for _, p := range settingsFiles() {
+		for _, p := range settingsFiles(s.ExtraCleanupPaths...) {
 			if rerr := os.RemoveAll(p); rerr != nil && !os.IsNotExist(rerr) {
 				errs = append(errs, fmt.Errorf("could not delete %s: %w", p, rerr))
 			}

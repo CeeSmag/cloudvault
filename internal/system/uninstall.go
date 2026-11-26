@@ -11,20 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
-	"cloudvault/internal/tailscale"
 )
 
-// sessionKeyPath is the server's session signing key file.
-var sessionKeyPath = auth.SessionKeyPath
-
-// Uninstall removes CloudVault, its service, links, settings and the
-// embedded Tailscale identity, and the stored files when deleteStorage is
-// set. It runs sudo with the terminal. Every step is attempted even when an
-// earlier one failed: a half-removed installation is worse than one with a
-// leftover file.
-func Uninstall(cfg config.Config, deleteStorage bool, out io.Writer) {
+// Uninstall removes CloudVault, its service, links, settings and any extra
+// state paths (such as session key and embedded Tailscale identity), plus the
+// stored files when deleteStorage is set. Every step is attempted even when an
+// earlier one failed: a half-removed installation is worse than a leftover file.
+func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out io.Writer) {
 	home := config.GetUserHome()
 	// sudo is best effort here: a unit or link that is already gone makes its
 	// removal fail, which changes nothing.
@@ -63,7 +57,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, out io.Writer) {
 	fmt.Fprintf(out, "  %s✓ Commands and the installed copy removed.%s\n\n", ansiGreen, ansiReset)
 
 	fmt.Fprintln(out, "[Step 3/3] Removing the settings and the storage folder...")
-	for _, p := range settingsFiles() {
+	for _, p := range settingsFiles(extraPaths...) {
 		if err := os.RemoveAll(p); err != nil {
 			fmt.Fprintf(out, "  %sCould not remove %s: %v%s\n", ansiRed, p, err, ansiReset)
 		}
@@ -93,16 +87,17 @@ func Uninstall(cfg config.Config, deleteStorage bool, out io.Writer) {
 	fmt.Fprintln(out)
 }
 
-// settingsFiles are the files Reset All and the uninstaller remove: the
-// config (both spellings), the session key and the Tailscale login.
-func settingsFiles() []string {
-	paths := []string{tailscale.DefaultStateDir()}
+// settingsFiles returns the config file paths (both spellings) combined with
+// caller-provided state paths (session key, Tailscale state dir) for Reset All
+// and Uninstall.
+func settingsFiles(extra ...string) []string {
+	var paths []string
 	if home := config.GetUserHome(); home != "" && home != "/home" {
 		paths = append(paths,
 			filepath.Join(home, ".config", "couldvault-config.json"),
 			filepath.Join(home, ".config", "cloudvault-config.json"))
 	}
-	for _, p := range []string{config.ConfigFilePath(), sessionKeyPath()} {
+	for _, p := range append([]string{config.ConfigFilePath()}, extra...) {
 		if p != "" && !contains(paths, p) {
 			paths = append(paths, p)
 		}

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 
+	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/addons"
@@ -18,6 +19,7 @@ import (
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/system"
+	"cloudvault/internal/tailscale"
 	"cloudvault/internal/tray"
 )
 
@@ -224,7 +226,8 @@ func runDashboardMode(cfg *config.Config) {
 	}
 	switch info.Reason {
 	case "uninstall", "uninstall-delete-storage":
-		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", os.Stdout)
+		extra := []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()}
+		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", extra, os.Stdout)
 	}
 }
 

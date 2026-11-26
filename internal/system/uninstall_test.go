@@ -81,7 +81,7 @@ func TestUninstallRemovesEmbeddedTailscaleOnly(t *testing.T) {
 	t.Cleanup(func() { runPrivileged = prev })
 
 	var out bytes.Buffer
-	Uninstall(config.Config{StorageDir: storageDir}, false, &out)
+	Uninstall(config.Config{StorageDir: storageDir}, false, []string{tsDir}, &out)
 
 	for _, args := range cmds {
 		joined := strings.Join(args, " ")
