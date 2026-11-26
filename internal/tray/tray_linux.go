@@ -53,10 +53,10 @@ type systrayUI struct {
 	statusItem *systray.MenuItem
 }
 
-func (u *systrayUI) setIcon(data []byte)        { systray.SetIcon(data) }
-func (u *systrayUI) setTooltip(tip string)      { systray.SetTooltip(tip) }
+func (u *systrayUI) setIcon(data []byte)         { systray.SetIcon(data) }
+func (u *systrayUI) setTooltip(tip string)       { systray.SetTooltip(tip) }
 func (u *systrayUI) setStatusTitle(title string) { u.statusItem.SetTitle(title) }
-func (u *systrayUI) quit()                      { systray.Quit() }
+func (u *systrayUI) quit()                       { systray.Quit() }
 
 // trayRunner owns the tray's icons, context, background goroutines, and D-Bus
 // ownership for a single Run invocation (zero mutable package globals).
@@ -80,12 +80,6 @@ func newTrayRunner(parent context.Context, cb Callbacks) *trayRunner {
 		pollInterval: trayPollInterval,
 		ctx:          ctx,
 		cancel:       cancel,
-	}
-}
-
-func (r *trayRunner) logWarn(format string, args ...any) {
-	if r.cb.LogWarn != nil {
-		r.cb.LogWarn(format, args...)
 	}
 }
 

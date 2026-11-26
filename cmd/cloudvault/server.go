@@ -41,11 +41,11 @@ func runServer(cfg *config.Config) int {
 	defer stopSignals()
 
 	var (
-		wg          sync.WaitGroup
+		wg           sync.WaitGroup
 		stopCleaners = make(chan struct{})
-		cleanOnce   sync.Once
-		server      *api.Server
-		tsMgr       *tailscale.Manager
+		cleanOnce    sync.Once
+		server       *api.Server
+		tsMgr        *tailscale.Manager
 	)
 
 	// Deterministic resource teardown: runs both on normal shutdown and if any
@@ -284,7 +284,7 @@ func watchServerShutdown(ctx context.Context, httpServer *http.Server, cleanup f
 		<-ctx.Done()
 		sdNotify(sdNotifyStopping)
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
-		drainCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpShutdownTimeout)
 		defer cancel()
 		if err := httpServer.Shutdown(drainCtx); err != nil {
 			diag.LogWarn("SYSTEM", "Requests still running after %s were cut off: %v", httpShutdownTimeout, err)

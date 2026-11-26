@@ -108,7 +108,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() {
-		_ = tmp.Close()       // best-effort cleanup on write error
+		_ = tmp.Close()        // best-effort cleanup on write error
 		_ = os.Remove(tmpPath) // remove partial temp file
 	}
 	if err := tmp.Chmod(perm); err != nil {

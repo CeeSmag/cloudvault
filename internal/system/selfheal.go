@@ -136,8 +136,8 @@ func CopyBinary(src, dst string) error {
 	}
 	tmp := out.Name()
 	cleanup := func() {
-		_ = out.Close()      // best-effort cleanup on copy error
-		_ = os.Remove(tmp)   // remove partial temp binary
+		_ = out.Close()    // best-effort cleanup on copy error
+		_ = os.Remove(tmp) // remove partial temp binary
 	}
 	if err := out.Chmod(0o755); err != nil {
 		cleanup()

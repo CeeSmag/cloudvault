@@ -218,8 +218,8 @@ func TestStopTrayProcessesFiltersByUIDAndArgv(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mkProc("1", "/usr/bin/cloudvault\x00--tray\x00")                 // PID 1 (init) -> never kill
-	mkProc("100", "/usr/bin/cloudvault\x00--tray\x00")               // self -> skip
+	mkProc("1", "/usr/bin/cloudvault\x00--tray\x00")   // PID 1 (init) -> never kill
+	mkProc("100", "/usr/bin/cloudvault\x00--tray\x00") // self -> skip
 	mkProc("201", "/home/u/.local/lib/cloudvault/cloudvault\x00--tray\x00")
 	mkProc("202", "/home/u/.local/lib/cloudvault/cloudvault\x00--debug\x00--tray\x00") // reordered flag -> match!
 	mkProc("203", "/home/u/.local/lib/cloudvault/cloudvault\x00--server\x00")          // server -> skip
