@@ -14,6 +14,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/addons"
+	dashstore "cloudvault/internal/dashboard/store"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/storage/junk"
 	"cloudvault/internal/system"
@@ -212,7 +213,7 @@ func runDashboardMode(cfg *config.Config) {
 		startView = []string{"diagnostics", "logs"}
 	}
 	restore := dashboard.Logs.Divert(log.Default())
-	info, err := dashboard.Run(context.Background(), config.DashboardStore{}, dashboard.Real(), addons.Map(), startView...)
+	info, err := dashboard.Run(context.Background(), dashstore.Store{}, dashboard.Real(), addons.Map(), startView...)
 	restore()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "The dashboard stopped with an error: %v\n", err)

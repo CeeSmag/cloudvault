@@ -11,6 +11,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
+	dashstore "cloudvault/internal/dashboard/store"
 )
 
 // requireCalls fails unless the backend saw exactly these calls.
@@ -300,7 +301,7 @@ func TestJunkAndWebappChoices(t *testing.T) {
 
 func TestSettingsLiveInTheConfigFile(t *testing.T) {
 	b := fakebackend.New()
-	d := dashtest.New(t, dashboard.Config(config.DashboardStore{}, b.Deps(), Map()), 140, 45)
+	d := dashtest.New(t, dashboard.Config(dashstore.Store{}, b.Deps(), Map()), 140, 45)
 	d.Tick()
 	d.Type("11")
 	d.Press("enter")
