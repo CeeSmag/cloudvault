@@ -1,28 +1,30 @@
 unleash:
   test-cpu: 0
   timeout-coefficient: 5
-  threshold-efficacy: 60
-  threshold-mutant-coverage: 70
-  mutators:
-    arithmetic-base:
-      enabled: true
-    conditionals-boundary:
-      enabled: true
-    conditionals-negation:
-      enabled: true
-    increment-decrement:
-      enabled: true
-    invert-assignments:
-      enabled: true
-    invert-bitwise:
-      enabled: false
-    invert-bwassign:
-      enabled: false
-    invert-logical:
-      enabled: true
-    invert-loopctrl:
-      enabled: false
-    invert-negatives:
-      enabled: true
-    remove-self-assignments:
-      enabled: false
+  threshold:
+    efficacy: 60
+    mutant-coverage: 70
+
+mutants:
+  arithmetic-base:
+    enabled: true
+  conditionals-boundary:
+    enabled: true
+  conditionals-negation:
+    enabled: true
+  increment-decrement:
+    enabled: true
+  invert-assignments:
+    enabled: true
+  invert-bitwise:
+    enabled: false
+  invert-bwassign:
+    enabled: false
+  invert-logical:
+    enabled: true
+  invert-loopctrl:
+    enabled: false
+  invert-negatives:
+    enabled: true
+  remove-self-assignments:
+    enabled: false

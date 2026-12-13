@@ -29,8 +29,8 @@ run_go_mutation() {
     if command -v gremlins >/dev/null 2>&1; then
         gremlins_cmd=(gremlins)
     else
-        echo "Note: gremlins binary not in PATH; running via go run github.com/go-gremlins/gremlins/cmd/gremlins@latest"
-        gremlins_cmd=(go run github.com/go-gremlins/gremlins/cmd/gremlins@latest)
+        echo "Note: gremlins binary not in PATH; running via go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0"
+        gremlins_cmd=(go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0)
     fi
 
     local fail=0
