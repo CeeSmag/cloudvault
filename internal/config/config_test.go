@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,8 +164,9 @@ func TestUploadWorkersValidationAndDefault(t *testing.T) {
 	if NormalizeUploadWorkers(-5) != def {
 		t.Errorf("NormalizeUploadWorkers(-5) = %d, want %d", NormalizeUploadWorkers(-5), def)
 	}
-	if NormalizeUploadWorkers(9999) > cores {
-		t.Errorf("NormalizeUploadWorkers(9999) should clamp to threads (%d)", cores)
+	maxThreads := max(runtime.NumCPU(), 1)
+	if got := NormalizeUploadWorkers(maxThreads + 9999); got != maxThreads {
+		t.Errorf("NormalizeUploadWorkers(%d) = %d, want %d", maxThreads+9999, got, maxThreads)
 	}
 }
 
