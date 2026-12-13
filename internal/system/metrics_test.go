@@ -57,8 +57,12 @@ func TestSamplerRates(t *testing.T) {
 	if first.Cores != runtime.NumCPU() || first.Load1 != 0.5 || first.Uptime != "01h 02m 05s" {
 		t.Fatalf("first sample: %+v", first)
 	}
-	if first.MemPct != 50 || first.MemTotalGB != 8 {
-		t.Fatalf("memory: %.1f%% of %.1f GB", first.MemPct, first.MemTotalGB)
+	if first.MemPct != 50 || first.MemTotalGB != 8 || first.MemUsedGB != 4 {
+		t.Fatalf("memory: %.1f%% used %.1f GB of %.1f GB", first.MemPct, first.MemUsedGB, first.MemTotalGB)
+	}
+	wantInitialCPU := min(first.Load1/float64(max(first.Cores, 1))*100, 100)
+	if first.CPUPct != wantInitialCPU {
+		t.Fatalf("initial CPU = %.4f, want %.4f", first.CPUPct, wantInitialCPU)
 	}
 	if !first.DiskReady || len(first.DiskDevices) != 1 || first.DiskDevices[0] != "sda" {
 		t.Fatalf("disks: %v (ready %v)", first.DiskDevices, first.DiskReady)
@@ -84,8 +88,61 @@ func TestSamplerRates(t *testing.T) {
 	if second.CPUPct != 50 {
 		t.Fatalf("CPU = %.1f%%, want 50%% (100 busy of 200 jiffies)", second.CPUPct)
 	}
-	if second.DiskReadRate < 90000 || second.DiskWriteIOPS < 18 {
-		t.Fatalf("disk read %.0f B/s, write %d IOPS", second.DiskReadRate, second.DiskWriteIOPS)
+	if second.DiskReadRate < 90000 || second.DiskWriteRate < 180000 || second.DiskReadIOPS < 8 || second.DiskWriteIOPS < 18 {
+		t.Fatalf("disk read %.0f B/s (%d IOPS), write %.0f B/s (%d IOPS)", second.DiskReadRate, second.DiskReadIOPS, second.DiskWriteRate, second.DiskWriteIOPS)
+	}
+
+	// Zero delta in network counters yields 0 rate (not stale previous rate).
+	s.mu.Lock()
+	s.at = s.at.Add(-time.Second)
+	s.diskAt = s.diskAt.Add(-11 * time.Second) // >= 10s window keeps previous disk rate
+	s.mu.Unlock()
+	third := s.Sample(0)
+	if third.RxRate != 0 || third.TxRate != 0 {
+		t.Fatalf("zero delta network rates: rx=%.1f tx=%.1f, want 0", third.RxRate, third.TxRate)
+	}
+	if third.DiskReadRate != second.DiskReadRate || third.DiskWriteRate != second.DiskWriteRate {
+		t.Fatalf("stale >=10s disk window should keep prior rates: got %.1f/%.1f want %.1f/%.1f", third.DiskReadRate, third.DiskWriteRate, second.DiskReadRate, second.DiskWriteRate)
+	}
+}
+
+func TestRateAndProcessAndCPUCounters(t *testing.T) {
+	if got := rate(-1, 2, 42); got != 42 {
+		t.Errorf("negative diff: rate = %v, want 42", got)
+	}
+	if got := rate(0, 2, 42); got != 0 {
+		t.Errorf("zero diff: rate = %v, want 0", got)
+	}
+	if got := rate(10, 2, 42); got != 5 {
+		t.Errorf("positive diff: rate = %v, want 5", got)
+	}
+
+	fakeProc(t, map[string]string{
+		"stat":        "cpu 10 2 3 40 5 6 7 8\n",
+		"loadavg":     "1.25 0.75 0.50\n",
+		"meminfo":     "MemTotal: 0 kB\nMemAvailable: 0 kB\n",
+		"4242/status": "Name:\tcloudvault\nVmRSS:\t2048 kB\nThreads:\t7\n",
+	})
+
+	idle, total, ok := readCPUCounters()
+	if !ok || idle != 45 || total != 81 {
+		t.Fatalf("readCPUCounters() = (%d, %d, %v), want (45, 81, true)", idle, total, ok)
+	}
+	h := readHost(4242)
+	if h.CloudPID != 4242 || h.CloudRSSMB != 2 || h.CloudThreads != 7 {
+		t.Fatalf("readHost(4242) process = pid:%d rss:%.1f threads:%d", h.CloudPID, h.CloudRSSMB, h.CloudThreads)
+	}
+	if h.Load1 != 1.25 || h.Load5 != 0.75 || h.Load15 != 0.50 {
+		t.Fatalf("loadavg = (%.2f, %.2f, %.2f), want (1.25, 0.75, 0.50)", h.Load1, h.Load5, h.Load15)
+	}
+	if h.MemTotalGB != 0 || h.MemPct != 0 {
+		t.Fatalf("zero meminfo = %.1f GB / %.1f%%, want 0", h.MemTotalGB, h.MemPct)
+	}
+
+	// Minimum valid 5-field /proc/stat line.
+	fakeProc(t, map[string]string{"stat": "cpu 1 2 3 4\n"})
+	if idle, total, ok := readCPUCounters(); !ok || idle != 4 || total != 10 {
+		t.Fatalf("5-field stat = (%d, %d, %v), want (4, 10, true)", idle, total, ok)
 	}
 }
 

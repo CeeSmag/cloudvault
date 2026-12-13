@@ -66,6 +66,50 @@ func TestVaultMeterWalksInTheBackground(t *testing.T) {
 	if got := m.Read(cfg).VaultBytes; got != 10 {
 		t.Fatalf("VaultBytes = %d, want 10", got)
 	}
+
+	// Within the cooldown window, Read returns the cached walk without re-walking.
+	if err := os.WriteFile(filepath.Join(cfg.StorageDir, "b.bin"), make([]byte, 25), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	prevAt := m.at
+	m.mu.Unlock()
+	if got := m.Read(cfg).VaultBytes; got != 10 {
+		t.Fatalf("cached Read VaultBytes = %d, want 10", got)
+	}
+	m.mu.Lock()
+	if !m.at.Equal(prevAt) {
+		m.mu.Unlock()
+		t.Fatal("Read started a new walk before vaultEvery elapsed")
+	}
+	m.mu.Unlock()
+
+	// Invalidate forces the next Read to start a fresh walk and pick up b.bin.
+	m.Invalidate()
+	m.Read(cfg)
+	deadline = time.Now().Add(5 * time.Second)
+	for m.Read(cfg).VaultBytes != 35 {
+		if time.Now().After(deadline) {
+			t.Fatalf("invalidated walk did not observe 35 bytes (got %d)", m.Read(cfg).VaultBytes)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Elapsed >= vaultEvery also starts a fresh walk without Invalidate.
+	if err := os.WriteFile(filepath.Join(cfg.StorageDir, "c.bin"), make([]byte, 5), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.at = time.Now().Add(-vaultEvery)
+	m.mu.Unlock()
+	m.Read(cfg)
+	deadline = time.Now().Add(5 * time.Second)
+	for m.Read(cfg).VaultBytes != 40 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expired walk did not observe 40 bytes (got %d)", m.Read(cfg).VaultBytes)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func TestEmptyTrashWithoutAServiceDeletesOnlyTheTrash(t *testing.T) {
@@ -110,7 +154,17 @@ func TestOpenStorageTrashFolder(t *testing.T) {
 
 func TestFormatBytes(t *testing.T) {
 	t.Parallel()
-	for n, want := range map[int64]string{-5: "0 B", 0: "0 B", 999: "999 B", 1024: "1.0 KB", 1_300_000_000: "1.2 GB"} {
+	const pb = 1024 * 1024 * 1024 * 1024 * 1024
+	for n, want := range map[int64]string{
+		-5:            "0 B",
+		0:             "0 B",
+		999:           "999 B",
+		1023:          "1023 B",
+		1024:          "1.0 KB",
+		1_300_000_000: "1.2 GB",
+		pb:            "1.0 PB",
+		2048 * pb:     "2048.0 PB",
+	} {
 		if got := formatBytes(n); got != want {
 			t.Errorf("formatBytes(%d) = %q, want %q", n, got, want)
 		}
