@@ -27,12 +27,15 @@ func TestServiceUnit(t *testing.T) {
 		t.Fatal("freshly generated unit must not need upgrade")
 	}
 	for _, line := range []string{
+		"Documentation=man:cloudvault(1)",
 		"Type=notify",
 		"User=testuser",
 		"Group=testgroup",
 		"WorkingDirectory=/home/testuser",
 		"Environment=HOME=/home/testuser",
 		"ExecStart=/home/testuser/.local/lib/cloudvault/cloudvault --server",
+		"ExecReload=/bin/kill -HUP $MAINPID",
+		"WatchdogSec=30s",
 		"Restart=on-failure",
 		"TimeoutStartSec=30s",
 		"TimeoutStopSec=15s",
@@ -42,12 +45,18 @@ func TestServiceUnit(t *testing.T) {
 		"NoNewPrivileges=true",
 		"PrivateTmp=true",
 		"ProtectSystem=full",
+		"ProtectClock=true",
+		"ProtectHostname=true",
 		"ProtectControlGroups=true",
 		"ProtectKernelTunables=true",
 		"ProtectKernelModules=true",
 		"ProtectKernelLogs=true",
 		"LockPersonality=true",
+		"MemoryDenyWriteExecute=true",
+		"RestrictNamespaces=true",
+		"RestrictRealtime=true",
 		"RestrictSUIDSGID=true",
+		"SystemCallArchitectures=native",
 	} {
 		if !strings.Contains(unit, "\n"+line+"\n") {
 			t.Errorf("unit is missing %q", line)

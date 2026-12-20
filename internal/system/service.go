@@ -123,6 +123,8 @@ type ServiceUnitParams struct {
 	WorkDir       string
 	Home          string
 	XDGConfigHome string // optional absolute XDG_CONFIG_HOME
+	XDGStateHome  string // optional absolute XDG_STATE_HOME
+	XDGRuntimeDir string // optional absolute XDG_RUNTIME_DIR
 	Executable    string
 }
 
@@ -144,14 +146,26 @@ func quoteUnitPath(p string) string {
 	return clean
 }
 
+func formatOptionalEnvLines(p ServiceUnitParams) string {
+	var b strings.Builder
+	if xdg := escapeUnitSpecifiers(p.XDGConfigHome); xdg != "" {
+		fmt.Fprintf(&b, "Environment=XDG_CONFIG_HOME=%s\n", xdg)
+	}
+	if xdg := escapeUnitSpecifiers(p.XDGStateHome); xdg != "" {
+		fmt.Fprintf(&b, "Environment=XDG_STATE_HOME=%s\n", xdg)
+	}
+	if xdg := escapeUnitSpecifiers(p.XDGRuntimeDir); xdg != "" {
+		fmt.Fprintf(&b, "Environment=XDG_RUNTIME_DIR=%s\n", xdg)
+	}
+	return b.String()
+}
+
 // ServiceUnit is the text of /etc/systemd/system/cloudvault.service.
 func ServiceUnit(p ServiceUnitParams) string {
-	xdgLine := ""
-	if xdg := escapeUnitSpecifiers(p.XDGConfigHome); xdg != "" {
-		xdgLine = fmt.Sprintf("Environment=XDG_CONFIG_HOME=%s\n", xdg)
-	}
+	envLines := formatOptionalEnvLines(p)
 	return fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
+Documentation=man:cloudvault(1)
 After=network.target network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=60s
@@ -164,6 +178,8 @@ Group=%s
 WorkingDirectory=%s
 Environment=HOME=%s
 %sExecStart=%s --server
+ExecReload=/bin/kill -HUP $MAINPID
+WatchdogSec=30s
 Restart=on-failure
 RestartSec=5s
 TimeoutStartSec=30s
@@ -179,14 +195,61 @@ SyslogIdentifier=cloudvault
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
+ProtectClock=true
+ProtectHostname=true
 ProtectControlGroups=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true
 LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
 RestrictSUIDSGID=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
-`, sanitizeUnitValue(p.User), sanitizeUnitValue(p.Group), escapeUnitSpecifiers(p.WorkDir), escapeUnitSpecifiers(p.Home), xdgLine, quoteUnitPath(p.Executable))
+`, sanitizeUnitValue(p.User), sanitizeUnitValue(p.Group), escapeUnitSpecifiers(p.WorkDir), escapeUnitSpecifiers(p.Home), envLines, quoteUnitPath(p.Executable))
+}
+
+// UserServiceUnit is the text of ~/.config/systemd/user/cloudvault.service
+// (rootless systemd user unit requiring zero sudo).
+func UserServiceUnit(p ServiceUnitParams) string {
+	envLines := formatOptionalEnvLines(p)
+	return fmt.Sprintf(`[Unit]
+Description=CloudVault Personal Cloud Storage & Web File Manager (User Service)
+Documentation=man:cloudvault(1)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=notify
+WorkingDirectory=%s
+%sExecStart=%s --server
+ExecReload=/bin/kill -HUP $MAINPID
+WatchdogSec=30s
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+SuccessExitStatus=75
+RestartForceExitStatus=75
+LimitNOFILE=65536
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cloudvault
+NoNewPrivileges=true
+PrivateTmp=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target
+`, escapeUnitSpecifiers(p.WorkDir), envLines, quoteUnitPath(p.Executable))
 }

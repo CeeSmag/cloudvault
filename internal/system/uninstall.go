@@ -38,6 +38,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 	fmt.Fprintln(out)
 
 	fmt.Fprintln(out, "[Step 1/3] Stopping and removing the CloudVault service...")
+	UninstallUserService()
 	sudo("systemctl", "stop", "cloudvault")
 	sudo("systemctl", "disable", "cloudvault")
 	sudo("rm", "-f", serviceUnitPath)

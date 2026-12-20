@@ -217,6 +217,53 @@ func (s *Server) isLocked() bool {
 	return s.locked.Load()
 }
 
+// ReloadConfig applies hot-reloadable configuration fields (triggered by
+// SIGHUP) without dropping active HTTP connections or uploads. It returns the
+// names of any fields that changed on disk but require a full service restart.
+func (s *Server) ReloadConfig(fresh *config.Config) []string {
+	if fresh == nil {
+		return nil
+	}
+	s.cfgMu.Lock()
+	cur := s.cfg.Load()
+	var cp config.Config
+	if cur != nil {
+		cp = *cur
+	} else {
+		cp = *config.DefaultConfig()
+	}
+
+	var restartNeeded []string
+	if fresh.ListenAddr != "" && fresh.ListenAddr != cp.ListenAddr {
+		restartNeeded = append(restartNeeded, "listen_addr")
+	}
+	if fresh.StorageDir != "" && config.ResolveStorageDir(fresh.StorageDir) != config.ResolveStorageDir(cp.StorageDir) {
+		restartNeeded = append(restartNeeded, "storage_dir")
+	}
+	if fresh.MasterPassword != "" {
+		cp.MasterPassword = fresh.MasterPassword
+	}
+	cp.Debug = fresh.Debug
+	cp.StorageLimitMB = fresh.StorageLimitMB
+	cp.DiskReserveMB = fresh.DiskReserveMB
+	cp.TrashTTLDays = fresh.TrashTTLDays
+	cp.IgnoreOSJunk = fresh.IgnoreOSJunk
+	cp.WebappEnabled = fresh.WebappEnabled
+	cp.HardwareAccel = fresh.HardwareAccel
+	cp.UploadWorkers = fresh.UploadWorkers
+	cp.UploadWorkersMode = fresh.UploadWorkersMode
+	cp.RescanMinutes = fresh.RescanMinutes
+	s.cfg.Store(&cp)
+	s.cfgMu.Unlock()
+
+	diag.SetVerboseDebug(cp.Debug)
+	if s.storage != nil {
+		s.storage.SetIgnoreOSJunk(cp.IgnoreOSJunk)
+		s.storage.SetQuotaLimits(cp.StorageLimitMB, cp.DiskReserveMB)
+	}
+	return restartNeeded
+}
+
 // goneDAV answers the removed WebDAV mount with a JSON 404, not the web app.
 func goneDAV(w http.ResponseWriter, r *http.Request) {
 	WriteErrorCode(w, r, http.StatusNotFound, "WebDAV was removed from CloudVault; use the JSON API under /api/fs", "not_found")

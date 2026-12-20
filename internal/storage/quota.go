@@ -73,12 +73,19 @@ type usage struct {
 	dirty  chan struct{} // asks the worker for a walk
 }
 
+// SetQuotaLimits updates the storage limit and disk reserve live without restart.
+func (s *Storage) SetQuotaLimits(limitMB, reserveMB int64) {
+	s.storageLimitMB.Store(limitMB)
+	s.diskReserveMB.Store(reserveMB)
+}
+
 // limitBytes is the storage limit in bytes, 0 for none.
 func (s *Storage) limitBytes() int64 {
-	if s.storageLimitMB <= 0 {
+	mb := s.storageLimitMB.Load()
+	if mb <= 0 {
 		return 0
 	}
-	return s.storageLimitMB << 20
+	return mb << 20
 }
 
 // LimitBytes is the storage limit in bytes, 0 for Max Storage.
@@ -86,26 +93,29 @@ func (s *Storage) LimitBytes() int64 { return s.limitBytes() }
 
 // ReserveBytes is the free disk space that is never used.
 func (s *Storage) ReserveBytes() int64 {
-	if s.diskReserveMB <= 0 {
+	mb := s.diskReserveMB.Load()
+	if mb <= 0 {
 		return 0
 	}
-	return s.diskReserveMB << 20
+	return mb << 20
 }
 
 // DescribeReserve is the reserve for a log line, e.g. "1 GB".
 func (s *Storage) DescribeReserve() string {
-	if s.diskReserveMB <= 0 {
+	mb := s.diskReserveMB.Load()
+	if mb <= 0 {
 		return "none"
 	}
-	return describeMB(s.diskReserveMB)
+	return describeMB(mb)
 }
 
 // DescribeLimit is the storage limit for a log line.
 func (s *Storage) DescribeLimit() string {
-	if s.storageLimitMB <= 0 {
+	mb := s.storageLimitMB.Load()
+	if mb <= 0 {
 		return "Max Storage (free disk space minus the reserve)"
 	}
-	return describeMB(s.storageLimitMB)
+	return describeMB(mb)
 }
 
 func describeMB(mb int64) string {

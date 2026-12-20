@@ -125,10 +125,13 @@ func buildServiceUnitParams(currentUser *user.User, realExe string) ServiceUnitP
 	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
 		groupName = g.Name
 	}
-	xdgCfg := ""
-	if raw := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); raw != "" && filepath.IsAbs(raw) {
-		if os.Geteuid() != 0 || os.Getenv("SUDO_USER") == "" {
+	var xdgCfg, xdgState string
+	if os.Geteuid() != 0 || os.Getenv("SUDO_USER") == "" {
+		if raw := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); raw != "" && filepath.IsAbs(raw) {
 			xdgCfg = filepath.Clean(raw)
+		}
+		if raw := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); raw != "" && filepath.IsAbs(raw) {
+			xdgState = filepath.Clean(raw)
 		}
 	}
 	return ServiceUnitParams{
@@ -137,6 +140,7 @@ func buildServiceUnitParams(currentUser *user.User, realExe string) ServiceUnitP
 		WorkDir:       workDir,
 		Home:          currentUser.HomeDir,
 		XDGConfigHome: xdgCfg,
+		XDGStateHome:  xdgState,
 		Executable:    realExe,
 	}
 }

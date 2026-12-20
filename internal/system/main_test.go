@@ -69,6 +69,9 @@ func stubSystem(dir string) {
 	runPrivilegedOutput = func(args ...string) (string, error) { return "", errBlocked("sudo -n", args) }
 	sudoReady = func() bool { return false }
 	systemctlQuery = func(string) bool { return false }
+	runUserSystemctl = func(args ...string) error { return errBlocked("systemctl --user", args) }
+	queryUserSystemctl = func(string) bool { return false }
+	enableUserLinger = func() error { return errBlocked("loginctl enable-linger") }
 	serviceStatus = func() ServiceStatus { return ServiceStatus{UptimeStr: "Inactive"} }
 	serviceOnline = func(string) bool { return false }
 	signalProcess = func(pid int, sig syscall.Signal) error { return errBlocked("signal", sig, pid) }
@@ -95,7 +98,7 @@ func stubSystem(dir string) {
 // checkIsolated fails when the config or the system files would be outside
 // the temporary home.
 func checkIsolated(dir string) error {
-	for _, p := range []string{config.ConfigFilePath(), serviceUnitPath, systemCommandLink, InstalledBinaryPath(), resumeMarkerPath()} {
+	for _, p := range []string{config.ConfigFilePath(), serviceUnitPath, UserServiceUnitPath(), systemCommandLink, InstalledBinaryPath(), resumeMarkerPath()} {
 		if rel, err := filepath.Rel(dir, p); err != nil || rel == ".." || filepath.IsAbs(rel) || len(rel) >= 2 && rel[:2] == ".." {
 			return fmt.Errorf("%s is outside the temporary home %s", p, dir)
 		}

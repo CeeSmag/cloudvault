@@ -29,8 +29,8 @@ type Storage struct {
 	rootDir        string
 	realRoot       string
 	trashDir       string
-	storageLimitMB int64 // 0 = Max Storage (see quota.go)
-	diskReserveMB  int64
+	storageLimitMB atomic.Int64 // 0 = Max Storage (see quota.go)
+	diskReserveMB  atomic.Int64
 	trashTTLDays   int
 	junkFilter     junk.Filter
 	trashMu        sync.Mutex
@@ -108,18 +108,18 @@ func New(opts Options) (*Storage, error) {
 		realRoot = cleanRoot
 	}
 	st := &Storage{
-		root:           root,
-		rootDir:        cleanRoot,
-		realRoot:       filepath.Clean(realRoot),
-		trashDir:       filepath.Clean(trashDir),
-		storageLimitMB: opts.StorageLimitMB,
-		diskReserveMB:  opts.DiskReserveMB,
-		trashTTLDays:   ttl,
-		journalOpts:    opts.Journal,
-		logInfo:        opts.LogInfo,
-		logWarn:        opts.LogWarn,
-		logDebug:       opts.LogDebug,
+		root:         root,
+		rootDir:      cleanRoot,
+		realRoot:     filepath.Clean(realRoot),
+		trashDir:     filepath.Clean(trashDir),
+		trashTTLDays: ttl,
+		journalOpts:  opts.Journal,
+		logInfo:      opts.LogInfo,
+		logWarn:      opts.LogWarn,
+		logDebug:     opts.LogDebug,
 	}
+	st.storageLimitMB.Store(opts.StorageLimitMB)
+	st.diskReserveMB.Store(opts.DiskReserveMB)
 	st.junkFilter.SetEnabled(opts.IgnoreOSJunk)
 	st.use.dirty = make(chan struct{}, 1)
 	st.uploads.init()

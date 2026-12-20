@@ -85,6 +85,8 @@ func runServer(cfg *config.Config) int {
 
 	var restarting atomic.Bool
 	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
+	watchReloadRequests(runCtx, &wg, server)
+	startSDWatchdog(runCtx, &wg)
 	shutdownDone := watchServerShutdown(runCtx, httpServer, func() {
 		store.WakeJournalWaiters()
 		if tsMgr != nil {
@@ -92,7 +94,7 @@ func runServer(cfg *config.Config) int {
 		}
 	}, cleanupResources)
 
-	sdNotify(sdNotifyReady)
+	sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(cfg.ListenAddr)))
 
 	serveErr := httpServer.Serve(ln)
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
@@ -368,6 +370,34 @@ func watchRestartRequests(ctx context.Context, wg *sync.WaitGroup, cancel contex
 				restarting.Store(true)
 				cancel()
 				return
+			}
+		}
+	}()
+}
+
+// watchReloadRequests turns SIGHUP into a live configuration reload without
+// dropping active HTTP requests, uploads, or media streams.
+func watchReloadRequests(ctx context.Context, wg *sync.WaitGroup, server *api.Server) {
+	reloads := make(chan os.Signal, 1)
+	signal.Notify(reloads, syscall.SIGHUP)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer signal.Stop(reloads)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-reloads:
+				sdNotify(sdNotifyReloading)
+				fresh := config.LoadConfig()
+				restartNeeded := server.ReloadConfig(fresh)
+				if len(restartNeeded) > 0 {
+					diag.LogWarn("SYSTEM", "Config reloaded via SIGHUP (restart required for: %v)", restartNeeded)
+				} else {
+					diag.LogInfo("SYSTEM", "Configuration reloaded via SIGHUP")
+				}
+				sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(fresh.ListenAddr)))
 			}
 		}
 	}()
