@@ -13,7 +13,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		items, err := s.storage.ListTrash()
 		if err != nil {
 			ServerError(w, r, "Failed to list trash items", err)
@@ -30,7 +30,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				ID string `json:"id"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+			if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil || req.ID == "" {
 				WriteError(w, r, http.StatusBadRequest, "Invalid request, id required")
 				return
 			}
@@ -62,7 +62,7 @@ func (s *Server) handleTrashAPI(w http.ResponseWriter, r *http.Request) {
 			ID        string `json:"id"`
 			Permanent bool   `json:"permanent"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path == "" && req.ID == "") {
+		if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil || (req.Path == "" && req.ID == "") {
 			WriteError(w, r, http.StatusBadRequest, "Invalid request, path required")
 			return
 		}

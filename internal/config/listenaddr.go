@@ -50,5 +50,5 @@ func LocalWebURL(listenAddr string) string {
 	if host == "" || host == "0.0.0.0" || host == "::" || host == "localhost" {
 		return "http://127.0.0.1:" + port
 	}
-	return "http://" + host + ":" + port
+	return "http://" + net.JoinHostPort(host, port)
 }

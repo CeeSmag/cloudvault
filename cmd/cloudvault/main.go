@@ -182,19 +182,24 @@ func parseFlags() cliOptions {
 // password keeps the saved hash: session tokens are signed with the stored
 // value, and a fresh salt on every start would make the dashboard's tokens
 // (signed with the saved hash) fail and sign everyone out on each restart.
-func storedPasswordForFlag(flagPassword, saved string) string {
+func storedPasswordForFlag(flagPassword, saved string) (string, error) {
 	if flagPassword == "" || config.VerifyPassword(flagPassword, saved) {
-		return saved
+		return saved, nil
 	}
-	if hashed, err := config.HashPassword(flagPassword); err == nil {
-		return hashed
+	hashed, err := config.HashPassword(flagPassword)
+	if err != nil {
+		return "", fmt.Errorf("--password: %w", err)
 	}
-	return flagPassword
+	return hashed, nil
 }
 
 func applyFlagOverrides(cfg *config.Config, opts cliOptions) (bool, error) {
 	flagPasswordProvided := opts.masterPassword != ""
-	cfg.MasterPassword = storedPasswordForFlag(opts.masterPassword, cfg.MasterPassword)
+	var err error
+	cfg.MasterPassword, err = storedPasswordForFlag(opts.masterPassword, cfg.MasterPassword)
+	if err != nil {
+		return false, err
+	}
 	if opts.listenAddr != "" {
 		cfg.ListenAddr = opts.listenAddr
 	}

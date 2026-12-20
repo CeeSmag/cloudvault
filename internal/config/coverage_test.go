@@ -135,7 +135,7 @@ func TestConfig_LoadSaveMigrationAndAltPath(t *testing.T) {
 		t.Fatalf("decodeStorageSizes invalid = %v, want nil", w)
 	}
 
-	// Legacy local config.json import when primary doesn't exist yet.
+	// Untrusted CWD config.json must NOT be auto-imported (prevents CWD hijack).
 	home2 := t.TempDir()
 	t.Setenv("HOME", home2)
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -145,8 +145,8 @@ func TestConfig_LoadSaveMigrationAndAltPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	c2 := LoadConfig()
-	if c2.ListenAddr != "127.0.0.1:9191" {
-		t.Fatalf("legacy config.json ListenAddr = %q", c2.ListenAddr)
+	if c2.ListenAddr != DefaultListenAddr {
+		t.Fatalf("CWD config.json was imported: ListenAddr = %q, want %q", c2.ListenAddr, DefaultListenAddr)
 	}
 
 	// SaveConfig error when ~/.config is a regular file (cannot MkdirAll).

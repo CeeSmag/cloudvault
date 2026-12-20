@@ -194,7 +194,7 @@ func (s *Server) handleSystemHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var payload localapi.DebugToggleRequest
-		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil && payload.Verbose != nil {
+		if err := decodeJSON(w, r, maxJSONBodyBytes, &payload); err == nil && payload.Verbose != nil {
 			diag.SetVerboseDebug(*payload.Verbose)
 		} else {
 			diag.SetVerboseDebug(!diag.IsVerboseDebug())
@@ -309,7 +309,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var req localapi.TailscaleUpdate
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 			WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 			return
 		}
@@ -488,7 +488,7 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var req localapi.SettingsUpdate
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 			WriteError(w, r, http.StatusBadRequest, "Invalid JSON")
 			return
 		}

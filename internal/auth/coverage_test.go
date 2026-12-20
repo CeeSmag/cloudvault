@@ -62,6 +62,7 @@ func TestAuth_RevokeAndInitErrorEdges(t *testing.T) {
 	expiredHash := sha256.Sum256([]byte(expiredTok))
 	m.revokedMu.Lock()
 	m.revokedTokens[expiredHash] = time.Now().Unix() - 10
+	m.revokedCount.Store(int64(len(m.revokedTokens)))
 	m.revokedMu.Unlock()
 
 	if m.isRevoked(expiredTok) {
@@ -71,6 +72,7 @@ func TestAuth_RevokeAndInitErrorEdges(t *testing.T) {
 	// Re-seed expired entry and verify RevokeToken sweeps it.
 	m.revokedMu.Lock()
 	m.revokedTokens[expiredHash] = time.Now().Unix() - 10
+	m.revokedCount.Store(int64(len(m.revokedTokens)))
 	m.revokedMu.Unlock()
 	tok, _ := m.CreateSessionToken(time.Minute, "pw")
 	m.RevokeToken(tok, "pw")

@@ -30,13 +30,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Password string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, maxLoginBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
+	releaseSlot, ok := s.authMgr.AcquireLoginSlot(ip)
+	if !ok {
+		WriteRateLimited(w, r, time.Second, "Too many concurrent sign-in attempts. Please wait a moment.")
+		return
+	}
+	defer releaseSlot()
+
 	masterPass := s.masterPassword()
-	if !s.authMgr.VerifyMasterPassword(req.Password, masterPass) {
+	valid, err := s.authMgr.VerifyMasterPasswordContext(r.Context(), req.Password, masterPass)
+	if err != nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "Sign-in request cancelled")
+		return
+	}
+	if !valid {
 		s.authMgr.RecordFailedLogin(ip)
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("AUTH", "Login rejected (bad password) from %s [request_id=%s]", ip, RequestID(r))
@@ -96,7 +108,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	authRes := s.authMgr.AuthenticateRequest(r, s.masterPassword())
+	authRes, ok := authResultFromContext(r)
+	if !ok {
+		authRes = s.authMgr.AuthenticateRequestContext(r.Context(), r, s.masterPassword())
+	}
 	resp := map[string]any{"authenticated": true}
 	if authRes.ExpiresAt > 0 {
 		resp["expires_at"] = authRes.ExpiresAt

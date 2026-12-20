@@ -257,6 +257,8 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 		return fmt.Errorf("%w: %v", errBadResumeBody, err)
 	}
 	files := 0
+	formParts := 0
+	var formBytes int64
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -266,10 +268,22 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 			return err
 		}
 		if part.FileName() == "" {
-			buf, err := io.ReadAll(io.LimitReader(part, maxFormFieldBytes))
+			if formParts >= maxFormParts || formBytes >= maxTotalFormBytes {
+				return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
+			}
+			rem := maxTotalFormBytes - formBytes
+			if rem > maxFormFieldBytes {
+				rem = maxFormFieldBytes
+			}
+			buf, err := io.ReadAll(io.LimitReader(part, rem+1))
 			if err != nil {
 				return err
 			}
+			if int64(len(buf)) > rem {
+				return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
+			}
+			formParts++
+			formBytes += int64(len(buf))
 			form[part.FormName()] = append(form[part.FormName()], string(buf))
 			continue
 		}

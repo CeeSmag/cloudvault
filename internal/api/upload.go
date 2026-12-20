@@ -167,6 +167,8 @@ type multipartUpload struct {
 	conflictMode string
 	ifMatch      string
 	form         map[string][]string
+	formBytes    int64
+	formParts    int
 
 	// sess is the resumable session this request writes, when it has an
 	// Upload-ID. Its spool file survives a dropped connection.
@@ -224,12 +226,28 @@ func (u *multipartUpload) receive(reader *multipart.Reader) bool {
 // readField records a form field; the destination, conflict mode and If-Match
 // are also kept on their own.
 func (u *multipartUpload) readField(part *multipart.Part) bool {
-	buf, err := io.ReadAll(io.LimitReader(part, maxFormFieldBytes))
+	if u.formParts >= maxFormParts || u.formBytes >= maxTotalFormBytes {
+		u.cleanup()
+		WriteError(u.w, u.r, http.StatusRequestEntityTooLarge, "Too many form fields in upload request")
+		return false
+	}
+	rem := maxTotalFormBytes - u.formBytes
+	if rem > maxFormFieldBytes {
+		rem = maxFormFieldBytes
+	}
+	buf, err := io.ReadAll(io.LimitReader(part, rem+1))
 	if err != nil {
 		u.cleanup()
 		u.s.failUpload(u.w, u.r, err)
 		return false
 	}
+	if int64(len(buf)) > rem {
+		u.cleanup()
+		WriteError(u.w, u.r, http.StatusRequestEntityTooLarge, "Upload form metadata exceeds limit")
+		return false
+	}
+	u.formParts++
+	u.formBytes += int64(len(buf))
 	name, val := part.FormName(), string(buf)
 	u.form[name] = append(u.form[name], val)
 	switch name {

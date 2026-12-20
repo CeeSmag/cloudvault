@@ -438,7 +438,11 @@ func DefaultConfig() *Config {
 func ConfigFilePath() string {
 	cfgDir := ConfigDir()
 
-	// 1. Primary default location: $XDG_CONFIG_HOME/couldvault-config.json
+	if cfgDir == "" {
+		if uDir, err := os.UserConfigDir(); err == nil && uDir != "" {
+			cfgDir = uDir
+		}
+	}
 	if cfgDir != "" {
 		primary := filepath.Join(cfgDir, "couldvault-config.json")
 		if _, err := os.Stat(primary); err == nil {
@@ -451,7 +455,7 @@ func ConfigFilePath() string {
 		}
 		return primary
 	}
-	return "couldvault-config.json"
+	return filepath.Join(os.TempDir(), fmt.Sprintf("couldvault-config-%d.json", os.Getuid()))
 }
 
 // LoadConfig reads ~/.config/couldvault-config.json or returns defaults.
@@ -510,10 +514,6 @@ func loadConfigLocked() *Config {
 			}
 		}
 	} else if os.IsNotExist(err) {
-		// If legacy local config.json exists, copy password and settings over
-		if legacyData, lErr := os.ReadFile("config.json"); lErr == nil {
-			_ = json.Unmarshal(legacyData, cfg)
-		}
 		// Default storage for new users: /home/[user]/VaultStorage
 		home := GetUserHome()
 		if home != "" && home != "/home" {
@@ -612,9 +612,11 @@ func saveConfigLocked(cfg *Config) error {
 	// Whatever wrote the values, the file never holds one out of range.
 	cfg.NormalizeStorage()
 	if cfg.MasterPassword != "" && !IsPasswordHash(cfg.MasterPassword) {
-		if hashed, err := HashPassword(cfg.MasterPassword); err == nil {
-			cfg.MasterPassword = hashed
+		hashed, err := HashPassword(cfg.MasterPassword)
+		if err != nil {
+			return fmt.Errorf("hashing master password: %w", err)
 		}
+		cfg.MasterPassword = hashed
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

@@ -24,7 +24,31 @@ import (
 
 type ctxKey int
 
-const requestIDKey ctxKey = iota
+const (
+	requestIDKey ctxKey = iota
+	authResultKey
+)
+
+const (
+	maxLoginBodyBytes   = 8 << 10  // 8 KiB
+	maxJSONBodyBytes    = 64 << 10 // 64 KiB
+	maxNewItemBodyBytes = 10 << 20 // 10 MiB (matches /api/fs/content)
+	maxTotalFormBytes   = 4 << 20  // 4 MiB total non-file multipart form fields
+	maxFormParts        = 64       // max non-file multipart parts per upload
+)
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
+func authResultFromContext(r *http.Request) (auth.AuthResult, bool) {
+	if r == nil {
+		return auth.AuthResult{}, false
+	}
+	res, ok := r.Context().Value(authResultKey).(auth.AuthResult)
+	return res, ok
+}
 
 func RequestID(r *http.Request) string {
 	if r == nil {
@@ -211,8 +235,20 @@ func isCrossSite(r *http.Request) bool {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
+		if r.Host == "" {
+			return true
+		}
 		u, err := url.Parse(origin)
-		return err != nil || !strings.EqualFold(u.Host, r.Host)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return true
+		}
+		if r.TLS != nil && !strings.EqualFold(u.Scheme, "https") {
+			return true
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return true
+		}
+		return false
 	}
 	return false
 }
@@ -300,8 +336,8 @@ func isDirectLocalRequest(r *http.Request) bool {
 	if ip == nil || !ip.IsLoopback() {
 		return false
 	}
-	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-Ip", "Tailscale-User-Login"} {
-		if r.Header.Get(h) != "" {
+	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-Ip", "Tailscale-User-Login", "Tailscale-User-Name"} {
+		if _, exists := r.Header[http.CanonicalHeaderKey(h)]; exists {
 			return false
 		}
 	}
@@ -328,9 +364,9 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		masterPass := s.masterPassword()
-		authRes := s.authMgr.AuthenticateRequest(r, masterPass)
+		authRes := s.authMgr.AuthenticateRequestContext(r.Context(), r, masterPass)
 		if authRes.Status == auth.StatusValid {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authResultKey, authRes)))
 			return
 		}
 

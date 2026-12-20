@@ -200,7 +200,7 @@ func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
 		Type     string `json:"type"`
 		Content  string `json:"content,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, maxNewItemBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
@@ -278,7 +278,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		Name         string `json:"name"`
 		DestParentID string `json:"dest_parent_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
@@ -411,7 +411,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		DestParentID string   `json:"dest_parent_id"`
 		Name         string   `json:"name"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
@@ -475,7 +475,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		DestParentID string   `json:"dest_parent_id"`
 		Name         string   `json:"name"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
@@ -566,7 +566,7 @@ func (s *Server) handlePermanentDelete(w http.ResponseWriter, r *http.Request) {
 			Path string `json:"path"`
 			ID   string `json:"id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err == nil {
+		if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err == nil {
 			relPath, id = req.Path, req.ID
 		}
 	}
@@ -605,7 +605,7 @@ func (s *Server) handleSetTimes(w http.ResponseWriter, r *http.Request) {
 		ModifiedAt int64  `json:"modified_at"`
 		AtimeMs    int64  `json:"atime_ms"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path == "" && req.ID == "") {
+	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil || (req.Path == "" && req.ID == "") {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}

@@ -205,18 +205,18 @@ func TestCmd_RunServerBindFailureCleansUp(t *testing.T) {
 }
 
 func TestCmd_StoredPasswordAndKeepAliveErrors(t *testing.T) {
-	if got := storedPasswordForFlag("", "saved"); got != "saved" {
-		t.Fatalf("empty flag = %q", got)
+	if got, err := storedPasswordForFlag("", "saved"); err != nil || got != "saved" {
+		t.Fatalf("empty flag = (%q, %v)", got, err)
 	}
 	hashed, err := config.HashPassword("pw1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := storedPasswordForFlag("pw1", hashed); got != hashed {
-		t.Fatal("matching password should preserve existing hash")
+	if got, err := storedPasswordForFlag("pw1", hashed); err != nil || got != hashed {
+		t.Fatalf("matching password should preserve existing hash: (%q, %v)", got, err)
 	}
-	if got := storedPasswordForFlag("pw2", hashed); !config.VerifyPassword("pw2", got) {
-		t.Fatal("different password should hash to verifiable pw2")
+	if got, err := storedPasswordForFlag("pw2", hashed); err != nil || !config.VerifyPassword("pw2", got) {
+		t.Fatalf("different password should hash to verifiable pw2: (%q, %v)", got, err)
 	}
 	if _, err := listenTCPWithKeepAlive("256.256.256.256:0", time.Second); err == nil {
 		t.Fatal("expected error for invalid listen address")

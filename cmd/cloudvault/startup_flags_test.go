@@ -33,17 +33,17 @@ func TestPasswordFlagKeepsTheSavedHashWhenItMatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := storedPasswordForFlag("test-password", saved); got != saved {
-		t.Fatalf("a matching --password replaced the saved hash: %q", got)
+	if got, err := storedPasswordForFlag("test-password", saved); err != nil || got != saved {
+		t.Fatalf("a matching --password replaced the saved hash: (%q, %v)", got, err)
 	}
-	if got := storedPasswordForFlag("", saved); got != saved {
-		t.Fatalf("no --password changed the saved value: %q", got)
+	if got, err := storedPasswordForFlag("", saved); err != nil || got != saved {
+		t.Fatalf("no --password changed the saved value: (%q, %v)", got, err)
 	}
-	other := storedPasswordForFlag("other-password", saved)
-	if other == saved || !config.IsPasswordHash(other) || !config.VerifyPassword("other-password", other) {
-		t.Fatalf("a different --password was not hashed and used: %q", other)
+	other, err := storedPasswordForFlag("other-password", saved)
+	if err != nil || other == saved || !config.IsPasswordHash(other) || !config.VerifyPassword("other-password", other) {
+		t.Fatalf("a different --password was not hashed and used: (%q, %v)", other, err)
 	}
-	if got := storedPasswordForFlag("test-password", ""); !config.VerifyPassword("test-password", got) {
-		t.Fatalf("--password without a saved one was not used: %q", got)
+	if got, err := storedPasswordForFlag("test-password", ""); err != nil || !config.VerifyPassword("test-password", got) {
+		t.Fatalf("--password without a saved one was not used: (%q, %v)", got, err)
 	}
 }
