@@ -522,8 +522,9 @@ func (j *Log) OpenJournalFile(path string) error {
 	}
 	j.pending = nil
 	j.file = jf
+	seq := j.seq
 	j.mu.Unlock()
-	j.debugf("Opened change journal %s (epoch=%s, events=%d, seq=%d)", path, epoch, len(events), j.seq)
+	j.debugf("Opened change journal %s (epoch=%s, events=%d, seq=%d)", path, epoch, len(events), seq)
 	go j.flushLoop(jf)
 	return nil
 }
@@ -567,26 +568,38 @@ func (j *Log) flush(jf *journalFile) {
 	if compact {
 		nf, n, err := rewriteJournal(jf.path, epoch, snap)
 		if err != nil {
-			jf.fail(err)
+			j.mu.Lock()
+			jf.broken = true
+			j.mu.Unlock()
+			jf.warnFail(err)
 			return
 		}
 		_ = jf.f.Close() // replaced by newly compacted handle
+		j.mu.Lock()
 		jf.f, jf.size, jf.compactedSize = nf, n, n
+		j.mu.Unlock()
 		return
 	}
 	if _, err := jf.f.Write(buf); err != nil {
-		jf.fail(err)
+		j.mu.Lock()
+		jf.broken = true
+		j.mu.Unlock()
+		jf.warnFail(err)
 		return
 	}
 	if err := jf.f.Sync(); err != nil {
-		jf.fail(err)
+		j.mu.Lock()
+		jf.broken = true
+		j.mu.Unlock()
+		jf.warnFail(err)
 		return
 	}
+	j.mu.Lock()
 	jf.size += int64(len(buf))
+	j.mu.Unlock()
 }
 
-func (jf *journalFile) fail(err error) {
-	jf.broken = true
+func (jf *journalFile) warnFail(err error) {
 	if jf.warnf != nil {
 		jf.warnf("change journal stopped writing (%v); the next start begins a new epoch", err)
 		return
@@ -599,19 +612,22 @@ func (jf *journalFile) fail(err error) {
 func (j *Log) Close() error {
 	j.mu.Lock()
 	jf := j.file
-	j.mu.Unlock()
 	if jf == nil || jf.closed {
+		j.mu.Unlock()
 		return nil
 	}
+	jf.closed = true
+	j.mu.Unlock()
+
 	close(jf.stop)
 	<-jf.done
 	j.flush(jf)
 	j.mu.Lock()
-	jf.closed = true
 	j.pending = nil
+	broken := jf.broken
 	j.mu.Unlock()
 	var err error
-	if !jf.broken {
+	if !broken {
 		if _, werr := jf.f.Write(encodeLine(journalLine{Closed: true})); werr != nil {
 			err = fmt.Errorf("closing change journal: %w", werr)
 		} else if serr := jf.f.Sync(); serr != nil {

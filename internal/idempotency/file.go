@@ -61,6 +61,7 @@ type fileLog struct {
 	closed        bool
 
 	qmu       sync.Mutex
+	qClosed   bool
 	pending   []byte
 	scheduled bool
 	timer     *time.Timer
@@ -78,6 +79,9 @@ func (jf *fileLog) queue(line []byte) {
 	}
 	jf.qmu.Lock()
 	defer jf.qmu.Unlock()
+	if jf.qClosed {
+		return
+	}
 	jf.pending = append(jf.pending, line...)
 	if !jf.scheduled {
 		jf.scheduled = true
@@ -362,6 +366,7 @@ func (st *Store) Close() error {
 		return nil
 	}
 	jf.qmu.Lock()
+	jf.qClosed = true
 	if jf.timer != nil {
 		jf.timer.Stop()
 	}

@@ -53,8 +53,12 @@ func runServer(cfg *config.Config) int {
 	// idempotency flock, and HLS workers never exit dirty.
 	cleanupResources := func() {
 		cleanOnce.Do(func() {
-			close(stopCleaners)
 			store.WakeJournalWaiters()
+			if tsMgr != nil {
+				tsMgr.Stop()
+			}
+			close(stopCleaners)
+			wg.Wait()
 			if server != nil {
 				server.CloseMedia()
 				if err := server.CloseIdempotency(); err != nil {
@@ -70,10 +74,6 @@ func runServer(cfg *config.Config) int {
 			if err := store.Close(); err != nil {
 				diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
 			}
-			if tsMgr != nil {
-				tsMgr.Stop()
-			}
-			wg.Wait()
 		})
 	}
 	defer cleanupResources()
@@ -157,7 +157,14 @@ func runServer(cfg *config.Config) int {
 
 	var restarting atomic.Bool
 	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
-	shutdownDone := watchServerShutdown(runCtx, httpServer, cleanupResources)
+	shutdownDone := watchServerShutdown(runCtx, httpServer, func() {
+		// Wake parked /api/fs/changes long-polls and stop Tailscale listeners
+		// BEFORE httpServer.Shutdown drains connections, so shutdown never stalls.
+		store.WakeJournalWaiters()
+		if tsMgr != nil {
+			tsMgr.Stop()
+		}
+	}, cleanupResources)
 
 	// Notify systemd (Type=notify) now that the TCP socket is bound and listening.
 	sdNotify(sdNotifyReady)
@@ -277,13 +284,16 @@ func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays 
 		config.FormatListenAddr(cfg.ListenAddr), cfg.StorageDir, diag.IsVerboseDebug())
 }
 
-func watchServerShutdown(ctx context.Context, httpServer *http.Server, cleanup func()) <-chan struct{} {
+func watchServerShutdown(ctx context.Context, httpServer *http.Server, beforeDrain, cleanup func()) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-ctx.Done()
 		sdNotify(sdNotifyStopping)
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
+		if beforeDrain != nil {
+			beforeDrain()
+		}
 		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpShutdownTimeout)
 		defer cancel()
 		if err := httpServer.Shutdown(drainCtx); err != nil {

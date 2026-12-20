@@ -67,10 +67,11 @@ type Manager struct {
 	stateDir     string
 	cancel       context.CancelFunc
 	forceLogin   bool
-	keyLogin     bool
 	started      chan struct{}
+	startedOnce  sync.Once
 	handler      http.Handler
 	cfg          *config.Config
+	wg           sync.WaitGroup
 
 	trafficAt                    time.Time
 	trafficIn, trafficOut        uint64
@@ -147,6 +148,9 @@ func (m *Manager) Status() LiveInfo {
 }
 
 func (m *Manager) Start(handler http.Handler, cfg *config.Config, forceLogin bool) error {
+	if m == nil {
+		return errors.New("tailscale manager is not configured")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -154,25 +158,24 @@ func (m *Manager) Start(handler http.Handler, cfg *config.Config, forceLogin boo
 		return nil
 	}
 
-	if err := os.MkdirAll(m.stateDir, 0700); err != nil {
+	if err := os.MkdirAll(m.stateDir, 0o700); err != nil {
 		return fmt.Errorf("failed to create tailscale state directory: %w", err)
 	}
+	_ = os.Chmod(m.stateDir, 0o700) // best effort: tighten permissions on pre-existing stateDir
 
 	hostname, err := config.NormalizeHostname(cfg.TailscaleHostname)
 	if err != nil {
 		hostname = DefaultHostnamePrefix
 	}
 
-	_, stateErr := os.Stat(filepath.Join(m.stateDir, "tailscaled.state"))
-	keyLogin := cfg.TailscaleAuthKey != "" && !forceLogin && os.IsNotExist(stateErr)
-
+	cfgCopy := *cfg
 	ctx, cancel := context.WithCancel(context.Background())
 	m.handler = handler
-	m.cfg = cfg
+	m.cfg = &cfgCopy
 	m.cancel = cancel
 	m.forceLogin = forceLogin
-	m.keyLogin = keyLogin
 	m.started = make(chan struct{})
+	m.startedOnce = sync.Once{}
 	m.status = LiveInfo{
 		IP:              "Connecting...",
 		MagicDNS:        hostname,
@@ -216,24 +219,34 @@ func (m *Manager) Start(handler http.Handler, cfg *config.Config, forceLogin boo
 	m.server = s
 	m.running = true
 
-	go m.run(ctx)
+	m.wg.Add(1)
+	go m.run(ctx, s, handler, &cfgCopy, forceLogin, m.started)
 	return nil
 }
 
-func (m *Manager) run(ctx context.Context) {
+func (m *Manager) closeStarted(ch chan struct{}) {
+	m.startedOnce.Do(func() {
+		if ch != nil {
+			close(ch)
+		}
+	})
+}
+
+func (m *Manager) run(ctx context.Context, srv *tsnet.Server, handler http.Handler, cfg *config.Config, forceLogin bool, started chan struct{}) {
+	defer m.wg.Done()
 	if m.logInfo != nil {
-		m.logInfo("Starting embedded Tailscale node (Hostname: '%s', StateDir: '%s', ForceLogin: %v)", m.server.Hostname, m.stateDir, m.forceLogin)
+		m.logInfo("Starting embedded Tailscale node (Hostname: '%s', StateDir: '%s', ForceLogin: %v)", srv.Hostname, m.stateDir, forceLogin)
 	}
 
 	var err error
-	if m.forceLogin {
+	if forceLogin {
 		forceLoginEnvMu.Lock()
 		envknob.Setenv("TSNET_FORCE_LOGIN", "1")
-		err = m.server.Start()
+		err = srv.Start()
 		envknob.Setenv("TSNET_FORCE_LOGIN", "")
 		forceLoginEnvMu.Unlock()
 	} else {
-		err = m.server.Start()
+		err = srv.Start()
 	}
 
 	if err != nil {
@@ -241,31 +254,50 @@ func (m *Manager) run(ctx context.Context) {
 			m.logError(err, "Failed to start tsnet server")
 		}
 		m.mu.Lock()
+		m.running = false
 		m.status.IP = "Error starting"
 		m.status.Connected = false
 		m.status.BackendState = StateStopped
 		m.mu.Unlock()
+		m.closeStarted(started)
 		return
 	}
-	close(m.started)
+	m.closeStarted(started)
 
-	go m.monitorStatus(ctx)
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.monitorStatus(ctx)
+	}()
 
-	if m.cfg.TailscaleHTTPS {
-		go m.listenTLS(ctx)
-		go m.listenHTTPRedirect(ctx)
+	if cfg.TailscaleHTTPS {
+		m.wg.Add(2)
+		go m.listenTLS(ctx, srv, handler)
+		go m.listenHTTPRedirect(ctx, srv)
 	} else {
-		go m.listenHTTP(ctx)
+		m.wg.Add(1)
+		go m.listenHTTP(ctx, srv, handler)
 	}
 }
 
-func (m *Manager) listenTLS(ctx context.Context) {
-	lnTLS, err := m.server.ListenTLS("tcp", ":443")
+func newTSHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+func (m *Manager) listenTLS(ctx context.Context, srv *tsnet.Server, handler http.Handler) {
+	defer m.wg.Done()
+	lnTLS, err := srv.ListenTLS("tcp", ":443")
 	if err != nil {
 		if m.logError != nil {
-			m.logError(err, "Failed to bind Tailscale TLS listener on :443")
+			m.logError(err, "Failed to bind Tailscale TLS listener on :443 (refusing silent cleartext downgrade)")
 		}
-		go m.listenHTTP(ctx)
+		m.mu.Lock()
+		m.status.ServeActive = false
+		m.mu.Unlock()
 		return
 	}
 	lnTLS = NewKeepAliveListener(lnTLS, 15*time.Second)
@@ -277,15 +309,24 @@ func (m *Manager) listenTLS(ctx context.Context) {
 	if m.logInfo != nil {
 		m.logInfo("Tailscale TLS listener active on :443 with auto-managed certificates")
 	}
-	if err := http.Serve(lnTLS, m.handler); err != nil && m.IsRunning() {
+	httpSrv := newTSHTTPServer(handler)
+	if err := httpSrv.Serve(lnTLS); err != nil && !errors.Is(err, http.ErrServerClosed) && m.IsRunning() {
 		if m.logWarn != nil {
 			m.logWarn("Tailscale TLS listener exited: %v", err)
 		}
 	}
 }
 
-func (m *Manager) listenHTTPRedirect(ctx context.Context) {
-	lnHTTP, err := m.server.Listen("tcp", ":80")
+func safeRedirectPath(rawURI string) string {
+	if rawURI == "" || !strings.HasPrefix(rawURI, "/") || strings.HasPrefix(rawURI, "//") || strings.ContainsAny(rawURI, "\r\n\\") {
+		return "/"
+	}
+	return rawURI
+}
+
+func (m *Manager) listenHTTPRedirect(ctx context.Context, srv *tsnet.Server) {
+	defer m.wg.Done()
+	lnHTTP, err := srv.Listen("tcp", ":80")
 	if err != nil {
 		if m.logWarn != nil {
 			m.logWarn("Could not bind HTTP redirect listener on :80: %v", err)
@@ -299,22 +340,26 @@ func (m *Manager) listenHTTPRedirect(ctx context.Context) {
 	m.mu.Unlock()
 
 	redirectHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if strings.Contains(host, ":") {
-			h, _, err := net.SplitHostPort(host)
-			if err == nil {
-				host = h
-			}
+		st := m.Status()
+		host := strings.TrimSuffix(st.MagicDNS, ".")
+		if host == "" || host == "Not enabled" || strings.ContainsAny(host, " /\r\n") {
+			host = st.IP
 		}
-		target := "https://" + host + r.URL.RequestURI()
+		if host == "" || host == "Disabled" || strings.ContainsAny(host, " /\r\n") {
+			http.Error(w, "HTTPS redirect target unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		target := "https://" + host + safeRedirectPath(r.URL.RequestURI())
 		http.Redirect(w, r, target, http.StatusMovedPermanently)
 	})
 
-	_ = http.Serve(lnHTTP, redirectHandler)
+	httpSrv := newTSHTTPServer(redirectHandler)
+	_ = httpSrv.Serve(lnHTTP)
 }
 
-func (m *Manager) listenHTTP(ctx context.Context) {
-	lnHTTP, err := m.server.Listen("tcp", ":80")
+func (m *Manager) listenHTTP(ctx context.Context, srv *tsnet.Server, handler http.Handler) {
+	defer m.wg.Done()
+	lnHTTP, err := srv.Listen("tcp", ":80")
 	if err != nil {
 		if m.logError != nil {
 			m.logError(err, "Failed to bind Tailscale HTTP listener on :80")
@@ -330,7 +375,8 @@ func (m *Manager) listenHTTP(ctx context.Context) {
 	if m.logInfo != nil {
 		m.logInfo("Tailscale HTTP listener active on :80")
 	}
-	if err := http.Serve(lnHTTP, m.handler); err != nil && m.IsRunning() {
+	httpSrv := newTSHTTPServer(handler)
+	if err := httpSrv.Serve(lnHTTP); err != nil && !errors.Is(err, http.ErrServerClosed) && m.IsRunning() {
 		if m.logWarn != nil {
 			m.logWarn("Tailscale HTTP listener exited: %v", err)
 		}
@@ -467,37 +513,59 @@ func (m *Manager) sampleTraffic(metrics []byte) {
 }
 
 func (m *Manager) Stop() {
+	if m == nil {
+		return
+	}
 	m.mu.Lock()
 	m.running = false
-	if m.cancel != nil {
-		m.cancel()
-	}
-	if m.listenerTLS != nil {
-		_ = m.listenerTLS.Close()
-	}
-	if m.listenerHTTP != nil {
-		_ = m.listenerHTTP.Close()
-	}
+	cancel := m.cancel
+	m.cancel = nil
+	lnTLS := m.listenerTLS
+	m.listenerTLS = nil
+	lnHTTP := m.listenerHTTP
+	m.listenerHTTP = nil
 	s := m.server
+	m.server = nil
 	m.trafficAt = time.Time{}
 	m.trafficIn, m.trafficOut = 0, 0
 	m.trafficRxRate, m.trafficTxRate = 0, 0
 	m.trafficReady = false
+	m.authURL = ""
+	m.status.Connected = false
+	m.status.BackendState = StateStopped
+	m.status.ServeActive = false
+	m.status.AuthURL = ""
 	m.status.RatesReady = false
 	m.status.RxRate, m.status.TxRate = 0, 0
 	m.mu.Unlock()
 
+	if cancel != nil {
+		cancel()
+	}
+	if lnTLS != nil {
+		_ = lnTLS.Close()
+	}
+	if lnHTTP != nil {
+		_ = lnHTTP.Close()
+	}
 	if s != nil {
 		_ = s.Close()
 	}
+	m.wg.Wait()
 }
 
 func (m *Manager) Restart(handler http.Handler, cfg *config.Config) error {
+	if m == nil {
+		return errors.New("tailscale manager is not configured")
+	}
 	m.Stop()
 	return m.Start(handler, cfg, false)
 }
 
 func (m *Manager) ResetState() error {
+	if m == nil {
+		return nil
+	}
 	m.Stop()
 	return os.RemoveAll(m.stateDir)
 }
@@ -570,6 +638,9 @@ func RunLoginFlow(ctx context.Context, node LoginNode, t LoginTimings, onRunning
 	_ = node.StartLoginInteractive(callCtx)
 	cancel()
 
+	ticker := time.NewTicker(t.Poll)
+	defer ticker.Stop()
+
 	urlDeadline := time.Now().Add(t.URLWait)
 	forced, haveURL := false, false
 	for {
@@ -593,7 +664,7 @@ func RunLoginFlow(ctx context.Context, node LoginNode, t LoginTimings, onRunning
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(t.Poll):
+		case <-ticker.C:
 		}
 	}
 }

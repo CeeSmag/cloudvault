@@ -170,6 +170,7 @@ func InstallAutostart(home, exe string, uid, gid int) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	cleanExe := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(exe)
 	content := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Version=1.0
@@ -182,7 +183,7 @@ Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 X-KDE-autostart-after=panel
-`, exe, DesktopExecQuote(exe))
+`, cleanExe, DesktopExecQuote(cleanExe))
 
 	if err := writeDesktopFileAtomic(path, []byte(content), uid, gid); err != nil {
 		return err
@@ -241,6 +242,7 @@ func writeDesktopFileAtomic(path string, data []byte, uid, gid int) error {
 // Exec key: escapes '%' as '%%' (preventing field-code expansion) and quotes
 // paths containing any reserved Exec characters.
 func DesktopExecQuote(s string) string {
+	s = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
 	escaped := strings.ReplaceAll(s, "%", "%%")
 	const reserved = " \t\n\"'\\><~|&;$*?#()`"
 	if !strings.ContainsAny(escaped, reserved) {

@@ -129,7 +129,11 @@ func (b *Backend) SetListen(_ context.Context, v string) (string, error) {
 }
 
 // SudoReady answers SudoOK.
-func (b *Backend) SudoReady() bool { return b.SudoOK }
+func (b *Backend) SudoReady() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.SudoOK
+}
 
 // SudoCommand is a harmless command the test driver records and never runs.
 func (b *Backend) SudoCommand() *exec.Cmd { return exec.Command("sudo", "-v") }

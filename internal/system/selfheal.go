@@ -299,11 +299,12 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 	// A unit that belongs to another home (or user) is someone else's installation: leave it alone.
 	unit, unitErr := os.ReadFile(serviceUnitPath)
 	if errors.Is(unitErr, os.ErrPermission) {
-		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): repairing it to 0644%s\n", ansiYellow, ansiReset)
-		if err := installUnit(cfg, run, out); err != nil {
+		// Restore 0644 read permissions first without overwriting the unit, so
+		// UnitBelongsToHome can still verify ownership before any rewrite.
+		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): restoring 0644 permissions%s\n", ansiYellow, ansiReset)
+		if err := run("chmod", "0644", serviceUnitPath); err != nil {
 			problems = append(problems, fmt.Errorf("could not repair the service permissions: %w", err))
 		} else {
-			fmt.Fprintf(out, "%s✓ Repaired %s permissions and updated the unit%s\n", ansiGreen, serviceUnitPath, ansiReset)
 			unit, unitErr = os.ReadFile(serviceUnitPath)
 		}
 	}

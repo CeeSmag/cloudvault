@@ -202,7 +202,9 @@ func (s *Storage) CloseIndex() error {
 // next start walk the disk.
 func (s *Storage) indexLog(x *itemindex.Index, what string, err error) {
 	x.Degrade()
+	s.idxState.mu.Lock()
 	logf := s.idxState.logf
+	s.idxState.mu.Unlock()
 	if logf == nil {
 		logf = log.Printf
 	}

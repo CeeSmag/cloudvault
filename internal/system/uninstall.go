@@ -138,23 +138,52 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// safeToDeleteStorage resolves the storage folder and refuses "", "/", ".",
-// the working directory and the home folder.
+var protectedSystemDirs = map[string]bool{
+	"/": true, "/bin": true, "/boot": true, "/dev": true, "/etc": true,
+	"/home": true, "/lib": true, "/lib64": true, "/media": true, "/mnt": true,
+	"/opt": true, "/proc": true, "/root": true, "/run": true, "/sbin": true,
+	"/srv": true, "/sys": true, "/tmp": true, "/usr": true, "/var": true,
+}
+
+// safeToDeleteStorage resolves the storage folder (including symlinks) and
+// refuses "", "/", ".", OS/system directories, cwd, home, and sensitive user dirs.
 func safeToDeleteStorage(storageDir, home string) (string, bool) {
 	s := strings.TrimSpace(storageDir)
 	if s == "" || s == "." || s == ".." {
 		return "", false
 	}
-	abs := config.ResolveStorageDir(s)
-	cwd, _ := os.Getwd() // unknown: only the other checks apply
-	switch {
-	case abs == "" || abs == "/" || abs == ".":
+	abs := filepath.Clean(config.ResolveStorageDir(s))
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = filepath.Clean(resolved)
+	}
+	if abs == "" || abs == "." || protectedSystemDirs[abs] {
 		return abs, false
-	case cwd != "" && abs == cwd:
-		return abs, false
-	case home != "" && abs == home:
-		return abs, false
-	case abs == config.GetUserHome():
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		cleanCwd := filepath.Clean(cwd)
+		if abs == cleanCwd {
+			return abs, false
+		}
+	}
+	checkHome := func(h string) bool {
+		if h == "" {
+			return false
+		}
+		ch := filepath.Clean(h)
+		if resolved, err := filepath.EvalSymlinks(ch); err == nil {
+			ch = filepath.Clean(resolved)
+		}
+		if abs == ch {
+			return true
+		}
+		for _, sub := range []string{".config", ".local", ".ssh", "Documents", "Desktop", "Downloads"} {
+			if abs == filepath.Join(ch, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if checkHome(home) || checkHome(config.GetUserHome()) {
 		return abs, false
 	}
 	return abs, true

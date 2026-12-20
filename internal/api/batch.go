@@ -273,6 +273,10 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 			case <-timer.C:
 				return failedBatchResult(res, http.StatusConflict, "in_progress",
 					"A request with this key is still running")
+			case <-ctx.Done():
+				timer.Stop()
+				return failedBatchResult(res, http.StatusServiceUnavailable, "cancelled",
+					"Request was cancelled while waiting on an in-flight key")
 			}
 		}
 		// idempotency.StateStarted
@@ -297,7 +301,7 @@ func (c *captureWriter) response() *idempotency.Response {
 	if status == 0 {
 		status = http.StatusOK
 	}
-	return &idempotency.Response{Status: status, Header: c.header, Body: bytes.Clone(c.body.Bytes())}
+	return &idempotency.Response{Status: status, Header: c.header.Clone(), Body: bytes.Clone(c.body.Bytes())}
 }
 
 func failedBatchResult(res batchResult, status int, code, msg string) batchResult {

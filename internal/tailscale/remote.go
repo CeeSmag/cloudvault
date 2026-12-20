@@ -131,6 +131,9 @@ func (r Remote) OpenLoginLink(ctx context.Context) (string, error) {
 	if u == "" {
 		return "", errors.New("there is no login link yet; wait for it or press r for a new one")
 	}
+	if !strings.HasPrefix(u, "https://") || strings.ContainsAny(u, " \t\r\n\x00") {
+		return "", errors.New("refusing to open unexpected login URL")
+	}
 	if r.OpenURL == nil {
 		return "", errors.New("could not open a browser; open the link on any device")
 	}

@@ -18,9 +18,16 @@ type browserCheck struct {
 	Reason    string
 }
 
-// OpenBrowser opens url using the desktop's configured browser opener.
+// OpenBrowser opens an http:// or https:// url using the desktop's configured browser opener.
 func OpenBrowser(url string) error {
-	return openURL(url)
+	trimmed := strings.TrimSpace(url)
+	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
+		return errors.New("refusing to open non-HTTP(S) URL")
+	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return errors.New("invalid characters in URL")
+	}
+	return openURL(trimmed)
 }
 
 // openURL opens url with the desktop's opener and reports failure (it waits

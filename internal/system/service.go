@@ -116,11 +116,29 @@ type ServiceUnitParams struct {
 	Executable    string
 }
 
+func sanitizeUnitValue(s string) string {
+	s = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
+	return strings.TrimSpace(s)
+}
+
+func escapeUnitSpecifiers(s string) string {
+	return strings.ReplaceAll(sanitizeUnitValue(s), "%", "%%")
+}
+
+func quoteUnitPath(p string) string {
+	clean := escapeUnitSpecifiers(p)
+	if strings.ContainsAny(clean, " \t\"\\") {
+		r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+		return `"` + r.Replace(clean) + `"`
+	}
+	return clean
+}
+
 // ServiceUnit is the text of /etc/systemd/system/cloudvault.service.
 func ServiceUnit(p ServiceUnitParams) string {
 	xdgLine := ""
-	if p.XDGConfigHome != "" {
-		xdgLine = fmt.Sprintf("Environment=XDG_CONFIG_HOME=%s\n", p.XDGConfigHome)
+	if xdg := escapeUnitSpecifiers(p.XDGConfigHome); xdg != "" {
+		xdgLine = fmt.Sprintf("Environment=XDG_CONFIG_HOME=%s\n", xdg)
 	}
 	return fmt.Sprintf(`[Unit]
 Description=CloudVault Personal Cloud Storage & Web File Manager
@@ -160,5 +178,5 @@ RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target
-`, p.User, p.Group, p.WorkDir, p.Home, xdgLine, p.Executable)
+`, sanitizeUnitValue(p.User), sanitizeUnitValue(p.Group), escapeUnitSpecifiers(p.WorkDir), escapeUnitSpecifiers(p.Home), xdgLine, quoteUnitPath(p.Executable))
 }

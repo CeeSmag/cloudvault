@@ -200,7 +200,15 @@ func ToForPort(to, port string) bool {
 
 var ErrNoLAN = errors.New("no local network found on this PC (Wi-Fi or Ethernet)")
 
+func validPortNumber(port string) bool {
+	p, err := strconv.Atoi(port)
+	return err == nil && p >= 1 && p <= 65535
+}
+
 func FirewallAllowPort(port string) ([]string, error) {
+	if !validPortNumber(port) {
+		return nil, fmt.Errorf("invalid port number %q", port)
+	}
 	subnets := LANSubnets()
 	if len(subnets) == 0 {
 		return nil, ErrNoLAN
@@ -214,13 +222,17 @@ func FirewallAllowPort(port string) ([]string, error) {
 }
 
 func FirewallBlockPort(port string) ([]string, error) {
+	if !validPortNumber(port) {
+		return nil, fmt.Errorf("invalid port number %q", port)
+	}
 	out, err := runPrivilegedOutput(UFWBinary, "status", "numbered")
 	if err != nil {
 		return nil, fmt.Errorf("ufw status failed: %w", err)
 	}
 	var match []UFWNumbered
 	for _, r := range ParseUFWNumbered(out) {
-		if ToForPort(r.To, port) {
+		// Only remove rules tagged with CloudVault's comment so unrelated admin/range rules stay untouched.
+		if ToForPort(r.To, port) && strings.Contains(r.Line, FirewallRuleComment) {
 			match = append(match, r)
 		}
 	}

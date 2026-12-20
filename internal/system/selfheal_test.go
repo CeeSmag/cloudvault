@@ -49,6 +49,11 @@ func (f *fakeSystem) run(t *testing.T) func(args ...string) error {
 			}
 		}
 		switch args[0] {
+		case "chmod":
+			if len(args) == 3 && args[1] == "0644" {
+				return os.Chmod(args[2], 0o644)
+			}
+			return os.ErrInvalid
 		case "cp":
 			data, err := os.ReadFile(args[1])
 			if err != nil {

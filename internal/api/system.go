@@ -401,6 +401,10 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.tailscale == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "Tailscale is not configured on this server")
+		return
+	}
 	if req.OpenedLink {
 		s.tailscale.MarkLoginLinkOpened()
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
@@ -463,8 +467,10 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	s.tailscale.CancelLogin(false, nil, nil)
-	s.tailscale.Stop()
+	if s.tailscale != nil {
+		s.tailscale.CancelLogin(false, nil, nil)
+		s.tailscale.Stop()
+	}
 
 	if s.onReset != nil {
 		if err := s.onReset(); err != nil {

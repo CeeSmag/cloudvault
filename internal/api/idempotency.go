@@ -63,7 +63,7 @@ func (c *captureWriter) Write(p []byte) (int, error) {
 
 func (c *captureWriter) relay(w http.ResponseWriter) {
 	for k, v := range c.header {
-		w.Header()[k] = v
+		w.Header()[k] = append([]string(nil), v...)
 	}
 	status := c.status
 	if status == 0 {
@@ -75,7 +75,7 @@ func (c *captureWriter) relay(w http.ResponseWriter) {
 
 func writeReplay(w http.ResponseWriter, resp *idempotency.Response) {
 	for k, v := range resp.Header {
-		w.Header()[k] = v
+		w.Header()[k] = append([]string(nil), v...)
 	}
 	w.Header().Set("Idempotent-Replayed", "true")
 	w.WriteHeader(resp.Status)
@@ -146,7 +146,7 @@ func (s *Server) idempotent(next http.HandlerFunc) http.HandlerFunc {
 					if status == 0 {
 						status = http.StatusOK
 					}
-					kept = &idempotency.Response{Status: status, Header: cw.header, Body: bytes.Clone(cw.body.Bytes())}
+					kept = &idempotency.Response{Status: status, Header: cw.header.Clone(), Body: bytes.Clone(cw.body.Bytes())}
 				}
 			}()
 			cw.relay(w)

@@ -114,6 +114,14 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 	if err := config.SaveConfig(&cfg); err != nil {
 		return fmt.Errorf("could not save the config file: %w", err)
 	}
+	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
+		uid, uErr := strconv.Atoi(currentUser.Uid)
+		gid, gErr := strconv.Atoi(currentUser.Gid)
+		if uErr == nil && gErr == nil {
+			_ = os.Chown(config.ConfigFilePath(), uid, gid) // best effort: preserve SUDO_USER ownership
+			_ = os.Chown(realExe, uid, gid)
+		}
+	}
 
 	unit := ServiceUnit(ServiceUnitParams{
 		User:          currentUser.Username,
@@ -124,7 +132,7 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 		Executable:    realExe,
 	})
 
-	// A private temporary file (not a fixed name in the shared /tmp).
+	// A private 0600 temporary file; `install -m 0644` atomically applies target permissions.
 	tmp, err := os.CreateTemp("", "cloudvault-*.service")
 	if err != nil {
 		return fmt.Errorf("writing the temporary service file: %w", err)
@@ -134,13 +142,17 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 		// Best effort: remove temporary unit file after installation.
 		_ = os.Remove(tmpFile)
 	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close() // best-effort close on chmod error
+		return fmt.Errorf("setting permissions on temporary service file: %w", err)
+	}
 	if _, err := tmp.WriteString(unit); err != nil {
 		_ = tmp.Close() // best-effort close on write error
 		return fmt.Errorf("writing the temporary service file: %w", err)
 	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close() // best-effort close on chmod error
-		return fmt.Errorf("setting permissions on temporary service file: %w", err)
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close() // best-effort close on sync error
+		return fmt.Errorf("syncing the temporary service file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("writing the temporary service file: %w", err)
@@ -186,7 +198,7 @@ func stopAndCheck(cfg config.Config, run func(...string) error) (bool, error) {
 	if err := run("systemctl", "stop", "cloudvault"); err != nil {
 		return false, fmt.Errorf("systemctl stop failed: %w", err)
 	}
-	stopStrayServers(run)
+	stopStrayServers()
 	time.Sleep(stopSettle)
 	return !serviceOnline(cfg.ListenAddr), nil
 }
@@ -194,14 +206,15 @@ func stopAndCheck(cfg config.Config, run func(...string) error) (bool, error) {
 // stopSettle is how long a stopped service gets before it is checked.
 var stopSettle = 500 * time.Millisecond
 
-// stopStrayServers ends standalone `cloudvault --server` processes started
-// outside systemd, which would keep answering after a stop.
-func stopStrayServers(run func(...string) error) {
+// stopStrayServers ends standalone `cloudvault --server` processes owned by the
+// current user (started outside systemd). Signalling directly without sudo
+// avoids a root PID-reuse TOCTOU race.
+func stopStrayServers() {
 	self := os.Getpid()
 	for _, pid := range serverPIDs() {
 		if pid != self && pid > 1 {
 			// Best effort: a process that is already gone needs no signal.
-			_ = run("kill", "-15", strconv.Itoa(pid))
+			_ = signalProcess(pid, syscall.SIGTERM)
 		}
 	}
 }
