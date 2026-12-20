@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the web UI and the CloudVault binary.
 #
-# The binary is written to <repo>/cloudvault, the path the systemd unit and the
-# /usr/local/bin symlink created by the installer point to.
+# The binary is written to <repo>/cloudvault (installed copy lives at
+# ~/.local/lib/cloudvault/cloudvault; ~/.local/bin/cloudvault links here).
 #   scripts/build.sh            # web + backend
 #   scripts/build.sh --backend  # backend only (reuses cmd/cloudvault/ui/dist)
 set -euo pipefail
@@ -12,7 +12,10 @@ OUT="${CLOUDVAULT_OUT:-$ROOT/cloudvault}"
 
 if [[ "${1:-}" != "--backend" ]]; then
     echo "==> Building web frontend"
-    (cd "$ROOT/web" && npm ci --no-audit --no-fund && npm run build)
+    if [[ "${CLOUDVAULT_FORCE_NPM_CI:-0}" == "1" ]] || [[ ! -d "$ROOT/web/node_modules" ]] || [[ "$ROOT/web/package-lock.json" -nt "$ROOT/web/node_modules/.package-lock.json" ]]; then
+        (cd "$ROOT/web" && npm ci --no-audit --no-fund)
+    fi
+    (cd "$ROOT/web" && npm run build)
 fi
 
 # YYYY.M.D.N, derived from git history; never edited by hand (see RULES.md).

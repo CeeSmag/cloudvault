@@ -70,7 +70,7 @@ func (s *Storage) syncTree(root string) error {
 			return nil
 		}
 		if d.Type().IsRegular() && (s.hooks.Load() == nil || s.hooks.Load().SyncDir == nil) {
-			if f, ferr := os.Open(path); ferr == nil {
+			if f, ferr := s.OpenFull(path); ferr == nil {
 				_ = f.Sync()
 				_ = f.Close()
 			}

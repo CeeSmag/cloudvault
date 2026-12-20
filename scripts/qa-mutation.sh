@@ -13,6 +13,7 @@ mkdir -p "$COV_DIR"
 GO_MUTATION_TARGETS=(
     "./internal/auth"
     "./internal/config"
+    "./internal/fsatomic"
     "./internal/storage/junk"
     "./internal/logbuf"
     "./internal/dashboard/store"
@@ -21,6 +22,8 @@ GO_MUTATION_TARGETS=(
     "./internal/storage/journal"
     "./internal/tray"
     "./internal/system"
+    "./internal/api"
+    "./internal/storage"
 )
 
 run_go_mutation() {
@@ -36,6 +39,7 @@ run_go_mutation() {
     local fail=0
     local results_dir="$COV_DIR/mutation-go"
     mkdir -p "$results_dir"
+    rm -f "$results_dir"/*.json
 
     for pkg in "${GO_MUTATION_TARGETS[@]}"; do
         local safe_name

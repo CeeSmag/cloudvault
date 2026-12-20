@@ -97,11 +97,14 @@ lint:
     @if command -v staticcheck >/dev/null 2>&1; then staticcheck ./cmd/... ./internal/...; \
      else go run honnef.co/go/tools/cmd/staticcheck@latest ./cmd/... ./internal/...; fi
     @if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; \
+     elif [ "${STRICT:-0}" = "1" ]; then echo "ERROR: golangci-lint required in STRICT mode" >&2; exit 1; \
      else echo "SKIP: golangci-lint not installed (sudo pacman -S --needed golangci-lint)"; fi
     shellcheck scripts/*.sh web/e2e/serve.sh
     @if command -v shfmt >/dev/null 2>&1; then shfmt -d -i 4 scripts/qa-*.sh; \
+     elif [ "${STRICT:-0}" = "1" ]; then echo "ERROR: shfmt required in STRICT mode" >&2; exit 1; \
      else echo "SKIP: shfmt not installed (sudo pacman -S --needed shfmt)"; fi
     @if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/*.yml; \
+     elif [ "${STRICT:-0}" = "1" ]; then echo "ERROR: actionlint required in STRICT mode" >&2; exit 1; \
      else echo "SKIP: actionlint not installed (sudo pacman -S --needed actionlint)"; fi
     cd web && npm run lint && npm run type-check
 
@@ -111,8 +114,10 @@ security:
      else go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...; fi
     cd web && npm audit --omit=dev --audit-level=high
     @if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --source . --no-git --config .gitleaks.toml; \
+     elif [ "${STRICT:-0}" = "1" ]; then echo "ERROR: gitleaks required in STRICT mode" >&2; exit 1; \
      else echo "SKIP: gitleaks not installed (sudo pacman -S --needed gitleaks)"; fi
     @if command -v trivy >/dev/null 2>&1; then trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL .; \
+     elif [ "${STRICT:-0}" = "1" ]; then echo "ERROR: trivy required in STRICT mode" >&2; exit 1; \
      else echo "SKIP: trivy not installed (sudo pacman -S --needed trivy)"; fi
 
 # Generate unified Quality Metrics Scorecard (Markdown + JSON)

@@ -20,7 +20,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"cloudvault/internal/config"
 )
@@ -298,9 +297,10 @@ func decodeTokenStrict(token string, buf []byte) ([]byte, bool) {
 	if token == "" {
 		return nil, false
 	}
-	src := unsafe.Slice(unsafe.StringData(token), len(token))
-	if maxLen := strictBase64URL.DecodedLen(len(src)); maxLen <= len(buf) {
-		n, err := strictBase64URL.Decode(buf, src)
+	var rawBuf [384]byte
+	if len(token) <= len(rawBuf) && strictBase64URL.DecodedLen(len(token)) <= len(buf) {
+		nRaw := copy(rawBuf[:], token)
+		n, err := strictBase64URL.Decode(buf, rawBuf[:nRaw])
 		if err != nil {
 			return nil, false
 		}

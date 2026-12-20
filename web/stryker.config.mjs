@@ -6,11 +6,19 @@ export default {
     configFile: 'vitest.stryker.config.ts'
   },
   mutate: [
-    'src/utils/**/*.ts',
+    'src/format/**/*.ts',
+    'src/dom/**/*.ts',
+    'src/upload/**/*.ts',
+    'src/api/client.ts',
     'src/stores/auth.ts',
+    'src/stores/files.ts',
     'src/stores/layout.ts',
+    'src/stores/selection.ts',
     'src/stores/system.ts',
     'src/stores/toast.ts',
+    'src/stores/trash.ts',
+    'src/stores/upload.ts',
+    'src/composables/**/*.ts',
     '!src/**/*.test.ts',
     '!src/test/**'
   ],

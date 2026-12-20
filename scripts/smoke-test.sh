@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 # End-to-end smoke test against a freshly started server.
 # Usage: scripts/smoke-test.sh   (expects scripts/build.sh to have run)
@@ -7,15 +7,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${CLOUDVAULT_BIN:-$ROOT/cloudvault}"
 PORT="${CLOUDVAULT_TEST_PORT:-8765}"
 PASSWORD="test-password"
-TEST_DIR="$(mktemp -d)/test_storage"
-COOKIE_JAR="$(mktemp)"
+TEST_BASE="$(mktemp -d)"
+TEST_DIR="$TEST_BASE/test_storage"
+COOKIE_JAR="$TEST_BASE/cookies.txt"
 
 # Clean up previous test storage if exists
 rm -rf "$TEST_DIR" "$COOKIE_JAR"
 
 # The server keeps at least 500 MB of the disk free (the smallest reserve),
 # so a temporary folder with less room could not take a single upload.
-free_kb="$(df -Pk "$(dirname "$TEST_DIR")" | awk 'NR==2 {print $4}')"
+free_kb="$(df -Pk "$TEST_BASE" | awk 'NR==2 {print $4}')"
 if [ "${free_kb:-0}" -lt $((600 * 1024)) ]; then
     echo "smoke-test: the temporary folder has only $((free_kb / 1024)) MB free; at least 600 MB are needed" >&2
     exit 1
@@ -23,21 +24,30 @@ fi
 
 # Start CloudVault server in background. The test storage lives under a temp
 # HOME (often a small tmpfs), so the reserve is the smallest one allowed.
-"$BIN" --no-install --password "$PASSWORD" --addr ":$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB &
+"$BIN" --no-install --password "$PASSWORD" --addr "127.0.0.1:$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB &
 SERVER_PID=$!
 
 cleanup() {
     echo "Stopping test server (PID $SERVER_PID)..."
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
-    rm -rf "$TEST_DIR" "$COOKIE_JAR"
+    rm -rf "$TEST_BASE"
 }
 trap cleanup EXIT
 
-# Wait for server to bind
-sleep 1
-
 BASE_URL="http://127.0.0.1:$PORT"
+READY=0
+for _ in $(seq 1 40); do
+    if curl -sf "$BASE_URL/api/ping" >/dev/null 2>&1; then
+        READY=1
+        break
+    fi
+    sleep 0.1
+done
+if [ "$READY" -ne 1 ]; then
+    echo "FAIL: server did not become ready at $BASE_URL/api/ping" >&2
+    exit 1
+fi
 
 echo "=== 1. Test Static UI Delivery ==="
 HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/")
@@ -70,7 +80,7 @@ if ! grep -q "cv_session" "$COOKIE_JAR"; then
     echo "FAIL: cv_session cookie not set"
     exit 1
 fi
-if ! echo "$LOGIN_RES" | grep -q '"token":'; then
+if ! grep -q '"token":' <<<"$LOGIN_RES"; then
     echo "FAIL: token not returned in login JSON body for desktop clients"
     exit 1
 fi
@@ -114,7 +124,7 @@ fi
 echo "PASS: Text file content verified: $CONTENT"
 
 echo "=== 8. Test Multipart File Upload with Timestamp Preservation ==="
-TEMP_UPLOAD="/tmp/upload_test.txt"
+TEMP_UPLOAD="$TEST_BASE/upload_test.txt"
 echo "Uploaded via multipart with mtime" > "$TEMP_UPLOAD"
 CLIENT_MTIME="1600000000000" # Wed Sep 13 2020
 UPLOAD_RES=$(curl -s -b "$COOKIE_JAR" -X POST \
@@ -152,7 +162,7 @@ echo "PASS: Move/cut file verified"
 
 echo "=== 11. Test Raw File Streaming with HTTP Range ==="
 RANGE_HEADER=$(curl -s -I -b "$COOKIE_JAR" -H "Range: bytes=0-4" "$BASE_URL/api/fs/raw?path=/Documents/sample.txt" | tr -d '\r')
-if ! echo "$RANGE_HEADER" | grep -q "206 Partial Content"; then
+if ! grep -q "206 Partial Content" <<<"$RANGE_HEADER"; then
     echo "FAIL: Range request did not return 206 Partial Content"
     echo "$RANGE_HEADER"
     exit 1
@@ -192,7 +202,7 @@ echo "PASS: File restored from trash successfully"
 echo "=== 14. Test Search (/api/fs/search) ==="
 SEARCH_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/search?query=sample&mode=file&recursive=true")
 echo "Search Result: $SEARCH_RES"
-if ! echo "$SEARCH_RES" | grep -q "sample.txt"; then
+if ! grep -q "sample.txt" <<<"$SEARCH_RES"; then
     echo "FAIL: Search did not return sample.txt"
     exit 1
 fi
@@ -201,7 +211,7 @@ echo "PASS: Recursive search returned matching item"
 echo "=== 15. Test Properties (/api/fs/properties) ==="
 PROPS_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/properties?path=/Documents/sample.txt")
 echo "Properties: $PROPS_RES"
-if ! echo "$PROPS_RES" | grep -q "text/plain"; then
+if ! grep -q "text/plain" <<<"$PROPS_RES"; then
     echo "FAIL: Properties did not include text/plain"
     exit 1
 fi
@@ -228,11 +238,11 @@ echo "PASS: Unauthenticated /api/system/health is safely blocked with 401"
 # 2. Authenticated request succeeds and does not leak host OS paths
 HEALTH_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/system/health")
 echo "Health Response: $HEALTH_RES"
-if ! echo "$HEALTH_RES" | grep -q -E '"status":"(HEALTHY|DEGRADED)"'; then
+if ! grep -q -E '"status":"(HEALTHY|DEGRADED)"' <<<"$HEALTH_RES"; then
     echo "FAIL: Health endpoint did not return valid status"
     exit 1
 fi
-if echo "$HEALTH_RES" | grep -q "/home/"; then
+if grep -q "/home/" <<<"$HEALTH_RES"; then
     echo "FAIL: Health endpoint leaked host OS path in response!"
     exit 1
 fi
@@ -250,7 +260,7 @@ echo "PASS: Unauthenticated /api/system/tailscale is safely blocked with 401"
 # 2. Authenticated request succeeds
 TS_RES=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/system/tailscale")
 echo "Tailscale Response: $TS_RES"
-if ! echo "$TS_RES" | grep -q '"hostname":'; then
+if ! grep -q '"hostname":' <<<"$TS_RES"; then
     echo "FAIL: Tailscale endpoint did not return valid JSON"
     exit 1
 fi
@@ -272,20 +282,21 @@ if [ "$XSITE" -ne 403 ]; then
 fi
 echo "PASS: Cross-site write rejected"
 HEADERS=$(curl -s -D - -o /dev/null "$BASE_URL/")
-if ! echo "$HEADERS" | grep -qi '^content-security-policy:' || echo "$HEADERS" | grep -qi '^server:\|^x-powered-by:'; then
+if ! grep -qi '^content-security-policy:' <<<"$HEADERS" || grep -qi '^server:\|^x-powered-by:' <<<"$HEADERS"; then
     echo "FAIL: Expected CSP and no server-identifying headers"
     exit 1
 fi
 echo "PASS: Security headers present, no Server/X-Powered-By"
 ERR=$(curl -s -b "$COOKIE_JAR" "$BASE_URL/api/fs/list?path=/does-not-exist")
-if ! echo "$ERR" | grep -q '"request_id"' || echo "$ERR" | grep -q "$TEST_DIR"; then
+if ! grep -q '"request_id"' <<<"$ERR" || grep -q "$TEST_DIR" <<<"$ERR"; then
     echo "FAIL: Errors must be generic JSON with a request_id: $ERR"
     exit 1
 fi
 echo "PASS: Generic error with request_id, no host path"
 
 echo "=== 18c. Test Change Feed Round Trip (/api/fs/changes) ==="
-if ! curl -s "$BASE_URL/api/ping" | grep -q '"changes-feed"'; then
+PING_RES=$(curl -s "$BASE_URL/api/ping")
+if ! grep -q '"changes-feed"' <<<"$PING_RES"; then
     echo "FAIL: /api/ping does not announce changes-feed"
     exit 1
 fi
@@ -293,7 +304,7 @@ BOOT=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes")
 echo "Bootstrap: $BOOT"
 FEED_EPOCH=$(echo "$BOOT" | grep -o '"epoch":"[^"]*"' | cut -d'"' -f4)
 FEED_SEQ=$(echo "$BOOT" | grep -o '"seq":[0-9]*' | cut -d: -f2)
-if [ -z "$FEED_EPOCH" ] || [ -z "$FEED_SEQ" ] || ! echo "$BOOT" | grep -q '"events":\[\]'; then
+if [ -z "$FEED_EPOCH" ] || [ -z "$FEED_SEQ" ] || ! grep -q '"events":\[\]' <<<"$BOOT"; then
     echo "FAIL: bootstrap must give an epoch, a seq and no events"
     exit 1
 fi
@@ -311,12 +322,12 @@ if ! grep -q '"op":"add"' "$FEED_FILE.poll" || ! grep -q '"path":"/Documents/fee
     exit 1
 fi
 AFTER=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes?since=$FEED_SEQ&epoch=$FEED_EPOCH")
-if ! echo "$AFTER" | grep -q '"path":"/Documents/feed.txt"' || echo "$AFTER" | grep -q '"reset":true'; then
+if ! grep -q '"path":"/Documents/feed.txt"' <<<"$AFTER" || grep -q '"reset":true' <<<"$AFTER"; then
     echo "FAIL: events after since must list the upload: $AFTER"
     exit 1
 fi
 STALE=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/fs/changes?since=$FEED_SEQ&epoch=00000000000000000000000000000000")
-if ! echo "$STALE" | grep -q '"reset":true'; then
+if ! grep -q '"reset":true' <<<"$STALE"; then
     echo "FAIL: a foreign epoch must answer reset: $STALE"
     exit 1
 fi

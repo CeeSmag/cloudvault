@@ -33,6 +33,22 @@ export default [
     }
   },
   {
+    files: ['src/**/*.vue'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/api/client', '@/api/client'],
+              message: 'Vue components must call Pinia stores/composables instead of importing api/client directly.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     files: ['*.config.{js,ts}', 'scripts/**/*.{js,mjs}'],
     languageOptions: { globals: { ...globals.node } }
   }

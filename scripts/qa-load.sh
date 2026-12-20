@@ -39,12 +39,18 @@ HOME="$TMP_HOME" "$BIN" --no-install --password "$PASSWORD" --addr "127.0.0.1:$P
 SERVER_PID=$!
 
 BASE_URL="http://127.0.0.1:$PORT"
+READY=0
 for _ in $(seq 1 30); do
     if curl -sf "$BASE_URL/api/ping" >/dev/null 2>&1; then
+        READY=1
         break
     fi
     sleep 0.2
 done
+if [ "$READY" -ne 1 ]; then
+    echo "ERROR: Server did not become ready at $BASE_URL/api/ping" >&2
+    exit 1
+fi
 
 TOKEN="$(curl -sf -X POST -H "Content-Type: application/json" -d "{\"password\":\"$PASSWORD\"}" "$BASE_URL/api/login" | jq -r '.token')"
 if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then

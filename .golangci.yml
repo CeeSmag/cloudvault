@@ -25,9 +25,9 @@ linters:
         - -ST1021
         - -ST1022
     gocyclo:
-      min-complexity: 40
+      min-complexity: 15
     gocognit:
-      min-complexity: 95
+      min-complexity: 25
     gosec:
       excludes:
         - G104 # Intentional best-effort closes/writes documented per RULES.md

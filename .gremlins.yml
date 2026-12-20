@@ -23,7 +23,7 @@ mutants:
   invert-logical:
     enabled: true
   invert-loopctrl:
-    enabled: false
+    enabled: true
   invert-negatives:
     enabled: true
   remove-self-assignments:
