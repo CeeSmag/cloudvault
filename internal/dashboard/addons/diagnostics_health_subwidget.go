@@ -55,7 +55,7 @@ var diagnosticsHealthSubwidget = dashboard.Widget{
 			panel.Row(th, "Runtime", strings.Join([]string{
 				th.Muted.Render("Goroutines: ") + fmt.Sprint(s.Host.Goroutines),
 				th.Muted.Render("Heap: ") + fmt.Sprintf("%.1f MB", d.Report.MetricFloat("heap_alloc_mb")),
-				th.Muted.Render("Sys RAM: ") + fmt.Sprintf("%.1f MB", d.Report.MetricFloat("sys_memory_mb")),
+				th.Muted.Render("Sys RAM: ") + fmt.Sprintf("%.1f MB", d.Report.MetricFloat("sys_ram_mb")),
 			}, sep)),
 			panel.Row(th, "Debug", debug),
 		}

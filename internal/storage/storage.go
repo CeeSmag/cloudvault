@@ -299,7 +299,10 @@ func (s *Storage) fileInfoFull(fullPath, relPath string, includeItemCount bool) 
 		}
 		return FileInfo{}, nil, err
 	}
+	return s.buildFileInfo(fullPath, relPath, info, includeItemCount), info, nil
+}
 
+func (s *Storage) buildFileInfo(fullPath, relPath string, info os.FileInfo, includeItemCount bool) FileInfo {
 	createdAt := GetFileBirthtime(fullPath, info)
 	modifiedAt := info.ModTime().UnixMilli()
 	permStr := formatFilePerm(info.Mode())
@@ -357,7 +360,7 @@ func (s *Storage) fileInfoFull(fullPath, relPath string, includeItemCount bool) 
 		ItemCount:   itemCount,
 		ETag:        etag,
 		DirETag:     dirETag,
-	}, info, nil
+	}
 }
 
 // ListDir lists items inside relPath, with optional item counts, cursor pagination, and strong ETag calculation.

@@ -123,17 +123,18 @@ func (o Options) withDefaults() Options {
 type Log struct {
 	opts Options
 
-	mu      sync.Mutex
-	epoch   string
-	seq     int64
-	ring    []Event       // circular; len(ring) <= opts.RingSize
-	start   int           // index of the oldest event once the ring is full
-	changed chan struct{} // closed (and replaced) whenever an event is appended
-	pending []byte        // encoded lines not yet written to the file
-	file    *journalFile  // nil: memory only
-	waiters atomic.Int32
-	down    chan struct{} // closed when the server starts to shut down
-	downMu  sync.Once
+	mu          sync.Mutex
+	epoch       string
+	seq         int64
+	ring        []Event       // circular; len(ring) <= opts.RingSize
+	start       int           // index of the oldest event once the ring is full
+	changed     chan struct{} // closed (and replaced) whenever an event is appended
+	pending     []Event       // events not yet encoded/written to the file
+	pendingSwap []Event       // reusable backing slice swapped into pending on flush
+	file        *journalFile  // nil: memory only
+	waiters     atomic.Int32
+	down        chan struct{} // closed when the server starts to shut down
+	downMu      sync.Once
 }
 
 func newEpoch() string {
@@ -176,12 +177,20 @@ func (j *Log) Append(ev Event) Event {
 		j.ring[j.start] = ev
 		j.start = (j.start + 1) % len(j.ring)
 	}
+	var notify chan struct{}
 	if j.file != nil && !j.file.closed {
-		j.pending = append(j.pending, encodeLine(ev)...)
+		j.pending = append(j.pending, ev)
+		notify = j.file.notify
 	}
 	woken := j.changed
 	j.changed = make(chan struct{})
 	j.mu.Unlock()
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
 	close(woken)
 	return ev
 }
@@ -287,9 +296,11 @@ type journalFile struct {
 	compactedSize int64
 	broken        bool // a write failed: stop writing, the next start begins a new epoch
 	closed        bool
+	notify        chan struct{} // buffered(1): wakes flushLoop on demand
 	stop          chan struct{}
 	done          chan struct{}
 	warnf         func(format string, args ...any)
+	encodeBuf     bytes.Buffer // owned exclusively by flush()
 }
 
 type journalLine struct {
@@ -297,10 +308,6 @@ type journalLine struct {
 	Epoch  string `json:"epoch,omitempty"`
 	Closed bool   `json:"closed,omitempty"`
 	Event
-}
-
-func headerLine(epoch string) []byte {
-	return encodeLine(journalLine{V: formatVersion, Epoch: epoch})
 }
 
 type journalLoad struct {
@@ -394,6 +401,17 @@ func lockFile(f *os.File) error {
 	return nil
 }
 
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // rewriteJournal atomically replaces the file at path with a header and the
 // given events, and returns it open for appending and locked.
 func rewriteJournal(path, epoch string, events []Event) (*os.File, int64, error) {
@@ -403,17 +421,24 @@ func rewriteJournal(path, epoch string, events []Event) (*os.File, int64, error)
 		return nil, 0, fmt.Errorf("creating change journal: %w", err)
 	}
 	tmpName := tmp.Name()
-	var buf bytes.Buffer
-	buf.Write(headerLine(epoch))
-	for _, ev := range events {
-		buf.Write(encodeLine(ev))
-	}
 	fail := func(err error) (*os.File, int64, error) {
 		_ = tmp.Close()        // best-effort cleanup on write error
 		_ = os.Remove(tmpName) // best-effort cleanup on write error
 		return nil, 0, err
 	}
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	bw := bufio.NewWriterSize(tmp, 64<<10)
+	cw := &countWriter{w: bw}
+	enc := json.NewEncoder(cw)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(journalLine{V: formatVersion, Epoch: epoch}); err != nil {
+		return fail(fmt.Errorf("writing change journal: %w", err))
+	}
+	for i := range events {
+		if err := enc.Encode(&events[i]); err != nil {
+			return fail(fmt.Errorf("writing change journal: %w", err))
+		}
+	}
+	if err := bw.Flush(); err != nil {
 		return fail(fmt.Errorf("writing change journal: %w", err))
 	}
 	if err := tmp.Chmod(0600); err != nil {
@@ -441,7 +466,7 @@ func rewriteJournal(path, epoch string, events []Event) (*os.File, int64, error)
 		_ = f.Close() // releasing reopened handle after lock failure
 		return nil, 0, err
 	}
-	return f, int64(buf.Len()), nil
+	return f, cw.n, nil
 }
 
 // OpenJournalFile makes j persistent in the file at path (created with its
@@ -512,7 +537,7 @@ func (j *Log) OpenJournalFile(path string) error {
 	}
 
 	jf := &journalFile{path: path, f: f, size: size, compactedSize: compact,
-		stop: make(chan struct{}), done: make(chan struct{}), warnf: j.warnf}
+		notify: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), warnf: j.warnf}
 	j.mu.Lock()
 	j.epoch = epoch
 	j.ring, j.start = events, 0
@@ -521,6 +546,7 @@ func (j *Log) OpenJournalFile(path string) error {
 		j.seq = events[n-1].Seq
 	}
 	j.pending = nil
+	j.pendingSwap = nil
 	j.file = jf
 	seq := j.seq
 	j.mu.Unlock()
@@ -531,38 +557,66 @@ func (j *Log) OpenJournalFile(path string) error {
 
 func (j *Log) flushLoop(jf *journalFile) {
 	defer close(jf.done)
-	t := time.NewTicker(j.opts.FlushInterval)
-	defer t.Stop()
+	timer := time.NewTimer(j.opts.FlushInterval)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for {
 		select {
-		case <-t.C:
-			j.flush(jf)
+		case <-jf.notify:
+			timer.Reset(j.opts.FlushInterval)
+			select {
+			case <-timer.C:
+				j.flush(jf)
+			case <-jf.stop:
+				return
+			}
 		case <-jf.stop:
 			return
 		}
 	}
 }
 
-// flush appends the queued events to the file and fsyncs it; when the file has
-// outgrown its cap it is rewritten with just the ring instead. Only the writer
-// goroutine (and Close, once it has stopped) calls it.
+// flush encodes and appends queued events to the file and fsyncs it; when the
+// file has outgrown its cap it is rewritten with just the ring instead. Only
+// the writer goroutine (and Close, once it has stopped) calls it.
 func (j *Log) flush(jf *journalFile) {
 	j.mu.Lock()
 	if len(j.pending) == 0 || jf.broken {
 		j.mu.Unlock()
 		return
 	}
+	batch := j.pending
+	j.pending = j.pendingSwap[:0]
+	j.pendingSwap = nil
 	limit := max(j.opts.MaxFileBytes, 2*jf.compactedSize)
-	var buf []byte
+	curSize := jf.size
+	epoch := j.epoch
+	j.mu.Unlock()
+
+	// Encode outside j.mu so Append never blocks on JSON marshaling.
+	jf.encodeBuf.Reset()
+	enc := json.NewEncoder(&jf.encodeBuf)
+	enc.SetEscapeHTML(false)
+	for i := range batch {
+		_ = enc.Encode(&batch[i])
+	}
+	encodedLen := int64(jf.encodeBuf.Len())
+	compact := curSize+encodedLen > limit
+
 	var snap []Event
-	compact := jf.size+int64(len(j.pending)) > limit
+	j.mu.Lock()
+	if j.pendingSwap == nil {
+		clear(batch)
+		j.pendingSwap = batch[:0]
+	}
 	if compact {
 		snap = j.snapshotLocked()
-	} else {
-		buf = j.pending
 	}
-	j.pending = nil
-	epoch := j.epoch
 	j.mu.Unlock()
 
 	if compact {
@@ -580,7 +634,7 @@ func (j *Log) flush(jf *journalFile) {
 		j.mu.Unlock()
 		return
 	}
-	if _, err := jf.f.Write(buf); err != nil {
+	if _, err := jf.f.Write(jf.encodeBuf.Bytes()); err != nil {
 		j.mu.Lock()
 		jf.broken = true
 		j.mu.Unlock()
@@ -595,7 +649,7 @@ func (j *Log) flush(jf *journalFile) {
 		return
 	}
 	j.mu.Lock()
-	jf.size += int64(len(buf))
+	jf.size += encodedLen
 	j.mu.Unlock()
 }
 

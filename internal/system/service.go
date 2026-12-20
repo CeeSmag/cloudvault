@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os/exec"
 	"strconv"
@@ -85,10 +86,18 @@ func CloudVaultServiceStatus() ServiceStatus {
 	return st
 }
 
+var onlineProbeClient = &http.Client{
+	Timeout: 1500 * time.Millisecond,
+	Transport: &http.Transport{
+		MaxIdleConns:        4,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     30 * time.Second,
+	},
+}
+
 // CloudVaultOnline checks if the CloudVault HTTP server answers on its listen
 // address. Any HTTP answer counts; the URL that was tried is returned too.
 func CloudVaultOnline(addr string) (bool, string) {
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
 	hostAddr := config.DialListenAddr(addr)
 	targetURL := "http://" + hostAddr + "/"
 
@@ -97,10 +106,11 @@ func CloudVaultOnline(addr string) (bool, string) {
 		return false, targetURL
 	}
 
-	resp, err := client.Do(req)
+	resp, err := onlineProbeClient.Do(req)
 	if err != nil {
 		return false, targetURL
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 
 	return true, targetURL

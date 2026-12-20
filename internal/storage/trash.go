@@ -193,7 +193,13 @@ func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeByte
 		_ = os.Remove(manifestPath)
 		return nil, fmt.Errorf("failed to move to trash: %w", err)
 	}
-	s.UsageChanged()
+	if keepSrc {
+		s.UsageChanged()
+	} else {
+		// Moving between storage root and trash keeps total stored bytes unchanged;
+		// only the manifest file was added.
+		s.usageAdded(int64(len(manifestBytes)))
+	}
 	return &item, nil
 }
 
@@ -364,7 +370,8 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 	if err := os.Remove(manifestPath); err != nil {
 		s.emitWarn("restored %s but could not remove its trash manifest: %v", id, err)
 	}
-	s.UsageChanged()
+	// Restoring from trash keeps total stored bytes unchanged; only the manifest was removed.
+	s.usageRemoved(int64(len(data)))
 	return res, s.syncDirs(filepath.Dir(destPath), s.trashDir)
 }
 

@@ -562,7 +562,12 @@ func (x *Index) ChangedSince(since int64, limit int) (rows []Item, more bool, er
 		}
 		rows = append(rows, it)
 	}
-	return rows, true, whole.Err()
+	if err := whole.Err(); err != nil {
+		return nil, false, err
+	}
+	var dummy int
+	hasMore := x.db.QueryRow(`SELECT 1 FROM items WHERE changed_seq > ? LIMIT 1`, boundary).Scan(&dummy) == nil
+	return rows, hasMore, nil
 }
 
 // ClearChangedSeq forgets every row's changed_seq: the numbers belong to a

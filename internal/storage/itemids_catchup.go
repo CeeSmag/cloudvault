@@ -3,7 +3,6 @@ package storage
 import (
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -194,11 +193,13 @@ func (s *Storage) Catchup(epoch string, since int64, limit int) (res CatchupResu
 	}
 	res.Events = make([]ChangeEvent, 0, len(rows))
 	root := x.RootID()
+	parents := make(map[string]parentChain, 16)
+	parents[root] = parentChain{rel: "", whole: true, live: true}
 	for _, row := range rows {
 		if row.ID == root {
 			continue
 		}
-		if ev, ok := s.catchupEvent(x, row); ok {
+		if ev, ok := s.catchupEvent(x, root, row, parents); ok {
 			res.Events = append(res.Events, ev)
 		}
 	}
@@ -221,30 +222,60 @@ func (s *Storage) catchupCan(epoch string, since int64) bool {
 	return s.catch.epoch == epoch && since >= s.catch.floor
 }
 
+type parentChain struct {
+	rel   string
+	whole bool
+	live  bool
+}
+
+func resolveParentChain(x *itemindex.Index, root, parentID string, cache map[string]parentChain) parentChain {
+	if parentID == "" {
+		return parentChain{}
+	}
+	if p, ok := cache[parentID]; ok {
+		return p
+	}
+	chain, found, err := x.Chain(parentID)
+	if err != nil || !found {
+		cache[parentID] = parentChain{}
+		return parentChain{}
+	}
+	top := chain[len(chain)-1]
+	whole := top.ID == root && top.ParentID == ""
+	// Populate cache from top down so sibling subtrees reuse ancestor paths.
+	curRel := ""
+	curLive := top.State == itemindex.StateLive
+	if whole {
+		cache[top.ID] = parentChain{rel: "", whole: true, live: curLive}
+	}
+	for i := len(chain) - 2; i >= 0; i-- {
+		c := chain[i]
+		if c.State != itemindex.StateLive {
+			curLive = false
+		}
+		if whole {
+			curRel += "/" + c.Name
+		}
+		cache[c.ID] = parentChain{rel: curRel, whole: whole, live: curLive}
+	}
+	return cache[parentID]
+}
+
 // catchupEvent makes the event for one changed row from where the row is now:
 // an add with the current path for an item that is in the folder tree, a remove
 // for one that is gone, lost or in the trash (or below such a folder), with the
 // last path the row's parents still give.
-func (s *Storage) catchupEvent(x *itemindex.Index, row itemindex.Item) (ChangeEvent, bool) {
-	chain, found, err := x.Chain(row.ID)
-	if err != nil || !found {
-		return ChangeEvent{}, false
-	}
-	top := chain[len(chain)-1]
-	whole := top.ID == x.RootID() && top.ParentID == ""
-	live := true
-	for _, c := range chain {
-		if c.State != itemindex.StateLive {
-			live = false
-		}
-	}
+func (s *Storage) catchupEvent(x *itemindex.Index, root string, row itemindex.Item, parents map[string]parentChain) (ChangeEvent, bool) {
+	p := resolveParentChain(x, root, row.ParentID, parents)
+	whole := p.whole
+	live := p.live && row.State == itemindex.StateLive
 	rel := ""
 	if whole {
-		names := make([]string, 0, len(chain))
-		for i := len(chain) - 2; i >= 0; i-- {
-			names = append(names, chain[i].Name)
+		if p.rel == "" {
+			rel = "/" + row.Name
+		} else {
+			rel = p.rel + "/" + row.Name
 		}
-		rel = "/" + strings.Join(names, "/")
 	}
 	ev := ChangeEvent{
 		Seq: row.ChangedSeq, Path: rel, IsDir: row.IsDir, Size: row.Size,

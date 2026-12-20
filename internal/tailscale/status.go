@@ -71,6 +71,32 @@ var statusCache struct {
 	at   time.Time
 }
 
+var qrCache struct {
+	sync.Mutex
+	url   string
+	lines []string
+}
+
+func cachedRenderQR(url string) ([]string, error) {
+	qrCache.Lock()
+	if qrCache.url == url && len(qrCache.lines) > 0 {
+		out := append([]string(nil), qrCache.lines...)
+		qrCache.Unlock()
+		return out, nil
+	}
+	qrCache.Unlock()
+
+	lines, err := RenderQR(url)
+	if err != nil {
+		return nil, err
+	}
+	qrCache.Lock()
+	qrCache.url = url
+	qrCache.lines = append([]string(nil), lines...)
+	qrCache.Unlock()
+	return lines, nil
+}
+
 // Invalidate makes the next Read ask the host's tailscale command again.
 func Invalidate() {
 	statusCache.Lock()
@@ -108,7 +134,7 @@ func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) S
 		st.LoginMethod = loginMethodText(st.Service.LoginMethod, st.Service.HasAuthKey)
 	}
 	if err == nil && st.Service.AuthURL != "" {
-		if qr, qerr := RenderQR(st.Service.AuthURL); qerr == nil {
+		if qr, qerr := cachedRenderQR(st.Service.AuthURL); qerr == nil {
 			st.QR = qr
 		}
 	}
@@ -142,12 +168,18 @@ func mesh(ctx context.Context, cfg config.Config, s ServiceStatus, answered bool
 		return Mesh{IP: "Daemon stopped", MagicDNS: cfg.TailscaleHostname, ServeURL: scheme + cfg.TailscaleHostname}
 	}
 	statusCache.Lock()
-	defer statusCache.Unlock()
 	if !statusCache.at.IsZero() && time.Since(statusCache.at) < 3*time.Second {
-		return statusCache.mesh
+		cached := statusCache.mesh
+		statusCache.Unlock()
+		return cached
 	}
-	statusCache.mesh, statusCache.at = hostMesh(ctx), time.Now()
-	return statusCache.mesh
+	statusCache.Unlock()
+
+	fresh := hostMesh(ctx)
+	statusCache.Lock()
+	statusCache.mesh, statusCache.at = fresh, time.Now()
+	statusCache.Unlock()
+	return fresh
 }
 
 // hostTailscale runs the host's tailscale command (a variable so tests never

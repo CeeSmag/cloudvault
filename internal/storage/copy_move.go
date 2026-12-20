@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Copy copies a single file or directory from srcRel to destRel.
@@ -298,7 +300,7 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 			s.idxTagFresh(dst)
 		}
 	}
-	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time) error {
+	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time, syncFile bool) error {
 		var (
 			srcF *os.File
 			err  error
@@ -335,16 +337,19 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 			s.usageRemoved(replaced)
 		}
 
-		if _, err := io.Copy(GuardedWriter{W: dstF, G: res}, srcF); err != nil {
+		copyErr := copyFileData(dstF, srcF, res)
+		if copyErr != nil {
 			_ = os.Remove(dst)
 			if res != nil {
 				// What was written is gone again.
 				s.UsageChanged()
 			}
-			return err
+			return copyErr
 		}
-		if err := dstF.Sync(); err != nil {
-			return fmt.Errorf("failed to sync copied file: %w", err)
+		if syncFile {
+			if err := dstF.Sync(); err != nil {
+				return fmt.Errorf("failed to sync copied file: %w", err)
+			}
 		}
 		_ = os.Chmod(dst, mode)
 		_ = os.Chtimes(dst, mtime, mtime)
@@ -362,10 +367,13 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 		if dstInfo, err := os.Stat(destPath); err == nil && dstInfo.IsDir() {
 			targetDst = filepath.Join(destPath, filepath.Base(srcPath))
 		}
-		return copySingleFile(srcPath, targetDst, srcInfo.Mode(), srcInfo.ModTime())
+		return copySingleFile(srcPath, targetDst, srcInfo.Mode(), srcInfo.ModTime(), true)
 	}
 
-	return filepath.Walk(srcPath, func(path string, info os.FileInfo, err error) error {
+	// For directory trees, defer per-file fsync to a single syncfs in syncTree
+	// unless a test SyncDir hook is installed.
+	syncEachFile := s.hooks.Load() != nil
+	return filepath.WalkDir(srcPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -373,17 +381,53 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 		if err != nil {
 			return err
 		}
-		d := filepath.Join(destPath, rel)
+		dPath := filepath.Join(destPath, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
 
 		if info.IsDir() {
-			if err := os.MkdirAll(d, info.Mode()); err != nil {
+			if err := os.MkdirAll(dPath, info.Mode()); err != nil {
 				return err
 			}
-			tagDst(path, d)
+			tagDst(path, dPath)
 			return nil
 		}
-		return copySingleFile(path, d, info.Mode(), info.ModTime())
+		return copySingleFile(path, dPath, info.Mode(), info.ModTime(), syncEachFile)
 	})
+}
+
+// copyFileData copies srcF into dstF using Linux reflink (FICLONE) when
+// supported, falling back to kernel copy_file_range(2) in bounded chunks so
+// quota checks stay accurate without locking per 32 KiB buffer.
+func copyFileData(dstF, srcF *os.File, res *Reservation) error {
+	if err := unix.IoctlFileClone(int(dstF.Fd()), int(srcF.Fd())); err == nil {
+		if res != nil {
+			if st, serr := srcF.Stat(); serr == nil {
+				return res.TrackBytes(st.Size())
+			}
+		}
+		return nil
+	}
+	if res == nil {
+		_, err := io.Copy(dstF, srcF)
+		return err
+	}
+	for {
+		n, err := io.CopyN(dstF, srcF, diskCheckInterval)
+		if n > 0 {
+			if trackErr := res.TrackBytes(n); trackErr != nil {
+				return trackErr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // Cut moves a single item from srcRel to destRel. An existing destination is

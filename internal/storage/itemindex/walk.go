@@ -181,9 +181,24 @@ func (x *Index) ReconcileTrash(ctx context.Context, opts WalkOptions) (WalkResul
 	return w.res, nil
 }
 
-func (x *Index) newWalker(ctx context.Context, opts WalkOptions) *walker {
-	gen := time.Now().UnixNano()
+func (x *Index) nextWalkGen() int64 {
+	x.wmu.Lock()
+	defer x.wmu.Unlock()
+	var prev int64
+	if raw, ok := x.getMeta("walk_gen"); ok {
+		_, _ = fmt.Sscanf(raw, "%d", &prev)
+	}
+	gen := max(prev+1, x.walkGen.Load()+1)
+	if gen <= 0 {
+		gen = 1
+	}
+	_, _ = x.db.Exec(`INSERT INTO meta(key, value) VALUES('walk_gen', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprintf("%d", gen))
 	x.walkGen.Store(gen)
+	return gen
+}
+
+func (x *Index) newWalker(ctx context.Context, opts WalkOptions) *walker {
+	gen := x.nextWalkGen()
 	if ctx == nil {
 		ctx = context.Background()
 	}

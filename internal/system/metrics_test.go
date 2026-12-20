@@ -107,14 +107,14 @@ func TestSamplerRates(t *testing.T) {
 }
 
 func TestRateAndProcessAndCPUCounters(t *testing.T) {
-	if got := rate(-1, 2, 42); got != 42 {
-		t.Errorf("negative diff: rate = %v, want 42", got)
+	if got := rateUint64(5, 10, 2, 42); got != 42 {
+		t.Errorf("backwards counter: rateUint64 = %v, want 42", got)
 	}
-	if got := rate(0, 2, 42); got != 0 {
-		t.Errorf("zero diff: rate = %v, want 0", got)
+	if got := rateUint64(10, 10, 2, 42); got != 0 {
+		t.Errorf("zero diff: rateUint64 = %v, want 0", got)
 	}
-	if got := rate(10, 2, 42); got != 5 {
-		t.Errorf("positive diff: rate = %v, want 5", got)
+	if got := rateUint64(20, 10, 2, 42); got != 5 {
+		t.Errorf("positive diff: rateUint64 = %v, want 5", got)
 	}
 
 	fakeProc(t, map[string]string{

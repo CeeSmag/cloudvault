@@ -2,10 +2,13 @@ package diag
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -106,6 +109,42 @@ func getFilesystemType(path string) string {
 	}
 }
 
+var writeProbeCache struct {
+	mu     sync.Mutex
+	root   string
+	fsType string
+	at     time.Time
+}
+
+const writeProbeCacheTTL = 30 * time.Second
+
+func checkStorageWritable(root string) (fsType string, err error) {
+	if accessErr := syscall.Access(root, 2); accessErr != nil { // W_OK
+		return "", accessErr
+	}
+	writeProbeCache.mu.Lock()
+	if writeProbeCache.root == root && !writeProbeCache.at.IsZero() && time.Since(writeProbeCache.at) < writeProbeCacheTTL {
+		cachedFS := writeProbeCache.fsType
+		writeProbeCache.mu.Unlock()
+		return cachedFS, nil
+	}
+	writeProbeCache.mu.Unlock()
+
+	testFile := filepath.Join(root, fmt.Sprintf(".cv_doctor_test_%d", time.Now().UnixNano()))
+	if err := os.WriteFile(testFile, []byte("ok"), 0o600); err != nil {
+		return "", err
+	}
+	_ = os.Remove(testFile) // best effort cleanup of doctor probe file
+	fsType = getFilesystemType(root)
+
+	writeProbeCache.mu.Lock()
+	writeProbeCache.root = root
+	writeProbeCache.fsType = fsType
+	writeProbeCache.at = time.Now()
+	writeProbeCache.mu.Unlock()
+	return fsType, nil
+}
+
 // RunCloudVaultDoctor evaluates storage health, FFmpeg availability, and hardware transcoding.
 func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	report := DoctorReport{
@@ -137,12 +176,10 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	} else if !info.IsDir() {
 		addCheck("Root Storage Directory", "FAIL", fmt.Sprintf("Path is not a directory: %s", root), "Not a directory")
 	} else {
-		testFile := filepath.Join(root, fmt.Sprintf(".cv_doctor_test_%d", time.Now().UnixNano()))
-		if err := os.WriteFile(testFile, []byte("ok"), 0o644); err != nil {
-			addCheck("Storage Write Permission", "FAIL", fmt.Sprintf("Cannot write to storage dir %s", root), err.Error())
+		fsType, werr := checkStorageWritable(root)
+		if werr != nil {
+			addCheck("Storage Write Permission", "FAIL", fmt.Sprintf("Cannot write to storage dir %s", root), werr.Error())
 		} else {
-			_ = os.Remove(testFile) // best effort cleanup of doctor probe file
-			fsType := getFilesystemType(root)
 			addCheck("Root Storage Directory", "PASS", fmt.Sprintf("Writable (%s)", fsType), "")
 		}
 	}
@@ -179,6 +216,23 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
 	report.Metrics["debug_log_buffer_count"] = GlobalDebugBuffer.Count()
 	report.Metrics["video_transcoding"] = vtCheck.Details
+
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	report.Metrics["goroutines"] = runtime.NumGoroutine()
+	report.Metrics["heap_alloc_mb"] = math.Round((float64(mem.HeapAlloc)/(1024*1024))*100) / 100
+	report.Metrics["sys_ram_mb"] = math.Round((float64(mem.Sys)/(1024*1024))*100) / 100
+	report.Metrics["num_gc"] = int(mem.NumGC)
+
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(root, &st); err == nil && st.Blocks > 0 {
+		total := float64(st.Blocks*uint64(st.Bsize)) / (1024 * 1024 * 1024)
+		free := float64(st.Bavail*uint64(st.Bsize)) / (1024 * 1024 * 1024)
+		report.Metrics["disk_total_gb"] = math.Round(total*100) / 100
+		report.Metrics["disk_free_gb"] = math.Round(free*100) / 100
+		report.Metrics["inodes_total"] = int64(st.Files)
+		report.Metrics["inodes_free"] = int64(st.Ffree)
+	}
 
 	switch {
 	case hasFail:

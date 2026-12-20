@@ -162,7 +162,7 @@ func setNoCOW(dir string) {
 
 func dsn(path string) string {
 	esc := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
-	return "file:" + esc + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	return "file:" + esc + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_pragma=mmap_size(67108864)"
 }
 
 const schemaSQL = `
@@ -182,11 +182,18 @@ CREATE TABLE items (
   gone_at     INTEGER,
   seen        INTEGER
 );
-CREATE UNIQUE INDEX items_name   ON items(parent_id, name) WHERE state = 0;
-CREATE INDEX        items_parent ON items(parent_id);
-CREATE INDEX        items_inode  ON items(dev, ino);
-CREATE INDEX        items_seq    ON items(changed_seq);
-CREATE INDEX        items_trash  ON items(trash_id) WHERE trash_id IS NOT NULL;
+CREATE UNIQUE INDEX items_name       ON items(parent_id, name) WHERE state = 0;
+CREATE INDEX        items_parent     ON items(parent_id);
+CREATE INDEX        items_inode      ON items(dev, ino);
+CREATE INDEX        items_seq        ON items(changed_seq);
+CREATE INDEX        items_trash      ON items(trash_id) WHERE trash_id IS NOT NULL;
+CREATE INDEX        items_state_gone ON items(state, gone_at);
+CREATE INDEX        items_seq_live   ON items(changed_seq, id) WHERE changed_seq IS NOT NULL;
+`
+
+const ensureIndexesSQL = `
+CREATE INDEX IF NOT EXISTS items_state_gone ON items(state, gone_at);
+CREATE INDEX IF NOT EXISTS items_seq_live   ON items(changed_seq, id) WHERE changed_seq IS NOT NULL;
 `
 
 // openDatabase opens items.db and checks it. It returns an empty, new database
@@ -201,6 +208,7 @@ func (x *Index) openDatabase(diskVault string) (*sql.DB, string, error) {
 		if err == nil {
 			reason, err = x.verify(db, diskVault)
 			if err == nil {
+				_, _ = db.Exec(ensureIndexesSQL)
 				return db, reason, nil
 			}
 			_ = db.Close()
@@ -230,6 +238,7 @@ func (x *Index) openFile() (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(8)
+	db.SetMaxIdleConns(8)
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -431,6 +440,7 @@ func (x *Index) Close() error {
 		if _, err := x.db.Exec(`INSERT INTO meta(key, value) VALUES('clean_shutdown', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
 			x.printf("Item index: could not mark it closed: %v", err)
 		}
+		_, _ = x.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	}
 	return x.db.Close()
 }

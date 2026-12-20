@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const FirewallRuleComment = "cloudvault"
@@ -52,10 +54,69 @@ type FirewallState struct {
 
 var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?: comment=(\S+))?`)
 
+type firewallFileSig struct {
+	exists bool
+	size   int64
+	mtime  int64
+}
+
+func statFirewallFile(path string) firewallFileSig {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return firewallFileSig{}
+	}
+	return firewallFileSig{exists: true, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
+}
+
+var firewallCache struct {
+	mu      sync.Mutex
+	key     string
+	confSig firewallFileSig
+	ruleSig []firewallFileSig
+	state   FirewallState
+	at      time.Time
+}
+
+const firewallCacheTTL = 5 * time.Second
+
+func invalidateFirewallCache() {
+	firewallCache.mu.Lock()
+	firewallCache.at = time.Time{}
+	firewallCache.mu.Unlock()
+}
+
 func ReadFirewall(port string) FirewallState {
+	cacheKey := port + "\x00" + UFWBinary + "\x00" + UFWConfPath + "\x00" + strings.Join(UFWRulesPaths, "\x00")
+	confSig := statFirewallFile(UFWConfPath)
+	ruleSigs := make([]firewallFileSig, len(UFWRulesPaths))
+	for i, p := range UFWRulesPaths {
+		ruleSigs[i] = statFirewallFile(p)
+	}
+
+	firewallCache.mu.Lock()
+	if !firewallCache.at.IsZero() && time.Since(firewallCache.at) < firewallCacheTTL &&
+		firewallCache.key == cacheKey && firewallCache.confSig == confSig && len(firewallCache.ruleSig) == len(ruleSigs) {
+		same := true
+		for i := range ruleSigs {
+			if firewallCache.ruleSig[i] != ruleSigs[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			st := firewallCache.state
+			if len(st.Allowed) > 0 {
+				st.Allowed = append([]FirewallRule(nil), st.Allowed...)
+			}
+			firewallCache.mu.Unlock()
+			return st
+		}
+	}
+	firewallCache.mu.Unlock()
+
 	var st FirewallState
 	if _, err := exec.LookPath(UFWBinary); err != nil {
-		if _, cerr := os.Stat(UFWConfPath); cerr != nil {
+		if !confSig.exists {
 			return st
 		}
 	}
@@ -79,6 +140,17 @@ func ReadFirewall(port string) FirewallState {
 		}
 		st.Allowed = append(st.Allowed, rules...)
 	}
+
+	firewallCache.mu.Lock()
+	firewallCache.key = cacheKey
+	firewallCache.confSig = confSig
+	firewallCache.ruleSig = ruleSigs
+	firewallCache.state = st
+	if len(st.Allowed) > 0 {
+		firewallCache.state.Allowed = append([]FirewallRule(nil), st.Allowed...)
+	}
+	firewallCache.at = time.Now()
+	firewallCache.mu.Unlock()
 	return st
 }
 
@@ -218,6 +290,7 @@ func FirewallAllowPort(port string) ([]string, error) {
 			return nil, fmt.Errorf("ufw allow from %s failed: %w", s, err)
 		}
 	}
+	invalidateFirewallCache()
 	return subnets, nil
 }
 
@@ -240,10 +313,12 @@ func FirewallBlockPort(port string) ([]string, error) {
 	var removed []string
 	for _, r := range match {
 		if _, err := runPrivilegedOutput(UFWBinary, "--force", "delete", strconv.Itoa(r.Num)); err != nil {
+			invalidateFirewallCache()
 			return removed, fmt.Errorf("ufw delete %d failed: %w", r.Num, err)
 		}
 		removed = append(removed, r.Line)
 	}
+	invalidateFirewallCache()
 	return removed, nil
 }
 

@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
 
 // Namespace changes (create, rename, move, copy, trash, restore, delete) are
@@ -44,9 +46,20 @@ func (s *Storage) syncDirs(dirs ...string) error {
 	return first
 }
 
-// syncTree flushes every folder in the tree at root (file data is flushed when
-// it is written). A move that copies must do this before it deletes the source.
+// syncTree flushes every file and folder in the tree at root. On Linux without
+// a test SyncDir hook it issues a single syncfs(2) barrier on root's filesystem
+// instead of an O(N) fsync storm; if syncfs is unavailable it falls back to
+// syncing every regular file and directory individually.
 func (s *Storage) syncTree(root string) error {
+	if h := s.hooks.Load(); h == nil || h.SyncDir == nil {
+		if f, err := os.Open(root); err == nil {
+			syncErr := unix.Syncfs(int(f.Fd()))
+			_ = f.Close()
+			if syncErr == nil {
+				return nil
+			}
+		}
+	}
 	var dirs []string
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -54,6 +67,13 @@ func (s *Storage) syncTree(root string) error {
 		}
 		if d.IsDir() {
 			dirs = append(dirs, path)
+			return nil
+		}
+		if d.Type().IsRegular() && (s.hooks.Load() == nil || s.hooks.Load().SyncDir == nil) {
+			if f, ferr := os.Open(path); ferr == nil {
+				_ = f.Sync()
+				_ = f.Close()
+			}
 		}
 		return nil
 	})

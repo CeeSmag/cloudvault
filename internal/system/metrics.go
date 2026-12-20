@@ -99,10 +99,10 @@ func (s *Sampler) Sample(servicePID int) Host {
 		h.DiskReady, h.DiskDevices = true, devs
 		if !s.diskAt.IsZero() {
 			if el := now.Sub(s.diskAt).Seconds(); el > 0.1 && el < 10 {
-				s.readRate = rate(disk.readBytes-s.disk.readBytes, el, s.readRate)
-				s.writeRate = rate(disk.writeBytes-s.disk.writeBytes, el, s.writeRate)
-				s.readIOPS = int(rate(disk.reads-s.disk.reads, el, float64(s.readIOPS)))
-				s.writeIOPS = int(rate(disk.writes-s.disk.writes, el, float64(s.writeIOPS)))
+				s.readRate = rateUint64(disk.readBytes, s.disk.readBytes, el, s.readRate)
+				s.writeRate = rateUint64(disk.writeBytes, s.disk.writeBytes, el, s.writeRate)
+				s.readIOPS = int(rateUint64(disk.reads, s.disk.reads, el, float64(s.readIOPS)))
+				s.writeIOPS = int(rateUint64(disk.writes, s.disk.writes, el, float64(s.writeIOPS)))
 			}
 		}
 		s.disk, s.diskAt = disk, now
@@ -114,12 +114,12 @@ func (s *Sampler) Sample(servicePID int) Host {
 	return h
 }
 
-// rate is diff per second, or prev when the counter went backwards.
-func rate(diff int64, seconds, prev float64) float64 {
-	if diff < 0 {
-		return prev
+// rateUint64 is (cur - prev) per second, or fallback when the counter went backwards.
+func rateUint64(cur, prev uint64, seconds, fallback float64) float64 {
+	if cur < prev {
+		return fallback
 	}
-	return float64(diff) / seconds
+	return float64(cur-prev) / seconds
 }
 
 // sampleCPU is the busy share since the previous call; the first call
@@ -142,14 +142,26 @@ func (s *Sampler) sampleCPU(h Host) float64 {
 	return pct
 }
 
+var (
+	hostnameOnce   sync.Once
+	cachedHostname string
+)
+
+func hostName() string {
+	hostnameOnce.Do(func() {
+		h, err := os.Hostname()
+		if err != nil || h == "" {
+			h = "localhost"
+		}
+		cachedHostname = h
+	})
+	return cachedHostname
+}
+
 // readHost reads everything that needs no previous sample.
 func readHost(servicePID int) Host {
-	hostname, err := os.Hostname()
-	if err != nil || hostname == "" {
-		hostname = "localhost"
-	}
 	h := Host{
-		Hostname:   hostname,
+		Hostname:   hostName(),
 		OSName:     osPrettyName(),
 		Cores:      runtime.NumCPU(),
 		Uptime:     "00m 00s",
@@ -190,29 +202,33 @@ func readUptimeSeconds() (float64, bool) {
 }
 
 func readMemory(h *Host) {
-	data, err := os.ReadFile(procRoot + "/meminfo")
+	f, err := os.Open(procRoot + "/meminfo")
 	if err != nil {
 		return
 	}
+	defer f.Close()
 	var totalKB, availKB float64
-	for _, l := range strings.Split(string(data), "\n") {
-		key, val, ok := strings.Cut(l, ":")
-		if !ok {
-			continue
+	var gotTotal, gotAvail bool
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		l := sc.Text()
+		if !gotTotal && strings.HasPrefix(l, "MemTotal:") {
+			if flds := strings.Fields(l[len("MemTotal:"):]); len(flds) > 0 {
+				if v, err := strconv.ParseFloat(flds[0], 64); err == nil {
+					totalKB = v
+					gotTotal = true
+				}
+			}
+		} else if !gotAvail && strings.HasPrefix(l, "MemAvailable:") {
+			if flds := strings.Fields(l[len("MemAvailable:"):]); len(flds) > 0 {
+				if v, err := strconv.ParseFloat(flds[0], 64); err == nil {
+					availKB = v
+					gotAvail = true
+				}
+			}
 		}
-		f := strings.Fields(val)
-		if len(f) == 0 {
-			continue
-		}
-		v, err := strconv.ParseFloat(f[0], 64)
-		if err != nil {
-			continue
-		}
-		switch strings.TrimSpace(key) {
-		case "MemTotal":
-			totalKB = v
-		case "MemAvailable":
-			availKB = v
+		if gotTotal && gotAvail {
+			break
 		}
 	}
 	if totalKB > 0 {
@@ -224,24 +240,32 @@ func readMemory(h *Host) {
 }
 
 func readProcess(h *Host, pid int) {
-	data, err := os.ReadFile(fmt.Sprintf("%s/%d/status", procRoot, pid))
+	f, err := os.Open(fmt.Sprintf("%s/%d/status", procRoot, pid))
 	if err != nil {
 		return
 	}
-	for _, l := range strings.Split(string(data), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 2 {
-			continue
+	defer f.Close()
+	var gotRSS, gotThreads bool
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		l := sc.Text()
+		if !gotRSS && strings.HasPrefix(l, "VmRSS:") {
+			if flds := strings.Fields(l[len("VmRSS:"):]); len(flds) > 0 {
+				if kb, err := strconv.ParseFloat(flds[0], 64); err == nil {
+					h.CloudRSSMB = kb / 1024
+					gotRSS = true
+				}
+			}
+		} else if !gotThreads && strings.HasPrefix(l, "Threads:") {
+			if flds := strings.Fields(l[len("Threads:"):]); len(flds) > 0 {
+				if n, err := strconv.Atoi(flds[0]); err == nil {
+					h.CloudThreads = n
+					gotThreads = true
+				}
+			}
 		}
-		switch f[0] {
-		case "VmRSS:":
-			if kb, err := strconv.ParseFloat(f[1], 64); err == nil {
-				h.CloudRSSMB = kb / 1024
-			}
-		case "Threads:":
-			if n, err := strconv.Atoi(f[1]); err == nil {
-				h.CloudThreads = n
-			}
+		if gotRSS && gotThreads {
+			break
 		}
 	}
 }
@@ -269,20 +293,26 @@ func osPrettyName() string {
 	return cachedOSPrettyName
 }
 
-// readCPUCounters reads the idle and total jiffies of all CPUs.
+// readCPUCounters reads the idle and total jiffies of all CPUs from the first line of /proc/stat.
 func readCPUCounters() (idle, total uint64, ok bool) {
-	data, err := os.ReadFile(procRoot + "/stat")
+	f, err := os.Open(procRoot + "/stat")
 	if err != nil {
 		return 0, 0, false
 	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	f := strings.Fields(line)
-	if len(f) < 5 || f[0] != "cpu" {
+	defer f.Close()
+	var buf [256]byte
+	n, _ := f.Read(buf[:])
+	if n == 0 {
+		return 0, 0, false
+	}
+	line, _, _ := strings.Cut(string(buf[:n]), "\n")
+	flds := strings.Fields(line)
+	if len(flds) < 5 || flds[0] != "cpu" {
 		return 0, 0, false
 	}
 	var v [8]uint64
-	for i := 0; i < len(v) && i+1 < len(f); i++ {
-		v[i], _ = strconv.ParseUint(f[i+1], 10, 64) // a garbled field counts as 0
+	for i := 0; i < len(v) && i+1 < len(flds); i++ {
+		v[i], _ = strconv.ParseUint(flds[i+1], 10, 64) // a garbled field counts as 0
 	}
 	user, nice, system, idleT, iowait, irq, softirq, steal := v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]
 	idle = idleT + iowait
@@ -313,8 +343,8 @@ func readNetCounters() (rx, tx uint64, ok bool) {
 }
 
 type diskCounters struct {
-	reads, writes         int64
-	readBytes, writeBytes int64
+	reads, writes         uint64
+	readBytes, writeBytes uint64
 }
 
 // readDiskCounters sums the counters of the physical whole disks.
@@ -333,10 +363,10 @@ func readDiskCounters() (diskCounters, []string, error) {
 			continue
 		}
 		devs = append(devs, fields[2])
-		reads, _ := strconv.ParseInt(fields[3], 10, 64) // a garbled field counts as 0
-		readSectors, _ := strconv.ParseInt(fields[5], 10, 64)
-		writes, _ := strconv.ParseInt(fields[7], 10, 64)
-		writeSectors, _ := strconv.ParseInt(fields[9], 10, 64)
+		reads, _ := strconv.ParseUint(fields[3], 10, 64) // a garbled field counts as 0
+		readSectors, _ := strconv.ParseUint(fields[5], 10, 64)
+		writes, _ := strconv.ParseUint(fields[7], 10, 64)
+		writeSectors, _ := strconv.ParseUint(fields[9], 10, 64)
 		c.reads += reads
 		c.readBytes += readSectors * 512
 		c.writes += writes

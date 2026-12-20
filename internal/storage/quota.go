@@ -139,13 +139,9 @@ func (s *Storage) pendingBytes() int64 {
 	return s.use.pending
 }
 
-// roomLocked is the room left for new bytes and, when there is none, why.
-// It may be negative. The caller holds use.mu.
-func (s *Storage) roomLocked() (int64, error) {
-	disk, err := s.diskLeft()
-	if err != nil {
-		return 0, err
-	}
+// roomWithDiskLocked computes the room left for new bytes using a pre-fetched
+// diskLeft value. The caller holds use.mu.
+func (s *Storage) roomWithDiskLocked(disk int64) (int64, error) {
 	left, why := disk-s.use.pending, ErrReserveExhausted
 	if limit := s.limitBytes(); limit > 0 {
 		if used, ok := s.UsedBytes(); ok {
@@ -161,9 +157,13 @@ func (s *Storage) roomLocked() (int64, error) {
 // error a write gets when it does not fit: ErrStorageFull when the storage
 // limit is what is short, ErrReserveExhausted when the disk is.
 func (s *Storage) Room() (int64, error) {
+	disk, err := s.diskLeft()
+	if err != nil {
+		return 0, err
+	}
 	s.use.mu.Lock()
-	defer s.use.mu.Unlock()
-	left, why := s.roomLocked()
+	left, why := s.roomWithDiskLocked(disk)
+	s.use.mu.Unlock()
 	return max(left, 0), why
 }
 
@@ -173,13 +173,14 @@ func (s *Storage) Room() (int64, error) {
 // storage limit, but they must not eat into the reserve. An unreadable disk
 // has no room.
 func (s *Storage) CacheRoom() int64 {
-	s.use.mu.Lock()
-	defer s.use.mu.Unlock()
 	disk, err := s.diskLeft()
 	if err != nil {
 		return 0
 	}
-	return max(disk-s.use.pending, 0)
+	s.use.mu.Lock()
+	pending := s.use.pending
+	s.use.mu.Unlock()
+	return max(disk-pending, 0)
 }
 
 // Reservation is room set aside for one write. It also checks the write as
@@ -196,9 +197,13 @@ type Reservation struct {
 // it only needs some room to start, and Track checks it as it goes.
 func (s *Storage) Reserve(n int64) (*Reservation, error) {
 	n = max(n, 0)
+	disk, err := s.diskLeft()
+	if err != nil {
+		return nil, err
+	}
 	s.use.mu.Lock()
 	defer s.use.mu.Unlock()
-	left, why := s.roomLocked()
+	left, why := s.roomWithDiskLocked(disk)
 	if n > left || left <= 0 {
 		return nil, why
 	}
@@ -210,11 +215,16 @@ func (s *Storage) Reserve(n int64) (*Reservation, error) {
 // reservation are checked against the room, and the disk is looked at again
 // every diskCheckInterval bytes. A nil Reservation tracks nothing.
 func (r *Reservation) Track(n int) error {
-	if r == nil || r.s == nil || n <= 0 {
+	return r.TrackBytes(int64(n))
+}
+
+// TrackBytes counts n bytes the write has just stored (int64 variant for
+// kernel copy_file_range / reflink operations).
+func (r *Reservation) TrackBytes(nn int64) error {
+	if r == nil || r.s == nil || nn <= 0 {
 		return nil
 	}
 	s := r.s
-	nn := int64(n)
 	r.written += nn
 	s.use.delta.Add(nn)
 
@@ -222,17 +232,25 @@ func (r *Reservation) Track(n int) error {
 	take := min(nn, r.left)
 	r.left -= take
 	s.use.pending -= take
-	var err error
-	if nn > take {
+	overReserved := nn > take
+	pending := s.use.pending
+	s.use.mu.Unlock()
+
+	if overReserved {
 		// More than was reserved: the bytes are already counted, so any
 		// room left below zero means they did not fit.
-		if left, why := s.roomLocked(); left < 0 {
-			err = why
+		if limit := s.limitBytes(); limit > 0 {
+			if used, ok := s.UsedBytes(); ok && limit-used-pending < 0 {
+				return ErrStorageFull
+			}
 		}
-	}
-	s.use.mu.Unlock()
-	if err != nil {
-		return err
+		disk, err := s.diskLeft()
+		if err != nil {
+			return err
+		}
+		if disk-pending < 0 {
+			return ErrReserveExhausted
+		}
 	}
 
 	if r.written >= r.nextCheck {

@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"os"
+	"io/fs"
 	"path/filepath"
 )
 
@@ -27,30 +27,34 @@ type StorageStats struct {
 // and computes the total bytes, file count, and directory count.
 func (s *Storage) VaultTotals() (totalBytes int64, fileCount, dirCount int) {
 	cleanRoot := filepath.Clean(s.rootDir)
-	_ = filepath.Walk(s.rootDir, func(path string, info os.FileInfo, err error) error {
+	_ = filepath.WalkDir(s.rootDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if filepath.Clean(path) == cleanRoot {
+		if path == cleanRoot {
 			return nil
 		}
-		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
+		name := d.Name()
+		isDir := d.IsDir()
+		if isDir && (name == ".trash" || name == ".cache") {
 			return filepath.SkipDir
 		}
-		if s.IsOSJunk(info.Name()) {
-			if info.IsDir() {
+		if s.IsOSJunk(name) {
+			if isDir {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !info.IsDir() && isTempName(info.Name()) {
+		if !isDir && isTempName(name) {
 			return nil
 		}
 
-		if info.IsDir() {
+		if isDir {
 			dirCount++
-		} else {
-			fileCount++
+			return nil
+		}
+		fileCount++
+		if info, infoErr := d.Info(); infoErr == nil {
 			totalBytes += info.Size()
 		}
 		return nil

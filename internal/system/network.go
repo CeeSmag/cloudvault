@@ -3,7 +3,21 @@ package system
 import (
 	"net"
 	"strings"
+	"sync"
+	"time"
 )
+
+var (
+	_, tailscaleCGNAT, _ = net.ParseCIDR("100.64.0.0/10")
+
+	lanAddrCache struct {
+		mu    sync.Mutex
+		addrs []*net.IPNet
+		at    time.Time
+	}
+)
+
+const lanAddrCacheTTL = 5 * time.Second
 
 // LANWebURLs lists the addresses other devices on the local network can use,
 // e.g. http://192.0.2.10:8080. Empty when CloudVault only listens on this
@@ -33,7 +47,14 @@ func LANWebURLs(listenAddr string) []string {
 // interfaces (Wi-Fi, Ethernet), without loopback, link-local, container/VM
 // bridges and Tailscale addresses.
 func LANInterfaceAddrs() []*net.IPNet {
-	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10") // Tailscale
+	lanAddrCache.mu.Lock()
+	if !lanAddrCache.at.IsZero() && time.Since(lanAddrCache.at) < lanAddrCacheTTL {
+		cached := append([]*net.IPNet(nil), lanAddrCache.addrs...)
+		lanAddrCache.mu.Unlock()
+		return cached
+	}
+	lanAddrCache.mu.Unlock()
+
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -51,11 +72,16 @@ func LANInterfaceAddrs() []*net.IPNet {
 		addrs, _ := ifc.Addrs()
 		for _, a := range addrs {
 			ipNet, ok := a.(*net.IPNet)
-			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || cgnat.Contains(ipNet.IP) {
+			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || tailscaleCGNAT.Contains(ipNet.IP) {
 				continue
 			}
 			out = append(out, ipNet)
 		}
 	}
-	return out
+
+	lanAddrCache.mu.Lock()
+	lanAddrCache.addrs = out
+	lanAddrCache.at = time.Now()
+	lanAddrCache.mu.Unlock()
+	return append([]*net.IPNet(nil), out...)
 }

@@ -41,7 +41,7 @@ var diagnosticsHealthcheckSubopt = dashboard.Option{
 			lines = append(lines, "", th.Key.Render("SYSTEM & RUNTIME METRICS"),
 				panel.Row(th, "Goroutines", fmt.Sprint(s.Host.Goroutines)),
 				panel.Row(th, "Heap", fmt.Sprintf("%.1f MB", d.Report.MetricFloat("heap_alloc_mb"))),
-				panel.Row(th, "Sys RAM", fmt.Sprintf("%.1f MB", d.Report.MetricFloat("sys_memory_mb"))),
+				panel.Row(th, "Sys RAM", fmt.Sprintf("%.1f MB", d.Report.MetricFloat("sys_ram_mb"))),
 				panel.Row(th, "Disk", fmt.Sprintf("%.1f GB total %s %.1f GB free", s.Settings.Disk.TotalGB, th.G.Dot, s.Settings.Disk.FreeGB)),
 			)
 			return "CloudVault Health Check", th.White.Render(d.Report.OverallStatus), lines

@@ -418,38 +418,79 @@ func (s *Storage) Search(startPath, query, mode string) ([]FileInfo, error) {
 	cleanRoot := filepath.Clean(s.rootDir)
 	query = strings.ToLower(query)
 
-	_ = filepath.Walk(fullStart, func(path string, info os.FileInfo, err error) error {
+	var (
+		cachedDir    string
+		cachedDirIDs *dirIDs
+	)
+	hasIndex := s.ix() != nil
+
+	_ = filepath.WalkDir(fullStart, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if filepath.Clean(path) == cleanRoot {
+		if path == cleanRoot {
 			return nil
 		}
-		if info.IsDir() && (info.Name() == ".trash" || info.Name() == ".cache") {
+		name := d.Name()
+		isDir := d.IsDir()
+		if isDir && (name == ".trash" || name == ".cache") {
 			return filepath.SkipDir
 		}
-		if s.IsOSJunk(info.Name()) {
-			if info.IsDir() {
+		if s.IsOSJunk(name) {
+			if isDir {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		name := strings.ToLower(info.Name())
-		if query != "" && !strings.Contains(name, query) {
+		if !isDir && isTempName(name) {
 			return nil
 		}
-		if mode == "file" && info.IsDir() {
+		// Match name and mode BEFORE calling d.Info() / stat.
+		if query != "" && !strings.Contains(strings.ToLower(name), query) {
 			return nil
 		}
-		if mode == "dir" && !info.IsDir() {
-			return nil
+		isSymlink := d.Type()&os.ModeSymlink != 0
+		if !isSymlink {
+			if mode == "file" && isDir {
+				return nil
+			}
+			if mode == "dir" && !isDir {
+				return nil
+			}
+		}
+
+		var info os.FileInfo
+		if isSymlink {
+			info, err = s.StatFull(path)
+			if err != nil {
+				return nil
+			}
+			if mode == "file" && info.IsDir() {
+				return nil
+			}
+			if mode == "dir" && !info.IsDir() {
+				return nil
+			}
+		} else {
+			info, err = d.Info()
+			if err != nil {
+				return nil
+			}
 		}
 
 		relPath := s.ToRelPath(path)
-		fi, err := s.GetFileInfo(relPath)
-		if err == nil {
-			matches = append(matches, fi)
+		fi := s.buildFileInfo(path, relPath, info, false)
+		if hasIndex {
+			parentDir := filepath.Dir(path)
+			if parentDir != cachedDir {
+				cachedDir = parentDir
+				cachedDirIDs = s.newDirIDs(parentDir)
+			}
+			if cachedDirIDs != nil {
+				fi.ID, fi.ParentID = cachedDirIDs.of(name, info, isSymlink)
+			}
 		}
+		matches = append(matches, fi)
 		return nil
 	})
 
