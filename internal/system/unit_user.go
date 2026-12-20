@@ -146,6 +146,23 @@ func UninstallUserService() {
 	_ = runUserSystemctl("reset-failed")
 }
 
+// UninstallSystemService stops, disables, and removes the system-wide systemd
+// unit without deleting user data, configuration, or the installed binary.
+func UninstallSystemService(out io.Writer) error {
+	_ = runPrivileged("systemctl", "stop", "cloudvault")
+	_ = runPrivileged("systemctl", "disable", "cloudvault")
+	if err := runPrivileged("rm", "-f", serviceUnitPath); err != nil {
+		return fmt.Errorf("removing %s: %w", serviceUnitPath, err)
+	}
+	_ = runPrivileged("rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service")
+	_ = runPrivileged("systemctl", "daemon-reload")
+	_ = runPrivileged("systemctl", "reset-failed")
+	if out != nil {
+		fmt.Fprintln(out, "CloudVault system service uninstalled.")
+	}
+	return nil
+}
+
 // Reload live-reloads the running CloudVault server configuration via SIGHUP
 // without dropping active HTTP connections, uploads, or media streams.
 func (Service) Reload(ctx context.Context) (string, error) {

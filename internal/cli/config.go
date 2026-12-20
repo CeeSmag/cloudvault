@@ -1,0 +1,226 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"cloudvault/internal/config"
+)
+
+func cmdConfig(_ context.Context, args []string, d Deps) int {
+	if len(args) == 0 {
+		fmt.Fprintln(d.Stderr, "Usage: cloudvault config <path|show|get|set> [...]")
+		return ExitUsage
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "path":
+		fmt.Fprintln(d.Stdout, d.ConfigPath())
+		return ExitOK
+	case "show":
+		return cmdConfigShow(rest, d)
+	case "get":
+		return cmdConfigGet(rest, d)
+	case "set":
+		return cmdConfigSet(rest, d)
+	default:
+		fmt.Fprintf(d.Stderr, "Unknown config subcommand %q (expected path, show, get, or set).\n", sub)
+		return ExitUsage
+	}
+}
+
+func redactedConfigMap(cfg *config.Config) map[string]any {
+	return map[string]any{
+		"master_password":     redactSecret(cfg.MasterPassword),
+		"listen_addr":         cfg.ListenAddr,
+		"storage_dir":         cfg.StorageDir,
+		"trash_dir":           cfg.TrashDir,
+		"storage_limit_mb":    cfg.StorageLimitMB,
+		"disk_reserve_mb":     cfg.DiskReserveMB,
+		"trash_ttl_days":      cfg.TrashTTLDays,
+		"debug":               cfg.Debug,
+		"tailscale_enabled":   cfg.TailscaleEnabled,
+		"tailscale_auth_key":  redactSecret(cfg.TailscaleAuthKey),
+		"tailscale_hostname":  cfg.TailscaleHostname,
+		"tailscale_https":     cfg.TailscaleHTTPS,
+		"ignore_os_junk":      cfg.IgnoreOSJunk,
+		"webapp_enabled":      cfg.WebappEnabled,
+		"hardware_accel":      cfg.HardwareAccel,
+		"upload_workers":      cfg.UploadWorkers,
+		"upload_workers_mode": cfg.UploadWorkersMode,
+		"rescan_minutes":      cfg.RescanMinutes,
+	}
+}
+
+func redactSecret(val string) string {
+	if val == "" {
+		return "<unset>"
+	}
+	return "<set>"
+}
+
+func cmdConfigShow(args []string, d Deps) int {
+	fs := newFlagSet("config show", d.Stderr)
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	m := redactedConfigMap(d.LoadConfig())
+	if *asJSON {
+		return writeJSON(d.Stdout, m)
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		fmt.Fprintf(d.Stdout, "%-20s %v\n", k+":", m[k])
+	}
+	return ExitOK
+}
+
+func cmdConfigGet(args []string, d Deps) int {
+	if len(args) != 1 {
+		fmt.Fprintln(d.Stderr, "Usage: cloudvault config get <key>")
+		return ExitUsage
+	}
+	m := redactedConfigMap(d.LoadConfig())
+	v, ok := m[args[0]]
+	if !ok {
+		fmt.Fprintf(d.Stderr, "Unknown config key %q.\n", args[0])
+		return ExitUsage
+	}
+	fmt.Fprintln(d.Stdout, v)
+	return ExitOK
+}
+
+func cmdConfigSet(args []string, d Deps) int {
+	if len(args) != 2 {
+		fmt.Fprintln(d.Stderr, "Usage: cloudvault config set <key> <value>")
+		return ExitUsage
+	}
+	key, val := args[0], args[1]
+	if key == "master_password" || key == "tailscale_auth_key" {
+		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard.\n", key)
+		return ExitUsage
+	}
+	mut, err := buildConfigMutator(key, val)
+	if err != nil {
+		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
+		return ExitUsage
+	}
+	if err := d.UpdateConfig(mut); err != nil {
+		fmt.Fprintf(d.Stderr, "Error saving config: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(d.Stdout, "Updated %s.\n", key)
+	return ExitOK
+}
+
+func buildConfigMutator(key, val string) (func(*config.Config), error) {
+	if mut, ok, err := buildStringMutator(key, val); ok {
+		return mut, err
+	}
+	if mut, ok, err := buildBoolMutator(key, val); ok {
+		return mut, err
+	}
+	if mut, ok, err := buildNumericMutator(key, val); ok {
+		return mut, err
+	}
+	return nil, fmt.Errorf("unknown config key %q", key)
+}
+
+func buildStringMutator(key, val string) (func(*config.Config), bool, error) {
+	switch key {
+	case "listen_addr":
+		return func(c *config.Config) { c.ListenAddr = val }, true, nil
+	case "storage_dir":
+		return func(c *config.Config) { c.StorageDir = val }, true, nil
+	case "trash_dir":
+		return func(c *config.Config) { c.TrashDir = val }, true, nil
+	case "tailscale_hostname":
+		return func(c *config.Config) { c.TailscaleHostname = val }, true, nil
+	case "hardware_accel":
+		return func(c *config.Config) { c.HardwareAccel = val }, true, nil
+	case "upload_workers_mode":
+		norm := strings.ToLower(strings.TrimSpace(val))
+		if norm != config.UploadWorkersModeAuto && norm != config.UploadWorkersModeManual {
+			return nil, true, fmt.Errorf("upload_workers_mode must be %q or %q", config.UploadWorkersModeAuto, config.UploadWorkersModeManual)
+		}
+		return func(c *config.Config) { c.UploadWorkersMode = norm }, true, nil
+	default:
+		return nil, false, nil
+	}
+}
+
+func buildBoolMutator(key, val string) (func(*config.Config), bool, error) {
+	switch key {
+	case "debug", "ignore_os_junk", "webapp_enabled", "tailscale_enabled", "tailscale_https":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return nil, true, fmt.Errorf("%s expects a boolean (true/false): %w", key, err)
+		}
+		return applyBoolKey(key, b), true, nil
+	default:
+		return nil, false, nil
+	}
+}
+
+func applyBoolKey(key string, b bool) func(*config.Config) {
+	return func(c *config.Config) {
+		switch key {
+		case "debug":
+			c.Debug = b
+		case "ignore_os_junk":
+			c.IgnoreOSJunk = b
+		case "webapp_enabled":
+			c.WebappEnabled = b
+		case "tailscale_enabled":
+			c.TailscaleEnabled = b
+		case "tailscale_https":
+			c.TailscaleHTTPS = b
+		}
+	}
+}
+
+func buildNumericMutator(key, val string) (func(*config.Config), bool, error) {
+	switch key {
+	case "storage_limit_mb":
+		n, err := parseNonNegInt64(key, val)
+		return func(c *config.Config) { c.StorageLimitMB = n }, true, err
+	case "disk_reserve_mb":
+		n, err := parseNonNegInt64(key, val)
+		return func(c *config.Config) { c.DiskReserveMB = n }, true, err
+	case "trash_ttl_days":
+		n, err := parseNonNegInt(key, val)
+		return func(c *config.Config) { c.TrashTTLDays = n }, true, err
+	case "upload_workers":
+		n, err := parseNonNegInt(key, val)
+		return func(c *config.Config) { c.UploadWorkers = n }, true, err
+	case "rescan_minutes":
+		n, err := parseNonNegInt(key, val)
+		return func(c *config.Config) { c.RescanMinutes = n }, true, err
+	default:
+		return nil, false, nil
+	}
+}
+
+func parseNonNegInt64(key, val string) (int64, error) {
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer", key)
+	}
+	return n, nil
+}
+
+func parseNonNegInt(key, val string) (int, error) {
+	n, err := strconv.Atoi(val)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer", key)
+	}
+	return n, nil
+}

@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"cloudvault/internal/auth"
+	"cloudvault/internal/cli"
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/addons"
@@ -50,15 +51,29 @@ type cliOptions struct {
 }
 
 func main() {
+	config.WarnLogger = func(format string, args ...any) {
+		diag.LogWarn("CONFIG", format, args...)
+	}
+
+	serveSubcommand := false
+	if len(os.Args) > 1 {
+		switch {
+		case os.Args[1] == "serve":
+			serveSubcommand = true
+			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+		case cli.IsSubcommand(os.Args[1]):
+			os.Exit(cli.Run(context.Background(), os.Args[1:], cli.DefaultDeps()))
+		}
+	}
+
 	opts := parseFlags()
+	if serveSubcommand {
+		opts.forceServer = true
+	}
 
 	if opts.showVersion {
 		fmt.Printf("cloudvault %s (%s)\n", config.Version, config.Commit)
 		return
-	}
-
-	config.WarnLogger = func(format string, args ...any) {
-		diag.LogWarn("CONFIG", format, args...)
 	}
 
 	cfg := config.LoadConfig()
