@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"cloudvault/internal/fsatomic"
 )
 
 const (
@@ -161,16 +163,7 @@ func (st *Store) syncDir(dir string) error {
 	if st.syncDirFn != nil {
 		return st.syncDirFn(dir)
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("opening directory for sync: %w", err)
-	}
-	err = f.Sync()
-	_ = f.Close() // read-only directory fd
-	if err != nil {
-		return fmt.Errorf("syncing directory: %w", err)
-	}
-	return nil
+	return fsatomic.SyncDir(dir)
 }
 
 func writeFile(path string, recs []record, syncDir func(string) error) (*os.File, int64, error) {

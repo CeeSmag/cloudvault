@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"cloudvault/internal/fsatomic"
 )
 
 var configMutex sync.Mutex
@@ -82,58 +84,14 @@ func StateDir() string {
 
 // SyncDir fsyncs a directory so renames inside it are durable across crashes.
 func SyncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
+	return fsatomic.SyncDir(dir)
 }
 
 // WriteFileAtomic writes data to path via a private temporary file in the same
 // directory, fsyncs the file, atomically renames it into place, and fsyncs the
 // parent directory. Parent directories are created with mode 0700 if missing.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()        // best-effort cleanup on write error
-		_ = os.Remove(tmpPath) // remove partial temp file
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath) // remove unclosed temp file
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath) // rename failed; remove temp file
-		return err
-	}
-	// Best effort: some virtual filesystems (e.g. FUSE/tmpfs variants) return EINVAL on dir fsync.
-	_ = SyncDir(dir)
-	return nil
+	return fsatomic.WriteFileAtomicMkdir(path, data, perm, 0o700)
 }
 
 // DefaultStorageDir is where a new install keeps its files: ~/VaultStorage.

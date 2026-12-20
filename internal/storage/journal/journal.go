@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"cloudvault/internal/fsatomic"
 )
 
 // Change operations carried by Event.Op.
@@ -379,16 +381,7 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 }
 
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("opening directory for sync: %w", err)
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, syscall.ENOTSUP) {
-		return fmt.Errorf("syncing directory: %w", syncErr)
-	}
-	return closeErr
+	return fsatomic.SyncDir(dir)
 }
 
 func lockFile(f *os.File) error {
