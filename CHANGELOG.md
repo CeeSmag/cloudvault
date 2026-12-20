@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Operational Subcommand CLI (`internal/cli`, `cmd/cloudvault`)**:
+  - Added script-friendly subcommands (`serve`, `status`, `start`, `stop`, `restart`, `reload`, `service`, `doctor`, `logs`, `tailscale`, `config`, `completion`, `install`, `version`, `help`) with `--json` output, POSIX exit codes (`0`/`1`/`2`), and automatic secret redaction in `config show`/`get` while keeping bare `cloudvault` as the interactive dashboard launcher and preserving all existing flags.
+- **Linux, XDG, FHS & Desktop Integration (`internal/config/xdg.go`, `internal/termstyle`, `internal/assets`, `internal/system/desktop_assets.go`, `docs/cloudvault.1`)**:
+  - Completed XDG Base Directory support (`XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`), `NO_COLOR` & TTY detection for ANSI output, embedded `cloudvault(1)` man page, SVG icon, `.desktop` entry, and Bash/Zsh/Fish shell completions automatically managed during install/uninstall, plus an Arch Linux `packaging/arch/PKGBUILD`.
+- **Stronger Systemd Integration & Unix Control Socket (`cmd/cloudvault/sdnotify.go`, `cmd/cloudvault/control_socket.go`, `internal/system/unit_user.go`, `internal/api/localapi`)**:
+  - Added `WatchdogSec=30s` with `WATCHDOG=1` heartbeats and live `STATUS=`, zero-drop `SIGHUP` live configuration reload (`ExecReload=/bin/kill -HUP $MAINPID`), additional Go-safe unit sandboxing directives, and opt-in rootless `systemd --user` service support (`--user`).
+  - Added a `0600` local Unix domain control socket at `$XDG_RUNTIME_DIR/cloudvault/control.sock` enforcing both `SO_PEERCRED` same-UID verification and HMAC Bearer tokens, with transparent loopback TCP fallback in `localapi`.
+
 ### Security
 - **P0 Auth, Storage, Media, OS & Web Hardening**:
   - Enforced strict canonical base64url decoding on session tokens (`base64.URLEncoding.Strict()`), bounded login JSON payloads with `http.MaxBytesReader`, capped Argon2id concurrency cleanly with context awareness, and hardened token revocation.

@@ -71,12 +71,30 @@ edits it; you rarely need to.
 Flags override the file:
 
 ```bash
-cloudvault --server --password "test-password" --addr 127.0.0.1:8080 --dir ~/VaultStorage
+cloudvault serve --password "test-password" --addr 127.0.0.1:8080 --dir ~/VaultStorage
 ```
 
-`--dashboard`, `--server`, `--tray`, `--install`, `--no-install`, `--password`, `--addr`, `--dir`,
+`--dashboard`, `--server` (or `serve`), `--tray`, `--install`, `--no-install`, `--password`, `--addr`, `--dir`,
 `--trash-dir`, `--storage-limit`, `--disk-reserve`, `--ignore-os-junk`, `--webapp`, `--debug`,
 `--logs` (also `--live-logs`, `--livedebug`, `--live-debug`; opens the dashboard on the live log).
+
+## Command-line interface & Linux integration
+
+In addition to the interactive dashboard (`cloudvault`), operational subcommands work cleanly over SSH, in scripts, and in CI (all honor `NO_COLOR`, TTY detection, and `--json` where applicable):
+
+```bash
+cloudvault status [--json]            # Service, endpoint, storage, and Tailscale status
+cloudvault start|stop|restart|reload  # Lifecycle control (reload sends SIGHUP with zero drops)
+cloudvault service install --user     # Opt-in rootless systemd --user unit (default: system unit)
+cloudvault doctor [--json]            # Live or offline storage, FFmpeg, and hardware diagnostics
+cloudvault logs [-n 50] [-f] [--json] # Inspect server logs or follow systemd journal
+cloudvault tailscale status|url|...   # Control embedded Tailscale remote access
+cloudvault config show|get|set|path   # Inspect or update config (secrets are always redacted)
+cloudvault completion bash|zsh|fish   # Print shell completions
+man cloudvault                        # Full cloudvault(1) manual page
+```
+
+Installing CloudVault automatically installs the `cloudvault(1)` man page, desktop entry, SVG icon, and Bash/Zsh/Fish completions into XDG user dirs (`~/.local/share/...`) or FHS system dirs (`/usr/local/share/...`). Local CLI and dashboard IPC uses a `0600` Unix domain socket (`$XDG_RUNTIME_DIR/cloudvault/control.sock`) with `SO_PEERCRED` UID verification and HMAC Bearer auth, falling back to loopback HTTP if unavailable. An Arch Linux `PKGBUILD` is provided in [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 
 ## Web app and API
 

@@ -38,10 +38,8 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
 
 ## Where things are
 
-- **Modes** (`cmd/cloudvault/`): no flags opens the dashboard (after the install prompt and the
-  first master password, `setup.go`); `--server` (or `--password`) runs the server, as the systemd
-  unit does; `--tray`; `--install`. Flags override `~/.config/couldvault-config.json` (the "could"
-  spelling is the real name), where the password is an Argon2id hash.
+- **Modes & CLI** (`cmd/cloudvault/`, `internal/cli/`): no args opens the dashboard (after the install prompt and the first master password, `setup.go`); `serve` / `--server` (or `--password`) runs the server with systemd `sd_notify` (`READY=1`, `WATCHDOG=1`, `RELOADING=1`, `STATUS=`), `SIGHUP` live config reload, and a `0600` `$XDG_RUNTIME_DIR/cloudvault/control.sock` Unix control socket (`SO_PEERCRED` + HMAC Bearer); `--tray`; `--install`; and operational subcommands (`status`, `start`, `stop`, `restart`, `reload`, `service`, `doctor`, `logs`, `tailscale`, `config`, `completion`, `install`, `version`, `help`). Flags override `~/.config/couldvault-config.json` (the "could" spelling is the real name), where the password is an Argon2id hash.
+- **Linux Assets & Term Style** (`internal/assets/`, `internal/termstyle/`, `internal/config/xdg.go`): embeds `cloudvault(1)` (`docs/cloudvault.1`), `cloudvault.svg`, `.desktop` entry, and Bash/Zsh/Fish completions; honors `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`, and `NO_COLOR`. Systemd supports both system-wide `/etc/systemd/system/cloudvault.service` (default) and rootless `--user` units.
 - **API** (`internal/api`, contract in `docs/client-api.md`; `ping_features_test.go` keeps its
   feature table in step with the code): `/api/fs/*` and `/files/*` need a session and resolve every
   path through `os.Root`; `/api/system/*` answers only authenticated requests from this machine

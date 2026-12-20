@@ -1,0 +1,119 @@
+# Maintainer: CloudVault Maintainers
+# shellcheck shell=bash disable=SC2034,SC2154
+
+pkgname=cloudvault
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Self-hosted personal cloud storage and web file manager in a single Go binary'
+arch=('x86_64' 'aarch64')
+url='https://github.com/CeeSmag/cloudvault'
+license=('MIT')
+depends=('glibc')
+makedepends=('go' 'nodejs' 'npm' 'git')
+optdepends=(
+    'ffmpeg: on-the-fly video transcoding and thumbnails'
+    'ufw: optional firewall integration from the terminal dashboard'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "${srcdir}/${pkgname}-${pkgver}" || return 1
+    export GOPATH="${srcdir}/go"
+    go mod download
+    cd web || return 1
+    npm ci --no-audit --no-fund
+}
+
+build() {
+    cd "${srcdir}/${pkgname}-${pkgver}" || return 1
+
+    (
+        cd web || exit 1
+        npm run build
+    )
+
+    export CGO_CPPFLAGS="${CPPFLAGS:-}"
+    export CGO_CFLAGS="${CFLAGS:-}"
+    export CGO_CXXFLAGS="${CXXFLAGS:-}"
+    export CGO_LDFLAGS="${LDFLAGS:-}"
+    export GOPATH="${srcdir}/go"
+    export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+
+    go build \
+        -ldflags="-s -w -X cloudvault/internal/config.Version=${pkgver} -X cloudvault/internal/config.Commit=arch-${pkgrel}" \
+        -o cloudvault \
+        ./cmd/cloudvault
+}
+
+check() {
+    cd "${srcdir}/${pkgname}-${pkgver}" || return 1
+    export GOPATH="${srcdir}/go"
+    go test ./internal/config ./internal/assets ./internal/termstyle ./internal/cli
+}
+
+package() {
+    cd "${srcdir}/${pkgname}-${pkgver}" || return 1
+
+    install -Dm755 cloudvault "${pkgdir}/usr/bin/cloudvault"
+    install -Dm644 docs/cloudvault.1 "${pkgdir}/usr/share/man/man1/cloudvault.1"
+    install -Dm644 internal/assets/cloudvault.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/cloudvault.svg"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+    install -dm755 "${pkgdir}/usr/share/applications"
+    cat >"${pkgdir}/usr/share/applications/cloudvault.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=CloudVault
+GenericName=Personal Cloud Storage
+Comment=Self-hosted private cloud storage and media server dashboard
+Exec=/usr/bin/cloudvault
+Icon=cloudvault
+Terminal=true
+Categories=Network;FileTransfer;Utility;System;
+Keywords=cloud;storage;files;media;tailscale;
+EOF
+    chmod 644 "${pkgdir}/usr/share/applications/cloudvault.desktop"
+
+    install -dm755 \
+        "${pkgdir}/usr/share/bash-completion/completions" \
+        "${pkgdir}/usr/share/zsh/site-functions" \
+        "${pkgdir}/usr/share/fish/vendor_completions.d"
+    ./cloudvault completion bash >"${pkgdir}/usr/share/bash-completion/completions/cloudvault"
+    ./cloudvault completion zsh >"${pkgdir}/usr/share/zsh/site-functions/_cloudvault"
+    ./cloudvault completion fish >"${pkgdir}/usr/share/fish/vendor_completions.d/cloudvault.fish"
+    chmod 644 \
+        "${pkgdir}/usr/share/bash-completion/completions/cloudvault" \
+        "${pkgdir}/usr/share/zsh/site-functions/_cloudvault" \
+        "${pkgdir}/usr/share/fish/vendor_completions.d/cloudvault.fish"
+
+    install -dm755 "${pkgdir}/usr/lib/systemd/user"
+    cat >"${pkgdir}/usr/lib/systemd/user/cloudvault.service" <<'EOF'
+[Unit]
+Description=CloudVault Personal Cloud Storage & File Manager (User)
+Documentation=man:cloudvault(1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/cloudvault --server --no-install
+ExecReload=/bin/kill -HUP $MAINPID
+WatchdogSec=30s
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target
+EOF
+    chmod 644 "${pkgdir}/usr/lib/systemd/user/cloudvault.service"
+}
