@@ -48,45 +48,98 @@ func runServer(cfg *config.Config) int {
 		tsMgr        *tailscale.Manager
 	)
 
-	// Deterministic resource teardown: runs both on normal shutdown and if any
-	// startup step (auth init, API init, TCP bind) fails, so the journal, index,
-	// idempotency flock, and HLS workers never exit dirty.
 	cleanupResources := func() {
 		cleanOnce.Do(func() {
-			store.WakeJournalWaiters()
-			if tsMgr != nil {
-				tsMgr.Stop()
-			}
-			close(stopCleaners)
-			wg.Wait()
-			if server != nil {
-				server.CloseMedia()
-				if err := server.CloseIdempotency(); err != nil {
-					diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
-				}
-			}
-			if err := store.CloseIndex(); err != nil {
-				diag.LogWarn("SYSTEM", "Item index was not closed cleanly: %v", err)
-			}
-			if err := store.CloseJournal(); err != nil {
-				diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
-			}
-			if err := store.Close(); err != nil {
-				diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
-			}
+			teardownServerResources(store, server, tsMgr, stopCleaners, &wg)
 		})
 	}
 	defer cleanupResources()
 
 	startStorageWorkers(ctx, &wg, store, cfg, stopCleaners)
 
-	authMgr := auth.NewManager()
-	if err := authMgr.Init(); err != nil {
-		log.Printf("Failed to initialize auth manager: %v", err)
+	server, tsMgr, err = buildServerRuntime(cfg, store)
+	if err != nil {
+		log.Printf("%v", err)
 		return 1
 	}
 
-	tsMgr = newTailscaleManager()
+	handler := server.Routes()
+	ln, err := listenTCPWithKeepAlive(cfg.ListenAddr, 15*time.Second)
+	if err != nil {
+		log.Printf("Server failed to bind %s: %v", cfg.ListenAddr, err)
+		return 1
+	}
+
+	logServerStartupBanner(cfg, store, ttlDays)
+	startEmbeddedTailscale(tsMgr, handler, cfg)
+
+	httpServer := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	var restarting atomic.Bool
+	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
+	shutdownDone := watchServerShutdown(runCtx, httpServer, func() {
+		store.WakeJournalWaiters()
+		if tsMgr != nil {
+			tsMgr.Stop()
+		}
+	}, cleanupResources)
+
+	sdNotify(sdNotifyReady)
+
+	serveErr := httpServer.Serve(ln)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		log.Printf("Server terminated: %v", serveErr)
+		cancelRun()
+		<-shutdownDone
+		return 1
+	}
+
+	<-shutdownDone
+	if restarting.Load() {
+		diag.LogInfo("SYSTEM", "Restarting: systemd starts CloudVault again")
+		return restartExitCode
+	}
+	return 0
+}
+
+func teardownServerResources(store *storage.Storage, server *api.Server, tsMgr *tailscale.Manager, stopCleaners chan struct{}, wg *sync.WaitGroup) {
+	store.WakeJournalWaiters()
+	if tsMgr != nil {
+		tsMgr.Stop()
+	}
+	close(stopCleaners)
+	wg.Wait()
+	if server != nil {
+		server.CloseMedia()
+		if err := server.CloseIdempotency(); err != nil {
+			diag.LogWarn("SYSTEM", "Idempotency answers were not saved cleanly: %v", err)
+		}
+	}
+	if err := store.CloseIndex(); err != nil {
+		diag.LogWarn("SYSTEM", "Item index was not closed cleanly: %v", err)
+	}
+	if err := store.CloseJournal(); err != nil {
+		diag.LogWarn("SYSTEM", "Change journal was not closed cleanly: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		diag.LogWarn("SYSTEM", "Storage root handle was not closed cleanly: %v", err)
+	}
+}
+
+func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server, *tailscale.Manager, error) {
+	authMgr := auth.NewManager()
+	if err := authMgr.Init(); err != nil {
+		return nil, nil, fmt.Errorf("failed to initialize auth manager: %w", err)
+	}
+	tsMgr := newTailscaleManager()
 
 	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
 		profile := system.EvaluateSystem(cfg.StorageDir)
@@ -107,7 +160,7 @@ func runServer(cfg *config.Config) int {
 		},
 	})
 
-	server, err = api.NewServer(api.ServerOptions{
+	server, err := api.NewServer(api.ServerOptions{
 		Storage:     store,
 		AuthManager: authMgr,
 		Tailscale:   tsMgr,
@@ -121,68 +174,20 @@ func runServer(cfg *config.Config) int {
 		OnUpdateConfig: config.Update,
 	})
 	if err != nil {
-		log.Printf("Failed to initialize API server: %v", err)
-		return 1
+		return nil, nil, fmt.Errorf("failed to initialize API server: %w", err)
 	}
+	return server, tsMgr, nil
+}
 
-	handler := server.Routes()
-
-	ln, err := listenTCPWithKeepAlive(cfg.ListenAddr, 15*time.Second)
-	if err != nil {
-		log.Printf("Server failed to bind %s: %v", cfg.ListenAddr, err)
-		return 1
+func startEmbeddedTailscale(tsMgr *tailscale.Manager, handler http.Handler, cfg *config.Config) {
+	if tsMgr == nil || !cfg.TailscaleEnabled {
+		return
 	}
-
-	logServerStartupBanner(cfg, store, ttlDays)
-
-	if tsMgr != nil && cfg.TailscaleEnabled {
-		if err := tsMgr.Start(handler, cfg, false); err != nil {
-			diag.LogWarn("TSNET", "Could not start embedded Tailscale: %v", err)
-		} else {
-			diag.LogInfo("TSNET", "Embedded Tailscale initialized (Hostname: '%s', HTTPS: %v)", cfg.TailscaleHostname, cfg.TailscaleHTTPS)
-		}
+	if err := tsMgr.Start(handler, cfg, false); err != nil {
+		diag.LogWarn("TSNET", "Could not start embedded Tailscale: %v", err)
+		return
 	}
-
-	httpServer := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		// No WriteTimeout: it would cut GET /api/fs/changes?wait=30 long-polls
-		// and big downloads and uploads.
-	}
-
-	runCtx, cancelRun := context.WithCancel(ctx)
-	defer cancelRun()
-
-	var restarting atomic.Bool
-	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
-	shutdownDone := watchServerShutdown(runCtx, httpServer, func() {
-		// Wake parked /api/fs/changes long-polls and stop Tailscale listeners
-		// BEFORE httpServer.Shutdown drains connections, so shutdown never stalls.
-		store.WakeJournalWaiters()
-		if tsMgr != nil {
-			tsMgr.Stop()
-		}
-	}, cleanupResources)
-
-	// Notify systemd (Type=notify) now that the TCP socket is bound and listening.
-	sdNotify(sdNotifyReady)
-
-	serveErr := httpServer.Serve(ln)
-	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-		log.Printf("Server terminated: %v", serveErr)
-		cancelRun()
-		<-shutdownDone
-		return 1
-	}
-
-	<-shutdownDone
-	if restarting.Load() {
-		diag.LogInfo("SYSTEM", "Restarting: systemd starts CloudVault again")
-		return restartExitCode
-	}
-	return 0
+	diag.LogInfo("TSNET", "Embedded Tailscale initialized (Hostname: '%s', HTTPS: %v)", cfg.TailscaleHostname, cfg.TailscaleHTTPS)
 }
 
 func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {

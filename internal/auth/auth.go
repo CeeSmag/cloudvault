@@ -254,39 +254,42 @@ func (m *Manager) RecordFailedLogin(ip string) {
 	now := time.Now()
 	cutoff := now.Add(-loginWindowDur)
 	if len(m.failedLogins) >= maxTrackedIPs || now.Sub(m.lastLoginPrune) >= pruneInterval {
-		m.lastLoginPrune = now
-		for k, attempts := range m.failedLogins {
-			valid := attempts[:0]
-			for _, t := range attempts {
-				if t.After(cutoff) {
-					valid = append(valid, t)
-				}
-			}
-			if len(valid) == 0 {
-				delete(m.failedLogins, k)
-			} else {
-				m.failedLogins[k] = valid
-			}
+		m.pruneFailedLoginsLocked(ip, now, cutoff)
+	}
+	m.failedLogins[ip] = append(filterTimesAfter(m.failedLogins[ip], cutoff), now)
+}
+
+func (m *Manager) pruneFailedLoginsLocked(keepIP string, now, cutoff time.Time) {
+	m.lastLoginPrune = now
+	for k, attempts := range m.failedLogins {
+		valid := filterTimesAfter(attempts, cutoff)
+		if len(valid) == 0 {
+			delete(m.failedLogins, k)
+		} else {
+			m.failedLogins[k] = valid
 		}
-		if len(m.failedLogins) >= maxTrackedIPs {
-			for k := range m.failedLogins {
-				if k != ip {
-					delete(m.failedLogins, k)
-					if len(m.failedLogins) < maxTrackedIPs {
-						break
-					}
-				}
+	}
+	if len(m.failedLogins) < maxTrackedIPs {
+		return
+	}
+	for k := range m.failedLogins {
+		if k != keepIP {
+			delete(m.failedLogins, k)
+			if len(m.failedLogins) < maxTrackedIPs {
+				break
 			}
 		}
 	}
-	attempts := m.failedLogins[ip]
+}
+
+func filterTimesAfter(attempts []time.Time, cutoff time.Time) []time.Time {
 	valid := attempts[:0]
 	for _, t := range attempts {
 		if t.After(cutoff) {
 			valid = append(valid, t)
 		}
 	}
-	m.failedLogins[ip] = append(valid, now)
+	return valid
 }
 
 var strictBase64URL = base64.URLEncoding.Strict()
@@ -323,42 +326,60 @@ func LooksLikeSessionToken(raw string) bool {
 
 // RecordFailedCredentialLogin records a failed login attempt for ip, deduplicating bursts of identical invalid tokens.
 func (m *Manager) RecordFailedCredentialLogin(ip, cred string) {
-	var buf [256]byte
-	if cred != "" {
-		if raw, ok := decodeTokenStrict(cred, buf[:]); ok {
-			payload, _, hasPipe := bytes.Cut(raw, []byte{'|'})
-			if hasPipe && bytes.HasPrefix(payload, []byte("session:")) {
-				h := sha256.Sum256(raw)
-				now := time.Now()
-				m.failedTokensMu.Lock()
-				last, seen := m.failedTokens[h]
-				if seen && now.Sub(last) < loginWindowDur {
-					m.failedTokensMu.Unlock()
-					return
-				}
-				if len(m.failedTokens) >= maxTrackedTokens || now.Sub(m.lastTokenPrune) >= pruneInterval {
-					m.lastTokenPrune = now
-					cutoff := now.Add(-loginWindowDur)
-					for k, t := range m.failedTokens {
-						if t.Before(cutoff) {
-							delete(m.failedTokens, k)
-						}
-					}
-					if len(m.failedTokens) >= maxTrackedTokens {
-						for k := range m.failedTokens {
-							delete(m.failedTokens, k)
-							if len(m.failedTokens) < maxTrackedTokens {
-								break
-							}
-						}
-					}
-				}
-				m.failedTokens[h] = now
-				m.failedTokensMu.Unlock()
-			}
-		}
+	if hash, ok := invalidSessionTokenHash(cred); ok && m.isDuplicateFailedToken(hash) {
+		return
 	}
 	m.RecordFailedLogin(ip)
+}
+
+func invalidSessionTokenHash(cred string) ([32]byte, bool) {
+	var zero [32]byte
+	if cred == "" {
+		return zero, false
+	}
+	var buf [256]byte
+	raw, ok := decodeTokenStrict(cred, buf[:])
+	if !ok {
+		return zero, false
+	}
+	payload, _, hasPipe := bytes.Cut(raw, []byte{'|'})
+	if !hasPipe || !bytes.HasPrefix(payload, []byte("session:")) {
+		return zero, false
+	}
+	return sha256.Sum256(raw), true
+}
+
+func (m *Manager) isDuplicateFailedToken(h [32]byte) bool {
+	now := time.Now()
+	m.failedTokensMu.Lock()
+	defer m.failedTokensMu.Unlock()
+	if last, seen := m.failedTokens[h]; seen && now.Sub(last) < loginWindowDur {
+		return true
+	}
+	if len(m.failedTokens) >= maxTrackedTokens || now.Sub(m.lastTokenPrune) >= pruneInterval {
+		m.pruneFailedTokensLocked(now)
+	}
+	m.failedTokens[h] = now
+	return false
+}
+
+func (m *Manager) pruneFailedTokensLocked(now time.Time) {
+	m.lastTokenPrune = now
+	cutoff := now.Add(-loginWindowDur)
+	for k, t := range m.failedTokens {
+		if t.Before(cutoff) {
+			delete(m.failedTokens, k)
+		}
+	}
+	if len(m.failedTokens) < maxTrackedTokens {
+		return
+	}
+	for k := range m.failedTokens {
+		delete(m.failedTokens, k)
+		if len(m.failedTokens) < maxTrackedTokens {
+			break
+		}
+	}
 }
 
 // ResetFailedLogins clears the failed logins map (for testing).

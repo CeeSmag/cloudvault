@@ -89,9 +89,13 @@ func evaluateCPU(p *SystemProfile) {
 			}
 		}
 		if strings.HasPrefix(line, "flags") || strings.HasPrefix(line, "Features") {
-			lower := strings.ToLower(line)
-			if strings.Contains(lower, "sha_ni") || strings.Contains(lower, "sha2") || strings.Contains(lower, "sha1") || strings.Contains(lower, "aes") {
-				p.HasHardwareSHA = true
+			if _, rest, ok := strings.Cut(line, ":"); ok {
+				for _, tok := range strings.Fields(strings.ToLower(rest)) {
+					switch tok {
+					case "sha_ni", "sha2", "sha256", "sha512", "sha1":
+						p.HasHardwareSHA = true
+					}
+				}
 			}
 		}
 	}
@@ -179,56 +183,47 @@ func evaluateNetwork(p *SystemProfile) {
 	}
 
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if !isActivePhysicalInterface(ifc) || !interfaceHasRoutableIPv4(ifc) {
 			continue
 		}
-		name := ifc.Name
-		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") ||
-			strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "lxc") {
-			continue
-		}
-
-		addrs, _ := ifc.Addrs()
-		hasIP := false
-		for _, a := range addrs {
-			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil && !ipNet.IP.IsLoopback() && !ipNet.IP.IsLinkLocalUnicast() {
-				hasIP = true
-				break
-			}
-		}
-		if !hasIP {
-			continue
-		}
-
-		p.NetworkInterface = name
-		wirelessPath := filepath.Join("/sys/class/net", name, "wireless")
-		if _, err := os.Stat(wirelessPath); err == nil {
-			p.NetworkType = NetworkTypeWiFi
-			p.NetworkDesc = fmt.Sprintf("Wi-Fi Wireless (%s)", name)
-			return
-		}
-
-		speedPath := filepath.Join("/sys/class/net", name, "speed")
-		if speedBytes, err := os.ReadFile(speedPath); err == nil {
-			if sp, err := strconv.Atoi(strings.TrimSpace(string(speedBytes))); err == nil && sp > 0 {
-				p.NetworkSpeedMbps = sp
-				p.NetworkType = NetworkTypeEthernet
-				if sp >= 1000 {
-					p.NetworkDesc = fmt.Sprintf("Gigabit+ Ethernet (%d Mbps, %s)", sp, name)
-				} else {
-					p.NetworkDesc = fmt.Sprintf("Ethernet (%d Mbps, %s)", sp, name)
-				}
-				return
-			}
-		}
-
-		p.NetworkType = NetworkTypeEthernet
-		p.NetworkDesc = fmt.Sprintf("Ethernet (%s)", name)
+		classifyInterface(p, ifc.Name)
 		return
 	}
 
 	p.NetworkType = NetworkTypeUnknown
 	p.NetworkDesc = "Standard Network"
+}
+
+func interfaceHasRoutableIPv4(ifc net.Interface) bool {
+	addrs, _ := ifc.Addrs()
+	for _, a := range addrs {
+		if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil && !ipNet.IP.IsLoopback() && !ipNet.IP.IsLinkLocalUnicast() {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyInterface(p *SystemProfile, name string) {
+	p.NetworkInterface = name
+	if _, err := os.Stat(filepath.Join("/sys/class/net", name, "wireless")); err == nil {
+		p.NetworkType = NetworkTypeWiFi
+		p.NetworkDesc = fmt.Sprintf("Wi-Fi Wireless (%s)", name)
+		return
+	}
+	p.NetworkType = NetworkTypeEthernet
+	if speedBytes, err := os.ReadFile(filepath.Join("/sys/class/net", name, "speed")); err == nil {
+		if sp, err := strconv.Atoi(strings.TrimSpace(string(speedBytes))); err == nil && sp > 0 {
+			p.NetworkSpeedMbps = sp
+			if sp >= 1000 {
+				p.NetworkDesc = fmt.Sprintf("Gigabit+ Ethernet (%d Mbps, %s)", sp, name)
+				return
+			}
+			p.NetworkDesc = fmt.Sprintf("Ethernet (%d Mbps, %s)", sp, name)
+			return
+		}
+	}
+	p.NetworkDesc = fmt.Sprintf("Ethernet (%s)", name)
 }
 
 func calculateTuning(p *SystemProfile) {

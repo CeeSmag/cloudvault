@@ -284,35 +284,38 @@ func parseFFProbeJSON(out []byte, ext string, isFastStart bool) (VideoMetadata, 
 		switch s.CodecType {
 		case "video":
 			if meta.VideoCodec == "" {
-				meta.VideoCodec = s.CodecName
-				meta.VideoProfile = s.Profile
-				meta.PixFmt = s.PixFmt
-				meta.Width = s.Width
-				meta.Height = s.Height
+				meta.VideoCodec, meta.VideoProfile, meta.PixFmt = s.CodecName, s.Profile, s.PixFmt
+				meta.Width, meta.Height = s.Width, s.Height
 			}
 		case "audio":
 			if meta.AudioCodec == "" {
 				meta.AudioCodec = s.CodecName
 			}
 		case "subtitle":
-			idx := subOrdinal
-			subOrdinal++
-			if IsTextSubtitleCodec(s.CodecName) {
-				var lang, title string
-				if s.Tags != nil {
-					lang = s.Tags["language"]
-					title = s.Tags["title"]
-				}
-				meta.Subtitles = append(meta.Subtitles, SubtitleTrack{
-					Index:    idx,
-					Codec:    s.CodecName,
-					Language: lang,
-					Title:    title,
-				})
+			if sub, ok := parseSubtitleStream(subOrdinal, s.CodecName, s.Tags); ok {
+				meta.Subtitles = append(meta.Subtitles, sub)
 			}
+			subOrdinal++
 		}
 	}
 
+	classifyPlaybackSupport(&meta, ext)
+	return meta, nil
+}
+
+func parseSubtitleStream(idx int, codec string, tags map[string]string) (SubtitleTrack, bool) {
+	if !IsTextSubtitleCodec(codec) {
+		return SubtitleTrack{}, false
+	}
+	return SubtitleTrack{
+		Index:    idx,
+		Codec:    codec,
+		Language: tags["language"],
+		Title:    tags["title"],
+	}, true
+}
+
+func classifyPlaybackSupport(meta *VideoMetadata, ext string) {
 	is8BitH264 := meta.VideoCodec == "h264" &&
 		(meta.PixFmt == "" || meta.PixFmt == "yuv420p" || meta.PixFmt == "yuvj420p") &&
 		!strings.Contains(strings.ToLower(meta.VideoProfile), "10")
@@ -320,17 +323,15 @@ func parseFFProbeJSON(out []byte, ext string, isFastStart bool) (VideoMetadata, 
 
 	isUniversalMP4 := ext == ".mp4" || ext == ".m4v"
 	isUniversalAudio := meta.AudioCodec == "aac" || meta.AudioCodec == "mp3" || meta.AudioCodec == ""
-
 	if isUniversalMP4 && is8BitH264 && isUniversalAudio && meta.IsFastStart {
 		meta.CanDirectPlay = true
 		meta.NeedsStream = false
 		meta.Recommended = "direct"
-	} else {
-		meta.CanDirectPlay = false
-		meta.NeedsStream = true
-		meta.Recommended = "stream"
+		return
 	}
-	return meta, nil
+	meta.CanDirectPlay = false
+	meta.NeedsStream = true
+	meta.Recommended = "stream"
 }
 
 // ExtractSubtitles extracts embedded subtitle stream trackIdx as WebVTT bytes.

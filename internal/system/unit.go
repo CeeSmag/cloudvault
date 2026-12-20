@@ -68,18 +68,10 @@ func listServerPIDs(procRoot string, self int, wantUID uint32) []int {
 // installUnit writes the cloudvault unit (running the installed copy),
 // reloads systemd and adds the tray to the user's login.
 func installUnit(cfg config.Config, run func(...string) error, out io.Writer) error {
-	currentUser, err := user.Current()
+	currentUser, err := resolveTargetUser()
 	if err != nil {
-		return fmt.Errorf("unable to detect current user: %w", err)
+		return err
 	}
-	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
-			currentUser = u
-		}
-	}
-
-	// The service runs the fixed installed copy, never a build inside a
-	// project or download folder that may move.
 	if _, err := SyncInstalledBinary(CurrentExecutable()); err != nil {
 		fmt.Fprintf(out, "%sWarning: %v%s\n", ansiYellow, err, ansiReset)
 	}
@@ -87,11 +79,40 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 	if realExe == "" {
 		return errors.New("unable to detect the executable path")
 	}
-	// The tray entry belongs to the invoking user ($HOME, or SUDO_USER's home under sudo).
+
+	if err := config.SaveConfig(&cfg); err != nil {
+		return fmt.Errorf("could not save the config file: %w", err)
+	}
+	chownUnderSudo(currentUser, config.ConfigFilePath(), realExe)
+
+	unit := ServiceUnit(buildServiceUnitParams(currentUser, realExe))
+	tmpFile, err := writeTempServiceUnit(unit)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmpFile) }()
+
 	userHome := config.GetUserHome()
 	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
 		userHome = currentUser.HomeDir
 	}
+	return finalizeUnitInstall(tmpFile, userHome, realExe, currentUser, run, out)
+}
+
+func resolveTargetUser() (*user.User, error) {
+	currentUser, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("unable to detect current user: %w", err)
+	}
+	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
+		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
+			return u, nil
+		}
+	}
+	return currentUser, nil
+}
+
+func buildServiceUnitParams(currentUser *user.User, realExe string) ServiceUnitParams {
 	workDir := currentUser.HomeDir
 	if workDir == "" {
 		workDir = config.GetUserHome()
@@ -109,54 +130,58 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 			xdgCfg = filepath.Clean(raw)
 		}
 	}
-
-	// The config file must exist in the user's config dir before the service starts.
-	if err := config.SaveConfig(&cfg); err != nil {
-		return fmt.Errorf("could not save the config file: %w", err)
-	}
-	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
-		uid, uErr := strconv.Atoi(currentUser.Uid)
-		gid, gErr := strconv.Atoi(currentUser.Gid)
-		if uErr == nil && gErr == nil {
-			_ = os.Chown(config.ConfigFilePath(), uid, gid) // best effort: preserve SUDO_USER ownership
-			_ = os.Chown(realExe, uid, gid)
-		}
-	}
-
-	unit := ServiceUnit(ServiceUnitParams{
+	return ServiceUnitParams{
 		User:          currentUser.Username,
 		Group:         groupName,
 		WorkDir:       workDir,
 		Home:          currentUser.HomeDir,
 		XDGConfigHome: xdgCfg,
 		Executable:    realExe,
-	})
+	}
+}
 
-	// A private 0600 temporary file; `install -m 0644` atomically applies target permissions.
+func chownUnderSudo(currentUser *user.User, paths ...string) {
+	if os.Geteuid() != 0 || os.Getenv("SUDO_USER") == "" {
+		return
+	}
+	uid, uErr := strconv.Atoi(currentUser.Uid)
+	gid, gErr := strconv.Atoi(currentUser.Gid)
+	if uErr != nil || gErr != nil {
+		return
+	}
+	for _, p := range paths {
+		_ = os.Chown(p, uid, gid) // best effort: preserve SUDO_USER ownership
+	}
+}
+
+func writeTempServiceUnit(unit string) (string, error) {
 	tmp, err := os.CreateTemp("", "cloudvault-*.service")
 	if err != nil {
-		return fmt.Errorf("writing the temporary service file: %w", err)
+		return "", fmt.Errorf("writing the temporary service file: %w", err)
 	}
 	tmpFile := tmp.Name()
-	defer func() {
-		// Best effort: remove temporary unit file after installation.
+	cleanup := func(msg string, err error) (string, error) {
+		_ = tmp.Close()
 		_ = os.Remove(tmpFile)
-	}()
+		return "", fmt.Errorf(msg+": %w", err)
+	}
 	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close() // best-effort close on chmod error
-		return fmt.Errorf("setting permissions on temporary service file: %w", err)
+		return cleanup("setting permissions on temporary service file", err)
 	}
 	if _, err := tmp.WriteString(unit); err != nil {
-		_ = tmp.Close() // best-effort close on write error
-		return fmt.Errorf("writing the temporary service file: %w", err)
+		return cleanup("writing the temporary service file", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close() // best-effort close on sync error
-		return fmt.Errorf("syncing the temporary service file: %w", err)
+		return cleanup("syncing the temporary service file", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("writing the temporary service file: %w", err)
+		_ = os.Remove(tmpFile)
+		return "", fmt.Errorf("writing the temporary service file: %w", err)
 	}
+	return tmpFile, nil
+}
+
+func finalizeUnitInstall(tmpFile, userHome, realExe string, currentUser *user.User, run func(...string) error, out io.Writer) error {
 
 	fmt.Fprintf(out, "Configuring systemd service for user '%s' (UID %s)...\n", currentUser.Username, currentUser.Uid)
 	if err := run("install", "-m", "0644", tmpFile, serviceUnitPath); err != nil {

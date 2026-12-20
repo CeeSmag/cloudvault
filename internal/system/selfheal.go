@@ -291,82 +291,13 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		fmt.Fprintf(out, "%s✓ Installed this version of CloudVault to %s%s\n", ansiGreen, installed, ansiReset)
 	}
 	if _, err := os.Stat(installed); err != nil {
-		// Nothing usable to point the service at; leave it alone.
 		return append(problems, fmt.Errorf("no installed copy at %s", installed))
 	}
 
-	// The service unit must run the installed copy and be world-readable (0644).
-	// A unit that belongs to another home (or user) is someone else's installation: leave it alone.
-	unit, unitErr := os.ReadFile(serviceUnitPath)
-	if errors.Is(unitErr, os.ErrPermission) {
-		// Restore 0644 read permissions first without overwriting the unit, so
-		// UnitBelongsToHome can still verify ownership before any rewrite.
-		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): restoring 0644 permissions%s\n", ansiYellow, ansiReset)
-		if err := run("chmod", "0644", serviceUnitPath); err != nil {
-			problems = append(problems, fmt.Errorf("could not repair the service permissions: %w", err))
-		} else {
-			unit, unitErr = os.ReadFile(serviceUnitPath)
-		}
-	}
-	if unitErr == nil && UnitBelongsToHome(string(unit), home) {
-		exe := UnitExecStart(string(unit))
-		if exe != installed || UnitNeedsUpgrade(string(unit)) {
-			if exe != installed {
-				reason := "an old location"
-				if _, err := os.Stat(exe); err != nil {
-					reason = "a missing file"
-				}
-				fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): updating it%s\n", ansiYellow, exe, reason, ansiReset)
-			} else {
-				fmt.Fprintf(out, "%sUpdating the CloudVault systemd service unit (Type=notify & hardening)...%s\n", ansiYellow, ansiReset)
-			}
-			if err := installUnit(cfg, run, out); err != nil {
-				problems = append(problems, fmt.Errorf("could not update the service: %w", err))
-			} else {
-				fmt.Fprintf(out, "%s✓ The service now runs %s%s\n", ansiGreen, installed, ansiReset)
-			}
-		}
-		// A service that failed to start (e.g. start-limit-hit) refuses new
-		// starts until its failed state is cleared.
-		if systemctlQuery("is-failed") {
-			if err := run("systemctl", "reset-failed", "cloudvault"); err != nil {
-				problems = append(problems, fmt.Errorf("could not clear the service's failed state: %w", err))
-			} else {
-				fmt.Fprintf(out, "%s✓ Cleared the service's failed state%s\n", ansiGreen, ansiReset)
-			}
-		}
-	}
+	problems = append(problems, repairServiceUnit(cfg, home, installed, run, out)...)
+	problems = append(problems, repairBrokenCommandLinks(home, installed, run, out)...)
+	problems = append(problems, repairTrayAutostart(home, installed, out)...)
 
-	// `cloudvault` command links: re-point only broken ones (a working link to
-	// a newer build is how updates get installed).
-	for _, link := range []string{systemCommandLink, filepath.Join(home, ".local", "bin", "cloudvault")} {
-		fi, err := os.Lstat(link)
-		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		if _, err := os.Stat(link); err == nil {
-			continue // the link works
-		}
-		if err := relink(run, link, installed); err != nil {
-			problems = append(problems, fmt.Errorf("could not fix %s: %w", link, err))
-		} else {
-			fmt.Fprintf(out, "%s✓ Fixed the broken command link %s%s\n", ansiGreen, link, ansiReset)
-		}
-	}
-
-	// The tray's login entry must start the installed copy.
-	if entry, err := os.ReadFile(trayAutostartPath(home)); err == nil {
-		if !bytes.Contains(entry, []byte("Exec="+tray.DesktopExecQuote(installed)+" --tray")) {
-			if err := installTrayAutostart(home, installed, -1, -1); err != nil {
-				problems = append(problems, fmt.Errorf("could not update the tray's login entry: %w", err))
-			} else {
-				fmt.Fprintf(out, "%s✓ Updated the tray's login entry%s\n", ansiGreen, ansiReset)
-			}
-		}
-	}
-
-	// A new version only runs after a restart, and only a service that runs
-	// this installed copy is restarted.
 	if updated && serviceRunsBinary(installed) && systemctlQuery("is-active") {
 		fmt.Fprintln(out, "Restarting the service to run the new version...")
 		if err := run("systemctl", "restart", "cloudvault"); err != nil {
@@ -374,6 +305,84 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		}
 	}
 	return problems
+}
+
+func repairServiceUnit(cfg config.Config, home, installed string, run func(...string) error, out io.Writer) []error {
+	var problems []error
+	unit, unitErr := os.ReadFile(serviceUnitPath)
+	if errors.Is(unitErr, os.ErrPermission) {
+		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): restoring 0644 permissions%s\n", ansiYellow, ansiReset)
+		if err := run("chmod", "0644", serviceUnitPath); err != nil {
+			return append(problems, fmt.Errorf("could not repair the service permissions: %w", err))
+		}
+		unit, unitErr = os.ReadFile(serviceUnitPath)
+	}
+	if unitErr != nil || !UnitBelongsToHome(string(unit), home) {
+		return problems
+	}
+	if err := maybeUpgradeServiceUnit(cfg, string(unit), installed, run, out); err != nil {
+		problems = append(problems, err)
+	}
+	if systemctlQuery("is-failed") {
+		if err := run("systemctl", "reset-failed", "cloudvault"); err != nil {
+			problems = append(problems, fmt.Errorf("could not clear the service's failed state: %w", err))
+		} else {
+			fmt.Fprintf(out, "%s✓ Cleared the service's failed state%s\n", ansiGreen, ansiReset)
+		}
+	}
+	return problems
+}
+
+func maybeUpgradeServiceUnit(cfg config.Config, unit, installed string, run func(...string) error, out io.Writer) error {
+	exe := UnitExecStart(unit)
+	if exe == installed && !UnitNeedsUpgrade(unit) {
+		return nil
+	}
+	if exe != installed {
+		reason := "an old location"
+		if _, err := os.Stat(exe); err != nil {
+			reason = "a missing file"
+		}
+		fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): updating it%s\n", ansiYellow, exe, reason, ansiReset)
+	} else {
+		fmt.Fprintf(out, "%sUpdating the CloudVault systemd service unit (Type=notify & hardening)...%s\n", ansiYellow, ansiReset)
+	}
+	if err := installUnit(cfg, run, out); err != nil {
+		return fmt.Errorf("could not update the service: %w", err)
+	}
+	fmt.Fprintf(out, "%s✓ The service now runs %s%s\n", ansiGreen, installed, ansiReset)
+	return nil
+}
+
+func repairBrokenCommandLinks(home, installed string, run func(...string) error, out io.Writer) []error {
+	var problems []error
+	for _, link := range []string{systemCommandLink, filepath.Join(home, ".local", "bin", "cloudvault")} {
+		fi, err := os.Lstat(link)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := os.Stat(link); err == nil {
+			continue
+		}
+		if err := relink(run, link, installed); err != nil {
+			problems = append(problems, fmt.Errorf("could not fix %s: %w", link, err))
+		} else {
+			fmt.Fprintf(out, "%s✓ Fixed the broken command link %s%s\n", ansiGreen, link, ansiReset)
+		}
+	}
+	return problems
+}
+
+func repairTrayAutostart(home, installed string, out io.Writer) []error {
+	entry, err := os.ReadFile(trayAutostartPath(home))
+	if err != nil || bytes.Contains(entry, []byte("Exec="+tray.DesktopExecQuote(installed)+" --tray")) {
+		return nil
+	}
+	if err := installTrayAutostart(home, installed, -1, -1); err != nil {
+		return []error{fmt.Errorf("could not update the tray's login entry: %w", err)}
+	}
+	fmt.Fprintf(out, "%s✓ Updated the tray's login entry%s\n", ansiGreen, ansiReset)
+	return nil
 }
 
 // LaunchChecks runs before the dashboard opens: repair the installation,

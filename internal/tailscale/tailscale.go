@@ -15,6 +15,7 @@ import (
 
 	"cloudvault/internal/config"
 	"tailscale.com/envknob"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 )
 
@@ -388,106 +389,123 @@ func (m *Manager) monitorStatus(ctx context.Context) {
 	defer ticker.Stop()
 
 	announced := false
-
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			lc, err := m.server.LocalClient()
-			if err != nil {
+			if m.pollStatusOnce(ctx, &announced) {
 				continue
 			}
-
-			st, err := lc.Status(ctx)
-			if err != nil {
-				continue
-			}
-			metrics, metricsErr := lc.UserMetrics(ctx)
-
-			var activeList, onlineList []string
-			if st.Peer != nil {
-				for _, p := range st.Peer {
-					if p == nil {
-						continue
-					}
-					name := p.HostName
-					if name == "" || name == "localhost" {
-						dns := strings.TrimSuffix(p.DNSName, ".")
-						parts := strings.Split(dns, ".")
-						if len(parts) > 0 && parts[0] != "" {
-							name = parts[0]
-						}
-					}
-					if name == "" {
-						name = "unknown"
-					}
-					if p.Active {
-						activeList = append(activeList, name)
-					}
-					if p.Online {
-						onlineList = append(onlineList, name)
-					}
-				}
-				sort.Strings(activeList)
-				sort.Strings(onlineList)
-			}
-
-			m.mu.Lock()
-			m.status.ActivePeersCount = len(activeList)
-			m.status.ActivePeersList = activeList
-			m.status.PeersCount = len(onlineList)
-			m.status.PeersList = onlineList
-			m.status.BackendState = st.BackendState
-			m.status.Connected = st.BackendState == StateRunning
-			if len(st.TailscaleIPs) > 0 {
-				m.status.IP = st.TailscaleIPs[0].String()
-			}
-			if st.Self != nil && st.Self.DNSName != "" {
-				m.status.MagicDNS = strings.TrimSuffix(st.Self.DNSName, ".")
-			}
-			if st.Self != nil {
-				if u, ok := st.User[st.Self.UserID]; ok {
-					m.status.LoginName = u.LoginName
-				}
-			}
-			if st.CurrentTailnet != nil {
-				m.status.Tailnet = st.CurrentTailnet.Name
-			}
-			if len(st.CertDomains) > 0 && st.CertDomains[0] != "" {
-				m.status.ServeURL = "https://" + st.CertDomains[0]
-			} else if m.status.MagicDNS != "" {
-				if m.cfg.TailscaleHTTPS {
-					m.status.ServeURL = "https://" + m.status.MagicDNS
-				} else {
-					m.status.ServeURL = "http://" + m.status.MagicDNS
-				}
-			}
-			if m.status.Connected {
-				m.status.AuthURL = ""
-				m.authURL = ""
-			} else if st.AuthURL != "" {
-				m.status.AuthURL = st.AuthURL
-				m.authURL = st.AuthURL
-			}
-			m.status.ServeActive = m.status.Connected && m.status.ServeURL != ""
-
-			if metricsErr == nil {
-				m.sampleTraffic(metrics)
-			}
-			m.status.RatesReady = m.trafficReady
-			m.status.RxRate = m.trafficRxRate
-			m.status.TxRate = m.trafficTxRate
-
-			if m.status.Connected && !announced && m.status.ServeURL != "" {
-				announced = true
-				if m.logInfo != nil {
-					m.logInfo("★ CloudVault is ONLINE on Tailscale! Address: %s (IP: %s)", m.status.ServeURL, m.status.IP)
-				}
-			}
-			m.mu.Unlock()
 		}
 	}
+}
+
+func (m *Manager) pollStatusOnce(ctx context.Context, announced *bool) bool {
+	lc, err := m.server.LocalClient()
+	if err != nil {
+		return false
+	}
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return false
+	}
+	metrics, metricsErr := lc.UserMetrics(ctx)
+	activeList, onlineList := collectPeerLists(st)
+
+	m.mu.Lock()
+	m.applyLiveStatusLocked(st, activeList, onlineList)
+	if metricsErr == nil {
+		m.sampleTraffic(metrics)
+	}
+	m.status.RatesReady = m.trafficReady
+	m.status.RxRate = m.trafficRxRate
+	m.status.TxRate = m.trafficTxRate
+	if m.status.Connected && !*announced && m.status.ServeURL != "" {
+		*announced = true
+		if m.logInfo != nil {
+			m.logInfo("★ CloudVault is ONLINE on Tailscale! Address: %s (IP: %s)", m.status.ServeURL, m.status.IP)
+		}
+	}
+	m.mu.Unlock()
+	return true
+}
+
+func collectPeerLists(st *ipnstate.Status) (activeList, onlineList []string) {
+	if st.Peer == nil {
+		return nil, nil
+	}
+	for _, p := range st.Peer {
+		if p == nil {
+			continue
+		}
+		name := peerDisplayName(p.HostName, p.DNSName)
+		if p.Active {
+			activeList = append(activeList, name)
+		}
+		if p.Online {
+			onlineList = append(onlineList, name)
+		}
+	}
+	sort.Strings(activeList)
+	sort.Strings(onlineList)
+	return activeList, onlineList
+}
+
+func peerDisplayName(hostName, dnsName string) string {
+	if hostName != "" && hostName != "localhost" {
+		return hostName
+	}
+	dns := strings.TrimSuffix(dnsName, ".")
+	if first, _, _ := strings.Cut(dns, "."); first != "" {
+		return first
+	}
+	return "unknown"
+}
+
+func (m *Manager) applyLiveStatusLocked(st *ipnstate.Status, activeList, onlineList []string) {
+	m.status.ActivePeersCount = len(activeList)
+	m.status.ActivePeersList = activeList
+	m.status.PeersCount = len(onlineList)
+	m.status.PeersList = onlineList
+	m.status.BackendState = st.BackendState
+	m.status.Connected = st.BackendState == StateRunning
+	if len(st.TailscaleIPs) > 0 {
+		m.status.IP = st.TailscaleIPs[0].String()
+	}
+	if st.Self != nil {
+		if st.Self.DNSName != "" {
+			m.status.MagicDNS = strings.TrimSuffix(st.Self.DNSName, ".")
+		}
+		if u, ok := st.User[st.Self.UserID]; ok {
+			m.status.LoginName = u.LoginName
+		}
+	}
+	if st.CurrentTailnet != nil {
+		m.status.Tailnet = st.CurrentTailnet.Name
+	}
+	m.status.ServeURL = resolveServeURL(st.CertDomains, m.status.MagicDNS, m.cfg.TailscaleHTTPS)
+	if m.status.Connected {
+		m.status.AuthURL = ""
+		m.authURL = ""
+	} else if st.AuthURL != "" {
+		m.status.AuthURL = st.AuthURL
+		m.authURL = st.AuthURL
+	}
+	m.status.ServeActive = m.status.Connected && m.status.ServeURL != ""
+}
+
+func resolveServeURL(certDomains []string, magicDNS string, useHTTPS bool) string {
+	if len(certDomains) > 0 && certDomains[0] != "" {
+		return "https://" + certDomains[0]
+	}
+	if magicDNS == "" {
+		return ""
+	}
+	if useHTTPS {
+		return "https://" + magicDNS
+	}
+	return "http://" + magicDNS
 }
 
 // sampleTraffic updates peer traffic rates from a UserMetrics Prometheus dump.

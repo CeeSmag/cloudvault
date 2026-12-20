@@ -292,10 +292,24 @@ func GenerateDiagnosticReport(report DoctorReport, cfg config.Config) string {
 	fmt.Fprintf(&b, "Verbose Debug:    %v\n", report.VerboseDebug)
 	fmt.Fprintf(&b, "Go Version:       %s\n", runtime.Version())
 	fmt.Fprintf(&b, "OS / Arch:        %s / %s (CPUs: %d)\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
+
+	writeReportChecks(&b, thin, report.Checks)
+	writeReportMetrics(&b, thin, report, cfg)
+	writeReportStreams(&b, thin, report.ActiveStreams)
+	writeReportErrors(&b, thin, report.RecentErrors)
+	writeReportRecentLogs(&b, thin)
+
+	b.WriteString(rule)
+	b.WriteString("                             END OF REPORT\n")
+	b.WriteString(rule)
+	return b.String()
+}
+
+func writeReportChecks(b *strings.Builder, thin string, checks []DoctorCheckItem) {
 	b.WriteString(thin)
 	b.WriteString("AUTOMATED SYSTEM HEALTH CHECKS:\n")
 	b.WriteString(thin)
-	for _, c := range report.Checks {
+	for _, c := range checks {
 		mark := "[PASS]"
 		switch c.Status {
 		case "WARN":
@@ -303,65 +317,73 @@ func GenerateDiagnosticReport(report DoctorReport, cfg config.Config) string {
 		case "FAIL":
 			mark = "[FAIL]"
 		}
-		fmt.Fprintf(&b, "%-7s %-28s : %s\n", mark, c.Name, c.Details)
+		fmt.Fprintf(b, "%-7s %-28s : %s\n", mark, c.Name, c.Details)
 		if c.Error != "" {
-			fmt.Fprintf(&b, "        Error Detail: %s\n", c.Error)
+			fmt.Fprintf(b, "        Error Detail: %s\n", c.Error)
 		}
 	}
+}
 
+func writeReportMetrics(b *strings.Builder, thin string, report DoctorReport, cfg config.Config) {
 	b.WriteString("\n" + thin)
 	b.WriteString("RUNTIME & HARDWARE METRICS:\n")
 	b.WriteString(thin)
 	if vt, ok := report.Metrics["video_transcoding"]; ok && vt != "" {
-		fmt.Fprintf(&b, "Video Transcode:  %v\n", vt)
+		fmt.Fprintf(b, "Video Transcode:  %v\n", vt)
 	} else {
-		fmt.Fprintf(&b, "Video Transcode:  %s\n", config.NormalizeHardwareAccel(cfg.HardwareAccel))
+		fmt.Fprintf(b, "Video Transcode:  %s\n", config.NormalizeHardwareAccel(cfg.HardwareAccel))
 	}
 	if g, ok := report.Metrics["goroutines"]; ok && g != nil {
-		fmt.Fprintf(&b, "Goroutines:       %v\n", g)
+		fmt.Fprintf(b, "Goroutines:       %v\n", g)
 	}
 	if _, ok := report.Metrics["heap_alloc_mb"]; ok {
-		fmt.Fprintf(&b, "Heap Allocated:   %.2f MB\n", report.MetricFloat("heap_alloc_mb"))
+		fmt.Fprintf(b, "Heap Allocated:   %.2f MB\n", report.MetricFloat("heap_alloc_mb"))
 	}
 	if _, ok := report.Metrics["sys_ram_mb"]; ok {
-		fmt.Fprintf(&b, "System RAM Used:  %.2f MB\n", report.MetricFloat("sys_ram_mb"))
+		fmt.Fprintf(b, "System RAM Used:  %.2f MB\n", report.MetricFloat("sys_ram_mb"))
 	}
 	if gc, ok := report.Metrics["num_gc"]; ok && gc != nil {
-		fmt.Fprintf(&b, "Garbage Collects: %v cycles\n", gc)
+		fmt.Fprintf(b, "Garbage Collects: %v cycles\n", gc)
 	}
 	if _, ok := report.Metrics["disk_total_gb"]; ok {
-		fmt.Fprintf(&b, "Disk Total Space: %.2f GB (Free: %.2f GB)\n", report.MetricFloat("disk_total_gb"), report.MetricFloat("disk_free_gb"))
+		fmt.Fprintf(b, "Disk Total Space: %.2f GB (Free: %.2f GB)\n", report.MetricFloat("disk_total_gb"), report.MetricFloat("disk_free_gb"))
 	}
 	if in, ok := report.Metrics["inodes_total"]; ok && in != nil {
-		fmt.Fprintf(&b, "Inodes Total:     %v (Free: %v)\n", in, report.Metrics["inodes_free"])
+		fmt.Fprintf(b, "Inodes Total:     %v (Free: %v)\n", in, report.Metrics["inodes_free"])
 	}
 	if n, ok := report.Metrics["log_buffer_count"]; ok && n != nil {
-		fmt.Fprintf(&b, "Log Buffer Items: %v\n", n)
+		fmt.Fprintf(b, "Log Buffer Items: %v\n", n)
 	}
+}
 
+func writeReportStreams(b *strings.Builder, thin string, streams []ActiveStreamInfo) {
 	b.WriteString("\n" + thin)
-	fmt.Fprintf(&b, "ACTIVE VIDEO STREAMS (%d active):\n", len(report.ActiveStreams))
+	fmt.Fprintf(b, "ACTIVE VIDEO STREAMS (%d active):\n", len(streams))
 	b.WriteString(thin)
-	if len(report.ActiveStreams) == 0 {
+	if len(streams) == 0 {
 		b.WriteString("No video streams currently active.\n")
 	}
-	for _, s := range report.ActiveStreams {
-		fmt.Fprintf(&b, "- [%s] File: %s | Quality: %s | Client: %s | Uptime: %s\n", s.ID, s.Path, s.Quality, s.ClientIP, s.Duration)
+	for _, s := range streams {
+		fmt.Fprintf(b, "- [%s] File: %s | Quality: %s | Client: %s | Uptime: %s\n", s.ID, s.Path, s.Quality, s.ClientIP, s.Duration)
 	}
+}
 
+func writeReportErrors(b *strings.Builder, thin string, errs []LogEntry) {
 	b.WriteString("\n" + thin)
-	fmt.Fprintf(&b, "RECENT ERRORS & WARNINGS (Last %d captured):\n", len(report.RecentErrors))
+	fmt.Fprintf(b, "RECENT ERRORS & WARNINGS (Last %d captured):\n", len(errs))
 	b.WriteString(thin)
-	if len(report.RecentErrors) == 0 {
+	if len(errs) == 0 {
 		b.WriteString("No recent errors or warnings recorded. All systems operational!\n")
 	}
-	for _, e := range report.RecentErrors {
-		fmt.Fprintf(&b, "[%s] %s [%s] %s\n", e.Timestamp.Format("15:04:05"), e.Level, e.Category, e.Message)
+	for _, e := range errs {
+		fmt.Fprintf(b, "[%s] %s [%s] %s\n", e.Timestamp.Format("15:04:05"), e.Level, e.Category, e.Message)
 		if e.Details != "" {
-			fmt.Fprintf(&b, "    Details: %s\n", e.Details)
+			fmt.Fprintf(b, "    Details: %s\n", e.Details)
 		}
 	}
+}
 
+func writeReportRecentLogs(b *strings.Builder, thin string) {
 	b.WriteString("\n" + thin)
 	b.WriteString("RECENT LOG STREAM (Last 50 entries):\n")
 	b.WriteString(thin)
@@ -369,14 +391,10 @@ func GenerateDiagnosticReport(report DoctorReport, cfg config.Config) string {
 	for i := len(recent) - 1; i >= 0; i-- {
 		e := recent[i]
 		if e.Method != "" {
-			fmt.Fprintf(&b, "[%s] %-5s [%s] %s %s -> %d (%dms)\n",
+			fmt.Fprintf(b, "[%s] %-5s [%s] %s %s -> %d (%dms)\n",
 				e.Timestamp.Format("15:04:05.000"), e.Level, e.Category, e.Method, e.Path, e.StatusCode, e.LatencyMs)
 		} else {
-			fmt.Fprintf(&b, "[%s] %-5s [%s] %s\n", e.Timestamp.Format("15:04:05.000"), e.Level, e.Category, e.Message)
+			fmt.Fprintf(b, "[%s] %-5s [%s] %s\n", e.Timestamp.Format("15:04:05.000"), e.Level, e.Category, e.Message)
 		}
 	}
-	b.WriteString(rule)
-	b.WriteString("                             END OF REPORT\n")
-	b.WriteString(rule)
-	return b.String()
 }

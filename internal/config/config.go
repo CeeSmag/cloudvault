@@ -441,47 +441,64 @@ func loadConfigLocked() *Config {
 	target := ConfigFilePath()
 	data, err := os.ReadFile(target)
 	if err == nil {
-		if uErr := json.Unmarshal(data, cfg); uErr != nil {
-			// UnmarshalTypeError is expected when storage_limit_mb / disk_reserve_mb
-			// use human strings like "2GB" (parsed below by decodeStorageSizes).
-			var syntaxErr *json.SyntaxError
-			if errors.As(uErr, &syntaxErr) {
-				logWarn("Could not parse config file %s (using defaults): %v", target, uErr)
-			}
-		}
-		for _, w := range decodeStorageSizes(data, cfg) {
-			logWarn("%s", w)
-		}
-		// An empty or legacy relative storage_dir falls back to the default folder
-		if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
-			home := GetUserHome()
-			if home != "" && home != "/home" {
-				cfg.StorageDir = DefaultStorageDir(home)
-				cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
-			}
-		}
-		if fixed, changed := MigrateHostname(cfg.TailscaleHostname); changed {
-			old := cfg.TailscaleHostname
-			cfg.TailscaleHostname = fixed
-			if old != "" {
-				if err := saveConfigLocked(cfg); err != nil {
-					logWarn("Tailscale hostname %q changed to %q in memory (could not save: %v)", old, fixed, err)
-				} else {
-					logWarn("Tailscale hostname %q changed to %q: VaultDrive finds the server by the %q prefix", old, fixed, TailscaleHostnamePrefix)
-				}
-			}
-		}
+		applyLoadedConfigJSON(cfg, target, data)
 	} else if os.IsNotExist(err) {
-		// Default storage for new users: /home/[user]/VaultStorage
-		home := GetUserHome()
-		if home != "" && home != "/home" {
-			cfg.StorageDir = DefaultStorageDir(home)
-			cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
-		}
-		if err := saveConfigLocked(cfg); err != nil {
-			logWarn("Could not create the config file %s: %v", target, err)
+		initDefaultUserConfig(cfg, target)
+	}
+	normalizeLoadedConfig(cfg)
+	return cfg
+}
+
+func applyLoadedConfigJSON(cfg *Config, target string, data []byte) {
+	if uErr := json.Unmarshal(data, cfg); uErr != nil {
+		// UnmarshalTypeError is expected when storage_limit_mb / disk_reserve_mb
+		// use human strings like "2GB" (parsed below by decodeStorageSizes).
+		var syntaxErr *json.SyntaxError
+		if errors.As(uErr, &syntaxErr) {
+			logWarn("Could not parse config file %s (using defaults): %v", target, uErr)
 		}
 	}
+	for _, w := range decodeStorageSizes(data, cfg) {
+		logWarn("%s", w)
+	}
+	if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
+		applyDefaultHomeStorage(cfg)
+	}
+	migrateLoadedHostname(cfg)
+}
+
+func applyDefaultHomeStorage(cfg *Config) {
+	if home := GetUserHome(); home != "" && home != "/home" {
+		cfg.StorageDir = DefaultStorageDir(home)
+		cfg.TrashDir = filepath.Join(cfg.StorageDir, ".trash")
+	}
+}
+
+func migrateLoadedHostname(cfg *Config) {
+	fixed, changed := MigrateHostname(cfg.TailscaleHostname)
+	if !changed {
+		return
+	}
+	old := cfg.TailscaleHostname
+	cfg.TailscaleHostname = fixed
+	if old == "" {
+		return
+	}
+	if err := saveConfigLocked(cfg); err != nil {
+		logWarn("Tailscale hostname %q changed to %q in memory (could not save: %v)", old, fixed, err)
+	} else {
+		logWarn("Tailscale hostname %q changed to %q: VaultDrive finds the server by the %q prefix", old, fixed, TailscaleHostnamePrefix)
+	}
+}
+
+func initDefaultUserConfig(cfg *Config, target string) {
+	applyDefaultHomeStorage(cfg)
+	if err := saveConfigLocked(cfg); err != nil {
+		logWarn("Could not create the config file %s: %v", target, err)
+	}
+}
+
+func normalizeLoadedConfig(cfg *Config) {
 	cfg.HardwareAccel = NormalizeHardwareAccel(cfg.HardwareAccel)
 	cfg.UploadWorkers = NormalizeUploadWorkers(cfg.UploadWorkers)
 	if cfg.SectionGap != nil {
@@ -497,7 +514,6 @@ func loadConfigLocked() *Config {
 			_ = saveConfigLocked(cfg)
 		}
 	}
-	return cfg
 }
 
 // NormalizeHostname turns user input (a suffix, or a full name) into a valid

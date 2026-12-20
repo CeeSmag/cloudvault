@@ -191,34 +191,45 @@ var hostTailscale = func(ctx context.Context, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "tailscale", args...).Output()
 }
 
+type hostTailscaleJSON struct {
+	BackendState string   `json:"BackendState"`
+	CertDomains  []string `json:"CertDomains"`
+	TailscaleIPs []string `json:"TailscaleIPs"`
+	Self         struct {
+		HostName string `json:"HostName"`
+		DNSName  string `json:"DNSName"`
+	} `json:"Self"`
+	Peer map[string]hostTailscalePeer `json:"Peer"`
+}
+
+type hostTailscalePeer struct {
+	HostName string `json:"HostName"`
+	DNSName  string `json:"DNSName"`
+	Online   bool   `json:"Online"`
+	Active   bool   `json:"Active"`
+}
+
 // hostMesh reads the host's own Tailscale (not CloudVault's node).
 func hostMesh(ctx context.Context) Mesh {
-	m := Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up with [6] Remote Access"}
+	m := Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up in Remote Access"}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := hostTailscale(ctx, "status", "--json")
 	if err != nil {
 		return m
 	}
-	var raw struct {
-		BackendState string   `json:"BackendState"`
-		CertDomains  []string `json:"CertDomains"`
-		TailscaleIPs []string `json:"TailscaleIPs"`
-		Self         struct {
-			HostName string `json:"HostName"`
-			DNSName  string `json:"DNSName"`
-		} `json:"Self"`
-		Peer map[string]struct {
-			HostName string `json:"HostName"`
-			DNSName  string `json:"DNSName"`
-			Online   bool   `json:"Online"`
-			Active   bool   `json:"Active"`
-		} `json:"Peer"`
-	}
+	var raw hostTailscaleJSON
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return m
 	}
-	m = Mesh{IP: "Not connected", MagicDNS: "Not configured", Connected: raw.BackendState == StateRunning}
+	m = meshFromHostJSON(raw)
+	applyHostServeStatus(ctx, &m)
+	populateHostMeshPeers(&m, raw.Self.HostName, raw.Peer)
+	return m
+}
+
+func meshFromHostJSON(raw hostTailscaleJSON) Mesh {
+	m := Mesh{IP: "Not connected", MagicDNS: "Not configured", Connected: raw.BackendState == StateRunning}
 	if len(raw.TailscaleIPs) > 0 {
 		m.IP = raw.TailscaleIPs[0]
 	}
@@ -231,33 +242,35 @@ func hostMesh(ctx context.Context) Mesh {
 	case m.MagicDNS != "":
 		m.ServeURL = "https://" + m.MagicDNS
 	}
-	if serve, err := hostTailscale(ctx, "serve", "status"); err == nil && strings.Contains(string(serve), "proxy") {
-		m.ServeActive = true
-		for _, l := range strings.Split(string(serve), "\n") {
-			if f := strings.Fields(l); len(f) > 0 && strings.HasPrefix(f[0], "https://") {
-				m.ServeURL = f[0]
-			}
-		}
-	}
+	return m
+}
 
-	self := raw.Self.HostName
-	if self == "" {
-		if h, err := os.Hostname(); err == nil && h != "" {
-			self = h
-		} else {
-			self = "localhost"
+func applyHostServeStatus(ctx context.Context, m *Mesh) {
+	serve, err := hostTailscale(ctx, "serve", "status")
+	if err != nil || !strings.Contains(string(serve), "proxy") {
+		return
+	}
+	m.ServeActive = true
+	for _, l := range strings.Split(string(serve), "\n") {
+		if f := strings.Fields(l); len(f) > 0 && strings.HasPrefix(f[0], "https://") {
+			m.ServeURL = f[0]
 		}
 	}
-	m.PeersList = []string{self + " [This PC]"}
+}
+
+func populateHostMeshPeers(m *Mesh, selfName string, peers map[string]hostTailscalePeer) {
+	if selfName == "" {
+		if h, err := os.Hostname(); err == nil && h != "" {
+			selfName = h
+		} else {
+			selfName = "localhost"
+		}
+	}
+	m.PeersList = []string{selfName + " [This PC]"}
 	online := 1
 	var others, active []string
-	for _, p := range raw.Peer {
-		name := p.HostName
-		if name == "" || name == "localhost" {
-			if first, _, _ := strings.Cut(strings.TrimSuffix(p.DNSName, "."), "."); first != "" {
-				name = first
-			}
-		}
+	for _, p := range peers {
+		name := peerDisplayName(p.HostName, p.DNSName)
 		if p.Active {
 			active = append(active, name)
 		}
@@ -272,7 +285,6 @@ func hostMesh(ctx context.Context) Mesh {
 	sort.Strings(others)
 	m.PeersList = append(m.PeersList, others...)
 	m.PeersCount, m.ActivePeersCount, m.ActivePeersList = online, len(active), active
-	return m
 }
 
 // loginMethodText describes how the server logged in. Tailscale does not tell

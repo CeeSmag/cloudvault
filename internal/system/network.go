@@ -43,6 +43,20 @@ func LANWebURLs(listenAddr string) []string {
 	return urls
 }
 
+var ignoredIfacePrefixes = []string{"docker", "br-", "veth", "virbr", "tailscale", "lxc"}
+
+func isActivePhysicalInterface(ifc net.Interface) bool {
+	if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		return false
+	}
+	for _, p := range ignoredIfacePrefixes {
+		if strings.HasPrefix(ifc.Name, p) {
+			return false
+		}
+	}
+	return true
+}
+
 // LANInterfaceAddrs are the IPv4 addresses of this PC's real network
 // interfaces (Wi-Fi, Ethernet), without loopback, link-local, container/VM
 // bridges and Tailscale addresses.
@@ -61,22 +75,10 @@ func LANInterfaceAddrs() []*net.IPNet {
 	}
 	var out []*net.IPNet
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if !isActivePhysicalInterface(ifc) {
 			continue
 		}
-		name := ifc.Name
-		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") ||
-			strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "lxc") {
-			continue
-		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || tailscaleCGNAT.Contains(ipNet.IP) {
-				continue
-			}
-			out = append(out, ipNet)
-		}
+		out = appendLANIPv4Addrs(out, ifc)
 	}
 
 	lanAddrCache.mu.Lock()
@@ -84,4 +86,16 @@ func LANInterfaceAddrs() []*net.IPNet {
 	lanAddrCache.at = time.Now()
 	lanAddrCache.mu.Unlock()
 	return append([]*net.IPNet(nil), out...)
+}
+
+func appendLANIPv4Addrs(out []*net.IPNet, ifc net.Interface) []*net.IPNet {
+	addrs, _ := ifc.Addrs()
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || tailscaleCGNAT.Contains(ipNet.IP) {
+			continue
+		}
+		out = append(out, ipNet)
+	}
+	return out
 }

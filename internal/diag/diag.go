@@ -216,23 +216,7 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
 	report.Metrics["debug_log_buffer_count"] = GlobalDebugBuffer.Count()
 	report.Metrics["video_transcoding"] = vtCheck.Details
-
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-	report.Metrics["goroutines"] = runtime.NumGoroutine()
-	report.Metrics["heap_alloc_mb"] = math.Round((float64(mem.HeapAlloc)/(1024*1024))*100) / 100
-	report.Metrics["sys_ram_mb"] = math.Round((float64(mem.Sys)/(1024*1024))*100) / 100
-	report.Metrics["num_gc"] = int(mem.NumGC)
-
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(root, &st); err == nil && st.Blocks > 0 {
-		total := float64(st.Blocks*uint64(st.Bsize)) / (1024 * 1024 * 1024)
-		free := float64(st.Bavail*uint64(st.Bsize)) / (1024 * 1024 * 1024)
-		report.Metrics["disk_total_gb"] = math.Round(total*100) / 100
-		report.Metrics["disk_free_gb"] = math.Round(free*100) / 100
-		report.Metrics["inodes_total"] = int64(st.Files)
-		report.Metrics["inodes_free"] = int64(st.Ffree)
-	}
+	populateDoctorRuntimeMetrics(report.Metrics, root)
 
 	switch {
 	case hasFail:
@@ -244,6 +228,25 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	}
 
 	return report
+}
+
+func populateDoctorRuntimeMetrics(metrics map[string]any, root string) {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	metrics["goroutines"] = runtime.NumGoroutine()
+	metrics["heap_alloc_mb"] = math.Round((float64(mem.HeapAlloc)/(1024*1024))*100) / 100
+	metrics["sys_ram_mb"] = math.Round((float64(mem.Sys)/(1024*1024))*100) / 100
+	metrics["num_gc"] = int(mem.NumGC)
+
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(root, &st); err == nil && st.Blocks > 0 {
+		total := float64(st.Blocks*uint64(st.Bsize)) / (1024 * 1024 * 1024)
+		free := float64(st.Bavail*uint64(st.Bsize)) / (1024 * 1024 * 1024)
+		metrics["disk_total_gb"] = math.Round(total*100) / 100
+		metrics["disk_free_gb"] = math.Round(free*100) / 100
+		metrics["inodes_total"] = int64(st.Files)
+		metrics["inodes_free"] = int64(st.Ffree)
+	}
 }
 
 // BuildVideoTranscodingCheck inspects FFmpeg and hardware encoder availability for Video Transcoding.

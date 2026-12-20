@@ -87,6 +87,11 @@ type tailscaleLoginModal struct {
 	note    string
 }
 
+func (m *tailscaleLoginModal) isDone(c *dashboard.Ctx) bool {
+	ts := c.State().Snap.Tailscale
+	return ts.LoggedIn && (!m.force || (ts.Service.AuthURL == "" && !ts.Service.LoginActive))
+}
+
 // HandleKey implements dashygotui.Modal: Esc closes (cancelling a login that
 // is not done), r asks for a new link, o opens the link in the browser.
 func (m *tailscaleLoginModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) tea.Cmd {
@@ -94,7 +99,7 @@ func (m *tailscaleLoginModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) t
 	switch strings.ToLower(msg.String()) {
 	case "esc", "q":
 		c.CloseModal()
-		if s.Snap.Tailscale.LoggedIn && !m.force {
+		if m.isDone(c) {
 			return nil
 		}
 		return c.RunTask("ts_login_cancel", "Cancelling the login...", s.Tailscale.CancelLogin)
@@ -125,45 +130,8 @@ func (m *tailscaleLoginModal) Render(c *dashboard.Ctx, size dashygotui.Size) []s
 		title += " - replaces the current login"
 	}
 
-	var body []string
-	wrap := func(style func(...string) string, line string) { body = append(body, text.Wrap(style(line), inner)...) }
-	done := ts.LoggedIn && (!m.force || ts.Service.AuthURL == "" && !ts.Service.LoginActive)
-	switch {
-	case done:
-		who := ts.Service.LoginName
-		if who == "" {
-			who = "this tailnet"
-		}
-		body = append(body, th.Green.Render(th.G.Check+" Logged in as "+who))
-		if ts.Service.IP != "" {
-			body = append(body, th.Muted.Render("IP "+ts.Service.IP+" "+th.G.Dot+" "+ts.Mesh.ServeURL))
-		}
-	case ts.Err != "":
-		wrap(th.Amber.Render, "Checking the service... ("+text.OneLine(ts.Err)+")")
-	case ts.Service.LoginError != "" && !ts.Service.LoginActive:
-		wrap(th.Red.Render, th.G.Cross+" "+text.OneLine(ts.Service.LoginError))
-		body = append(body, "", th.Muted.Render("Press r to try again."))
-	case ts.Service.BackendState == "NeedsMachineAuth":
-		wrap(th.Orange.Render, "Logged in; waiting for an admin to approve this device...")
-	case ts.Service.AuthURL != "":
-		if len(ts.QR) > 0 && text.Width(ts.QR[0]) <= inner && len(ts.QR)+12 <= size.Rows {
-			for _, line := range ts.QR {
-				body = append(body, text.Center(line, inner))
-			}
-			body = append(body, "")
-		} else {
-			wrap(th.Muted.Render, "Enlarge the window to see the QR code, or open this link on any device:")
-		}
-		wrap(th.Cyan.Render, ts.Service.AuthURL)
-		body = append(body, "",
-			th.Muted.Render("Scan with your phone (Tailscale app or camera) or open the link,"),
-			th.Muted.Render("then approve this server."))
-	default:
-		spin := th.G.Spinner[c.Ticks()%len(th.G.Spinner)]
-		waited := int(c.Now().Sub(m.started).Seconds())
-		body = append(body, th.Cyan.Render(spin)+" Getting a login link from Tailscale... "+th.Muted.Render(strconv.Itoa(waited)+"s"),
-			"", th.Muted.Render("This usually takes 5 to 10 seconds."))
-	}
+	done := m.isDone(c)
+	body := m.renderLoginBody(c, done, inner, size.Rows)
 	if m.note != "" {
 		body = append(body, "", th.Muted.Render(m.note))
 	}
@@ -176,4 +144,54 @@ func (m *tailscaleLoginModal) Render(c *dashboard.Ctx, size dashygotui.Size) []s
 	}
 	body = append(body, "", keys)
 	return panel.ClipHeight(panel.Panel(th, title, "", "", w, len(body)+2, body), size.Rows)
+}
+
+func (m *tailscaleLoginModal) renderLoginBody(c *dashboard.Ctx, done bool, inner, rows int) []string {
+	th, ts := c.Theme(), c.State().Snap.Tailscale
+	wrap := func(style func(...string) string, line string) []string { return text.Wrap(style(line), inner) }
+	switch {
+	case done:
+		who := ts.Service.LoginName
+		if who == "" {
+			who = "this tailnet"
+		}
+		lines := []string{th.Green.Render(th.G.Check + " Logged in as " + who)}
+		if ts.Service.IP != "" {
+			lines = append(lines, th.Muted.Render("IP "+ts.Service.IP+" "+th.G.Dot+" "+ts.Mesh.ServeURL))
+		}
+		return lines
+	case ts.Err != "":
+		return wrap(th.Amber.Render, "Checking the service... ("+text.OneLine(ts.Err)+")")
+	case ts.Service.LoginError != "" && !ts.Service.LoginActive:
+		return append(wrap(th.Red.Render, th.G.Cross+" "+text.OneLine(ts.Service.LoginError)), "", th.Muted.Render("Press r to try again."))
+	case ts.Service.BackendState == "NeedsMachineAuth":
+		return wrap(th.Orange.Render, "Logged in; waiting for an admin to approve this device...")
+	case ts.Service.AuthURL != "":
+		return renderLoginAuthURL(c, inner, rows)
+	default:
+		spin := th.G.Spinner[c.Ticks()%len(th.G.Spinner)]
+		waited := int(c.Now().Sub(m.started).Seconds())
+		return []string{
+			th.Cyan.Render(spin) + " Getting a login link from Tailscale... " + th.Muted.Render(strconv.Itoa(waited)+"s"),
+			"",
+			th.Muted.Render("This usually takes 5 to 10 seconds."),
+		}
+	}
+}
+
+func renderLoginAuthURL(c *dashboard.Ctx, inner, rows int) []string {
+	th, ts := c.Theme(), c.State().Snap.Tailscale
+	var body []string
+	if len(ts.QR) > 0 && text.Width(ts.QR[0]) <= inner && len(ts.QR)+12 <= rows {
+		for _, line := range ts.QR {
+			body = append(body, text.Center(line, inner))
+		}
+		body = append(body, "")
+	} else {
+		body = append(body, text.Wrap(th.Muted.Render("Enlarge the window to see the QR code, or open this link on any device:"), inner)...)
+	}
+	body = append(body, text.Wrap(th.Cyan.Render(ts.Service.AuthURL), inner)...)
+	return append(body, "",
+		th.Muted.Render("Scan with your phone (Tailscale app or camera) or open the link,"),
+		th.Muted.Render("then approve this server."))
 }

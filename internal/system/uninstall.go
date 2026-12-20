@@ -152,39 +152,39 @@ func safeToDeleteStorage(storageDir, home string) (string, bool) {
 	if s == "" || s == "." || s == ".." {
 		return "", false
 	}
-	abs := filepath.Clean(config.ResolveStorageDir(s))
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = filepath.Clean(resolved)
-	}
+	abs := resolveCanonicalPath(config.ResolveStorageDir(s))
 	if abs == "" || abs == "." || protectedSystemDirs[abs] {
 		return abs, false
 	}
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		cleanCwd := filepath.Clean(cwd)
-		if abs == cleanCwd {
-			return abs, false
-		}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" && abs == filepath.Clean(cwd) {
+		return abs, false
 	}
-	checkHome := func(h string) bool {
-		if h == "" {
-			return false
-		}
-		ch := filepath.Clean(h)
-		if resolved, err := filepath.EvalSymlinks(ch); err == nil {
-			ch = filepath.Clean(resolved)
-		}
-		if abs == ch {
-			return true
-		}
-		for _, sub := range []string{".config", ".local", ".ssh", "Documents", "Desktop", "Downloads"} {
-			if abs == filepath.Join(ch, sub) {
-				return true
-			}
-		}
-		return false
-	}
-	if checkHome(home) || checkHome(config.GetUserHome()) {
+	if isProtectedUserDir(abs, home) || isProtectedUserDir(abs, config.GetUserHome()) {
 		return abs, false
 	}
 	return abs, true
+}
+
+func resolveCanonicalPath(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func isProtectedUserDir(abs, home string) bool {
+	if home == "" {
+		return false
+	}
+	ch := resolveCanonicalPath(home)
+	if abs == ch {
+		return true
+	}
+	for _, sub := range []string{".config", ".local", ".ssh", "Documents", "Desktop", "Downloads"} {
+		if abs == filepath.Join(ch, sub) {
+			return true
+		}
+	}
+	return false
 }

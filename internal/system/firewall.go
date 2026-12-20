@@ -85,6 +85,27 @@ func invalidateFirewallCache() {
 	firewallCache.mu.Unlock()
 }
 
+func lookupCachedFirewall(cacheKey string, confSig firewallFileSig, ruleSigs []firewallFileSig) (FirewallState, bool) {
+	firewallCache.mu.Lock()
+	defer firewallCache.mu.Unlock()
+	if firewallCache.at.IsZero() || time.Since(firewallCache.at) >= firewallCacheTTL {
+		return FirewallState{}, false
+	}
+	if firewallCache.key != cacheKey || firewallCache.confSig != confSig || len(firewallCache.ruleSig) != len(ruleSigs) {
+		return FirewallState{}, false
+	}
+	for i := range ruleSigs {
+		if firewallCache.ruleSig[i] != ruleSigs[i] {
+			return FirewallState{}, false
+		}
+	}
+	st := firewallCache.state
+	if len(st.Allowed) > 0 {
+		st.Allowed = append([]FirewallRule(nil), st.Allowed...)
+	}
+	return st, true
+}
+
 func ReadFirewall(port string) FirewallState {
 	cacheKey := port + "\x00" + UFWBinary + "\x00" + UFWConfPath + "\x00" + strings.Join(UFWRulesPaths, "\x00")
 	confSig := statFirewallFile(UFWConfPath)
@@ -92,41 +113,32 @@ func ReadFirewall(port string) FirewallState {
 	for i, p := range UFWRulesPaths {
 		ruleSigs[i] = statFirewallFile(p)
 	}
-
-	firewallCache.mu.Lock()
-	if !firewallCache.at.IsZero() && time.Since(firewallCache.at) < firewallCacheTTL &&
-		firewallCache.key == cacheKey && firewallCache.confSig == confSig && len(firewallCache.ruleSig) == len(ruleSigs) {
-		same := true
-		for i := range ruleSigs {
-			if firewallCache.ruleSig[i] != ruleSigs[i] {
-				same = false
-				break
-			}
-		}
-		if same {
-			st := firewallCache.state
-			if len(st.Allowed) > 0 {
-				st.Allowed = append([]FirewallRule(nil), st.Allowed...)
-			}
-			firewallCache.mu.Unlock()
-			return st
-		}
+	if st, ok := lookupCachedFirewall(cacheKey, confSig, ruleSigs); ok {
+		return st
 	}
-	firewallCache.mu.Unlock()
 
+	st := readFirewallFromDisk(port, confSig.exists)
+	firewallCache.mu.Lock()
+	firewallCache.key = cacheKey
+	firewallCache.confSig = confSig
+	firewallCache.ruleSig = ruleSigs
+	firewallCache.state = st
+	if len(st.Allowed) > 0 {
+		firewallCache.state.Allowed = append([]FirewallRule(nil), st.Allowed...)
+	}
+	firewallCache.at = time.Now()
+	firewallCache.mu.Unlock()
+	return st
+}
+
+func readFirewallFromDisk(port string, confExists bool) FirewallState {
 	var st FirewallState
-	if _, err := exec.LookPath(UFWBinary); err != nil {
-		if !confSig.exists {
-			return st
-		}
+	if _, err := exec.LookPath(UFWBinary); err != nil && !confExists {
+		return st
 	}
 	st.Installed = true
 	if data, err := os.ReadFile(UFWConfPath); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ENABLED="); ok {
-				st.Enabled = strings.EqualFold(strings.Trim(v, `"'`), "yes")
-			}
-		}
+		st.Enabled = parseUFWEnabled(string(data))
 	} else {
 		st.ReadErr = err
 	}
@@ -140,18 +152,17 @@ func ReadFirewall(port string) FirewallState {
 		}
 		st.Allowed = append(st.Allowed, rules...)
 	}
-
-	firewallCache.mu.Lock()
-	firewallCache.key = cacheKey
-	firewallCache.confSig = confSig
-	firewallCache.ruleSig = ruleSigs
-	firewallCache.state = st
-	if len(st.Allowed) > 0 {
-		firewallCache.state.Allowed = append([]FirewallRule(nil), st.Allowed...)
-	}
-	firewallCache.at = time.Now()
-	firewallCache.mu.Unlock()
 	return st
+}
+
+func parseUFWEnabled(conf string) bool {
+	enabled := false
+	for _, line := range strings.Split(conf, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ENABLED="); ok {
+			enabled = strings.EqualFold(strings.Trim(v, `"'`), "yes")
+		}
+	}
+	return enabled
 }
 
 func ParseUFWRules(path, port string) ([]FirewallRule, error) {

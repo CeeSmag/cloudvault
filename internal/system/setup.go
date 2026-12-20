@@ -151,8 +151,12 @@ func ShortPath(path string, n int) string {
 	if path == "" {
 		return "not set"
 	}
-	if home := config.GetUserHome(); home != "" && strings.HasPrefix(path, home) {
-		path = "~" + strings.TrimPrefix(path, home)
+	if home := filepath.Clean(config.GetUserHome()); home != "" && home != "." && home != string(filepath.Separator) {
+		if path == home {
+			path = "~"
+		} else if strings.HasPrefix(path, home+string(filepath.Separator)) {
+			path = "~" + strings.TrimPrefix(path, home)
+		}
 	}
 	if len([]rune(path)) <= n {
 		return path

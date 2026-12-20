@@ -2,6 +2,7 @@ package addons
 
 import (
 	"context"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -34,7 +35,7 @@ var tailscaleAuthkeySubopt = dashboard.Option{
 // the current login.
 func tailscaleAuthkeySubmit(c *dashboard.Ctx, value string) tea.Cmd {
 	s := c.State()
-	if !s.Snap.Tailscale.LoggedIn || value == "clear" {
+	if !s.Snap.Tailscale.LoggedIn || strings.EqualFold(strings.TrimSpace(value), "clear") {
 		return c.RunTask("ts_key", "Saving the auth key...", func(ctx context.Context) (string, error) {
 			return s.Tailscale.SetAuthKey(ctx, value)
 		})
