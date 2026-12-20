@@ -276,37 +276,11 @@ func (w *walker) walkDir(dir *occ) error {
 	var subdirs []*occ
 	for start := 0; start < len(names); start += walkBatch {
 		end := min(start+walkBatch, len(names))
-		unlock := w.lock()
-		var batch []*occ
-		for _, name := range names[start:end] {
-			p := filepath.Join(dir.path, name)
-			fi, err := os.Lstat(p)
-			if err != nil || !(fi.IsDir() || fi.Mode().IsRegular()) {
-				continue // gone meanwhile, or a link or special file, which has no ID
-			}
-			o := &occ{path: p, parentID: dir.id, name: name, isDir: fi.IsDir(), state: StateLive,
-				size: fi.Size(), mtimeNs: fi.ModTime().UnixNano()}
-			o.dev, o.ino = statIDs(fi)
-			o.id = w.identifyWithInfo(o, fi)
-			w.seen[o.id] = o
-			dir.kids = append(dir.kids, o)
-			w.res.Items++
-			batch = append(batch, o)
-			if o.isDir {
-				subdirs = append(subdirs, o)
-			}
-		}
-		// Built only now: identifying a later entry may have given an earlier
-		// one of this batch a new ID (reassign), which its item must carry.
-		items := make([]Item, len(batch))
-		for i, o := range batch {
-			items[i] = o.item()
-		}
-		err := w.x.PutAll(items)
-		unlock()
+		batchSubs, err := w.walkDirBatch(dir, names[start:end])
 		if err != nil {
 			return err
 		}
+		subdirs = append(subdirs, batchSubs...)
 	}
 	for _, sd := range subdirs {
 		if err := w.walkDir(sd); err != nil {
@@ -314,6 +288,40 @@ func (w *walker) walkDir(dir *occ) error {
 		}
 	}
 	return nil
+}
+
+func (w *walker) walkDirBatch(dir *occ, names []string) ([]*occ, error) {
+	unlock := w.lock()
+	defer unlock()
+
+	var batch []*occ
+	var subdirs []*occ
+	for _, name := range names {
+		p := filepath.Join(dir.path, name)
+		fi, err := os.Lstat(p)
+		if err != nil || !(fi.IsDir() || fi.Mode().IsRegular()) {
+			continue // gone meanwhile, or a link or special file, which has no ID
+		}
+		o := &occ{path: p, parentID: dir.id, name: name, isDir: fi.IsDir(), state: StateLive,
+			size: fi.Size(), mtimeNs: fi.ModTime().UnixNano()}
+		o.dev, o.ino = statIDs(fi)
+		o.id = w.identifyWithInfo(o, fi)
+		w.seen[o.id] = o
+		dir.kids = append(dir.kids, o)
+		w.res.Items++
+		batch = append(batch, o)
+		if o.isDir {
+			subdirs = append(subdirs, o)
+		}
+	}
+	items := make([]Item, len(batch))
+	for i, o := range batch {
+		items[i] = o.item()
+	}
+	if err := w.x.PutAll(items); err != nil {
+		return nil, err
+	}
+	return subdirs, nil
 }
 
 func (w *walker) identify(o *occ) string {
@@ -329,39 +337,13 @@ func (w *walker) identify(o *occ) string {
 // one written to it, else (no attributes here) one kept in the index only.
 func (w *walker) identifyWithInfo(o *occ, fi os.FileInfo) string {
 	x := w.x
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && !o.isDir && st.Nlink > 1 {
-		key := inodeKey{o.dev, o.ino}
-		if w.links[key] {
-			// A hard link shares the inode and so the attribute: the further
-			// names get an ID of their own that lives in the index only.
-			return w.indexOnlyID(o)
-		}
-		w.links[key] = true
+	if w.isSecondaryHardLink(o, fi) {
+		return w.indexOnlyID(o)
 	}
 	cur, err := x.ReadID(o.path)
 	switch {
 	case err == nil:
-		row, found, _ := x.Get(cur)
-		if _, had := w.known[cur]; !had {
-			w.known[cur] = inodeKey{row.Dev, row.Ino}
-		}
-		switch {
-		case found && row.State == StateGone:
-			x.printf("Item index: %s carries the retired id %s; it gets a new one", o.path, cur)
-			return w.retag(o)
-		case w.seen[cur] != nil:
-			prev := w.seen[cur]
-			if found && w.known[cur] == (inodeKey{o.dev, o.ino}) && (prev.dev != o.dev || prev.ino != o.ino) {
-				// The index knows this inode as the owner: the one seen first
-				// is the copy.
-				w.reassign(prev)
-				return cur
-			}
-			x.printf("Item index: %s carries the id %s of %s; it gets a new one", o.path, cur, prev.path)
-			w.res.Duplicates++
-			return w.retag(o)
-		}
-		return cur
+		return w.resolveExistingID(o, cur)
 	case errors.Is(err, ErrNoID):
 		if id, ok := w.restoreID(o); ok {
 			return id
@@ -369,9 +351,46 @@ func (w *walker) identifyWithInfo(o *occ, fi os.FileInfo) string {
 		return w.retag(o)
 	case errors.Is(err, ErrXattrUnsupported):
 		return w.indexOnlyID(o)
+	default:
+		x.printf("Item index: could not read the id of %s: %v", o.path, err)
+		return w.indexOnlyID(o)
 	}
-	x.printf("Item index: could not read the id of %s: %v", o.path, err)
-	return w.indexOnlyID(o)
+}
+
+func (w *walker) isSecondaryHardLink(o *occ, fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || o.isDir || st.Nlink <= 1 {
+		return false
+	}
+	key := inodeKey{o.dev, o.ino}
+	if w.links[key] {
+		return true
+	}
+	w.links[key] = true
+	return false
+}
+
+func (w *walker) resolveExistingID(o *occ, cur string) string {
+	x := w.x
+	row, found, _ := x.Get(cur)
+	if _, had := w.known[cur]; !had {
+		w.known[cur] = inodeKey{row.Dev, row.Ino}
+	}
+	if found && row.State == StateGone {
+		x.printf("Item index: %s carries the retired id %s; it gets a new one", o.path, cur)
+		return w.retag(o)
+	}
+	prev := w.seen[cur]
+	if prev == nil {
+		return cur
+	}
+	if found && w.known[cur] == (inodeKey{o.dev, o.ino}) && (prev.dev != o.dev || prev.ino != o.ino) {
+		w.reassign(prev)
+		return cur
+	}
+	x.printf("Item index: %s carries the id %s of %s; it gets a new one", o.path, cur, prev.path)
+	w.res.Duplicates++
+	return w.retag(o)
 }
 
 // restoreID gives an item that carries no ID the one the index holds for the

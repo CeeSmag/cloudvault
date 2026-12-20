@@ -264,24 +264,10 @@ func (s *Storage) itemID(x *itemindex.Index, full string, create bool) string {
 		return ""
 	}
 	if x.Durable() {
-		switch id, err := x.ReadID(full); {
-		case err == nil:
+		if id, handled := s.durableItemID(x, full, create); handled {
 			return id
-		case errors.Is(err, itemindex.ErrNoID):
-			if !create {
-				return ""
-			}
-			if id, fresh, err := x.TagID(full); err == nil {
-				if fresh {
-					s.scheduleIDSync()
-				}
-				return id
-			} else if !errors.Is(err, itemindex.ErrXattrUnsupported) {
-				s.indexLog(x, "could not tag "+s.ToRelPath(full), err)
-			}
 		}
 	}
-	// kept in the index only: the row that stands for this inode at this name
 	parent := s.itemID(x, filepath.Dir(full), create)
 	if parent == "" {
 		return ""
@@ -294,6 +280,30 @@ func (s *Storage) itemID(x *itemindex.Index, full string, create bool) string {
 		return ""
 	}
 	return x.NewID()
+}
+
+func (s *Storage) durableItemID(x *itemindex.Index, full string, create bool) (string, bool) {
+	id, err := x.ReadID(full)
+	if err == nil {
+		return id, true
+	}
+	if !errors.Is(err, itemindex.ErrNoID) {
+		return "", false
+	}
+	if !create {
+		return "", true
+	}
+	id, fresh, tagErr := x.TagID(full)
+	if tagErr == nil {
+		if fresh {
+			s.scheduleIDSync()
+		}
+		return id, true
+	}
+	if !errors.Is(tagErr, itemindex.ErrXattrUnsupported) {
+		s.indexLog(x, "could not tag "+s.ToRelPath(full), tagErr)
+	}
+	return "", false
 }
 
 // idBefore returns the ID of the item at full, giving it one when it has none,

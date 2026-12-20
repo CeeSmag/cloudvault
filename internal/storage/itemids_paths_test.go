@@ -49,6 +49,10 @@ var idExempt = map[string]string{
 	"internal/storage/checksum.go:RecordSHA256":                    "other attributes only",
 	"internal/storage/syncdirs.go:Storage.copyThenRemove":          "CopyInternal carries the IDs",
 	"internal/storage/upload.go:Storage.ReapStaleUploadSpools":     "reaps expired upload cache files and sidecars inside .cache/uploads",
+	"internal/storage/upload.go:Storage.collectClaimedSpools":      "removes expired sidecars inside .cache/uploads",
+	"internal/storage/copy_move.go:Storage.copyTree":               "tags every copied file/dir via tagCopiedItem",
+	"internal/storage/copy_move.go:Storage.copySingleFile":         "tags the copied file via tagCopiedItem",
+	"internal/storage/trash.go:Storage.loadTrashForRestore":        "removes orphan .meta.json inside .trash when its target is missing",
 }
 
 func TestItemIDs_EveryMutationPathHandlesIDsOrIsListed(t *testing.T) {

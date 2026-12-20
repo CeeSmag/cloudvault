@@ -171,24 +171,8 @@ func (s *Storage) itemPathLocked(id string) (rel, full string, err error) {
 	if !found {
 		return "", "", errIDNotFound
 	}
-	item := chain[0]
-	switch item.State {
-	case itemindex.StateGone:
-		return "", "", errIDNotFound
-	case itemindex.StateTrash:
-		return "", "", ErrIDInTrash
-	case itemindex.StateLost:
-		return "", "", ErrIDStale
-	}
-	for _, up := range chain[1:] {
-		switch up.State {
-		case itemindex.StateTrash:
-			return "", "", ErrIDInTrash
-		case itemindex.StateGone:
-			return "", "", errIDNotFound
-		case itemindex.StateLost:
-			return "", "", ErrIDStale
-		}
+	if err := checkChainStates(chain); err != nil {
+		return "", "", err
 	}
 	top := chain[len(chain)-1]
 	if top.ParentID != "" || top.ID != x.RootID() {
@@ -202,10 +186,24 @@ func (s *Storage) itemPathLocked(id string) (rel, full string, err error) {
 	if full, err = s.SafePath(rel); err != nil {
 		return "", "", ErrIDStale
 	}
-	if !s.diskHasItem(x, full, item) {
+	if !s.diskHasItem(x, full, chain[0]) {
 		return "", "", ErrIDStale
 	}
 	return rel, full, nil
+}
+
+func checkChainStates(chain []itemindex.Item) error {
+	for _, c := range chain {
+		switch c.State {
+		case itemindex.StateGone:
+			return errIDNotFound
+		case itemindex.StateTrash:
+			return ErrIDInTrash
+		case itemindex.StateLost:
+			return ErrIDStale
+		}
+	}
+	return nil
 }
 
 // diskHasItem reports whether the item at full is the one the row describes:

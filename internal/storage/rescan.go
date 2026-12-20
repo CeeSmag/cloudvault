@@ -216,18 +216,33 @@ func (s *Storage) applySnapshots(ev ChangeEvent, touch bool) {
 	sn.mu.Lock()
 	sn.gen++
 	gen := sn.gen
-	for _, p := range []string{ev.Path, ev.From} {
-		if p != "" && touch {
-			sn.touchLocked(parentDir(p), gen)
-			if ev.IsDir {
-				sn.touchLocked(p, gen)
-			}
-		}
+	if touch {
+		sn.touchEventLocked(ev, gen)
 	}
 	if len(sn.dirs) == 0 {
 		sn.mu.Unlock()
 		return
 	}
+	sn.applyEventEntryLocked(ev, gen)
+	refresh := sn.collectParentRefreshesLocked(ev)
+	sn.mu.Unlock()
+
+	s.refreshSnapshotDirs(refresh)
+}
+
+func (sn *snapshots) touchEventLocked(ev ChangeEvent, gen uint64) {
+	for _, p := range []string{ev.Path, ev.From} {
+		if p == "" {
+			continue
+		}
+		sn.touchLocked(parentDir(p), gen)
+		if ev.IsDir {
+			sn.touchLocked(p, gen)
+		}
+	}
+}
+
+func (sn *snapshots) applyEventEntryLocked(ev ChangeEvent, gen uint64) {
 	entry := snapEntry{isDir: ev.IsDir, size: ev.Size, mtimeMs: ev.MtimeMs, gen: gen}
 	switch ev.Op {
 	case OpAdd, OpChange:
@@ -245,8 +260,9 @@ func (s *Storage) applySnapshots(ev ChangeEvent, touch bool) {
 			sn.moveTreeLocked(ev.From, ev.Path)
 		}
 	}
-	// The folders that held the item changed their own time, which their
-	// parents' snapshots list: refresh those entries too.
+}
+
+func (sn *snapshots) collectParentRefreshesLocked(ev ChangeEvent) []string {
 	var refresh []string
 	for _, p := range []string{ev.Path, ev.From} {
 		if p == "" {
@@ -262,9 +278,12 @@ func (s *Storage) applySnapshots(ev ChangeEvent, touch bool) {
 			}
 		}
 	}
-	sn.mu.Unlock()
+	return refresh
+}
 
-	for _, d := range refresh {
+func (s *Storage) refreshSnapshotDirs(dirs []string) {
+	sn := &s.snap
+	for _, d := range dirs {
 		full := filepath.Join(s.rootDir, filepath.FromSlash(d))
 		info, err := os.Stat(full)
 		if err != nil {
@@ -369,95 +388,115 @@ func (s *Storage) rescanDir(ctx context.Context, dir string, rd *rescanRound) (e
 	}
 	genBefore := sn.generation()
 
-	entries, readErr := os.ReadDir(full)
-	if readErr != nil && !os.IsNotExist(readErr) {
+	current, dirMissing, ok := s.readRescanDirEntries(ctx, dir, full)
+	if !ok {
 		return 0, false
 	}
-	current := make(map[string]pendingScan, len(entries))
-	if readErr == nil {
-		for i, e := range entries {
-			if i > 0 && i%rescanBatch == 0 {
-				select {
-				case <-ctx.Done():
-					return 0, false
-				case <-time.After(rescanPause):
-				}
-				if !s.waitIdle(ctx) {
-					return 0, false
-				}
-			}
-			name := e.Name()
-			if dir == "/" && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
-				continue
-			}
-			info, err := s.StatFull(filepath.Join(full, name))
-			if err != nil {
-				continue // vanished, or a dangling/escaping link: ListDir skips those too
-			}
-			current[name] = pendingScan{name: name, info: info, entry: snapEntry{
-				isDir: info.IsDir(), size: info.Size(), mtimeMs: info.ModTime().UnixMilli(),
-			}}
-		}
-	}
-
 	if s.rescanAfterRead != nil {
 		s.rescanAfterRead()
 	}
 
-	// compare under the lock, record after releasing it
-	var found []pendingScan
-	var dirGone bool
-	sn.mu.Lock()
-	ds := sn.dirs[dir]
-	if ds == nil { // not watched any more: the API removed or moved it meanwhile
-		sn.mu.Unlock()
+	found, dirGone, watched := sn.diffRescanDir(dir, current, dirMissing, genBefore)
+	if !watched {
 		return 0, false
 	}
-	if readErr != nil { // the folder itself is gone
-		dirGone = true
-	} else {
-		for name, cur := range current {
-			old, had := ds.entries[name]
-			switch {
-			case had && old.gen > genBefore:
-				// the API changed it after this read started
-			case !had || old.gone:
-				found = append(found, pendingScan{op: OpAdd, name: name, entry: cur.entry, info: cur.info})
-			case old.isDir != cur.entry.isDir || old.size != cur.entry.size || old.mtimeMs != cur.entry.mtimeMs:
-				found = append(found, pendingScan{op: OpChange, name: name, entry: cur.entry, old: old, info: cur.info})
-			}
-		}
-		for name, old := range ds.entries {
-			if _, there := current[name]; there || old.gen > genBefore {
-				continue
-			}
-			if old.gone {
-				delete(ds.entries, name) // the API removed it and the disk agrees
-				sn.total--
-				continue
-			}
-			found = append(found, pendingScan{op: OpRemove, name: name, entry: old, old: old})
-		}
-		ds.scannedAt = time.Now()
-	}
-	sn.mu.Unlock()
-
 	if dirGone {
-		if rd.x != nil {
-			rd.removes = append(rd.removes, rescanRemove{dir: dir, old: snapEntry{isDir: true}, dirGone: true})
-			return 0, true
-		}
-		// Only report it if the API did not: a removed folder has no snapshot left.
-		s.rescanEmit(OpRemove, dir, snapEntry{isDir: true}, nil)
-		return 1, true
+		return s.handleRescanDirGone(dir, rd)
 	}
+	return s.applyRescanDiffs(dir, found, genBefore, rd), true
+}
+
+func (s *Storage) readRescanDirEntries(ctx context.Context, dir, full string) (current map[string]pendingScan, dirMissing, ok bool) {
+	entries, readErr := os.ReadDir(full)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return nil, true, true
+		}
+		return nil, false, false
+	}
+	current = make(map[string]pendingScan, len(entries))
+	for i, e := range entries {
+		if i > 0 && i%rescanBatch == 0 && !s.rescanYield(ctx) {
+			return nil, false, false
+		}
+		name := e.Name()
+		if s.shouldSkipEntry(dir == "/", name) {
+			continue
+		}
+		info, err := s.StatFull(filepath.Join(full, name))
+		if err != nil {
+			continue
+		}
+		current[name] = pendingScan{name: name, info: info, entry: snapEntry{
+			isDir: info.IsDir(), size: info.Size(), mtimeMs: info.ModTime().UnixMilli(),
+		}}
+	}
+	return current, false, true
+}
+
+func (s *Storage) rescanYield(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(rescanPause):
+	}
+	return s.waitIdle(ctx)
+}
+
+func (sn *snapshots) diffRescanDir(dir string, current map[string]pendingScan, dirMissing bool, genBefore uint64) (found []pendingScan, dirGone, watched bool) {
+	sn.mu.Lock()
+	defer sn.mu.Unlock()
+	ds := sn.dirs[dir]
+	if ds == nil {
+		return nil, false, false
+	}
+	if dirMissing {
+		return nil, true, true
+	}
+	for name, cur := range current {
+		old, had := ds.entries[name]
+		switch {
+		case had && old.gen > genBefore:
+		case !had || old.gone:
+			found = append(found, pendingScan{op: OpAdd, name: name, entry: cur.entry, info: cur.info})
+		case old.isDir != cur.entry.isDir || old.size != cur.entry.size || old.mtimeMs != cur.entry.mtimeMs:
+			found = append(found, pendingScan{op: OpChange, name: name, entry: cur.entry, old: old, info: cur.info})
+		}
+	}
+	for name, old := range ds.entries {
+		if _, there := current[name]; there || old.gen > genBefore {
+			continue
+		}
+		if old.gone {
+			delete(ds.entries, name)
+			sn.total--
+			continue
+		}
+		found = append(found, pendingScan{op: OpRemove, name: name, entry: old, old: old})
+	}
+	ds.scannedAt = time.Now()
+	return found, false, true
+}
+
+func (s *Storage) handleRescanDirGone(dir string, rd *rescanRound) (int, bool) {
+	if rd.x != nil {
+		rd.removes = append(rd.removes, rescanRemove{dir: dir, old: snapEntry{isDir: true}, dirGone: true})
+		return 0, true
+	}
+	// Only report it if the API did not: a removed folder has no snapshot left.
+	s.rescanEmit(OpRemove, dir, snapEntry{isDir: true}, nil)
+	return 1, true
+}
+
+func (s *Storage) applyRescanDiffs(dir string, found []pendingScan, genBefore uint64, rd *rescanRound) int {
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	if rd.x == nil {
 		for _, f := range found {
 			s.rescanEmit(f.op, path.Join(dir, f.name), f.entry, f.info)
 		}
-		return len(found), true
+		return len(found)
 	}
+	events := 0
 	for _, f := range found {
 		if f.op == OpRemove {
 			rd.removes = append(rd.removes, rescanRemove{dir: dir, name: f.name, old: f.old})
@@ -465,7 +504,7 @@ func (s *Storage) rescanDir(ctx context.Context, dir string, rd *rescanRound) (e
 		}
 		events += s.rescanApplyID(rd, dir, f, genBefore)
 	}
-	return events, true
+	return events
 }
 
 // rescanEmit records one difference found by the rescan, without IDs (the index

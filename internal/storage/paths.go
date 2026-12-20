@@ -65,8 +65,6 @@ func SafePath(rootDir, relPath string) (string, error) {
 }
 
 func safePathWithRoot(root *os.Root, rootDir, cachedRealRoot, relPath string) (string, error) {
-	// Only a whole ".." segment climbs out of a folder. Two dots inside a name
-	// ("Wait... what.mkv", "a..b") are ordinary file names.
 	if hasDotDotSegment(relPath) || strings.IndexByte(relPath, 0) >= 0 {
 		return "", ErrInvalidPath
 	}
@@ -80,28 +78,34 @@ func safePathWithRoot(root *os.Root, rootDir, cachedRealRoot, relPath string) (s
 	if !IsWithin(target, cleanRoot) {
 		return "", fmt.Errorf("%w: path escapes root directory", ErrInvalidPath)
 	}
-
-	// Kernel fast path: os.Root enforces RESOLVE_BENEATH in the kernel, so a
-	// successful Lstat of a non-symlink (or of its direct parent directory for
-	// a not-yet-created leaf) proves every component stayed inside rootDir
-	// without userspace EvalSymlinks traversal.
-	if root != nil {
-		fi, err := root.Lstat(rel)
-		if err == nil && fi.Mode()&os.ModeSymlink == 0 {
-			return target, nil
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			parentRel := filepath.Dir(rel)
-			if parentRel == "." {
-				return target, nil
-			}
-			if pfi, perr := root.Lstat(parentRel); perr == nil && pfi.Mode()&os.ModeSymlink == 0 && pfi.IsDir() {
-				return target, nil
-			}
-		}
+	if root != nil && fastRootContainment(root, rel) {
+		return target, nil
 	}
+	if err := verifySymlinkContainment(root, cleanRoot, cachedRealRoot, target); err != nil {
+		return "", err
+	}
+	return target, nil
+}
 
-	// Fallback: symlink containment for symlinks, deeply nested non-existent paths, or nil root.
+// fastRootContainment uses os.Root.Lstat (RESOLVE_BENEATH) to prove every path
+// component stays inside rootDir without userspace EvalSymlinks traversal.
+func fastRootContainment(root *os.Root, rel string) bool {
+	fi, err := root.Lstat(rel)
+	if err == nil && fi.Mode()&os.ModeSymlink == 0 {
+		return true
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	parentRel := filepath.Dir(rel)
+	if parentRel == "." {
+		return true
+	}
+	pfi, perr := root.Lstat(parentRel)
+	return perr == nil && pfi.Mode()&os.ModeSymlink == 0 && pfi.IsDir()
+}
+
+func verifySymlinkContainment(root *os.Root, cleanRoot, cachedRealRoot, target string) error {
 	realRoot := cachedRealRoot
 	if realRoot == "" {
 		if r, err := filepath.EvalSymlinks(cleanRoot); err == nil {
@@ -110,29 +114,34 @@ func safePathWithRoot(root *os.Root, rootDir, cachedRealRoot, relPath string) (s
 			realRoot = cleanRoot
 		}
 	}
-	existing := target
-	for {
+	for existing := target; ; {
 		if real, err := filepath.EvalSymlinks(existing); err == nil {
 			if !IsWithin(filepath.Clean(real), realRoot) {
-				return "", fmt.Errorf("%w: symbolic link escapes root directory", ErrInvalidPath)
+				return fmt.Errorf("%w: symbolic link escapes root directory", ErrInvalidPath)
 			}
-			if root != nil {
-				if relExisting, relErr := filepath.Rel(cleanRoot, existing); relErr == nil && relExisting != "." {
-					if _, statErr := rootRetry(root, cleanRoot, realRoot, existing, relExisting, root.Stat); statErr != nil && !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, fs.ErrPermission) {
-						return "", fmt.Errorf("%w: symbolic link escapes root directory", ErrInvalidPath)
-					}
-				}
-			}
-			break
+			return verifyRootStat(root, cleanRoot, realRoot, existing)
 		}
 		parent := filepath.Dir(existing)
 		if parent == existing || !IsWithin(parent, cleanRoot) {
-			break
+			return nil
 		}
 		existing = parent
 	}
+}
 
-	return target, nil
+func verifyRootStat(root *os.Root, cleanRoot, realRoot, existing string) error {
+	if root == nil {
+		return nil
+	}
+	relExisting, err := filepath.Rel(cleanRoot, existing)
+	if err != nil || relExisting == "." {
+		return nil
+	}
+	_, statErr := rootRetry(root, cleanRoot, realRoot, existing, relExisting, root.Stat)
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, fs.ErrPermission) {
+		return fmt.Errorf("%w: symbolic link escapes root directory", ErrInvalidPath)
+	}
+	return nil
 }
 
 // Open resolves relPath and opens the file through the Storage's *os.Root

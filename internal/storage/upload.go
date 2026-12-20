@@ -20,10 +20,29 @@ const UploadTempPrefix = ".cv-upload-"
 
 var (
 	ValidUploadIDRegex  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	activeUploadsMu     sync.RWMutex
-	activeUploads       = make(map[string]*ActiveUpload)
 	activeUploadIdleTTL = 24 * time.Hour
 )
+
+// uploadRegistry holds instance-scoped active resumable upload sessions so
+// multiple Storage instances (including parallel tests) never share global state.
+type uploadRegistry struct {
+	mu     sync.RWMutex
+	active map[string]*ActiveUpload
+}
+
+func (r *uploadRegistry) init() {
+	r.mu.Lock()
+	if r.active == nil {
+		r.active = make(map[string]*ActiveUpload)
+	}
+	r.mu.Unlock()
+}
+
+func (r *uploadRegistry) ensureMapLocked() {
+	if r.active == nil {
+		r.active = make(map[string]*ActiveUpload)
+	}
+}
 
 // ActiveUpload tracks an ongoing or interrupted upload spool session.
 type ActiveUpload struct {
@@ -213,31 +232,40 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 	if !IsValidUploadID(uploadID) {
 		return nil
 	}
-	activeUploadsMu.RLock()
-	u, ok := activeUploads[uploadID]
+	if u, found := s.lookupActiveUpload(uploadID); found {
+		return u
+	}
+	return s.recoverActiveUpload(uploadID)
+}
+
+func (s *Storage) lookupActiveUpload(uploadID string) (*ActiveUpload, bool) {
+	s.uploads.mu.RLock()
+	u, ok := s.uploads.active[uploadID]
 	var expired bool
 	var staleTmp string
 	if ok {
 		expired = time.Since(u.LastActivity) > activeUploadIdleTTL
 		staleTmp = u.TmpPath
 	}
-	activeUploadsMu.RUnlock()
-	if ok {
-		if expired {
-			s.RemoveActiveUpload(uploadID)
-			s.RemoveSpool(staleTmp)
-			return nil
-		}
-		return u
+	s.uploads.mu.RUnlock()
+	if !ok {
+		return nil, false
 	}
+	if expired {
+		s.RemoveActiveUpload(uploadID)
+		s.RemoveSpool(staleTmp)
+		return nil, true
+	}
+	return u, true
+}
 
-	// Serialize sidecar recovery under activeUploadsMu.Lock so two concurrent
-	// requests cannot materialize two distinct ActiveUpload structs for the same ID.
-	activeUploadsMu.Lock()
-	if u, ok := activeUploads[uploadID]; ok {
+func (s *Storage) recoverActiveUpload(uploadID string) *ActiveUpload {
+	s.uploads.mu.Lock()
+	s.uploads.ensureMapLocked()
+	if u, ok := s.uploads.active[uploadID]; ok {
 		expired := time.Since(u.LastActivity) > activeUploadIdleTTL
 		staleTmp := u.TmpPath
-		activeUploadsMu.Unlock()
+		s.uploads.mu.Unlock()
 		if expired {
 			s.RemoveActiveUpload(uploadID)
 			s.RemoveSpool(staleTmp)
@@ -247,36 +275,36 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 	}
 	recovered, err := s.LoadUploadMeta(uploadID)
 	if err != nil || recovered == nil {
-		activeUploadsMu.Unlock()
+		s.uploads.mu.Unlock()
 		return nil
 	}
 	if time.Since(recovered.LastActivity) > activeUploadIdleTTL {
 		s.DeleteUploadMeta(uploadID)
-		activeUploadsMu.Unlock()
+		s.uploads.mu.Unlock()
 		s.RemoveSpool(recovered.TmpPath)
 		return nil
 	}
 	if s.reconcileSpool(recovered) {
-		evictUploadsLocked(s, time.Now())
-		activeUploads[recovered.UploadID] = recovered
+		s.evictUploadsLocked(time.Now())
+		s.uploads.active[recovered.UploadID] = recovered
 		_ = s.SaveUploadMeta(recovered)
-		activeUploadsMu.Unlock()
+		s.uploads.mu.Unlock()
 		return recovered
 	}
 	s.DeleteUploadMeta(uploadID)
-	activeUploadsMu.Unlock()
+	s.uploads.mu.Unlock()
 	return nil
 }
 
-func evictUploadsLocked(s *Storage, now time.Time) {
-	if len(activeUploads) < maxActiveUploads {
+func (s *Storage) evictUploadsLocked(now time.Time) {
+	if len(s.uploads.active) < maxActiveUploads {
 		return
 	}
-	for id, u := range activeUploads {
+	for id, u := range s.uploads.active {
 		if now.Sub(u.LastActivity) > activeUploadIdleTTL {
 			s.RemoveSpool(u.TmpPath)
 			s.DeleteUploadMeta(id)
-			delete(activeUploads, id)
+			delete(s.uploads.active, id)
 		}
 	}
 }
@@ -328,12 +356,13 @@ func (s *Storage) StartUpload(u *ActiveUpload) error {
 	_ = s.GetActiveUpload(u.UploadID)
 
 	for {
-		activeUploadsMu.Lock()
-		old, ok := activeUploads[u.UploadID]
+		s.uploads.mu.Lock()
+		s.uploads.ensureMapLocked()
+		old, ok := s.uploads.active[u.UploadID]
 		if ok && old != u && atomic.LoadInt32(&old.InProgress) != 0 {
 			// The lock is released first: the request being cancelled
 			// checkpoints the session on its way out.
-			activeUploadsMu.Unlock()
+			s.uploads.mu.Unlock()
 			if !old.TakeOver() {
 				return ErrUploadInProgress
 			}
@@ -343,9 +372,9 @@ func (s *Storage) StartUpload(u *ActiveUpload) error {
 			s.RemoveSpool(old.TmpPath)
 		}
 		atomic.StoreInt32(&u.InProgress, 1)
-		activeUploads[u.UploadID] = u
+		s.uploads.active[u.UploadID] = u
 		err := s.SaveUploadMeta(u)
-		activeUploadsMu.Unlock()
+		s.uploads.mu.Unlock()
 		return err
 	}
 }
@@ -354,8 +383,8 @@ func (s *Storage) StartUpload(u *ActiveUpload) error {
 // been flushed to disk. Callers sync the spool file first: the sidecar must
 // never claim more than the disk holds.
 func (s *Storage) CheckpointUpload(u *ActiveUpload, size int64) error {
-	activeUploadsMu.Lock()
-	defer activeUploadsMu.Unlock()
+	s.uploads.mu.Lock()
+	defer s.uploads.mu.Unlock()
 	u.BytesRcvd = size
 	u.LastActivity = time.Now()
 	return s.SaveUploadMeta(u)
@@ -365,40 +394,29 @@ func (s *Storage) RegisterActiveUpload(u *ActiveUpload) {
 	if u == nil || u.UploadID == "" || !IsValidUploadID(u.UploadID) {
 		return
 	}
-	activeUploadsMu.Lock()
-	evictUploadsLocked(s, time.Now())
-	activeUploads[u.UploadID] = u
+	s.uploads.mu.Lock()
+	s.uploads.ensureMapLocked()
+	s.evictUploadsLocked(time.Now())
+	s.uploads.active[u.UploadID] = u
 	_ = s.SaveUploadMeta(u)
-	activeUploadsMu.Unlock()
+	s.uploads.mu.Unlock()
 }
 
 func (s *Storage) RemoveActiveUpload(uploadID string) {
 	if !IsValidUploadID(uploadID) {
 		return
 	}
-	activeUploadsMu.Lock()
-	delete(activeUploads, uploadID)
+	s.uploads.mu.Lock()
+	delete(s.uploads.active, uploadID)
 	s.DeleteUploadMeta(uploadID)
-	activeUploadsMu.Unlock()
+	s.uploads.mu.Unlock()
 }
 
 // ReapStaleUploadSpools removes idle expired active uploads (>24h) and orphaned spool files in .cache/uploads (>30m).
 func (s *Storage) ReapStaleUploadSpools() {
 	now := time.Now()
+	s.reapExpiredActiveUploads(now)
 
-	// 1. In-memory active uploads cleanup
-	activeUploadsMu.Lock()
-	for id, u := range activeUploads {
-		if now.Sub(u.LastActivity) > activeUploadIdleTTL {
-			s.RemoveSpool(u.TmpPath)
-			s.DeleteUploadMeta(id)
-			delete(activeUploads, id)
-		}
-	}
-	activeUploadsMu.Unlock()
-
-	// 2. Build the set of active/recoverable spools (including fresh .meta.json sidecars)
-	// and reap expired .meta.json sidecars (> activeUploadIdleTTL).
 	spoolDir, err := s.UploadSpoolDir()
 	if err != nil {
 		return
@@ -407,13 +425,29 @@ func (s *Storage) ReapStaleUploadSpools() {
 	if err != nil {
 		return
 	}
+	claimedSpools := s.collectClaimedSpools(spoolDir, entries, now)
+	s.reapOrphanSpoolFiles(spoolDir, entries, claimedSpools, now)
+}
 
-	claimedSpools := make(map[string]struct{}, len(entries))
-	activeUploadsMu.RLock()
-	for _, u := range activeUploads {
-		claimedSpools[filepath.Base(u.TmpPath)] = struct{}{}
+func (s *Storage) reapExpiredActiveUploads(now time.Time) {
+	s.uploads.mu.Lock()
+	for id, u := range s.uploads.active {
+		if now.Sub(u.LastActivity) > activeUploadIdleTTL {
+			s.RemoveSpool(u.TmpPath)
+			s.DeleteUploadMeta(id)
+			delete(s.uploads.active, id)
+		}
 	}
-	activeUploadsMu.RUnlock()
+	s.uploads.mu.Unlock()
+}
+
+func (s *Storage) collectClaimedSpools(spoolDir string, entries []os.DirEntry, now time.Time) map[string]struct{} {
+	claimed := make(map[string]struct{}, len(entries))
+	s.uploads.mu.RLock()
+	for _, u := range s.uploads.active {
+		claimed[filepath.Base(u.TmpPath)] = struct{}{}
+	}
+	s.uploads.mu.RUnlock()
 
 	for _, entry := range entries {
 		name := entry.Name()
@@ -423,8 +457,7 @@ func (s *Storage) ReapStaleUploadSpools() {
 		uploadID := strings.TrimSuffix(name, ".meta.json")
 		meta, err := s.LoadUploadMeta(uploadID)
 		if err != nil {
-			fi, sErr := entry.Info()
-			if sErr == nil && now.Sub(fi.ModTime()) > activeUploadIdleTTL {
+			if fi, sErr := entry.Info(); sErr == nil && now.Sub(fi.ModTime()) > activeUploadIdleTTL {
 				_ = os.Remove(filepath.Join(spoolDir, name))
 			}
 			continue
@@ -434,23 +467,22 @@ func (s *Storage) ReapStaleUploadSpools() {
 			s.DeleteUploadMeta(uploadID)
 			continue
 		}
-		claimedSpools[filepath.Base(meta.TmpPath)] = struct{}{}
+		claimed[filepath.Base(meta.TmpPath)] = struct{}{}
 	}
+	return claimed
+}
 
-	// 3. Orphaned spool files in .cache/uploads (>30m and unclaimed)
+func (s *Storage) reapOrphanSpoolFiles(spoolDir string, entries []os.DirEntry, claimed map[string]struct{}, now time.Time) {
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasSuffix(name, ".meta.json") {
 			continue
 		}
 		fi, err := entry.Info()
-		if err != nil {
+		if err != nil || now.Sub(fi.ModTime()) <= 30*time.Minute {
 			continue
 		}
-		if now.Sub(fi.ModTime()) <= 30*time.Minute {
-			continue
-		}
-		if _, claimed := claimedSpools[name]; !claimed {
+		if _, ok := claimed[name]; !ok {
 			s.RemoveSpool(filepath.Join(spoolDir, name))
 		}
 	}
@@ -514,27 +546,32 @@ func (s *Storage) placeUpload(tmpPath, destFile string, pick func() (string, err
 	if err := os.Chmod(tmpPath, 0644); err != nil {
 		return ItemRef{}, "", fmt.Errorf("failed to set upload mode: %w", err)
 	}
-	// The rename is the commit: it happens under the namespace lock, so it cannot
-	// interleave with a move, trash or create of the same name. The copy across
-	// file systems below streams data and runs without the lock until its own
-	// final rename.
+	ref, final, replaced, ok, err := s.tryPlaceUploadRename(tmpPath, destFile, id, pick)
+	if ok || err != nil {
+		if final != "" {
+			destFile = final
+		}
+		return ref, final, err
+	}
+	return s.placeUploadEXDEV(tmpPath, final, id, replaced)
+}
+
+func (s *Storage) tryPlaceUploadRename(tmpPath, destFile, id string, pick func() (string, error)) (ref ItemRef, final string, replaced int64, done bool, err error) {
 	s.nsMu.Lock()
 	if pick != nil {
 		picked, perr := pick()
 		if perr != nil {
 			s.nsMu.Unlock()
-			destFile = ""
-			return ItemRef{}, "", perr
+			return ItemRef{}, "", 0, true, perr
 		}
 		destFile = picked
 	}
-	var replaced int64
-	if old, err := os.Lstat(destFile); err == nil && old.Mode().IsRegular() {
+	if old, lerr := os.Lstat(destFile); lerr == nil && old.Mode().IsRegular() {
 		replaced = old.Size()
 	}
 	if id, err = s.recheckUploadID(tmpPath, destFile, id); err != nil {
 		s.nsMu.Unlock()
-		return ItemRef{}, "", err
+		return ItemRef{}, destFile, replaced, true, err
 	}
 	err = s.rename(tmpPath, destFile)
 	if err == nil {
@@ -542,13 +579,16 @@ func (s *Storage) placeUpload(tmpPath, destFile string, pick func() (string, err
 		s.idxPlaceAs(destFile, id)
 		ref = s.placedRef(destFile, id)
 		s.nsMu.Unlock()
-		return ref, destFile, syncRenameDirs(tmpPath, destFile)
+		return ref, destFile, replaced, true, syncRenameDirs(tmpPath, destFile)
 	}
 	s.nsMu.Unlock()
 	if !errors.Is(err, syscall.EXDEV) {
-		return ItemRef{}, "", err
+		return ItemRef{}, destFile, replaced, true, err
 	}
+	return ItemRef{}, destFile, replaced, false, nil
+}
 
+func (s *Storage) placeUploadEXDEV(tmpPath, destFile, id string, replaced int64) (ref ItemRef, final string, err error) {
 	src, err := os.Open(tmpPath)
 	if err != nil {
 		return ItemRef{}, "", err

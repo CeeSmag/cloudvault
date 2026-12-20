@@ -288,28 +288,10 @@ func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 // WriteFile atomically writes content to relPath using a temporary file and rename.
 // The new inode carries the ID of the file it replaces.
 func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (newETag string, err error) {
-	fullPath, err := s.resolveOutsideLock(relPath)
+	fullPath, before, existed, err := s.prepareWriteFile(relPath, ifMatch)
 	if err != nil {
 		return "", err
 	}
-	if ifMatch != "" {
-		if _, ok := MatchETag(ifMatch, fullPath); !ok {
-			return "", ErrETagMismatch
-		}
-	}
-	var before int64
-	existed := false
-	if info, err := os.Lstat(fullPath); err == nil {
-		existed = true
-		if info.IsDir() {
-			return "", ErrNotAFile
-		}
-		if info.Mode().IsRegular() {
-			before = info.Size()
-		}
-	}
-	// Only growth needs room: a save that keeps or shrinks a file always
-	// works, also when the storage is full.
 	if grow := int64(len(content)) - before; grow > 0 {
 		res, err := s.Reserve(grow)
 		if err != nil {
@@ -317,9 +299,6 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		}
 		defer res.Release()
 	}
-	// The ID of the file being replaced goes onto the temp file before it is
-	// flushed; it is checked again under the namespace lock, because the file
-	// may have been renamed meanwhile.
 	id := ""
 	if existed {
 		id = s.idBefore(fullPath)
@@ -332,34 +311,11 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		}
 	})
 	if err != nil {
-		s.noteChurn(fullPath) // its temp file came and went in the folder
+		s.noteChurn(fullPath)
 		return "", err
 	}
-	var checks []func() error
-	if IsItemRef(relPath) {
-		// The data was written without the lock. If the item was renamed or moved
-		// meanwhile its temp file is in the wrong folder: say so instead of
-		// publishing it at the old path.
-		checks = append(checks, func() error {
-			now, err := s.resolveLocked(relPath)
-			if err != nil {
-				return err
-			}
-			if now != fullPath {
-				return ErrIDStale
-			}
-			return nil
-		})
-	}
-	if ifMatch != "" {
-		// Re-check If-Match inside nsMu so concurrent writes cannot bypass it.
-		checks = append(checks, func() error {
-			if _, ok := MatchETag(ifMatch, fullPath); !ok {
-				return ErrETagMismatch
-			}
-			return nil
-		})
-	}
+
+	checks := s.buildWriteChecks(relPath, fullPath, ifMatch)
 	op := OpAdd
 	if existed {
 		op = OpChange
@@ -378,6 +334,53 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		newETag = FileETag(publishedInfo)
 	}
 	return newETag, nil
+}
+
+func (s *Storage) prepareWriteFile(relPath, ifMatch string) (fullPath string, before int64, existed bool, err error) {
+	fullPath, err = s.resolveOutsideLock(relPath)
+	if err != nil {
+		return "", 0, false, err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, fullPath); !ok {
+			return "", 0, false, ErrETagMismatch
+		}
+	}
+	if info, serr := os.Lstat(fullPath); serr == nil {
+		if info.IsDir() {
+			return "", 0, false, ErrNotAFile
+		}
+		existed = true
+		if info.Mode().IsRegular() {
+			before = info.Size()
+		}
+	}
+	return fullPath, before, existed, nil
+}
+
+func (s *Storage) buildWriteChecks(relPath, fullPath, ifMatch string) []func() error {
+	var checks []func() error
+	if IsItemRef(relPath) {
+		checks = append(checks, func() error {
+			now, err := s.resolveLocked(relPath)
+			if err != nil {
+				return err
+			}
+			if now != fullPath {
+				return ErrIDStale
+			}
+			return nil
+		})
+	}
+	if ifMatch != "" {
+		checks = append(checks, func() error {
+			if _, ok := MatchETag(ifMatch, fullPath); !ok {
+				return ErrETagMismatch
+			}
+			return nil
+		})
+	}
+	return checks
 }
 
 // publishSaved renames the flushed temp file over fullPath under the namespace
@@ -414,90 +417,97 @@ func (s *Storage) Search(startPath, query, mode string) ([]FileInfo, error) {
 		return nil, err
 	}
 
-	var matches []FileInfo
-	cleanRoot := filepath.Clean(s.rootDir)
-	query = strings.ToLower(query)
+	sw := searchWalker{
+		s:         s,
+		cleanRoot: filepath.Clean(s.rootDir),
+		query:     strings.ToLower(query),
+		mode:      mode,
+		hasIndex:  s.ix() != nil,
+	}
+	_ = filepath.WalkDir(fullStart, sw.visit)
+	if sw.matches == nil {
+		return []FileInfo{}, nil
+	}
+	return sw.matches, nil
+}
 
-	var (
-		cachedDir    string
-		cachedDirIDs *dirIDs
-	)
-	hasIndex := s.ix() != nil
+type searchWalker struct {
+	s            *Storage
+	cleanRoot    string
+	query        string
+	mode         string
+	hasIndex     bool
+	cachedDir    string
+	cachedDirIDs *dirIDs
+	matches      []FileInfo
+}
 
-	_ = filepath.WalkDir(fullStart, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if path == cleanRoot {
-			return nil
-		}
-		name := d.Name()
-		isDir := d.IsDir()
-		if isDir && (name == ".trash" || name == ".cache") {
+func (sw *searchWalker) visit(path string, d os.DirEntry, err error) error {
+	if err != nil || path == sw.cleanRoot {
+		return nil
+	}
+	name := d.Name()
+	isDir := d.IsDir()
+	if (isDir && (name == ".trash" || name == ".cache")) || sw.s.IsOSJunk(name) {
+		if isDir {
 			return filepath.SkipDir
 		}
-		if s.IsOSJunk(name) {
-			if isDir {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !isDir && isTempName(name) {
-			return nil
-		}
-		// Match name and mode BEFORE calling d.Info() / stat.
-		if query != "" && !strings.Contains(strings.ToLower(name), query) {
-			return nil
-		}
-		isSymlink := d.Type()&os.ModeSymlink != 0
-		if !isSymlink {
-			if mode == "file" && isDir {
-				return nil
-			}
-			if mode == "dir" && !isDir {
-				return nil
-			}
-		}
-
-		var info os.FileInfo
-		if isSymlink {
-			info, err = s.StatFull(path)
-			if err != nil {
-				return nil
-			}
-			if mode == "file" && info.IsDir() {
-				return nil
-			}
-			if mode == "dir" && !info.IsDir() {
-				return nil
-			}
-		} else {
-			info, err = d.Info()
-			if err != nil {
-				return nil
-			}
-		}
-
-		relPath := s.ToRelPath(path)
-		fi := s.buildFileInfo(path, relPath, info, false)
-		if hasIndex {
-			parentDir := filepath.Dir(path)
-			if parentDir != cachedDir {
-				cachedDir = parentDir
-				cachedDirIDs = s.newDirIDs(parentDir)
-			}
-			if cachedDirIDs != nil {
-				fi.ID, fi.ParentID = cachedDirIDs.of(name, info, isSymlink)
-			}
-		}
-		matches = append(matches, fi)
 		return nil
-	})
-
-	if matches == nil {
-		matches = []FileInfo{}
 	}
-	return matches, nil
+	if !isDir && isTempName(name) {
+		return nil
+	}
+	if sw.query != "" && !strings.Contains(strings.ToLower(name), sw.query) {
+		return nil
+	}
+	isSymlink := d.Type()&os.ModeSymlink != 0
+	if !isSymlink && !matchesSearchMode(sw.mode, isDir) {
+		return nil
+	}
+	info, ok := sw.statMatch(path, d, isSymlink)
+	if !ok {
+		return nil
+	}
+	fi := sw.s.buildFileInfo(path, sw.s.ToRelPath(path), info, false)
+	sw.attachIDs(&fi, path, name, info, isSymlink)
+	sw.matches = append(sw.matches, fi)
+	return nil
+}
+
+func matchesSearchMode(mode string, isDir bool) bool {
+	if mode == "file" && isDir {
+		return false
+	}
+	if mode == "dir" && !isDir {
+		return false
+	}
+	return true
+}
+
+func (sw *searchWalker) statMatch(path string, d os.DirEntry, isSymlink bool) (os.FileInfo, bool) {
+	if !isSymlink {
+		info, err := d.Info()
+		return info, err == nil
+	}
+	info, err := sw.s.StatFull(path)
+	if err != nil || !matchesSearchMode(sw.mode, info.IsDir()) {
+		return nil, false
+	}
+	return info, true
+}
+
+func (sw *searchWalker) attachIDs(fi *FileInfo, path, name string, info os.FileInfo, isSymlink bool) {
+	if !sw.hasIndex {
+		return
+	}
+	parentDir := filepath.Dir(path)
+	if parentDir != sw.cachedDir {
+		sw.cachedDir = parentDir
+		sw.cachedDirIDs = sw.s.newDirIDs(parentDir)
+	}
+	if sw.cachedDirIDs != nil {
+		fi.ID, fi.ParentID = sw.cachedDirIDs.of(name, info, isSymlink)
+	}
 }
 
 var zipCopyBufPool = sync.Pool{
@@ -532,111 +542,127 @@ func uniqueZipName(seen map[string]int, name string) string {
 // WriteZipArchive creates a zip archive of the requested paths and writes it to w.
 // Internal vault directories (.trash, .cache), temp files, OS junk, and escaping symlinks are excluded.
 func (s *Storage) WriteZipArchive(w io.Writer, paths []string) (retErr error) {
-	zipWriter := zip.NewWriter(w)
+	zw := zip.NewWriter(w)
 	defer func() {
-		if err := zipWriter.Close(); err != nil && retErr == nil {
+		if err := zw.Close(); err != nil && retErr == nil {
 			retErr = err
 		}
 	}()
 
 	bufPtr := zipCopyBufPool.Get().(*[]byte)
 	defer zipCopyBufPool.Put(bufPtr)
-	copyBuf := *bufPtr
 
-	cleanRoot := filepath.Clean(s.rootDir)
-	seenTop := make(map[string]int, len(paths))
-
-	writeFileEntry := func(entryName, fullPath string) error {
-		file, err := s.OpenFull(fullPath)
-		if err != nil {
-			return nil // vanished or symlink escape
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		header, err := zip.FileInfoHeader(info)
-		if err != nil {
-			return err
-		}
-		header.Name = entryName
-		header.Method = zipMethodForExt(entryName)
-		writer, err := zipWriter.CreateHeader(header)
-		if err != nil {
-			return err
-		}
-		_, err = io.CopyBuffer(writer, file, copyBuf)
-		return err
+	za := zipArchiver{
+		s:         s,
+		zw:        zw,
+		copyBuf:   *bufPtr,
+		cleanRoot: filepath.Clean(s.rootDir),
+		seenTop:   make(map[string]int, len(paths)),
 	}
-
 	for _, relP := range paths {
-		fullP, err := s.SafePath(relP)
-		if err != nil {
-			continue
-		}
-		info, err := s.StatFull(fullP)
-		if err != nil {
-			continue
-		}
-
-		if !info.IsDir() {
-			name := uniqueZipName(seenTop, info.Name())
-			if err := writeFileEntry(name, fullP); err != nil {
-				return err
-			}
-			continue
-		}
-
-		baseDirName := filepath.Base(fullP)
-		if filepath.Clean(fullP) == cleanRoot {
-			baseDirName = "archive"
-		}
-		baseDirName = uniqueZipName(seenTop, baseDirName)
-
-		walkErr := filepath.WalkDir(fullP, func(curPath string, d os.DirEntry, wErr error) error {
-			if wErr != nil {
-				return nil
-			}
-			rel, err := filepath.Rel(fullP, curPath)
-			if err != nil || rel == "." {
-				return nil
-			}
-			name := d.Name()
-			if filepath.Dir(curPath) == cleanRoot && (name == ".trash" || name == ".cache") {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if isTempName(name) || s.IsOSJunk(name) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			fi, err := s.StatFull(curPath)
-			if err != nil {
-				return nil // vanished or symlink outside root
-			}
-			zipEntryName := filepath.ToSlash(filepath.Join(baseDirName, rel))
-			if fi.IsDir() {
-				header, err := zip.FileInfoHeader(fi)
-				if err != nil {
-					return err
-				}
-				header.Name = zipEntryName + "/"
-				header.Method = zip.Store
-				_, err = zipWriter.CreateHeader(header)
-				return err
-			}
-			return writeFileEntry(zipEntryName, curPath)
-		})
-		if walkErr != nil {
-			return walkErr
+		if err := za.addRootPath(relP); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+type zipArchiver struct {
+	s         *Storage
+	zw        *zip.Writer
+	copyBuf   []byte
+	cleanRoot string
+	seenTop   map[string]int
+}
+
+func (za *zipArchiver) addRootPath(relP string) error {
+	fullP, err := za.s.SafePath(relP)
+	if err != nil {
+		return nil
+	}
+	info, err := za.s.StatFull(fullP)
+	if err != nil {
+		return nil
+	}
+	if !info.IsDir() {
+		return za.writeFileEntry(uniqueZipName(za.seenTop, info.Name()), fullP)
+	}
+
+	baseDirName := filepath.Base(fullP)
+	if filepath.Clean(fullP) == za.cleanRoot {
+		baseDirName = "archive"
+	}
+	baseDirName = uniqueZipName(za.seenTop, baseDirName)
+	return za.walkDir(fullP, baseDirName)
+}
+
+func (za *zipArchiver) walkDir(fullP, baseDirName string) error {
+	return filepath.WalkDir(fullP, func(curPath string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(fullP, curPath)
+		if err != nil || rel == "." {
+			return nil
+		}
+		if za.shouldSkipZipEntry(curPath, d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		fi, err := za.s.StatFull(curPath)
+		if err != nil {
+			return nil // vanished or symlink outside root
+		}
+		zipEntryName := filepath.ToSlash(filepath.Join(baseDirName, rel))
+		if fi.IsDir() {
+			return za.writeDirEntry(zipEntryName, fi)
+		}
+		return za.writeFileEntry(zipEntryName, curPath)
+	})
+}
+
+func (za *zipArchiver) shouldSkipZipEntry(curPath, name string) bool {
+	if filepath.Dir(curPath) == za.cleanRoot && (name == ".trash" || name == ".cache") {
+		return true
+	}
+	return isTempName(name) || za.s.IsOSJunk(name)
+}
+
+func (za *zipArchiver) writeDirEntry(zipEntryName string, fi os.FileInfo) error {
+	header, err := zip.FileInfoHeader(fi)
+	if err != nil {
+		return err
+	}
+	header.Name = zipEntryName + "/"
+	header.Method = zip.Store
+	_, err = za.zw.CreateHeader(header)
+	return err
+}
+
+func (za *zipArchiver) writeFileEntry(entryName, fullPath string) error {
+	file, err := za.s.OpenFull(fullPath)
+	if err != nil {
+		return nil // vanished or symlink escape
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	header, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	header.Name = entryName
+	header.Method = zipMethodForExt(entryName)
+	writer, err := za.zw.CreateHeader(header)
+	if err != nil {
+		return err
+	}
+	_, err = io.CopyBuffer(writer, file, za.copyBuf)
+	return err
 }
 
 // ResolveConflictFilename resolves duplicate filename collisions based on mode ("overwrite", "rename", "skip").

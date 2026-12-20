@@ -333,7 +333,6 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 		line, err := br.ReadBytes('\n')
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				// bytes without a newline are a write that never finished
 				res.fileSize = off + int64(len(line))
 				break
 			}
@@ -345,30 +344,12 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 		if err := json.Unmarshal(bytes.TrimSpace(line), &l); err != nil {
 			return res, fmt.Errorf("bad line in change journal: %w", err)
 		}
-		switch {
-		case first:
-			if l.V != formatVersion || len(l.Epoch) != 32 {
-				return res, errors.New("change journal has no valid header")
-			}
-			res.epoch = l.Epoch
-			first = false
-			res.endOff = off
-			lastClosed = false
-		case l.Closed:
-			lastClosed = true
-		case l.Seq > 0 && (l.Op == OpAdd || l.Op == OpChange || l.Op == OpRemove || l.Op == OpRename):
-			if n := len(res.events); n > 0 && l.Seq != res.events[n-1].Seq+1 {
-				return res, errors.New("change journal has a gap in its sequence")
-			}
-			res.events = append(res.events, l.Event)
-			if len(res.events) > ring*2 {
-				res.events = append([]Event(nil), res.events[len(res.events)-ring:]...)
-			}
-			res.endOff = off
-			lastClosed = false
-		default:
-			return res, errors.New("unknown line in change journal")
+		closed, err := applyJournalLine(&res, l, first, off, ring)
+		if err != nil {
+			return res, err
 		}
+		first = false
+		lastClosed = closed
 	}
 	if first {
 		return res, errors.New("change journal is empty")
@@ -378,6 +359,32 @@ func parseJournal(r io.Reader, ring int) (journalLoad, error) {
 	}
 	res.clean = lastClosed && res.fileSize == off
 	return res, nil
+}
+
+func applyJournalLine(res *journalLoad, l journalLine, first bool, off int64, ring int) (closed bool, err error) {
+	if first {
+		if l.V != formatVersion || len(l.Epoch) != 32 {
+			return false, errors.New("change journal has no valid header")
+		}
+		res.epoch = l.Epoch
+		res.endOff = off
+		return false, nil
+	}
+	if l.Closed {
+		return true, nil
+	}
+	if l.Seq > 0 && (l.Op == OpAdd || l.Op == OpChange || l.Op == OpRemove || l.Op == OpRename) {
+		if n := len(res.events); n > 0 && l.Seq != res.events[n-1].Seq+1 {
+			return false, errors.New("change journal has a gap in its sequence")
+		}
+		res.events = append(res.events, l.Event)
+		if len(res.events) > ring*2 {
+			res.events = append([]Event(nil), res.events[len(res.events)-ring:]...)
+		}
+		res.endOff = off
+		return false, nil
+	}
+	return false, errors.New("unknown line in change journal")
 }
 
 func syncDir(dir string) error {

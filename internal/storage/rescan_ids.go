@@ -135,18 +135,18 @@ func (s *Storage) rescanApplyID(rd *rescanRound, dir string, f pendingScan, genB
 	}
 
 	pl := s.rescanPlace(x, full, lst, dirID)
-	if pl.id == "" {
-		return plain()
-	}
-	if !s.rescanPut(x, full, lst, &pl, dirID) {
+	if pl.id == "" || !s.rescanPut(x, full, lst, &pl, dirID) {
 		return plain()
 	}
 	if pl.kind == placeNew {
 		s.scheduleIDSync() // the mark was written to an item that existed
 	}
+	return s.emitRescanPlaced(rel, dirID, f, info, here, hereKnown, pl)
+}
+
+func (s *Storage) emitRescanPlaced(rel, dirID string, f pendingScan, info os.FileInfo, here itemindex.Item, hereKnown bool, pl rescanPlacement) int {
 	n := 0
 	if hereKnown && here.ID != pl.id {
-		// its row was displaced by the Put above; the remove names its ID
 		s.emit(ChangeEvent{Op: OpRemove, Path: rel, IsDir: f.old.isDir, Size: f.old.size, MtimeMs: f.old.mtimeMs, ID: here.ID, ParentID: dirID})
 		n++
 	}

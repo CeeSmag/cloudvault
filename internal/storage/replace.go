@@ -138,18 +138,8 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool, srcID
 	rel := s.ToRelPath(cleanDest)
 	oldID := s.idBefore(cleanDest)
 	if old.Mode().IsRegular() && srcInfo.Mode().IsRegular() {
-		if item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true, oldID); linkErr == nil {
-			// The link must be on disk before the old name is replaced.
-			if err := s.syncDir(s.trashDir); err != nil {
-				s.discardTrashItem(item)
-				return nil, nil, err
-			}
-			if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
-				s.idxTrashed(oldID, item.ID, old.Name(), false)
-				s.idxPlaceAs(cleanDest, srcID)
-				return item, old, nil
-			}
-			s.discardTrashItem(item) // the destination was never touched
+		if item, done, err := s.tryAtomicReplaceRegular(cleanSrc, cleanDest, rel, old, oldID, srcID); done {
+			return item, old, err
 		}
 	}
 
@@ -166,6 +156,24 @@ func (s *Storage) moveReplacing(srcPath, finalDest string, overwrite bool, srcID
 	s.idxTrashed(oldID, item.ID, old.Name(), old.IsDir())
 	s.idxPlaceAs(cleanDest, srcID)
 	return item, old, nil
+}
+
+func (s *Storage) tryAtomicReplaceRegular(cleanSrc, cleanDest, rel string, old os.FileInfo, oldID, srcID string) (*TrashItem, bool, error) {
+	item, linkErr := s.putInTrash(cleanDest, rel, old, treeBytes(cleanDest, old), true, oldID)
+	if linkErr != nil {
+		return nil, false, nil
+	}
+	if err := s.syncDir(s.trashDir); err != nil {
+		s.discardTrashItem(item)
+		return nil, true, err
+	}
+	if renameErr := s.rename(cleanSrc, cleanDest); renameErr == nil {
+		s.idxTrashed(oldID, item.ID, old.Name(), false)
+		s.idxPlaceAs(cleanDest, srcID)
+		return item, true, nil
+	}
+	s.discardTrashItem(item) // the destination was never touched
+	return nil, false, nil
 }
 
 // restoreReplaced puts an item that putInTrash moved away back at dest.

@@ -127,37 +127,13 @@ func (x *Index) putLocked(it Item) (displaced []string, err error) {
 }
 
 func (x *Index) putTx(tx *sql.Tx, it Item) (displaced []string, err error) {
-	var cur State
-	switch err := tx.QueryRow(`SELECT state FROM items WHERE id = ?`, it.ID).Scan(&cur); {
-	case err == nil:
-		if cur == StateGone && it.State != StateGone {
-			return nil, ErrRetired
-		}
-	case errors.Is(err, sql.ErrNoRows):
-	default:
-		return nil, fmt.Errorf("reading the item index: %w", err)
+	if err := checkNotRetiredTx(tx, it); err != nil {
+		return nil, err
 	}
 	now := time.Now().Unix()
 	if it.State == StateLive && it.ParentID != "" {
-		rows, err := tx.Query(`SELECT id FROM items WHERE parent_id = ? AND name = ? AND state = 0 AND id <> ?`, it.ParentID, it.Name, it.ID)
-		if err != nil {
-			return nil, fmt.Errorf("reading the item index: %w", err)
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("reading the item index: %w", err)
-			}
-			displaced = append(displaced, id)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("reading the item index: %w", err)
-		}
-		for _, id := range displaced {
-			if _, err := tx.Exec(`UPDATE items SET state = 3, gone_at = ?, seen = NULL WHERE id = ?`, now, id); err != nil {
-				return nil, fmt.Errorf("writing the item index: %w", err)
-			}
+		if displaced, err = displaceExistingTx(tx, it, now); err != nil {
+			return nil, err
 		}
 	}
 	goneAt := any(nil)
@@ -176,6 +152,46 @@ ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, name = excluded.na
 		int(it.State), nullable(it.TrashID), seqArg(it.ChangedSeq), goneAt, x.walkGen.Load())
 	if err != nil {
 		return nil, fmt.Errorf("writing the item index: %w", err)
+	}
+	return displaced, nil
+}
+
+func checkNotRetiredTx(tx *sql.Tx, it Item) error {
+	var cur State
+	err := tx.QueryRow(`SELECT state FROM items WHERE id = ?`, it.ID).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading the item index: %w", err)
+	}
+	if cur == StateGone && it.State != StateGone {
+		return ErrRetired
+	}
+	return nil
+}
+
+func displaceExistingTx(tx *sql.Tx, it Item, now int64) ([]string, error) {
+	rows, err := tx.Query(`SELECT id FROM items WHERE parent_id = ? AND name = ? AND state = 0 AND id <> ?`, it.ParentID, it.Name, it.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the item index: %w", err)
+	}
+	var displaced []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("reading the item index: %w", err)
+		}
+		displaced = append(displaced, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the item index: %w", err)
+	}
+	for _, id := range displaced {
+		if _, err := tx.Exec(`UPDATE items SET state = 3, gone_at = ?, seen = NULL WHERE id = ?`, now, id); err != nil {
+			return nil, fmt.Errorf("writing the item index: %w", err)
+		}
 	}
 	return displaced, nil
 }

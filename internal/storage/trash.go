@@ -60,63 +60,21 @@ func (s *Storage) getTrashManifestPath(id string) string {
 
 // MoveToTrash moves an item at relPath into the trash directory and writes its metadata manifest.
 func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch string) (*TrashItem, error) {
-	// The size of a big folder is measured before the namespace lock is taken.
-	// For an item named by its ID the path is only a guess for that measurement
-	// (the real one is found under the lock, and the size measured again if the
-	// guess was wrong).
-	var size int64 = -1
-	guess := relPath
-	if IsItemRef(relPath) {
-		guess, _ = s.ResolveItemRef(relPath)
-	}
-	var measured string
-	if guessPath, err := s.SafePath(guess); err == nil && guess != "" {
-		if info, err := os.Stat(guessPath); err == nil {
-			size, measured = treeBytes(guessPath, info), guessPath
-		}
-	}
+	size, measured := s.premeasureTrashTarget(relPath)
 
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
-	srcPath, err := s.resolveLocked(relPath)
+	srcPath, resolvedRel, info, err := s.prepareTrashTargetLocked(ctx, relPath, ifMatch)
 	if err != nil {
 		return nil, err
 	}
-	if IsItemRef(relPath) {
-		relPath = s.ToRelPath(srcPath) // the path it has now, for the manifest
-	}
-	if filepath.Clean(srcPath) == filepath.Clean(s.rootDir) {
-		return nil, ErrDeleteRoot
-	}
-	if measured != srcPath {
-		size = -1
-	}
-	if ifMatch != "" {
-		if _, ok := MatchETag(ifMatch, srcPath); !ok {
-			return nil, ErrETagMismatch
-		}
-	}
-
-	info, err := os.Stat(srcPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, ErrNotFound
-		}
-		if os.IsPermission(err) {
-			return nil, ErrPermission
-		}
-		return nil, err
-	}
-	if err := s.checkDirSeq(ctx, srcPath); err != nil {
-		return nil, err
-	}
-	if size < 0 {
+	if measured != srcPath || size < 0 {
 		size = treeBytes(srcPath, info)
 	}
 
 	id := s.idBefore(srcPath)
 	ref := s.refOf(id, srcPath, true)
-	item, err := s.putInTrash(srcPath, relPath, info, size, false, id)
+	item, err := s.putInTrash(srcPath, resolvedRel, info, size, false, id)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +84,58 @@ func (s *Storage) MoveToTrash(ctx context.Context, relPath string, ifMatch strin
 		return nil, err
 	}
 	return item, nil
+}
+
+func (s *Storage) premeasureTrashTarget(relPath string) (int64, string) {
+	guess := relPath
+	if IsItemRef(relPath) {
+		guess, _ = s.ResolveItemRef(relPath)
+	}
+	if guess == "" {
+		return -1, ""
+	}
+	guessPath, err := s.SafePath(guess)
+	if err != nil {
+		return -1, ""
+	}
+	info, err := os.Stat(guessPath)
+	if err != nil {
+		return -1, ""
+	}
+	return treeBytes(guessPath, info), guessPath
+}
+
+func (s *Storage) prepareTrashTargetLocked(ctx context.Context, relPath, ifMatch string) (srcPath, resolvedRel string, info os.FileInfo, err error) {
+	srcPath, err = s.resolveLocked(relPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	resolvedRel = relPath
+	if IsItemRef(relPath) {
+		resolvedRel = s.ToRelPath(srcPath)
+	}
+	if filepath.Clean(srcPath) == filepath.Clean(s.rootDir) {
+		return "", "", nil, ErrDeleteRoot
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, srcPath); !ok {
+			return "", "", nil, ErrETagMismatch
+		}
+	}
+	info, err = os.Stat(srcPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", "", nil, ErrNotFound
+		}
+		if os.IsPermission(err) {
+			return "", "", nil, ErrPermission
+		}
+		return "", "", nil, err
+	}
+	if err := s.checkDirSeq(ctx, srcPath); err != nil {
+		return "", "", nil, err
+	}
+	return srcPath, resolvedRel, info, nil
 }
 
 // treeBytes is the size the trash manifest records: the item's own size plus
@@ -278,28 +288,11 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
-	manifestPath := s.getTrashManifestPath(id)
-	data, err := os.ReadFile(manifestPath)
+	item, manifestPath, dataLen, err := s.loadTrashForRestore(id)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return RestoreResult{}, ErrNotFound
-		}
-		return RestoreResult{}, fmt.Errorf("trash item manifest not readable: %w", err)
-	}
-
-	var item TrashItem
-	if err := json.Unmarshal(data, &item); err != nil {
-		return RestoreResult{}, fmt.Errorf("corrupt trash item manifest: %w", err)
-	}
-
-	srcPath := filepath.Join(s.trashDir, id)
-	if _, err := os.Lstat(srcPath); err != nil {
-		if os.IsNotExist(err) {
-			_ = os.Remove(manifestPath) // a manifest without its item lists nothing real
-			return RestoreResult{}, ErrNotFound
-		}
 		return RestoreResult{}, err
 	}
+	srcPath := filepath.Join(s.trashDir, id)
 	destPath, err := s.SafePath(item.OriginalPath)
 	if err != nil {
 		return RestoreResult{}, err
@@ -318,39 +311,11 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 	// while keeping the filename within NAME_MAX (255 bytes).
 	renamed := false
 	if _, err := os.Lstat(destPath); err == nil {
-		origBase := filepath.Base(destPath)
-		ext := filepath.Ext(origBase)
-		if len(ext) > 64 {
-			ext = ""
+		alt, altErr := pickRestoredDest(parentDir, destPath)
+		if altErr != nil {
+			return RestoreResult{}, altErr
 		}
-		stem := strings.TrimSuffix(origBase, ext)
-		stamp := time.Now().Unix()
-		found := false
-		for n := 0; n < 10000; n++ {
-			suffix := fmt.Sprintf("_restored_%d%s", stamp, ext)
-			if n > 0 {
-				suffix = fmt.Sprintf("_restored_%d_%d%s", stamp, n, ext)
-			}
-			maxStem := maxFilenameLen - len(suffix)
-			if maxStem < 1 {
-				maxStem = 1
-			}
-			candName := truncateUTF8Bytes(stem, maxStem) + suffix
-			candidate := filepath.Join(parentDir, candName)
-			_, statErr := os.Lstat(candidate)
-			if os.IsNotExist(statErr) {
-				destPath = candidate
-				found = true
-				break
-			}
-			if statErr != nil && errors.Is(statErr, syscall.ENAMETOOLONG) {
-				return RestoreResult{}, fmt.Errorf("restored filename exceeds filesystem limit: %w", statErr)
-			}
-		}
-		if !found {
-			return RestoreResult{}, errors.New("could not find an unused restore filename")
-		}
-		renamed = true
+		destPath, renamed = alt, true
 	}
 
 	itemID := s.trashEntryID(id, srcPath, item.ItemID)
@@ -371,8 +336,31 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 		s.emitWarn("restored %s but could not remove its trash manifest: %v", id, err)
 	}
 	// Restoring from trash keeps total stored bytes unchanged; only the manifest was removed.
-	s.usageRemoved(int64(len(data)))
+	s.usageRemoved(int64(dataLen))
 	return res, s.syncDirs(filepath.Dir(destPath), s.trashDir)
+}
+
+func (s *Storage) loadTrashForRestore(id string) (TrashItem, string, int, error) {
+	manifestPath := s.getTrashManifestPath(id)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return TrashItem{}, "", 0, ErrNotFound
+		}
+		return TrashItem{}, "", 0, fmt.Errorf("trash item manifest not readable: %w", err)
+	}
+	var item TrashItem
+	if err := json.Unmarshal(data, &item); err != nil {
+		return TrashItem{}, "", 0, fmt.Errorf("corrupt trash item manifest: %w", err)
+	}
+	if _, err := os.Lstat(filepath.Join(s.trashDir, id)); err != nil {
+		if os.IsNotExist(err) {
+			_ = os.Remove(manifestPath) // a manifest without its item lists nothing real
+			return TrashItem{}, "", 0, ErrNotFound
+		}
+		return TrashItem{}, "", 0, err
+	}
+	return item, manifestPath, len(data), nil
 }
 
 // DeletePermanentlyFromTrash deletes a single item and its manifest permanently from the trash.
@@ -436,33 +424,8 @@ func (s *Storage) PurgeExpiredTrash() int {
 	ttlSeconds := int64(ttlDays * 24 * 3600)
 
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".meta.json") {
-			manifestPath := filepath.Join(s.trashDir, entry.Name())
-			data, err := os.ReadFile(manifestPath)
-			if err != nil {
-				continue
-			}
-
-			var item TrashItem
-			if err := json.Unmarshal(data, &item); err != nil {
-				continue
-			}
-
-			if (item.ExpiresAt > 0 && now >= item.ExpiresAt) || (now-item.DeletedAt) > ttlSeconds {
-				trashID := strings.TrimSuffix(entry.Name(), ".meta.json")
-				if item.ID != "" && validTrashID(item.ID) {
-					trashID = item.ID
-				}
-				if !validTrashID(trashID) {
-					s.emitWarn("skipping invalid trash manifest %q during expiry purge", entry.Name())
-					continue
-				}
-				itemPath := filepath.Join(s.trashDir, trashID)
-				_ = os.RemoveAll(itemPath)
-				_ = os.Remove(manifestPath)
-				s.idxRetireTrash(trashID)
-				purgedCount++
-			}
+		if s.purgeOneExpiredTrash(entry.Name(), now, ttlSeconds) {
+			purgedCount++
 		}
 	}
 	if purgedCount > 0 {
@@ -476,6 +439,62 @@ func (s *Storage) PurgeExpiredTrash() int {
 		s.emitDebug("Trash expiry sweep finished: 0 expired items (%s)", dur)
 	}
 	return purgedCount
+}
+
+func pickRestoredDest(parentDir, destPath string) (string, error) {
+	origBase := filepath.Base(destPath)
+	ext := filepath.Ext(origBase)
+	if len(ext) > 64 {
+		ext = ""
+	}
+	stem := strings.TrimSuffix(origBase, ext)
+	stamp := time.Now().Unix()
+	for n := 0; n < 10000; n++ {
+		suffix := fmt.Sprintf("_restored_%d%s", stamp, ext)
+		if n > 0 {
+			suffix = fmt.Sprintf("_restored_%d_%d%s", stamp, n, ext)
+		}
+		maxStem := max(maxFilenameLen-len(suffix), 1)
+		candidate := filepath.Join(parentDir, truncateUTF8Bytes(stem, maxStem)+suffix)
+		_, statErr := os.Lstat(candidate)
+		if os.IsNotExist(statErr) {
+			return candidate, nil
+		}
+		if statErr != nil && errors.Is(statErr, syscall.ENAMETOOLONG) {
+			return "", fmt.Errorf("restored filename exceeds filesystem limit: %w", statErr)
+		}
+	}
+	return "", errors.New("could not find an unused restore filename")
+}
+
+func (s *Storage) purgeOneExpiredTrash(entryName string, now, ttlSeconds int64) bool {
+	if !strings.HasSuffix(entryName, ".meta.json") {
+		return false
+	}
+	manifestPath := filepath.Join(s.trashDir, entryName)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return false
+	}
+	var item TrashItem
+	if err := json.Unmarshal(data, &item); err != nil {
+		return false
+	}
+	if !((item.ExpiresAt > 0 && now >= item.ExpiresAt) || (now-item.DeletedAt) > ttlSeconds) {
+		return false
+	}
+	trashID := strings.TrimSuffix(entryName, ".meta.json")
+	if item.ID != "" && validTrashID(item.ID) {
+		trashID = item.ID
+	}
+	if !validTrashID(trashID) {
+		s.emitWarn("skipping invalid trash manifest %q during expiry purge", entryName)
+		return false
+	}
+	_ = os.RemoveAll(filepath.Join(s.trashDir, trashID))
+	_ = os.Remove(manifestPath)
+	s.idxRetireTrash(trashID)
+	return true
 }
 
 // TrashCount returns the number of items currently in the trash bin.

@@ -3,7 +3,6 @@ package storage
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,141 +27,24 @@ type TreeEntry struct {
 // maxTreeDepth stops a pathological tree from exhausting the stack.
 const maxTreeDepth = 256
 
-// WalkTree lists everything below relPath, depth first and in name order: a
-// folder comes before its content, and the entries of each folder are sorted
-// by name (the order of GET /api/fs/list). It returns up to limit entries
-// that follow cursor (the path of the last entry of the previous page; "" for
-// the first page) and, when there are more, the cursor for the next page.
-//
-// The cursor is compared by path components, not looked up, so it keeps
-// working when the entry it names was removed in the meantime. Folders reached
-// through a symbolic link are listed as folders but not entered. The same
-// entries as in a listing are left out: .trash and .cache at the root, temp
-// files and OS junk.
+// WalkTree lists everything below relPath, depth first and in name order.
 func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry, nextCursor string, err error) {
-	start, err := s.SafePath(relPath)
+	start, _, err := s.openDirForList(relPath)
 	if err != nil {
 		return nil, "", err
 	}
 	base := cleanListPath(relPath)
-	info, err := s.StatFull(start)
+	resume, err := parseTreeCursor(base, cursor)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, "", ErrNotFound
-		}
-		if os.IsPermission(err) {
-			return nil, "", ErrPermission
-		}
 		return nil, "", err
-	}
-	if !info.IsDir() {
-		return nil, "", fmt.Errorf("%w: path is not a directory", ErrInvalidPath)
-	}
-
-	var resume []string
-	if cursor != "" {
-		c := cleanListPath(cursor)
-		if c == base || !(base == "/" || strings.HasPrefix(c, base+"/")) {
-			return nil, "", fmt.Errorf("%w: cursor is not below the listed folder", ErrInvalidPath)
-		}
-		resume = strings.Split(strings.Trim(strings.TrimPrefix(c, base), "/"), "/")
 	}
 	if limit <= 0 {
 		limit = 1000
 	}
 
-	// one more than asked tells whether another page exists
-	want := limit + 1
-	var walk func(dirFull, dirRel string, resume []string, depth int) bool
-	walk = func(dirFull, dirRel string, resume []string, depth int) (full bool) {
-		if depth > maxTreeDepth {
-			return false
-		}
-		dirFile, err := s.OpenFull(dirFull)
-		if err != nil {
-			return false
-		}
-		entries, err := dirFile.ReadDir(-1)
-		if err != nil {
-			_ = dirFile.Close()
-			return false
-		}
-		dirfd := int(dirFile.Fd())
-		defer dirFile.Close()
-
-		slices.SortFunc(entries, func(a, b fs.DirEntry) int {
-			return strings.Compare(a.Name(), b.Name())
-		})
-
-		ids := s.newDirIDs(dirFull)
-		isRootDir := dirFull == s.rootDir
-		relPrefix := dirRel
-		if relPrefix != "/" {
-			relPrefix += "/"
-		}
-		for _, e := range entries {
-			name := e.Name()
-			if isRootDir && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
-				continue
-			}
-			var sub []string
-			emit := true
-			switch {
-			case len(resume) > 0 && name < resume[0]:
-				continue // before the cursor: already sent, with everything below it
-			case len(resume) > 0 && name == resume[0]:
-				// The cursor entry itself, or a folder on the way to it, was sent
-				// already; what is below it continues after the cursor.
-				emit = false
-				sub = resume[1:]
-			}
-
-			childFull := dirFull + string(filepath.Separator) + name
-			childRel := relPrefix + name
-			sym := isSymlink(e)
-			if emit {
-				var te TreeEntry
-				if !sym {
-					var stx unix.Statx_t
-					if err := unix.Statx(dirfd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &stx); err != nil {
-						continue
-					}
-					isDir := (stx.Mode & unix.S_IFMT) == unix.S_IFDIR
-					mtime := time.Unix(stx.Mtime.Sec, int64(stx.Mtime.Nsec))
-					te = TreeEntry{Name: name, Path: childRel, IsDir: isDir, Size: int64(stx.Size), MtimeMs: mtime.UnixMilli()}
-					if !isDir {
-						te.ETag = formatFileETag(int64(stx.Size), mtime.UnixNano())
-					}
-					if ids != nil {
-						te.ID, te.ParentID = ids.of(name, statxToFileInfo(name, &stx), false)
-					}
-				} else {
-					fi, err := s.StatFull(childFull)
-					if err != nil {
-						continue // vanished, or a dangling/escaping link: listings skip those too
-					}
-					te = TreeEntry{Name: name, Path: childRel, IsDir: fi.IsDir(), Size: fi.Size(), MtimeMs: fi.ModTime().UnixMilli()}
-					if !fi.IsDir() {
-						te.ETag = FileETag(fi)
-					}
-					if ids != nil {
-						te.ID, te.ParentID = ids.of(name, fi, true)
-					}
-				}
-				items = append(items, te)
-				if len(items) >= want {
-					return true
-				}
-			}
-			if e.IsDir() { // a real folder, not a link to one
-				if walk(childFull, childRel, sub, depth+1) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	more := walk(start, base, resume, 0)
+	tw := treeWalker{s: s, want: limit + 1}
+	more := tw.walk(start, base, resume, 0)
+	items = tw.items
 	if more && len(items) > limit {
 		items = items[:limit]
 		nextCursor = items[limit-1].Path
@@ -171,4 +53,121 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 		items = []TreeEntry{}
 	}
 	return items, nextCursor, nil
+}
+
+func parseTreeCursor(base, cursor string) ([]string, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	c := cleanListPath(cursor)
+	if c == base || !(base == "/" || strings.HasPrefix(c, base+"/")) {
+		return nil, fmt.Errorf("%w: cursor is not below the listed folder", ErrInvalidPath)
+	}
+	return strings.Split(strings.Trim(strings.TrimPrefix(c, base), "/"), "/"), nil
+}
+
+type treeWalker struct {
+	s     *Storage
+	want  int
+	items []TreeEntry
+}
+
+func (tw *treeWalker) walk(dirFull, dirRel string, resume []string, depth int) bool {
+	if depth > maxTreeDepth {
+		return false
+	}
+	dirFile, err := tw.s.OpenFull(dirFull)
+	if err != nil {
+		return false
+	}
+	entries, err := dirFile.ReadDir(-1)
+	if err != nil {
+		_ = dirFile.Close()
+		return false
+	}
+	dirfd := int(dirFile.Fd())
+	defer dirFile.Close()
+
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int {
+		return strings.Compare(a.Name(), b.Name())
+	})
+
+	ids := tw.s.newDirIDs(dirFull)
+	isRootDir := dirFull == tw.s.rootDir
+	relPrefix := normalizeRelPrefix(dirRel)
+	for _, e := range entries {
+		if tw.visitEntry(dirfd, dirFull, relPrefix, isRootDir, e, resume, ids, depth) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tw *treeWalker) visitEntry(dirfd int, dirFull, relPrefix string, isRootDir bool, e fs.DirEntry, resume []string, ids *dirIDs, depth int) bool {
+	name := e.Name()
+	if tw.s.shouldSkipEntry(isRootDir, name) {
+		return false
+	}
+	emit, sub, skip := cursorMatch(name, resume)
+	if skip {
+		return false
+	}
+	childFull := dirFull + string(filepath.Separator) + name
+	childRel := relPrefix + name
+	if emit {
+		if te, ok := tw.buildTreeEntry(dirfd, childFull, childRel, name, isSymlink(e), ids); ok {
+			tw.items = append(tw.items, te)
+			if len(tw.items) >= tw.want {
+				return true
+			}
+		}
+	}
+	if e.IsDir() {
+		return tw.walk(childFull, childRel, sub, depth+1)
+	}
+	return false
+}
+
+func cursorMatch(name string, resume []string) (emit bool, sub []string, skip bool) {
+	if len(resume) == 0 {
+		return true, nil, false
+	}
+	if name < resume[0] {
+		return false, nil, true
+	}
+	if name == resume[0] {
+		return false, resume[1:], false
+	}
+	return true, nil, false
+}
+
+func (tw *treeWalker) buildTreeEntry(dirfd int, childFull, childRel, name string, sym bool, ids *dirIDs) (TreeEntry, bool) {
+	if !sym {
+		var stx unix.Statx_t
+		if err := unix.Statx(dirfd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &stx); err != nil {
+			return TreeEntry{}, false
+		}
+		isDir := (stx.Mode & unix.S_IFMT) == unix.S_IFDIR
+		mtime := time.Unix(stx.Mtime.Sec, int64(stx.Mtime.Nsec))
+		te := TreeEntry{Name: name, Path: childRel, IsDir: isDir, Size: int64(stx.Size), MtimeMs: mtime.UnixMilli()}
+		if !isDir {
+			te.ETag = formatFileETag(int64(stx.Size), mtime.UnixNano())
+		}
+		if ids != nil {
+			te.ID, te.ParentID = ids.of(name, statxToFileInfo(name, &stx), false)
+		}
+		return te, true
+	}
+	fi, err := tw.s.StatFull(childFull)
+	if err != nil {
+		return TreeEntry{}, false
+	}
+	te := TreeEntry{Name: name, Path: childRel, IsDir: fi.IsDir(), Size: fi.Size(), MtimeMs: fi.ModTime().UnixMilli()}
+	if !fi.IsDir() {
+		te.ETag = FileETag(fi)
+	}
+	if ids != nil {
+		te.ID, te.ParentID = ids.of(name, fi, true)
+	}
+	return te, true
 }

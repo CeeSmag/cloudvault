@@ -289,46 +289,51 @@ func CheckFile(ctx context.Context, fullPath string, opts CheckOptions) (Checksu
 	after, statErr := os.Stat(fullPath)
 	stable := statErr == nil && os.SameFile(after, info) &&
 		after.Size() == info.Size() && after.ModTime().Equal(info.ModTime())
+	return reconcileChecksumResult(f, info, st, opts, sum, stable)
+}
 
+func reconcileChecksumResult(f *os.File, info os.FileInfo, st checksumState, opts CheckOptions, sum string, stable bool) (ChecksumResult, error) {
 	res := ChecksumResult{SHA256: sum}
+	if opts.Accept {
+		return applyChecksumAccept(f, info, st, opts, sum, stable)
+	}
 	switch {
-	case opts.Accept:
-		if opts.Expect != "" && sum != opts.Expect {
-			return ChecksumResult{}, ErrAcceptMismatch
-		}
-		if !stable {
-			return ChecksumResult{}, ErrFileChanged
-		}
-		if st.sum != "" && st.sum != sum {
-			res.Changed, res.Previous = true, st.sum
-		}
-		setRecord(f, info, sum)
-		clearDamaged(f)
-		res.Accepted = true
 	case st.sum == "":
 		if stable {
 			setRecord(f, info, sum)
 			clearDamaged(f)
 		}
 	case sum == st.sum:
-		if stable {
-			if st.damaged {
-				clearDamaged(f) // the good bytes are back
-			}
+		if stable && st.damaged {
+			clearDamaged(f) // the good bytes are back
 		}
 	case !stable:
 		// The file changed while it was read: no verdict either way.
 	case st.damaged && st.damagedSum == sum:
-		// Already marked with these very bytes: keep the time it was found.
 		res.Changed, res.Previous, res.Damaged = true, st.sum, true
 		res.DamagedSum, res.DamagedAt = sum, st.damagedAt
 	default:
-		// Damage: other bytes under the same size and mtime. Keep the record.
 		now := time.Now()
 		res.Changed, res.Previous, res.Damaged, res.NewlyDamaged = true, st.sum, true, true
 		res.DamagedSum, res.DamagedAt = sum, now.Unix()
 		_ = unix.Fsetxattr(int(f.Fd()), damagedAttr, []byte(damagedRecord(info, sum, now)), 0)
 	}
+	return res, nil
+}
+
+func applyChecksumAccept(f *os.File, info os.FileInfo, st checksumState, opts CheckOptions, sum string, stable bool) (ChecksumResult, error) {
+	if opts.Expect != "" && sum != opts.Expect {
+		return ChecksumResult{}, ErrAcceptMismatch
+	}
+	if !stable {
+		return ChecksumResult{}, ErrFileChanged
+	}
+	res := ChecksumResult{SHA256: sum, Accepted: true}
+	if st.sum != "" && st.sum != sum {
+		res.Changed, res.Previous = true, st.sum
+	}
+	setRecord(f, info, sum)
+	clearDamaged(f)
 	return res, nil
 }
 

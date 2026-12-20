@@ -199,21 +199,8 @@ func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel s
 				continue
 			}
 		}
-		plan := func() (string, string, error) {
-			srcPath, err := s.resolveLocked(p)
-			if err != nil {
-				return "", "", err
-			}
-			destPath, err := s.resolveLocked(destRel)
-			if err != nil {
-				return "", "", err
-			}
-			return srcPath, filepath.Join(destPath, filepath.Base(srcPath)), nil
-		}
-		item, finalDest, err := s.copyOnto(OriginFrom(ctx), plan) // records the copy
+		item, err := s.copyOneInto(ctx, p, destRel)
 		if err == nil {
-			s.noteResult(ctx, finalDest)
-			noteResultFor(ctx, p)
 			if item != nil {
 				replaced[p] = item.ID
 			}
@@ -222,20 +209,44 @@ func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel s
 		if errors.Is(err, ErrStorageFull) || errors.Is(err, ErrReserveExhausted) {
 			return failed, replaced, err
 		}
-		code := "copy_failed"
-		switch {
-		case errors.Is(err, ErrDestinationExists):
-			code = "destination_exists"
-		case errors.Is(err, ErrNotFound) && IsItemRef(p):
-			code = "not_found"
-		default:
-			if c, _, ok := IDErrorCode(err); ok {
-				code = c
-			}
-		}
-		failed = append(failed, failedItem(p, "Item could not be copied", code))
+		failed = append(failed, failedItem(p, "Item could not be copied", copyFailureCode(p, err)))
 	}
 	return failed, replaced, nil
+}
+
+func (s *Storage) copyOneInto(ctx context.Context, srcRel, destRel string) (*TrashItem, error) {
+	plan := func() (string, string, error) {
+		srcPath, err := s.resolveLocked(srcRel)
+		if err != nil {
+			return "", "", err
+		}
+		destPath, err := s.resolveLocked(destRel)
+		if err != nil {
+			return "", "", err
+		}
+		return srcPath, filepath.Join(destPath, filepath.Base(srcPath)), nil
+	}
+	item, finalDest, err := s.copyOnto(OriginFrom(ctx), plan)
+	if err != nil {
+		return nil, err
+	}
+	s.noteResult(ctx, finalDest)
+	noteResultFor(ctx, srcRel)
+	return item, nil
+}
+
+func copyFailureCode(srcRel string, err error) string {
+	switch {
+	case errors.Is(err, ErrDestinationExists):
+		return "destination_exists"
+	case errors.Is(err, ErrNotFound) && IsItemRef(srcRel):
+		return "not_found"
+	default:
+		if c, _, ok := IDErrorCode(err); ok {
+			return c
+		}
+		return "copy_failed"
+	}
 }
 
 // copyCounted copies like CopyInternal, after making sure the copy fits:
@@ -288,86 +299,20 @@ const (
 func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMode) error {
 	cleanSrc := filepath.Clean(srcPath)
 	cleanDest := filepath.Clean(destPath)
-
 	if cleanDest == cleanSrc || strings.HasPrefix(cleanDest, cleanSrc+string(filepath.Separator)) {
 		return ErrCopyIntoSelf
-	}
-
-	tagDst := func(src, dst string) {
-		if ids == idsCarry {
-			s.carryID(src, dst)
-		} else {
-			s.idxTagFresh(dst)
-		}
-	}
-	copySingleFile := func(src, dst string, mode os.FileMode, mtime time.Time, syncFile bool) error {
-		var (
-			srcF *os.File
-			err  error
-		)
-		if IsWithin(filepath.Clean(src), s.rootDir) {
-			srcF, err = s.OpenFull(src)
-		} else {
-			// Sources outside rootDir (e.g. external trashDir on EXDEV restore) must
-			// never follow symlinks to exfiltrate host files into the vault.
-			if lfi, lerr := os.Lstat(src); lerr != nil {
-				err = lerr
-			} else if lfi.Mode()&os.ModeSymlink != 0 {
-				err = fmt.Errorf("%w: refusing to copy symlink from outside storage root", ErrInvalidPath)
-			} else {
-				srcF, err = os.Open(src)
-			}
-		}
-		if err != nil {
-			return err
-		}
-		defer srcF.Close()
-
-		var replaced int64
-		if old, err := os.Lstat(dst); err == nil && old.Mode().IsRegular() {
-			replaced = old.Size()
-		}
-		dstF, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-		if err != nil {
-			return err
-		}
-		defer dstF.Close()
-		tagDst(src, dst)
-		if res != nil {
-			s.usageRemoved(replaced)
-		}
-
-		copyErr := copyFileData(dstF, srcF, res)
-		if copyErr != nil {
-			_ = os.Remove(dst)
-			if res != nil {
-				// What was written is gone again.
-				s.UsageChanged()
-			}
-			return copyErr
-		}
-		if syncFile {
-			if err := dstF.Sync(); err != nil {
-				return fmt.Errorf("failed to sync copied file: %w", err)
-			}
-		}
-		_ = os.Chmod(dst, mode)
-		_ = os.Chtimes(dst, mtime, mtime)
-		SetFileCreatedAttr(dst, time.Now().UnixMilli())
-		return nil
 	}
 
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		return err
 	}
-
 	if !srcInfo.IsDir() {
 		targetDst := destPath
 		if dstInfo, err := os.Stat(destPath); err == nil && dstInfo.IsDir() {
 			targetDst = filepath.Join(destPath, filepath.Base(srcPath))
 		}
-		return copySingleFile(srcPath, targetDst, srcInfo.Mode(), srcInfo.ModTime(), true)
+		return s.copySingleFile(srcPath, targetDst, srcInfo.Mode(), srcInfo.ModTime(), res, ids, true)
 	}
 
 	// For directory trees, defer per-file fsync to a single syncfs in syncTree
@@ -386,16 +331,78 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 		if err != nil {
 			return err
 		}
-
 		if info.IsDir() {
 			if err := os.MkdirAll(dPath, info.Mode()); err != nil {
 				return err
 			}
-			tagDst(path, dPath)
+			s.tagCopiedItem(path, dPath, ids)
 			return nil
 		}
-		return copySingleFile(path, dPath, info.Mode(), info.ModTime(), syncEachFile)
+		return s.copySingleFile(path, dPath, info.Mode(), info.ModTime(), res, ids, syncEachFile)
 	})
+}
+
+func (s *Storage) tagCopiedItem(src, dst string, ids idMode) {
+	if ids == idsCarry {
+		s.carryID(src, dst)
+		return
+	}
+	s.idxTagFresh(dst)
+}
+
+func (s *Storage) openCopySource(src string) (*os.File, error) {
+	if IsWithin(filepath.Clean(src), s.rootDir) {
+		return s.OpenFull(src)
+	}
+	// Sources outside rootDir (e.g. external trashDir on EXDEV restore) must
+	// never follow symlinks to exfiltrate host files into the vault.
+	lfi, err := os.Lstat(src)
+	if err != nil {
+		return nil, err
+	}
+	if lfi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%w: refusing to copy symlink from outside storage root", ErrInvalidPath)
+	}
+	return os.Open(src)
+}
+
+func (s *Storage) copySingleFile(src, dst string, mode os.FileMode, mtime time.Time, res *Reservation, ids idMode, syncFile bool) error {
+	srcF, err := s.openCopySource(src)
+	if err != nil {
+		return err
+	}
+	defer srcF.Close()
+
+	var replaced int64
+	if old, err := os.Lstat(dst); err == nil && old.Mode().IsRegular() {
+		replaced = old.Size()
+	}
+	dstF, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	defer dstF.Close()
+	s.tagCopiedItem(src, dst, ids)
+	if res != nil {
+		s.usageRemoved(replaced)
+	}
+
+	if err := copyFileData(dstF, srcF, res); err != nil {
+		_ = os.Remove(dst)
+		if res != nil {
+			s.UsageChanged()
+		}
+		return err
+	}
+	if syncFile {
+		if err := dstF.Sync(); err != nil {
+			return fmt.Errorf("failed to sync copied file: %w", err)
+		}
+	}
+	_ = os.Chmod(dst, mode)
+	_ = os.Chtimes(dst, mtime, mtime)
+	SetFileCreatedAttr(dst, time.Now().UnixMilli())
+	return nil
 }
 
 // copyFileData copies srcF into dstF using Linux reflink (FICLONE) when
@@ -445,39 +452,11 @@ func (s *Storage) moveOne(ctx context.Context, srcRel, destRel string, intoFolde
 	origin := OriginFrom(ctx)
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
-	srcPath, err := s.resolveLocked(srcRel)
+	srcPath, finalDest, err := s.resolveMoveLocked(ctx, srcRel, destRel, intoFolder, ifMatch)
 	if err != nil {
 		return "", "", err
 	}
-	destPath, err := s.resolveLocked(destRel)
-	if err != nil {
-		return "", "", err
-	}
-	if _, err := os.Stat(srcPath); err != nil {
-		if os.IsNotExist(err) {
-			return "", "", ErrNotFound
-		}
-		if os.IsPermission(err) {
-			return "", "", ErrPermission
-		}
-		return "", "", err
-	}
-	if ifMatch != "" {
-		if _, ok := MatchETag(ifMatch, srcPath); !ok {
-			return "", "", ErrETagMismatch
-		}
-	}
 
-	if err := s.checkDirSeq(ctx, srcPath); err != nil {
-		return "", "", err
-	}
-
-	finalDest := destPath
-	if intoFolder {
-		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
-	} else if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
-		finalDest = filepath.Join(destPath, filepath.Base(srcPath))
-	}
 	replaced, old, err := s.moveReplacing(srcPath, finalDest, overwrite, s.idBefore(srcPath))
 	if err != nil {
 		return "", "", err
@@ -501,6 +480,40 @@ func (s *Storage) moveOne(ctx context.Context, srcRel, destRel string, intoFolde
 		newETag = FileETag(info)
 	}
 	return newETag, replacedTrashID, nil
+}
+
+func (s *Storage) resolveMoveLocked(ctx context.Context, srcRel, destRel string, intoFolder bool, ifMatch string) (srcPath, finalDest string, err error) {
+	if srcPath, err = s.resolveLocked(srcRel); err != nil {
+		return "", "", err
+	}
+	destPath, err := s.resolveLocked(destRel)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := os.Stat(srcPath); err != nil {
+		if os.IsNotExist(err) {
+			return "", "", ErrNotFound
+		}
+		if os.IsPermission(err) {
+			return "", "", ErrPermission
+		}
+		return "", "", err
+	}
+	if ifMatch != "" {
+		if _, ok := MatchETag(ifMatch, srcPath); !ok {
+			return "", "", ErrETagMismatch
+		}
+	}
+	if err := s.checkDirSeq(ctx, srcPath); err != nil {
+		return "", "", err
+	}
+	if intoFolder {
+		return srcPath, filepath.Join(destPath, filepath.Base(srcPath)), nil
+	}
+	if fi, err := os.Stat(destPath); err == nil && fi.IsDir() {
+		return srcPath, filepath.Join(destPath, filepath.Base(srcPath)), nil
+	}
+	return srcPath, destPath, nil
 }
 
 type FailedCutItem struct {

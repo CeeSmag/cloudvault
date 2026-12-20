@@ -44,7 +44,6 @@ var unjournaled = map[string]string{
 	"internal/api/upload.go:multipartUpload.receiveFile":           "writes the spool file in .cache/uploads; publish records (RecordUpload)",
 	"internal/api/upload_spool.go:applyClientMtime":                "the caller records after it (RecordUpload)",
 	"internal/api/media.go:Server.handleThumbnail":                 "thumbnail cache in .cache",
-	"internal/api/media.go:writeAndServeThumbnail":                 "thumbnail cache in .cache",
 	"internal/api/media.go:Server.serveExternalThumb":              "thumbnail cache in .cache",
 	"internal/storage/durable.go:SyncFile":                         "opens the file only to fsync it, nothing changes",
 	"internal/storage/replace.go:Storage.rename":                   "the single os.Rename wrapper; the callers record",
@@ -70,6 +69,13 @@ var unjournaled = map[string]string{
 	"internal/storage/trash.go:Storage.PurgeExpiredTrash":          "purging inside .trash is never journaled",
 	"internal/storage/checksum.go:RecordSHA256":                    "extended attributes only, the file content and times stay",
 	"internal/storage/upload.go:Storage.ReapStaleUploadSpools":     "reaps expired upload cache files and sidecars inside .cache/uploads",
+	"internal/storage/upload.go:Storage.collectClaimedSpools":      "removes expired sidecars inside .cache/uploads",
+	"internal/storage/upload.go:Storage.tryPlaceUploadRename":      "helper of placeUpload; caller records via RecordUpload",
+	"internal/storage/upload.go:Storage.placeUploadEXDEV":          "helper of placeUpload; caller records via RecordUpload",
+	"internal/storage/copy_move.go:Storage.copySingleFile":         "helper of copyTree; callers (Copy, CopyMultiple, move fallbacks) record",
+	"internal/storage/replace.go:Storage.tryAtomicReplaceRegular":  "helper of moveReplacing; callers record the move and replaced removal",
+	"internal/storage/trash.go:Storage.loadTrashForRestore":        "removes orphan .meta.json inside .trash when its target is missing",
+	"internal/storage/trash.go:Storage.purgeOneExpiredTrash":       "purging inside .trash is never journaled",
 }
 
 func funcKey(rel string, fd *ast.FuncDecl) string {

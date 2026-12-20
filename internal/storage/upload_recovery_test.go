@@ -19,11 +19,11 @@ func newRecoveryStorage(t *testing.T) *Storage {
 	return s
 }
 
-// forgetSessions drops the in-memory sessions, like a restart of the server.
-func forgetSessions() {
-	activeUploadsMu.Lock()
-	activeUploads = make(map[string]*ActiveUpload)
-	activeUploadsMu.Unlock()
+// forgetSessions drops the in-memory sessions on s, like a restart of the server.
+func forgetSessions(s *Storage) {
+	s.uploads.mu.Lock()
+	s.uploads.active = make(map[string]*ActiveUpload)
+	s.uploads.mu.Unlock()
 }
 
 func startSpool(t *testing.T, s *Storage, id string, content []byte) *ActiveUpload {
@@ -47,12 +47,11 @@ func startSpool(t *testing.T, s *Storage, id string, content []byte) *ActiveUplo
 // may not have reached the disk, so it is cut off and the client resends it.
 func TestRecoveryCutsSpoolTailPastLastCheckpoint(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	u := startSpool(t, s, "tail-1", []byte("0123456789AB"))
 	if err := s.CheckpointUpload(u, 10); err != nil {
 		t.Fatal(err)
 	}
-	forgetSessions()
+	forgetSessions(s)
 
 	got := s.GetActiveUpload("tail-1")
 	if got == nil {
@@ -71,7 +70,6 @@ func TestRecoveryCutsSpoolTailPastLastCheckpoint(t *testing.T) {
 // splice the client's next bytes onto a hole.
 func TestRecoveryDropsSpoolThatLostData(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	u := startSpool(t, s, "lost-1", []byte("0123456789"))
 	if err := s.CheckpointUpload(u, 10); err != nil {
 		t.Fatal(err)
@@ -79,7 +77,7 @@ func TestRecoveryDropsSpoolThatLostData(t *testing.T) {
 	if err := os.Truncate(u.TmpPath, 4); err != nil {
 		t.Fatal(err)
 	}
-	forgetSessions()
+	forgetSessions(s)
 
 	if got := s.GetActiveUpload("lost-1"); got != nil {
 		t.Fatalf("session with a damaged spool was recovered: %+v", got)
@@ -94,7 +92,6 @@ func TestRecoveryDropsSpoolThatLostData(t *testing.T) {
 
 func TestRecoveryKeepsConsistentSpool(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	u := startSpool(t, s, "ok-1", []byte("abcdef"))
 	if err := s.CheckpointUpload(u, 6); err != nil {
 		t.Fatal(err)
@@ -103,7 +100,7 @@ func TestRecoveryKeepsConsistentSpool(t *testing.T) {
 	if err := s.CheckpointUpload(u, 6); err != nil {
 		t.Fatal(err)
 	}
-	forgetSessions()
+	forgetSessions(s)
 
 	got := s.GetActiveUpload("ok-1")
 	if got == nil || got.BytesRcvd != 6 || got.ExpectedSize != 20 || got.ExpectedSHA256 != "aa" {
@@ -113,7 +110,6 @@ func TestRecoveryKeepsConsistentSpool(t *testing.T) {
 
 func TestStartUploadRefusesBusySessionAndReplacesIdleOne(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	first := startSpool(t, s, "dup-1", []byte("old"))
 
 	spool, _ := s.UploadSpoolDir()
@@ -138,7 +134,6 @@ func TestStartUploadRefusesBusySessionAndReplacesIdleOne(t *testing.T) {
 // whether it is held in memory or only exists as a sidecar.
 func TestIdleSessionsExpire(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	old := activeUploadIdleTTL
 	activeUploadIdleTTL = time.Hour
 	t.Cleanup(func() { activeUploadIdleTTL = old })
@@ -159,7 +154,7 @@ func TestIdleSessionsExpire(t *testing.T) {
 	if err := s.SaveUploadMeta(u2); err != nil {
 		t.Fatal(err)
 	}
-	forgetSessions()
+	forgetSessions(s)
 	if got := s.GetActiveUpload("idle-2"); got != nil {
 		t.Fatalf("idle sidecar session still served: %+v", got)
 	}
@@ -180,7 +175,6 @@ func TestIdleSessionsExpire(t *testing.T) {
 // once the old one has let go; the old session's spool file is deleted.
 func TestStartUploadTakesOverCancellableSession(t *testing.T) {
 	s := newRecoveryStorage(t)
-	t.Cleanup(forgetSessions)
 	first := startSpool(t, s, "dup-2", []byte("old"))
 	first.SetCancel(func() {
 		go func() {

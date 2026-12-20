@@ -52,6 +52,7 @@ type Storage struct {
 	idsync      idSyncer     // see itemids_sync.go
 	catch       catchupState // see itemids_catchup.go
 	activeOps   atomic.Int32
+	uploads     uploadRegistry
 	hooks       atomic.Pointer[TestHooks] // set by tests only, see replace.go
 	// rescanAfterRead, set by tests only, runs between a rescan's read of a
 	// folder and its comparison with the snapshot.
@@ -121,6 +122,7 @@ func New(opts Options) (*Storage, error) {
 	}
 	st.junkFilter.SetEnabled(opts.IgnoreOSJunk)
 	st.use.dirty = make(chan struct{}, 1)
+	st.uploads.init()
 	st.journal.Store(NewJournal(opts.Journal))
 	return st, nil
 }
@@ -198,60 +200,43 @@ func (s *Storage) IsOSJunk(name string) bool {
 	return s.junkFilter.IsOSJunk(name)
 }
 
+var mimeByExt = map[string]string{
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".webm": "video/webm",
+	".mkv":  "video/x-matroska",
+	".mov":  "video/quicktime",
+	".ogv":  "video/ogg",
+	".ogg":  "video/ogg",
+	".oga":  "audio/ogg",
+	".avi":  "video/x-msvideo",
+	".mp3":  "audio/mpeg",
+	".wav":  "audio/wav",
+	".flac": "audio/flac",
+	".aac":  "audio/aac",
+	".m4a":  "audio/mp4",
+	".pdf":  "application/pdf",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".svg":  "image/svg+xml",
+	".txt":  "text/plain; charset=utf-8",
+	".md":   "text/markdown; charset=utf-8",
+	".json": "application/json",
+	".csv":  "text/csv; charset=utf-8",
+	".html": "text/html; charset=utf-8",
+	".htm":  "text/html; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".js":   "application/javascript; charset=utf-8",
+}
+
 // ResolveMimeType determines the MIME type from a file name or extension.
 func ResolveMimeType(filename string) string {
 	ext := strings.ToLower(filepath.Ext(filename))
-	switch ext {
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".webm":
-		return "video/webm"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".mov":
-		return "video/quicktime"
-	case ".ogv", ".ogg":
-		return "video/ogg"
-	case ".oga":
-		return "audio/ogg"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mp3":
-		return "audio/mpeg"
-	case ".wav":
-		return "audio/wav"
-	case ".flac":
-		return "audio/flac"
-	case ".aac":
-		return "audio/aac"
-	case ".m4a":
-		return "audio/mp4"
-	case ".pdf":
-		return "application/pdf"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".png":
-		return "image/png"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	case ".svg":
-		return "image/svg+xml"
-	case ".txt":
-		return "text/plain; charset=utf-8"
-	case ".md":
-		return "text/markdown; charset=utf-8"
-	case ".json":
-		return "application/json"
-	case ".csv":
-		return "text/csv; charset=utf-8"
-	case ".html", ".htm":
-		return "text/html; charset=utf-8"
-	case ".css":
-		return "text/css; charset=utf-8"
-	case ".js":
-		return "application/javascript; charset=utf-8"
+	if t, ok := mimeByExt[ext]; ok {
+		return t
 	}
 	if t := mime.TypeByExtension(ext); t != "" {
 		return t
@@ -365,40 +350,66 @@ func (s *Storage) buildFileInfo(fullPath, relPath string, info os.FileInfo, incl
 
 // ListDir lists items inside relPath, with optional item counts, cursor pagination, and strong ETag calculation.
 func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, limit int) (result []FileInfo, nextCursor string, etag string, err error) {
-	fullPath, err := s.SafePath(relPath)
+	fullPath, dirInfo, err := s.openDirForList(relPath)
 	if err != nil {
 		return nil, "", "", err
 	}
 
-	// What the cache may store has to be at least as old as this point: an
-	// invalidation after it means the folder changed while it was read.
 	cacheGen := s.lcache.generation()
 	snapGen := s.snap.generation()
 	_, seq := s.Journal().State()
 
+	s.listReads.Add(1)
+	result, err = s.readSortedDirItems(fullPath, relPath, includeItemCount)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	// the whole folder is what the clients now know, whatever page they asked for
+	s.observeListing(cleanListPath(relPath), result, snapGen)
+
+	result, nextCursor = paginateFileInfos(result, cursor, limit)
+	etag = computeListingETag(dirInfo, result)
+
+	if now := s.lcache.clock(); now.Sub(dirInfo.ModTime()) >= listRacyWindow {
+		s.lcache.put(cleanListPath(relPath), listVariant{includeItemCount, cursor, limit}, listEntry{
+			etag: etag, nextCursor: nextCursor, seq: seq, at: now,
+			dirSize: dirInfo.Size(), dirMtimeNs: dirInfo.ModTime().UnixNano(),
+		}, cacheGen)
+	}
+	return result, nextCursor, etag, nil
+}
+
+func (s *Storage) openDirForList(relPath string) (string, os.FileInfo, error) {
+	fullPath, err := s.SafePath(relPath)
+	if err != nil {
+		return "", nil, err
+	}
 	dirInfo, err := s.StatFull(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, "", "", ErrNotFound
+			return "", nil, ErrNotFound
 		}
 		if os.IsPermission(err) {
-			return nil, "", "", ErrPermission
+			return "", nil, ErrPermission
 		}
-		return nil, "", "", err
+		return "", nil, err
 	}
 	if !dirInfo.IsDir() {
-		return nil, "", "", fmt.Errorf("%w: path is not a directory", ErrInvalidPath)
+		return "", nil, fmt.Errorf("%w: path is not a directory", ErrInvalidPath)
 	}
+	return fullPath, dirInfo, nil
+}
 
-	s.listReads.Add(1)
+func (s *Storage) readSortedDirItems(fullPath, relPath string, includeItemCount bool) ([]FileInfo, error) {
 	dirFile, err := s.OpenFull(fullPath)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 	entries, readErr := dirFile.ReadDir(-1)
 	if readErr != nil {
 		_ = dirFile.Close()
-		return nil, "", "", readErr
+		return nil, readErr
 	}
 	dirfd := int(dirFile.Fd())
 	defer dirFile.Close()
@@ -407,61 +418,73 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 		return strings.Compare(a.Name(), b.Name())
 	})
 
-	ids := s.newDirIDs(fullPath) // one query for the whole folder, nil while IDs are off
+	ids := s.newDirIDs(fullPath)
 	isRootDir := fullPath == s.rootDir
-	relPrefix := relPath
-	if !strings.HasPrefix(relPrefix, "/") {
-		relPrefix = "/" + relPrefix
-	}
-	if relPrefix != "/" && !strings.HasSuffix(relPrefix, "/") {
-		relPrefix += "/"
-	}
-	result = make([]FileInfo, 0, len(entries))
+	relPrefix := normalizeRelPrefix(relPath)
+	result := make([]FileInfo, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if isRootDir && (name == ".trash" || name == ".cache") {
+		if s.shouldSkipEntry(isRootDir, name) {
 			continue
 		}
-		if isTempName(name) || s.IsOSJunk(name) {
-			continue
-		}
-
-		childFullPath := fullPath + string(filepath.Separator) + name
-		childRelPath := relPrefix + name
-
-		var (
-			fi FileInfo
-			st os.FileInfo
-		)
-		sym := isSymlink(entry)
-		if !sym {
-			fi, st, err = s.fileInfoStatx(dirfd, name, childFullPath, childRelPath, includeItemCount, ids != nil)
-		} else {
-			fi, st, err = s.fileInfoFull(childFullPath, childRelPath, includeItemCount)
-		}
-		if err == nil {
-			if ids != nil {
-				fi.ID, fi.ParentID = ids.of(name, st, sym)
-			}
+		fi, ok := s.readDirEntryInfo(dirfd, fullPath, relPrefix, name, isSymlink(entry), includeItemCount, ids)
+		if ok {
 			result = append(result, fi)
 		}
 	}
+	return result, nil
+}
 
-	// the whole folder is what the clients now know, whatever page they asked for
-	s.observeListing(cleanListPath(relPath), result, snapGen)
+func normalizeRelPrefix(relPath string) string {
+	if !strings.HasPrefix(relPath, "/") {
+		relPath = "/" + relPath
+	}
+	if relPath != "/" && !strings.HasSuffix(relPath, "/") {
+		relPath += "/"
+	}
+	return relPath
+}
 
+func (s *Storage) shouldSkipEntry(isRootDir bool, name string) bool {
+	return (isRootDir && (name == ".trash" || name == ".cache")) || isTempName(name) || s.IsOSJunk(name)
+}
+
+func (s *Storage) readDirEntryInfo(dirfd int, fullPath, relPrefix, name string, sym, includeItemCount bool, ids *dirIDs) (FileInfo, bool) {
+	childFullPath := fullPath + string(filepath.Separator) + name
+	childRelPath := relPrefix + name
+	var (
+		fi  FileInfo
+		st  os.FileInfo
+		err error
+	)
+	if !sym {
+		fi, st, err = s.fileInfoStatx(dirfd, name, childFullPath, childRelPath, includeItemCount, ids != nil)
+	} else {
+		fi, st, err = s.fileInfoFull(childFullPath, childRelPath, includeItemCount)
+	}
+	if err != nil {
+		return FileInfo{}, false
+	}
+	if ids != nil {
+		fi.ID, fi.ParentID = ids.of(name, st, sym)
+	}
+	return fi, true
+}
+
+func paginateFileInfos(result []FileInfo, cursor string, limit int) ([]FileInfo, string) {
 	if cursor != "" {
 		idx := sort.Search(len(result), func(i int) bool {
 			return result[i].Name > cursor
 		})
 		result = result[idx:]
 	}
-
 	if limit > 0 && len(result) > limit {
-		nextCursor = result[limit-1].Name
-		result = result[:limit]
+		return result[:limit], result[limit-1].Name
 	}
+	return result, ""
+}
 
+func computeListingETag(dirInfo os.FileInfo, result []FileInfo) string {
 	h := sha256.New()
 	var buf [256]byte
 	b := append(buf[:0], "dir:"...)
@@ -495,15 +518,7 @@ func (s *Storage) ListDir(relPath string, includeItemCount bool, cursor string, 
 	etagBytes[0] = '"'
 	hex.Encode(etagBytes[1:33], sum[:16])
 	etagBytes[33] = '"'
-	etag = string(etagBytes[:])
-
-	if now := s.lcache.clock(); now.Sub(dirInfo.ModTime()) >= listRacyWindow {
-		s.lcache.put(cleanListPath(relPath), listVariant{includeItemCount, cursor, limit}, listEntry{
-			etag: etag, nextCursor: nextCursor, seq: seq, at: now,
-			dirSize: dirInfo.Size(), dirMtimeNs: dirInfo.ModTime().UnixNano(),
-		}, cacheGen)
-	}
-	return result, nextCursor, etag, nil
+	return string(etagBytes[:])
 }
 
 // fileInfoStatx builds FileInfo + os.FileInfo from a single unix.Statx(dirfd, name)
@@ -522,49 +537,9 @@ func (s *Storage) fileInfoStatx(dirfd int, name, fullPath, relPath string, inclu
 	if needInfo {
 		info = statxToFileInfo(name, &stx)
 	}
-	var createdAt int64
-	var xbuf [64]byte
-	if sz, err := unix.Getxattr(fullPath, "user.cloudvault.created", xbuf[:]); err == nil && sz > 0 {
-		if t, err := strconv.ParseInt(string(xbuf[:sz]), 10, 64); err == nil && t > 0 {
-			createdAt = t
-		}
-	}
-	if createdAt == 0 {
-		if (stx.Mask&unix.STATX_BTIME) != 0 && stx.Btime.Sec > 0 {
-			createdAt = time.Unix(stx.Btime.Sec, int64(stx.Btime.Nsec)).UnixMilli()
-		} else {
-			csec, cnsec := stx.Ctime.Sec, int64(stx.Ctime.Nsec)
-			msec, mnsec := stx.Mtime.Sec, int64(stx.Mtime.Nsec)
-			if csec < msec || (csec == msec && cnsec <= mnsec) {
-				createdAt = time.Unix(csec, cnsec).UnixMilli()
-			} else {
-				createdAt = modifiedAt
-			}
-		}
-	}
-	permStr := formatFilePerm(mode)
-
+	createdAt := resolveStatxCreatedAt(fullPath, &stx, modifiedAt)
 	isDir := mode.IsDir()
-	var mimeType string
-	itemCount := 0
-	dirETag := ""
-	etag := ""
-	if isDir {
-		mimeType = "inode/directory"
-		dirETag = formatDirETag(mtimeNs, size)
-		if includeItemCount {
-			if entries, err := os.ReadDir(fullPath); err == nil {
-				for _, e := range entries {
-					if e.Name() != ".trash" && e.Name() != ".cache" && !s.IsOSJunk(e.Name()) {
-						itemCount++
-					}
-				}
-			}
-		}
-	} else {
-		mimeType = ResolveMimeType(name)
-		etag = formatFileETag(size, mtimeNs)
-	}
+	mimeType, itemCount, dirETag, etag := s.statxMediaMeta(isDir, name, fullPath, size, mtimeNs, includeItemCount)
 
 	return FileInfo{
 		Name:        name,
@@ -579,9 +554,51 @@ func (s *Storage) fileInfoStatx(dirfd int, name, fullPath, relPath string, inclu
 		CreateTime:  createdAt,
 		ModifiedAt:  modifiedAt,
 		ModTime:     modifiedAt,
-		Permissions: permStr,
+		Permissions: formatFilePerm(mode),
 		ItemCount:   itemCount,
 		ETag:        etag,
 		DirETag:     dirETag,
 	}, info, nil
+}
+
+func resolveStatxCreatedAt(fullPath string, stx *unix.Statx_t, modifiedAt int64) int64 {
+	var xbuf [64]byte
+	if sz, err := unix.Getxattr(fullPath, "user.cloudvault.created", xbuf[:]); err == nil && sz > 0 {
+		if t, err := strconv.ParseInt(string(xbuf[:sz]), 10, 64); err == nil && t > 0 {
+			return t
+		}
+	}
+	if (stx.Mask&unix.STATX_BTIME) != 0 && stx.Btime.Sec > 0 {
+		return time.Unix(stx.Btime.Sec, int64(stx.Btime.Nsec)).UnixMilli()
+	}
+	csec, cnsec := stx.Ctime.Sec, int64(stx.Ctime.Nsec)
+	msec, mnsec := stx.Mtime.Sec, int64(stx.Mtime.Nsec)
+	if csec < msec || (csec == msec && cnsec <= mnsec) {
+		return time.Unix(csec, cnsec).UnixMilli()
+	}
+	return modifiedAt
+}
+
+func (s *Storage) statxMediaMeta(isDir bool, name, fullPath string, size, mtimeNs int64, includeItemCount bool) (mimeType string, itemCount int, dirETag, etag string) {
+	if !isDir {
+		return ResolveMimeType(name), 0, "", formatFileETag(size, mtimeNs)
+	}
+	if includeItemCount {
+		itemCount = s.countVisibleDirEntries(fullPath)
+	}
+	return "inode/directory", itemCount, formatDirETag(mtimeNs, size), ""
+}
+
+func (s *Storage) countVisibleDirEntries(fullPath string) int {
+	entries, err := os.ReadDir(fullPath)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Name() != ".trash" && e.Name() != ".cache" && !s.IsOSJunk(e.Name()) {
+			n++
+		}
+	}
+	return n
 }
