@@ -5,41 +5,71 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/gif"
-	"image/jpeg"
-	"image/png"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"cloudvault/internal/diag"
 	"cloudvault/internal/media"
+	"cloudvault/internal/storage"
 )
 
 const thumbCacheHeadroom = 16 << 20
 
-func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "path parameter required")
-		return
+// resolveMediaFile resolves a non-directory media target addressed by either
+// ?path= or ?id= (`ops-by-id`), writing the appropriate HTTP error on failure.
+func (s *Server) resolveMediaFile(w http.ResponseWriter, r *http.Request, missingMsg string) (relPath, fullPath string, info os.FileInfo, ok bool) {
+	relPath = r.URL.Query().Get("path")
+	if id := queryID(r); id != "" {
+		if pathAndID(w, r, relPath != "", id) || !s.checkIDs(w, r, id) {
+			return "", "", nil, false
+		}
+		err := s.storage.WithItem(id, func(rel, full string) error {
+			fi, serr := s.storage.StatFull(full)
+			if serr != nil {
+				return serr
+			}
+			relPath, fullPath, info = rel, full, fi
+			return nil
+		})
+		if err != nil {
+			if isNotFound(err) && !errors.Is(err, storage.ErrNotFound) {
+				err = storage.ErrIDStale
+			}
+			WriteFSError(w, r, err, "File not found")
+			return "", "", nil, false
+		}
+		if info.IsDir() {
+			WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+			return "", "", nil, false
+		}
+		return relPath, fullPath, info, true
 	}
 
-	fullPath, err := s.storage.SafePath(relPath)
+	if relPath == "" {
+		WriteError(w, r, http.StatusBadRequest, missingMsg)
+		return "", "", nil, false
+	}
+	var err error
+	fullPath, err = s.storage.SafePath(relPath)
 	if err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
+		return "", "", nil, false
 	}
-
-	info, err := s.storage.StatFull(fullPath)
+	info, err = s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+		return "", "", nil, false
+	}
+	return relPath, fullPath, info, true
+}
+
+func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
+	relPath, fullPath, info, ok := s.resolveMediaFile(w, r, "path parameter required")
+	if !ok {
 		return
 	}
 
@@ -89,40 +119,18 @@ func (s *Server) serveImageThumbnail(w http.ResponseWriter, r *http.Request, ful
 	}
 	defer file.Close()
 
-	if cfg, _, configErr := image.DecodeConfig(file); configErr == nil {
-		if int64(cfg.Width)*int64(cfg.Height) > 25_000_000 || cfg.Width > 8000 || cfg.Height > 8000 {
-			s.serveFallbackImageThumb(w, r, file, fullPath, thumbFile, cacheOK)
-			return
-		}
-	}
-
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		ServerError(w, r, "Failed to inspect image", err)
-		return
-	}
-
-	img, err := decodeImageByExt(file, ext)
+	thumb, err := media.DecodeAndResizeImage(file, ext)
 	if err != nil {
 		s.serveFallbackImageThumb(w, r, file, fullPath, thumbFile, cacheOK)
 		return
 	}
-
-	thumb := media.ResizeImage(img, media.ThumbSize, media.ThumbSize)
-	writeAndServeThumbnail(w, r, thumb, thumbFile, cacheOK)
-}
-
-func decodeImageByExt(r io.Reader, ext string) (image.Image, error) {
-	switch ext {
-	case ".jpg", ".jpeg":
-		return jpeg.Decode(r)
-	case ".png":
-		return png.Decode(r)
-	case ".gif":
-		return gif.Decode(r)
-	default:
-		img, _, err := image.Decode(r)
-		return img, err
+	if cacheOK && media.WriteThumbnailCache(thumb, thumbFile) == nil {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		http.ServeFile(w, r, thumbFile)
+		return
 	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	_ = media.EncodeThumbnailJPEG(w, thumb) // best effort fallback response stream
 }
 
 func (s *Server) serveFallbackImageThumb(w http.ResponseWriter, r *http.Request, file *os.File, fullPath, thumbFile string, cacheOK bool) {
@@ -138,39 +146,6 @@ func (s *Server) serveFallbackImageThumb(w http.ResponseWriter, r *http.Request,
 	}
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, filepath.Base(fullPath), info.ModTime(), file)
-}
-
-func writeAndServeThumbnail(w http.ResponseWriter, r *http.Request, thumb image.Image, thumbFile string, cacheOK bool) {
-	if !cacheOK {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort response stream
-		return
-	}
-
-	out, err := os.CreateTemp(filepath.Dir(thumbFile), ".thumb-*.tmp")
-	if err != nil {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
-		return
-	}
-	tmpThumb := out.Name()
-	err = jpeg.Encode(out, thumb, &jpeg.Options{Quality: 85})
-	closeErr := out.Close()
-	if err != nil || closeErr != nil {
-		_ = os.Remove(tmpThumb) // best effort temp cleanup
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
-		return
-	}
-
-	if err := os.Rename(tmpThumb, thumbFile); err != nil {
-		_ = os.Remove(tmpThumb) // best effort temp cleanup
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
-		return
-	}
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	http.ServeFile(w, r, thumbFile)
 }
 
 func (s *Server) serveExternalThumb(w http.ResponseWriter, r *http.Request, kind media.ThumbKind, fullPath, thumbFile, noneFile string) {
@@ -190,21 +165,8 @@ func (s *Server) serveExternalThumb(w http.ResponseWriter, r *http.Request, kind
 }
 
 func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "Path is required")
-		return
-	}
-
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-
-	info, err := s.storage.StatFull(fullPath)
-	if err != nil || info.IsDir() {
-		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	relPath, fullPath, _, ok := s.resolveMediaFile(w, r, "Path is required")
+	if !ok {
 		return
 	}
 
@@ -220,21 +182,8 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "Path is required")
-		return
-	}
-
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-
-	fileInfo, err := s.storage.StatFull(fullPath)
-	if err != nil || fileInfo.IsDir() {
-		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	relPath, fullPath, _, ok := s.resolveMediaFile(w, r, "Path is required")
+	if !ok {
 		return
 	}
 
@@ -251,31 +200,12 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	releaseSlot, err := media.AcquireTranscodeSlot(ctx)
+	res, err := media.StreamVideo(ctx, w, fullPath, ss, quality, func() {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Cache-Control", "no-cache, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	})
 	if err != nil {
-		return
-	}
-	defer releaseSlot()
-
-	canDirectRemux := false
-	if quality != "720p" && quality != "480p" {
-		if meta, probeErr := media.ProbeVideoContext(ctx, fullPath); probeErr == nil {
-			canDirectRemux = meta.CanDirectRemux
-		}
-	}
-	args := media.BuildStreamArgs(fullPath, ss, quality, canDirectRemux)
-
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		diag.LogError("VIDEO", err, "Failed to initialize video stream pipe for %s", relPath)
-		ServerError(w, r, "Failed to start streaming pipeline", err)
-		return
-	}
-	stderrBuf := media.NewCappedBuffer(16 << 10)
-	cmd.Stderr = stderrBuf
-
-	if err := cmd.Start(); err != nil {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -283,20 +213,11 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		ServerError(w, r, "Failed to run video transcoder", err)
 		return
 	}
-
-	w.Header().Set("Content-Type", "video/mp4")
-	w.Header().Set("Cache-Control", "no-cache, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-
-	buf := make([]byte, 64*1024)
-	_, _ = io.CopyBuffer(w, stdout, buf) // client disconnect terminates stream
-
-	if waitErr := cmd.Wait(); waitErr != nil && ctx.Err() == nil {
-		errText := strings.TrimSpace(stderrBuf.String())
-		if errText != "" {
-			diag.LogWarn("VIDEO", "Video stream transcoder exited early on %s (%v): %s", relPath, waitErr, errText)
+	if res.WaitErr != nil {
+		if res.Stderr != "" {
+			diag.LogWarn("VIDEO", "Video stream transcoder exited early on %s (%v): %s", relPath, res.WaitErr, res.Stderr)
 		} else if diag.IsVerboseDebug() {
-			diag.LogDebug("VIDEO", "ffmpeg streaming error (%v)", waitErr)
+			diag.LogDebug("VIDEO", "ffmpeg streaming error (%v)", res.WaitErr)
 		}
 	}
 }

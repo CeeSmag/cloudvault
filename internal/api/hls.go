@@ -20,19 +20,8 @@ func (s *Server) CloseMedia() {
 }
 
 func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "Path is required")
-		return
-	}
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-	info, err := s.storage.StatFull(fullPath)
-	if err != nil || info.IsDir() {
-		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	relPath, fullPath, info, ok := s.resolveMediaFile(w, r, "Path is required")
+	if !ok {
 		return
 	}
 
@@ -65,24 +54,13 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "Path is required")
-		return
-	}
 	seg, err := strconv.Atoi(r.URL.Query().Get("seg"))
 	if err != nil || seg < 0 {
 		WriteError(w, r, http.StatusBadRequest, "Valid segment index is required")
 		return
 	}
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-	info, err := s.storage.StatFull(fullPath)
-	if err != nil || info.IsDir() {
-		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	relPath, fullPath, info, ok := s.resolveMediaFile(w, r, "Path is required")
+	if !ok {
 		return
 	}
 
@@ -113,6 +91,17 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHLSStop(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
+	if id := queryID(r); id != "" {
+		if pathAndID(w, r, relPath != "", id) || !s.checkIDs(w, r, id) {
+			return
+		}
+		resolved, err := s.storage.ResolveItemRef(id)
+		if err != nil {
+			WriteFSError(w, r, err, "File not found")
+			return
+		}
+		relPath = resolved
+	}
 	if relPath == "" {
 		WriteError(w, r, http.StatusBadRequest, "Path is required")
 		return
@@ -127,11 +116,6 @@ func (s *Server) handleHLSStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path")
-	if relPath == "" {
-		WriteError(w, r, http.StatusBadRequest, "Path is required")
-		return
-	}
 	trackIdx := 0
 	if trackStr := r.URL.Query().Get("track"); trackStr != "" {
 		parsed, err := strconv.Atoi(trackStr)
@@ -141,14 +125,8 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 		}
 		trackIdx = parsed
 	}
-	fullPath, err := s.storage.SafePath(relPath)
-	if err != nil {
-		WriteError(w, r, http.StatusBadRequest, "Invalid path")
-		return
-	}
-	info, err := s.storage.StatFull(fullPath)
-	if err != nil || info.IsDir() {
-		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
+	relPath, fullPath, _, ok := s.resolveMediaFile(w, r, "Path is required")
+	if !ok {
 		return
 	}
 
