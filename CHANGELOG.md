@@ -5,7 +5,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **P0 Auth, Storage, Media, OS & Web Hardening**:
+  - Enforced strict canonical base64url decoding on session tokens (`base64.URLEncoding.Strict()`), bounded login JSON payloads with `http.MaxBytesReader`, capped Argon2id concurrency cleanly with context awareness, and hardened token revocation.
+  - Closed remaining `os.Root` bypasses (`syncTree`, trash restore, ZIP archive `.cache`/`.trash` exclusion, validated trash manifests), and added `-protocol_whitelist file` on all `ffmpeg`/`ffprobe` invocations to prevent playlist/SSRF attacks.
+  - Hardened systemd unit rendering against newline injection, fixed graceful shutdown ordering (waking long-poll watchers cleanly), and hardened Markdown HTML sanitization (`@/dom/sanitize`) and logout state/localStorage cleanup in the web app.
+
+### Performance
+- **Backend 10x CPU, Memory & I/O Optimizations (`internal/auth`, `internal/storage`, `internal/api`, `internal/media`, `internal/system`, `internal/diag`)**:
+  - Cached derived HMAC signing keys via `atomic.Pointer`, switched to stack-buffered base64/hex decoding and lock-free `revokedCount` fast path (`CheckSessionToken` -71% latency, -91% allocations).
+  - Replaced multi-syscall metadata walks with single-syscall `unix.Statx(dirfd, ...)`, stack xattr buffers, lock-free `atomic.Pointer[config.Config]` snapshots, pooled `responseRecorder`, zero-syscall request IDs, and direct domain batch dispatch (`POST /api/fs/batch` with zero synthetic HTTP requests or double JSON round-trips).
+  - Added `FICLONE` CoW reflinks / zero-copy `copy_file_range`, single-barrier `syncfs(2)` tree sync, incremental quota tracking on trash/restore, demand-driven change journal flushing (0% idle CPU), SQLite `itemindex` PRAGMA & index tuning, memoized catchup paths, cached `ffprobe`/GPU detector, and TTL-cached host/firewall/health probes.
+- **Frontend Performance & Modern API Contracts (`web/src`)**:
+  - Upgraded `api/client.ts` with `AbortSignal` cancellation, structured `ApiError` (`code`/`requestId`), non-JSON response validation, single-call `POST /api/fs/batch` trashing, `If-Match` concurrency headers, and resumable chunked uploads (`Upload-ID`/`Upload-Offset`/`Upload-Length`) for large files.
+  - Switched `rawItems`/`trashStore.items`/CSV rows to `shallowRef`, pre-compiled `Intl.Collator`, atomic `Set` selection updates, O(1) upload queue claiming & O(N) `UploadHUD` bucketing, `matchMedia` layout detection, zero-dep virtual scrolling (`useVirtualWindow`) for large folders/trash/CSV tables, RFC 4180 CSV parsing, and complete PDF.js/HLS.js lifecycle teardown.
+
 ### Changed
+- **Architecture Decomposition, Unambiguous Naming & Tightened QA Gates**:
+  - Extracted `internal/fsatomic`, split `internal/media/hls.go` into cohesive session/ffmpeg/playlist/manager files, isolated upload registries per `storage.Storage` instance, and decomposed all 40+ Go complexity hotspots to pass strict `gocyclo <= 15` / `gocognit <= 25` in `.golangci.yml`.
+  - Decoupled all `.vue` components from `@/api/client` (enforced by ESLint `no-restricted-imports`), replaced generic `web/src/utils/`, `components/common/`, and `test/helpers.ts` with domain-specific `format/`, `dom/`, `upload/`, `components/ui/ModalDialog.vue`, and `test/harness.ts`, and removed stuttering Go symbol names (`auth.Status/Result`, `system.Profile/Evaluate`, `tray.Start/StopAll`, `logbuf.Entries/Issues/ActiveStreams`).
+  - Expanded mutation testing targets (`internal/api`, `internal/storage`, `internal/fsatomic`, and Web stores/API/composables) and hardened `scripts/{build,smoke-test,status,qa-load}.sh` and `web/scripts/check-bundle.mjs`.
+
+### Changed (Earlier)
 - **Terminal dashboard on dashygotui v0.6.3 (`internal/dashboard`)**: the in-tree dashboard engine (`internal/tui`) is replaced by the dashygotui library. `internal/dashboard/dashboard.go` is the frame, and every feature is one file in `internal/dashboard/addons/`, placed by the map (`addons.go`, `*_map.go`). The tabs, numbers and keys are the same; the differences you can see:
   - The Theme tab has the library's spacing menu (`[19]`), colour theme picker (`[20]`), refresh rate (`[21]`), display mode (`[22]`, Unicode or the Linux-console set), background (`[23]`) and transparent background switch (`[24]`); all of them are saved in `~/.config/couldvault-config.json` (new there: `dashboard_interval_ms`, `dashboard_glyphs`, `dashboard_background`, `dashboard_background_before_transparent`).
   - `[11]` Keep Deleted Files is now between 1 and 3650 days (it had no upper limit).

@@ -4,8 +4,8 @@
 - **Strict one-way DAG (zero cycles, no `pkg/`)**:
   - `cmd/cloudvault` (wiring only: parse -> load -> construct -> start)
   - -> outer adapters (`internal/api`, `internal/dashboard`, `internal/system`, `internal/tailscale`, `internal/tray`, `internal/diag`)
-  - -> inner domains (`internal/storage`, `internal/auth`, `internal/config`).
-  - Inner domains (`storage`, `auth`, `config`) **MUST NOT** import outer packages (`api`, `dashboard`, `diag`, `system`, `tailscale`, `tray`).
+  - -> inner domains (`internal/storage`, `internal/auth`, `internal/config`, `internal/fsatomic`).
+  - Inner domains (`storage`, `auth`, `config`, `fsatomic`) **MUST NOT** import outer packages (`api`, `dashboard`, `diag`, `system`, `tailscale`, `tray`).
 - **Decoupling**: single responsibility per package/type; consumers define small interfaces (`1–3` methods); inject via `New*` constructors; no hidden mutable globals or `init()` side effects.
 - **No god-structs**: do not keep piling methods onto `api.Server` or `storage.Storage`; extract cohesive collaborators or domain subpackages.
 - **Pattern selection**: for each non-trivial job, pick the simplest, most idiomatic, optimized pattern (strategy, table-driven dispatch, functional options, port/adapter, worker pool, state machine) — avoid both ad-hoc hacks and premature abstraction.
@@ -13,14 +13,14 @@
 
 ## 2. Naming
 - Names of files, packages, types, functions, methods, and variables MUST be short, domain-specific, and self-explanatory.
-- **Forbidden package names**: `utils`, `helpers`, `common`, `shared`, `misc`, `base`. Avoid package-name stutter (`storage.Store`, not `storage.StorageStore`).
+- **Forbidden package & directory names (Go and `web/src`)**: `utils`, `helpers`, `common`, `shared`, `misc`, `base`. Avoid package-name stutter (`system.Profile`, not `system.SystemProfile`).
 
 ## 3. Go, Linux & Web Standards
-- **Go**: follow Effective Go & Go Code Review Comments; accept interfaces, return structs; `context.Context` first; guard clauses (keep nesting <= 3); split functions > ~50 lines; replace magic literals with named constants.
+- **Go**: follow Effective Go & Go Code Review Comments; accept interfaces, return structs; `context.Context` first; guard clauses (keep nesting <= 3); split functions > ~50 lines (`gocyclo <= 15`, `gocognit <= 25`); replace magic literals with named constants; bound all JSON request bodies with `http.MaxBytesReader`; pass `-protocol_whitelist file` on all `ffmpeg`/`ffprobe` invocations.
 - **Linux**: follow Linux/POSIX, XDG Base Directory, FHS, and systemd standards: honor `XDG_*` paths, least-privilege permissions (`0600` secrets, `0700` private dirs), atomic rename + `fsync` durability, `os.Root` (`RESOLVE_BENEATH`) sandboxing, graceful `SIGTERM`/`SIGINT` handling, and standard POSIX exit codes.
 - **Errors**: wrap with `%w` (`fmt.Errorf("opening %s: %w", p, err)`); inspect with `errors.Is`/`errors.As`; use domain sentinel errors mapped to API JSON error codes; never `panic` in domain code; `_ = f()` requires an inline why comment.
 - **Concurrency & resources**: every goroutine MUST have an owner and stop condition (`ctx.Done()` / `sync.WaitGroup`); close all files/bodies/rows; protect shared state with mutexes or atomics (`-race` clean).
-- **Web (`web/src`)**: all HTTP calls live ONLY in `api/client.ts`; business/async state belongs in Pinia stores (keep `.vue` components thin); strict TS (no `any`); never raw `v-html`.
+- **Web (`web/src`)**: all HTTP calls live ONLY in `api/client.ts`; `.vue` components must call Pinia stores/composables rather than importing `api/client.ts` directly (enforced by ESLint `no-restricted-imports`); strict TS (no `any`); never raw/unsanitized `v-html` (sanitized Markdown HTML only via `@/dom/sanitize`).
 - **Static gates**: `gofmt -l cmd internal` empty; `go vet`, `staticcheck`, `golangci-lint`, `dashygotui check`, `eslint`, `vue-tsc`, `shellcheck`, `shfmt`, `actionlint` MUST pass (`just lint`).
 
 ## 4. Debug Observability

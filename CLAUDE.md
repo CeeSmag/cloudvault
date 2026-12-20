@@ -47,10 +47,7 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
   path through `os.Root`; `/api/system/*` answers only authenticated requests from this machine
   (the dashboard), 404 otherwise. Sessions are HMAC-signed, bound to the password hash and
   revocable.
-- **Storage** (`internal/storage`): trash with `.trash/<id>.meta.json` manifests, permanent item
-  IDs, and the change journal. Every change to the storage folder calls a `record*` helper from
-  `journal_record.go` after it succeeded, or `TestJournal_EveryMutationPathRecordsOrIsListed`
-  fails.
+- **Storage & Atomics** (`internal/storage`, `internal/fsatomic`): `internal/fsatomic` centralizes atomic file writes (`WriteFileAtomic`) and directory `fsync`s (`SyncDir`). `internal/storage` owns trash with `.trash/<id>.meta.json` manifests, permanent item IDs (`itemindex`), instance-scoped upload sessions, and the change journal. Every change to the storage folder calls a `record*` helper from `journal_record.go` after it succeeded, or `TestJournal_EveryMutationPathRecordsOrIsListed` fails.
 - **Dashboard** (`internal/dashboard`, on [dashygotui](https://github.com/CeeSmag/dashygotui),
   pinned in `go.mod`):
   - `dashboard.go` is the frame, with no app logic: the type names, `State` (the `Snapshot` that
@@ -76,9 +73,12 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
 - **Tailscale** (`internal/tailscale`): the hostname is always `cloudvault[-suffix]`; VaultDrive
   finds servers by that prefix.
 - **Web app** (`web/src`): Vue 3, Pinia, vue-router, Tailwind 4. `api/client.ts` is the only API
-  client. PDF.js assets are copied into the bundle, so nothing loads from a CDN. Only `VITE_PUBLIC_*`
-  variables reach the bundle; `check:bundle` fails on host paths, addresses, secrets or source maps.
-  Vitest tests use `src/test/helpers.ts`; Playwright tests use `e2e/serve.sh` and `e2e/fixtures.ts`.
+  client, and `.vue` components must route all API access through Pinia stores/composables
+  (enforced by ESLint). Domain modules live in `src/{format,dom,upload,stores,composables}` (no
+  generic `utils/` or `common/` directories). PDF.js assets are copied into the bundle, so nothing
+  loads from a CDN. Only `VITE_PUBLIC_*` variables reach the bundle; `check:bundle` fails on host
+  paths, addresses, secrets or source maps. Vitest tests use `src/test/harness.ts`; Playwright
+  tests use `e2e/serve.sh` and `e2e/fixtures.ts`.
 
 ## After a change
 

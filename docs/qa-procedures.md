@@ -26,7 +26,7 @@ Every layer targets a specific failure class and has a single runnable command v
 
 ## 2. Test Safety Invariants (Mandatory)
 
-Per [RULES.md §4](../RULES.md), **no automated or manual QA procedure may ever touch live user state**:
+Per [RULES.md §6](../RULES.md), **no automated or manual QA procedure may ever touch live user state**:
 - Never read or write `~/.config/couldvault-config.json`, `~/.config/cloudvault-tsnet`, `/etc`, `/usr/local/bin`, or the running `cloudvault` systemd service.
 - Always isolate binary runs (`smoke-test.sh`, `qa-load.sh`, Playwright `e2e/serve.sh`, manual QA) with `HOME=$(mktemp -d)` and throwaway high ports (`8765`, `8792`, `8798`, `8799` — **never** `8080`).
 - Never commit real hostnames, tailnet domains, emails, private IPs, or passwords. Use `192.0.2.x`, `example.ts.net`, `cloudvault-host`, `user@example.com`, and `test-password`.
@@ -83,8 +83,8 @@ Run `just metrics` (`scripts/qa-metrics.sh`) to generate `coverage/qa-report.md`
 | Web Vitest Coverage (Lines / Branches / Funcs) | `65%` / `60%` / `60%` | `80%` / `75%` / `75%` | Raise in `web/vitest.config.ts` as uncovered views gain tests |
 | Go Mutation Efficacy (`gremlins`) | `60%` | `75%` | Review surviving mutants weekly in `coverage/mutation-go.json` |
 | Web Mutation Score (`Stryker`) | `55%` (break) / `65%` (low) | `80%` | Inspect `web/reports/mutation/index.html` to strengthen assertions |
-| Cyclomatic / Cognitive Complexity | `25` / `35` (`golangci-lint`) | `15` / `25` | Refactor hotspots before adding new branches |
-| Web Entry JS / CSS Gzip Budget | `400 KB` / `80 KB` | `< 300 KB` / `< 60 KB` | Enforced in `web/scripts/check-bundle.mjs` |
+| Cyclomatic / Cognitive Complexity | `15` / `25` (`golangci-lint`) | `15` / `25` | Enforced in `.golangci.yml`; refactor hotspots before adding branches |
+| Web Entry JS / Entry CSS Gzip Budget | `250 KB` / `30 KB` | `< 150 KB` / `< 20 KB` | Enforced in `web/scripts/check-bundle.mjs` (total CSS `<= 80 KB`) |
 | HTTP Load Test (`oha`) | `0%` non-200, p95 `<= 250ms` | p95 `<= 100ms` | Enforced in `scripts/qa-load.sh` |
 | Accessibility (`axe-core`) | `0` critical/serious | `0` violations | Enforced in `web/e2e/a11y.spec.ts` |
 
