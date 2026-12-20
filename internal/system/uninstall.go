@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/termstyle"
 )
 
 // Uninstall removes CloudVault, its service, links, settings and any extra
@@ -24,11 +25,12 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 	// sudo is best effort here: a unit or link that is already gone makes its
 	// removal fail, which changes nothing.
 	sudo := func(args ...string) { _ = runPrivileged(args...) }
+	paint := func(code, text string) string { return termstyle.Paint(out, code, text) }
 
 	if deleteStorage {
-		fmt.Fprintf(out, "\n%sThe storage folder will be deleted for good.%s\n\n", ansiRed, ansiReset)
+		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Red, "The storage folder will be deleted for good."))
 	} else {
-		fmt.Fprintf(out, "\n%s✓ The storage folder is kept.%s\n\n", ansiGreen, ansiReset)
+		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Green, "✓ The storage folder is kept."))
 	}
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out, "               Removing CloudVault")
@@ -46,43 +48,45 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 		removeTrayAutostart(home)
 	}
 	stopTray()
-	fmt.Fprintf(out, "  %s✓ cloudvault.service stopped, disabled and removed.%s\n\n", ansiGreen, ansiReset)
+	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ cloudvault.service stopped, disabled and removed."))
 
-	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands and the installed copy...")
+	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands, desktop/man assets and installed copy...")
 	sudo("rm", "-f", systemCommandLink)
+	RemoveSystemAssets(runPrivileged)
+	RemoveUserAssets()
 	if home != "" {
 		// Already gone is fine; anything else is reported by the next launch.
 		_ = os.Remove(filepath.Join(home, ".local", "bin", "cloudvault"))
 		_ = os.RemoveAll(filepath.Dir(InstalledBinaryPath()))
 	}
-	fmt.Fprintf(out, "  %s✓ Commands and the installed copy removed.%s\n\n", ansiGreen, ansiReset)
+	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ Commands, man page, desktop assets and installed copy removed."))
 
 	fmt.Fprintln(out, "[Step 3/3] Removing the settings and the storage folder...")
 	for _, p := range settingsFiles(extraPaths...) {
 		if err := os.RemoveAll(p); err != nil {
-			fmt.Fprintf(out, "  %sCould not remove %s: %v%s\n", ansiRed, p, err, ansiReset)
+			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, fmt.Sprintf("Could not remove %s: %v", p, err)))
 		}
 	}
-	fmt.Fprintf(out, "  %s✓ Settings, session key and Tailscale login removed.%s\n", ansiGreen, ansiReset)
+	fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Settings, session key and Tailscale login removed."))
 	if deleteStorage {
 		if abs, ok := safeToDeleteStorage(cfg.StorageDir, home); !ok {
 			if strings.TrimSpace(cfg.StorageDir) == "" {
-				fmt.Fprintf(out, "  %sNo storage folder is set; nothing deleted.%s\n", ansiYellow, ansiReset)
+				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, "No storage folder is set; nothing deleted."))
 			} else {
-				fmt.Fprintf(out, "  %sThe storage folder is a protected path (%s); not deleted.%s\n", ansiYellow, abs, ansiReset)
+				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The storage folder is a protected path (%s); not deleted.", abs)))
 			}
 		} else if err := os.RemoveAll(abs); err != nil {
-			fmt.Fprintf(out, "  %sCould not delete %s: %v%s\n", ansiRed, abs, err, ansiReset)
+			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, fmt.Sprintf("Could not delete %s: %v", abs, err)))
 		} else {
-			fmt.Fprintf(out, "  %s✓ Storage folder deleted: %s%s\n", ansiRed, abs, ansiReset)
+			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, "✓ Storage folder deleted: "+abs))
 		}
 	} else {
-		fmt.Fprintf(out, "  %s✓ Storage folder kept at %s%s\n", ansiGreen, cfg.StorageDir, ansiReset)
+		fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Storage folder kept at "+cfg.StorageDir))
 	}
 
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "==================================================================")
-	fmt.Fprintf(out, "       %s✓ CloudVault was uninstalled%s\n", ansiGreen, ansiReset)
+	fmt.Fprintf(out, "       %s\n", paint(termstyle.Green, "✓ CloudVault was uninstalled"))
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out, "Thank you for using CloudVault!")
 	fmt.Fprintln(out)

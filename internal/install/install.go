@@ -14,19 +14,16 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/system"
+	"cloudvault/internal/termstyle"
 )
 
-const (
-	ansiReset       = "\033[0m"
-	ansiBold        = "\033[1m"
-	ansiDim         = "\033[2m"
-	ansiBrightCyan  = "\033[1;36m"
-	ansiBrightGreen = "\033[1;32m"
-	colNeonGreen    = "\033[38;2;48;209;88m"
-	colCyan         = "\033[38;2;100;210;255m"
-	colWhite        = "\033[38;2;255;255;255m"
-	colBorder       = "\033[38;2;72;72;74m"
-)
+func style(out io.Writer, code string) string {
+	return termstyle.Code(out, code)
+}
+
+func paint(out io.Writer, code, text string) string {
+	return termstyle.Paint(out, code, text)
+}
 
 // Options controls CheckAndPrompt behavior.
 type Options struct {
@@ -132,7 +129,7 @@ func Prompt(exePath, userBinTarget, systemBinTarget string, opts Options) {
 	renderMenu(out, exePath)
 
 	reader := bufio.NewReader(in)
-	fmt.Fprintf(out, "%sSelect an option [1-4, or 'q' to quit, default 1]: %s", ansiBold+colWhite, ansiReset)
+	fmt.Fprintf(out, "%sSelect an option [1-4, or 'q' to quit, default 1]: %s", style(out, termstyle.Bold+termstyle.White), style(out, termstyle.Reset))
 	input, _ := reader.ReadString('\n') // EOF defaults to option 1
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -144,26 +141,26 @@ func Prompt(exePath, userBinTarget, systemBinTarget string, opts Options) {
 
 	switch strings.ToLower(input) {
 	case "1":
-		fmt.Fprintf(out, "\n%s[Step 1/1] Installing CloudVault for current user to ~/.local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
+		fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.Bold+termstyle.Cyan, "[Step 1/1] Installing CloudVault for current user to ~/.local/bin/cloudvault..."))
 		if ToUserLocal(exePath, userBinTarget, isGitWorkspace, out) {
-			fmt.Fprintf(out, "\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, userBinTarget, ansiReset)
-			fmt.Fprintf(out, "%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
+			fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.NeonGreen, "✓ CloudVault successfully installed to "+userBinTarget+"!"))
+			fmt.Fprintf(out, "%s%s\n\n", paint(out, termstyle.NeonGreen, "✓ You can now open any terminal (Bash, Zsh, Fish) and type: "), paint(out, termstyle.Bold+termstyle.White, "cloudvault"))
 		} else {
 			fmt.Fprintln(out, "\nUser installation could not be completed. Continuing to dashboard...")
 		}
 		pause(2 * time.Second)
 
 	case "2":
-		fmt.Fprintf(out, "\n%s[Step 1/2] Installing CloudVault system-wide to /usr/local/bin/cloudvault...%s\n", ansiBold+colCyan, ansiReset)
+		fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.Bold+termstyle.Cyan, "[Step 1/2] Installing CloudVault system-wide to /usr/local/bin/cloudvault..."))
 		if toSystemWide(exePath, systemBinTarget, isGitWorkspace, out) {
-			fmt.Fprintf(out, "\n%s✓ CloudVault successfully installed to %s!%s\n", colNeonGreen, systemBinTarget, ansiReset)
-			fmt.Fprintf(out, "%s✓ You can now open any terminal (Bash, Zsh, Fish) and type: %scloudvault%s\n\n", colNeonGreen, ansiBold+colWhite, ansiReset)
-			fmt.Fprintf(out, "%s[Step 2/2] Configuring systemd service for automatic startup on reboot...%s\n", ansiBold+colCyan, ansiReset)
-			fmt.Fprintf(out, "\n%s[8] Enable CloudVault Run on Startup (systemd)%s\n", ansiBrightCyan, ansiReset)
+			fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.NeonGreen, "✓ CloudVault successfully installed to "+systemBinTarget+"!"))
+			fmt.Fprintf(out, "%s%s\n\n", paint(out, termstyle.NeonGreen, "✓ You can now open any terminal (Bash, Zsh, Fish) and type: "), paint(out, termstyle.Bold+termstyle.White, "cloudvault"))
+			fmt.Fprintf(out, "%s\n", paint(out, termstyle.Bold+termstyle.Cyan, "[Step 2/2] Configuring systemd service for automatic startup on reboot..."))
+			fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.BrightCyan, "[8] Enable CloudVault Run on Startup (systemd)"))
 			if err := system.InstallService(*config.LoadConfig(), out); err != nil {
 				fmt.Fprintf(out, "Error installing the systemd service: %v\n", err)
 			} else {
-				fmt.Fprintf(out, "%sCloudVault service configured and enabled on startup!%s\n", ansiBrightGreen, ansiReset)
+				fmt.Fprintf(out, "%s\n", paint(out, termstyle.BrightGreen, "CloudVault service configured and enabled on startup!"))
 			}
 		} else {
 			fmt.Fprintln(out, "\nSystem-wide installation could not be completed. Continuing to dashboard...")
@@ -171,17 +168,19 @@ func Prompt(exePath, userBinTarget, systemBinTarget string, opts Options) {
 		pause(2 * time.Second)
 
 	case "4", "q", "quit", "exit":
-		fmt.Fprintf(out, "\n%sExiting CloudVault. Goodbye!%s\n", ansiDim, ansiReset)
+		fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.Dim, "Exiting CloudVault. Goodbye!"))
 		exitFn(0)
 
 	default:
-		fmt.Fprintf(out, "\n%sContinuing without installing...%s\n", ansiDim, ansiReset)
+		fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.Dim, "Continuing without installing..."))
 		pause(time.Second)
 	}
 }
 
 func renderMenu(out io.Writer, exePath string) {
-	fmt.Fprint(out, "\033[H\033[2J")
+	if termstyle.Enabled(out) {
+		fmt.Fprint(out, "\033[H\033[2J")
+	}
 	const boxWidth = 74
 	const title = "CloudVault First-Time Setup & Installation"
 	dashCount := max(boxWidth-4-len(title), 2)
@@ -193,6 +192,8 @@ func renderMenu(out io.Writer, exePath string) {
 		displayPath = "~" + strings.TrimPrefix(displayPath, homeDir)
 	}
 
+	bdr := style(out, termstyle.Border)
+	rst := style(out, termstyle.Reset)
 	contentLines := []string{
 		"CloudVault is running from: " + displayPath,
 		"It is not yet installed into your system command PATH.",
@@ -200,23 +201,26 @@ func renderMenu(out io.Writer, exePath string) {
 		"Would you like to install CloudVault so you can run 'cloudvault'",
 		"from any terminal window (Bash, Zsh, Fish) on this system?",
 		"",
-		fmt.Sprintf("  %s[1]%s Install for current user (~/.local/bin/cloudvault) %s[Recommended]%s",
-			ansiBold+colCyan, ansiReset, ansiBold+colNeonGreen, ansiReset),
-		"      No sudo required • User-level installation",
+		fmt.Sprintf("  %s Install for current user (~/.local/bin/cloudvault) %s",
+			paint(out, termstyle.Bold+termstyle.Cyan, "[1]"), paint(out, termstyle.Bold+termstyle.NeonGreen, "[Recommended]")),
+		"      No sudo required • User-level installation (binary, man page, icon, completions)",
 		"",
-		fmt.Sprintf("  %s[2]%s Install system-wide (/usr/local/bin/cloudvault)", ansiBold+colCyan, ansiReset),
+		fmt.Sprintf("  %s Install system-wide (/usr/local/bin/cloudvault)",
+			paint(out, termstyle.Bold+termstyle.Cyan, "[2]")),
 		"      Available to all users • Auto-starts on boot via systemd (requires sudo)",
 		"",
-		fmt.Sprintf("  %s[3]%s Run once without installing (Skip)", ansiBold+colCyan, ansiReset),
+		fmt.Sprintf("  %s Run once without installing (Skip)",
+			paint(out, termstyle.Bold+termstyle.Cyan, "[3]")),
 		"",
-		fmt.Sprintf("  %s[4]%s Quit", ansiBold+colCyan, ansiReset),
+		fmt.Sprintf("  %s Quit",
+			paint(out, termstyle.Bold+termstyle.Cyan, "[4]")),
 	}
 
-	fmt.Fprintf(out, "%s╭%s %s%s%s %s╮%s\n", colBorder, strings.Repeat("─", dashL), ansiBold+colWhite, title, ansiReset+colBorder, strings.Repeat("─", dashR), ansiReset)
+	fmt.Fprintf(out, "%s╭%s %s %s╮%s\n", bdr, strings.Repeat("─", dashL), paint(out, termstyle.Bold+termstyle.White, title)+bdr, strings.Repeat("─", dashR), rst)
 	for _, l := range contentLines {
-		fmt.Fprintf(out, "%s│%s %s %s│%s\n", colBorder, ansiReset, fitWidth(l, boxWidth-4), colBorder, ansiReset)
+		fmt.Fprintf(out, "%s│%s %s %s│%s\n", bdr, rst, fitWidth(l, boxWidth-4), bdr, rst)
 	}
-	fmt.Fprintf(out, "%s╰%s╯%s\n\n", colBorder, strings.Repeat("─", boxWidth-2), ansiReset)
+	fmt.Fprintf(out, "%s╰%s╯%s\n\n", bdr, strings.Repeat("─", boxWidth-2), rst)
 }
 
 func fitWidth(s string, width int) string {
@@ -255,45 +259,52 @@ func ToUserLocal(exePath, target string, isGitWorkspace bool, out io.Writer) boo
 			fmt.Fprintf(out, "Failed to create symlink: %v\n", err)
 			return false
 		}
-		return true
-	}
-
-	if err := system.CopyBinary(exePath, target); err != nil {
+	} else if err := system.CopyBinary(exePath, target); err != nil {
 		fmt.Fprintf(out, "Failed to copy binary to %s: %v\n", target, err)
 		return false
+	}
+
+	if err := system.InstallUserAssets(target); err != nil {
+		fmt.Fprintf(out, "Note: could not install all desktop/man/completion assets: %v\n", err)
 	}
 	return true
 }
 
+// ToSystemWide installs exePath into target (via sudo if needed) along with
+// system-wide man page, desktop entry, icon, and shell completions.
+func ToSystemWide(exePath, target string, isGitWorkspace bool, out io.Writer) bool {
+	return toSystemWide(exePath, target, isGitWorkspace, out)
+}
+
 func toSystemWide(exePath, target string, isGitWorkspace bool, out io.Writer) bool {
 	targetDir := filepath.Dir(target)
-
-	if isGitWorkspace {
-		_ = os.Remove(target) // best effort without sudo first
-		if err := os.Symlink(exePath, target); err == nil {
-			return true
-		}
-		fmt.Fprintln(out, "Configuring system symlink via sudo...")
-		cmd := exec.Command("sudo", "ln", "-sf", exePath, target)
+	sudoRun := func(args ...string) error {
+		cmd := exec.Command("sudo", args...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = out
 		cmd.Stderr = os.Stderr
-		return cmd.Run() == nil
+		return cmd.Run()
 	}
 
-	if err := system.CopyBinary(exePath, target); err == nil {
-		return true
+	if isGitWorkspace {
+		_ = os.Remove(target) // best effort without sudo first
+		if err := os.Symlink(exePath, target); err != nil {
+			fmt.Fprintln(out, "Configuring system symlink via sudo...")
+			if err := sudoRun("ln", "-sf", exePath, target); err != nil {
+				return false
+			}
+		}
+	} else if err := system.CopyBinary(exePath, target); err != nil {
+		fmt.Fprintln(out, "Copying binary to /usr/local/bin via sudo (please enter password if prompted)...")
+		_ = exec.Command("sudo", "mkdir", "-p", targetDir).Run() // best effort before cp
+		if err := sudoRun("cp", "-f", exePath, target); err != nil {
+			return false
+		}
+		_ = exec.Command("sudo", "chmod", "0755", target).Run() // ensure executable mode
 	}
 
-	fmt.Fprintln(out, "Copying binary to /usr/local/bin via sudo (please enter password if prompted)...")
-	_ = exec.Command("sudo", "mkdir", "-p", targetDir).Run() // best effort before cp
-	cmd := exec.Command("sudo", "cp", "-f", exePath, target)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = out
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return false
+	if err := system.InstallSystemAssets(target, sudoRun); err != nil {
+		fmt.Fprintf(out, "Note: could not install all system assets: %v\n", err)
 	}
-	_ = exec.Command("sudo", "chmod", "0755", target).Run() // ensure executable mode
 	return true
 }

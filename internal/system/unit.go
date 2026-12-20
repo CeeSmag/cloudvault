@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/termstyle"
 )
 
 // Reading and signalling the service (variables so tests never touch the
@@ -73,7 +74,7 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 		return err
 	}
 	if _, err := SyncInstalledBinary(CurrentExecutable()); err != nil {
-		fmt.Fprintf(out, "%sWarning: %v%s\n", ansiYellow, err, ansiReset)
+		paintf(out, termstyle.Yellow, "Warning: %v", err)
 	}
 	realExe := installedOrCurrent()
 	if realExe == "" {
@@ -198,7 +199,7 @@ func finalizeUnitInstall(tmpFile, userHome, realExe string, currentUser *user.Us
 		gid, _ = strconv.Atoi(currentUser.Gid)
 	}
 	if err := installTrayAutostart(userHome, realExe, uid, gid); err != nil {
-		fmt.Fprintf(out, "%sWarning: could not add the tray to your login: %v%s\n", ansiYellow, err, ansiReset)
+		paintf(out, termstyle.Yellow, "Warning: could not add the tray to your login: %v", err)
 	} else if os.Geteuid() != 0 {
 		startTrayNow(realExe)
 	}

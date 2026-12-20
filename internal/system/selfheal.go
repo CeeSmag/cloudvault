@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/termstyle"
 	"cloudvault/internal/tray"
 )
 
@@ -44,13 +45,9 @@ var (
 	trayAutostartPath    = tray.AutostartPath
 )
 
-// Terminal colours for what the launch checks print before the dashboard opens.
-const (
-	ansiReset  = "\033[0m"
-	ansiGreen  = "\033[38;2;46;204;113m"
-	ansiYellow = "\033[38;2;241;196;15m"
-	ansiRed    = "\033[38;2;231;76;60m"
-)
+func paintf(out io.Writer, color, format string, args ...any) {
+	fmt.Fprintln(out, termstyle.Paint(out, color, fmt.Sprintf(format, args...)))
+}
 
 // InstalledBinaryPath is the copy the service and the tray run.
 func InstalledBinaryPath() string {
@@ -288,7 +285,7 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 	if err != nil {
 		problems = append(problems, err)
 	} else if updated {
-		fmt.Fprintf(out, "%s✓ Installed this version of CloudVault to %s%s\n", ansiGreen, installed, ansiReset)
+		paintf(out, termstyle.Green, "✓ Installed this version of CloudVault to %s", installed)
 	}
 	if _, err := os.Stat(installed); err != nil {
 		return append(problems, fmt.Errorf("no installed copy at %s", installed))
@@ -311,7 +308,7 @@ func repairServiceUnit(cfg config.Config, home, installed string, run func(...st
 	var problems []error
 	unit, unitErr := os.ReadFile(serviceUnitPath)
 	if errors.Is(unitErr, os.ErrPermission) {
-		fmt.Fprintf(out, "%sThe CloudVault service unit is unreadable (permissions): restoring 0644 permissions%s\n", ansiYellow, ansiReset)
+		paintf(out, termstyle.Yellow, "The CloudVault service unit is unreadable (permissions): restoring 0644 permissions")
 		if err := run("chmod", "0644", serviceUnitPath); err != nil {
 			return append(problems, fmt.Errorf("could not repair the service permissions: %w", err))
 		}
@@ -327,7 +324,7 @@ func repairServiceUnit(cfg config.Config, home, installed string, run func(...st
 		if err := run("systemctl", "reset-failed", "cloudvault"); err != nil {
 			problems = append(problems, fmt.Errorf("could not clear the service's failed state: %w", err))
 		} else {
-			fmt.Fprintf(out, "%s✓ Cleared the service's failed state%s\n", ansiGreen, ansiReset)
+			paintf(out, termstyle.Green, "✓ Cleared the service's failed state")
 		}
 	}
 	return problems
@@ -343,14 +340,14 @@ func maybeUpgradeServiceUnit(cfg config.Config, unit, installed string, run func
 		if _, err := os.Stat(exe); err != nil {
 			reason = "a missing file"
 		}
-		fmt.Fprintf(out, "%sThe CloudVault service points at %s (%s): updating it%s\n", ansiYellow, exe, reason, ansiReset)
+		paintf(out, termstyle.Yellow, "The CloudVault service points at %s (%s): updating it", exe, reason)
 	} else {
-		fmt.Fprintf(out, "%sUpdating the CloudVault systemd service unit (Type=notify & hardening)...%s\n", ansiYellow, ansiReset)
+		paintf(out, termstyle.Yellow, "Updating the CloudVault systemd service unit (Type=notify & hardening)...")
 	}
 	if err := installUnit(cfg, run, out); err != nil {
 		return fmt.Errorf("could not update the service: %w", err)
 	}
-	fmt.Fprintf(out, "%s✓ The service now runs %s%s\n", ansiGreen, installed, ansiReset)
+	paintf(out, termstyle.Green, "✓ The service now runs %s", installed)
 	return nil
 }
 
@@ -367,7 +364,7 @@ func repairBrokenCommandLinks(home, installed string, run func(...string) error,
 		if err := relink(run, link, installed); err != nil {
 			problems = append(problems, fmt.Errorf("could not fix %s: %w", link, err))
 		} else {
-			fmt.Fprintf(out, "%s✓ Fixed the broken command link %s%s\n", ansiGreen, link, ansiReset)
+			paintf(out, termstyle.Green, "✓ Fixed the broken command link %s", link)
 		}
 	}
 	return problems
@@ -381,7 +378,7 @@ func repairTrayAutostart(home, installed string, out io.Writer) []error {
 	if err := installTrayAutostart(home, installed, -1, -1); err != nil {
 		return []error{fmt.Errorf("could not update the tray's login entry: %w", err)}
 	}
-	fmt.Fprintf(out, "%s✓ Updated the tray's login entry%s\n", ansiGreen, ansiReset)
+	paintf(out, termstyle.Green, "✓ Updated the tray's login entry")
 	return nil
 }
 
@@ -399,7 +396,7 @@ func LaunchChecks(cfg config.Config, out io.Writer) {
 			if err := startVerified(cfg, runPrivileged); err != nil {
 				problems = append(problems, err)
 			} else {
-				fmt.Fprintf(out, "%s✓ CloudVault is running again%s\n", ansiGreen, ansiReset)
+				paintf(out, termstyle.Green, "✓ CloudVault is running again")
 				clearResumeMarker()
 			}
 		}
@@ -411,7 +408,7 @@ func LaunchChecks(cfg config.Config, out io.Writer) {
 
 	if len(problems) > 0 {
 		for _, p := range problems {
-			fmt.Fprintf(out, "%s✗ %v%s\n", ansiRed, p, ansiReset)
+			paintf(out, termstyle.Red, "✗ %v", p)
 		}
 		fmt.Fprintln(out, "The dashboard opens anyway; check the items above.")
 		launchPause(3 * time.Second)

@@ -30,11 +30,14 @@ var innerDomainPrefixes = []string{
 	"internal/storage",
 	"internal/logbuf",
 	"internal/fsatomic",
+	"internal/assets",
+	"internal/termstyle",
 }
 
 // outerAdapterPrefixes are outer adapter packages per RULES.md §1.
 var outerAdapterPrefixes = []string{
 	"internal/api",
+	"internal/cli",
 	"internal/dashboard",
 	"internal/diag",
 	"internal/system",

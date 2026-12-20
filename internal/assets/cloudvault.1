@@ -1,0 +1,213 @@
+.TH CLOUDVAULT 1 "December 2026" "CloudVault" "User Commands"
+.SH NAME
+cloudvault \- self-hosted personal cloud storage, web file manager, and terminal dashboard
+.SH SYNOPSIS
+.B cloudvault
+[\fIOPTIONS\fR]
+.br
+.B cloudvault
+\fICOMMAND\fR [\fIARGS\fR...]
+.SH DESCRIPTION
+.B CloudVault
+is a single-binary, Linux-only self-hosted file manager combining an embedded Vue 3 web
+application, an HTTP/REST API, an interactive terminal dashboard (TUI), an embedded
+Tailscale mesh node (tsnet), a desktop system tray icon, and a self-repairing systemd
+service installer.
+.PP
+Running
+.B cloudvault
+with no arguments opens the interactive terminal dashboard. Passing
+.B \-\-server
+(or
+.BR serve )
+starts the headless HTTP daemon. Non-interactive operational subcommands allow managing
+the service, inspecting health/logs, editing settings, and generating shell completions
+over SSH or in scripts.
+.SH COMMANDS
+.TP
+.B status [\-\-json]
+Display service scope and state (user or system), listening address, storage usage,
+Tailscale mesh state, and running version.
+.TP
+.B start [\-\-user | \-\-system]
+Start the CloudVault systemd service and verify the endpoint responds.
+.TP
+.B stop
+Stop the running CloudVault service (boot setting is unchanged).
+.TP
+.B restart
+Restart the running CloudVault service cleanly (via SIGUSR1 without sudo when possible,
+or via systemctl).
+.TP
+.B reload
+Live-reload runtime configuration (password hash, storage limits, debug mode, upload
+workers, webapp toggle) via SIGHUP without dropping active uploads or streams.
+.TP
+.B doctor [\-\-json]
+Run health diagnostics (storage writability, trash, FFmpeg/GPU transcoding, runtime
+metrics). Exits 0 when HEALTHY, 1 when DEGRADED or UNHEALTHY.
+.TP
+.B logs [\-n LIMIT] [\-\-level LEVEL] [\-\-category CAT] [\-f] [\-\-json]
+Print recent application logs from the running daemon or journald.
+.TP
+.B tailscale status [\-\-json] | url | enable | disable | https <on|off>
+Inspect or control the embedded Tailscale (tsnet) mesh node.
+.TP
+.B config path | show [\-\-json] | get <key> | set <key> <value>
+Inspect or modify CloudVault configuration. Sensitive fields (master password hash and
+Tailscale auth key) are always redacted by
+.BR show .
+.TP
+.B service install [\-\-user | \-\-system] | uninstall | boot <on|off> | unit [\-\-user | \-\-system]
+Install, inspect, enable/disable at boot, or remove the systemd service unit.
+.TP
+.B completion bash | zsh | fish
+Output shell completion script to standard output.
+.TP
+.B install [\-\-user | \-\-system] [\-\-no-prompt]
+Install the CloudVault binary, manual page, XDG desktop entry, icon, and shell completions.
+.TP
+.B serve [SERVER FLAGS]
+Start CloudVault in headless server mode (equivalent to \fB\-\-server\fR).
+.TP
+.B version [\-\-json]
+Print version, commit hash, Go runtime, and platform information.
+.TP
+.B help [COMMAND]
+Show general or command-specific usage help.
+.SH OPTIONS
+Launcher flags remain supported for backward compatibility with systemd units and scripts:
+.TP
+.B \-\-dashboard
+Force opening the interactive terminal dashboard.
+.TP
+.B \-\-server
+Run directly in headless HTTP server/daemon mode.
+.TP
+.B \-\-tray
+Run the desktop system tray status icon.
+.TP
+.B \-\-install
+Run the interactive PATH and desktop-asset installer.
+.TP
+.B \-\-no-install
+Skip the first-run self-installation check.
+.TP
+.B \-\-password \fIPASSWORD\fR
+Override master password for this run.
+.TP
+.B \-\-addr \fIADDR\fR
+Override HTTP listen address (e.g., \fB:8080\fR or \fB127.0.0.1:8792\fR).
+.TP
+.B \-\-dir \fIPATH\fR
+Override root storage directory.
+.TP
+.B \-\-trash-dir \fIPATH\fR
+Override trash directory (default: \fI<dir>/.trash\fR).
+.TP
+.B \-\-storage-limit \fISIZE\fR
+Cap storage folder usage (e.g., \fB20GB\fR, \fB500MB\fR, or \fB0\fR for Max Storage).
+.TP
+.B \-\-disk-reserve \fISIZE\fR
+Free disk space reserved for the host OS (minimum \fB500MB\fR).
+.TP
+.B \-\-webapp[=true|false]
+Enable or disable the embedded web UI while keeping \fB/api/*\fR active.
+.TP
+.B \-\-ignore-os-junk[=true|false]
+Hide and ignore OS metadata junk files (\fB.DS_Store\fR, \fBThumbs.db\fR, etc.).
+.TP
+.B \-\-debug, \-\-logs, \-\-live-logs, \-\-live-debug
+Enable verbose diagnostic logging (opens live logs view in dashboard mode).
+.TP
+.B \-\-version
+Print version and commit hash and exit.
+.SH SIGNALS
+.TP
+.B SIGINT, SIGTERM
+Gracefully drain active HTTP requests, close SQLite index and change journal, remove the
+local Unix control socket, notify systemd (\fBSTOPPING=1\fR), and exit 0.
+.TP
+.B SIGHUP
+Reload configuration from disk without dropping active connections (notifies systemd
+\fBRELOADING=1\fR / \fBREADY=1\fR).
+.TP
+.B SIGUSR1
+Request a clean sudo-free systemd restart (exits with status 75 when managed by systemd).
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Configuration directory (default: \fI~/.config\fR).
+.TP
+.B XDG_DATA_HOME
+User data directory for man pages, desktop entries, icons, and completions (default:
+\fI~/.local/share\fR).
+.TP
+.B XDG_STATE_HOME
+Persistent state directory (default: \fI~/.local/state\fR).
+.TP
+.B XDG_CACHE_HOME
+User cache directory (default: \fI~/.cache\fR).
+.TP
+.B XDG_RUNTIME_DIR
+Per-user runtime directory hosting the local Unix control socket
+(\fI$XDG_RUNTIME_DIR/cloudvault/control.sock\fR, mode 0600, verified via \fBSO_PEERCRED\fR).
+.TP
+.B NO_COLOR
+When set to any non-empty value, disables ANSI color sequences in terminal output.
+.SH FILES
+.TP
+.I ~/.config/couldvault-config.json
+Primary JSON configuration file (mode 0600; password stored as Argon2id hash).
+.TP
+.I ~/.config/cloudvault-session.key
+Server HMAC session signing secret (mode 0600).
+.TP
+.I ~/.config/cloudvault-tsnet/
+Embedded Tailscale node state directory (mode 0700).
+.TP
+.I ~/.local/lib/cloudvault/cloudvault
+Installed service binary copy.
+.TP
+.I ~/.config/systemd/user/cloudvault.service
+Rootless systemd user service unit (when installed with \fB\-\-user\fR).
+.TP
+.I /etc/systemd/system/cloudvault.service
+System-wide systemd service unit (when installed with \fB\-\-system\fR).
+.SH EXIT STATUS
+.TP
+.B 0
+Success (or clean server shutdown).
+.TP
+.B 1
+Runtime error or degraded/unhealthy doctor check.
+.TP
+.B 2
+Invalid command-line usage or flag error.
+.TP
+.B 75
+Clean server exit requesting systemd restart (SIGUSR1).
+.SH EXAMPLES
+.nf
+# Launch interactive terminal dashboard
+cloudvault
+
+# Check service and Tailscale status as JSON
+cloudvault status \-\-json
+
+# Run health diagnostics
+cloudvault doctor
+
+# Live-reload settings after editing config
+cloudvault config set debug_mode true
+cloudvault reload
+
+# Install rootless user systemd service (no sudo required)
+cloudvault service install \-\-user
+
+# Enable zsh completions
+cloudvault completion zsh > "${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_cloudvault"
+.fi
+.SH SEE ALSO
+.BR systemctl (1),
+.BR journalctl (1)

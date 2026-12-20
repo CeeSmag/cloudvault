@@ -48,6 +48,65 @@ func TestXDGConfigDirAndStateDir(t *testing.T) {
 	}
 }
 
+func TestXDGDataCacheRuntimeAndAssetPaths(t *testing.T) {
+	home := t.TempDir()
+	dataHome := filepath.Join(home, "data")
+	cacheHome := filepath.Join(home, "cache")
+	runtimeHome := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg"))
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	t.Setenv("XDG_RUNTIME_DIR", runtimeHome)
+
+	if got, want := DataDir(), filepath.Join(dataHome, "cloudvault"); got != want {
+		t.Fatalf("DataDir = %q, want %q", got, want)
+	}
+	if got, want := CacheDir(), filepath.Join(cacheHome, "cloudvault"); got != want {
+		t.Fatalf("CacheDir = %q, want %q", got, want)
+	}
+	if got, want := RuntimeDir(), filepath.Join(runtimeHome, "cloudvault"); got != want {
+		t.Fatalf("RuntimeDir = %q, want %q", got, want)
+	}
+	if got, want := ControlSocketPath(), filepath.Join(runtimeHome, "cloudvault", "control.sock"); got != want {
+		t.Fatalf("ControlSocketPath = %q, want %q", got, want)
+	}
+	if got, want := ManDir(false), filepath.Join(dataHome, "man", "man1"); got != want {
+		t.Fatalf("ManDir(user) = %q, want %q", got, want)
+	}
+	if got := ManDir(true); got != "/usr/local/share/man/man1" {
+		t.Fatalf("ManDir(system) = %q", got)
+	}
+	if got, want := DesktopDir(false), filepath.Join(dataHome, "applications"); got != want {
+		t.Fatalf("DesktopDir(user) = %q, want %q", got, want)
+	}
+	if got, want := IconDir(false), filepath.Join(dataHome, "icons", "hicolor", "scalable", "apps"); got != want {
+		t.Fatalf("IconDir(user) = %q, want %q", got, want)
+	}
+	if got := CompletionPath("bash", false); !filepath.IsAbs(got) {
+		t.Fatalf("CompletionPath(bash) = %q", got)
+	}
+	if got := CompletionPath("zsh", true); got != "/usr/local/share/zsh/site-functions/_cloudvault" {
+		t.Fatalf("CompletionPath(zsh, system) = %q", got)
+	}
+	if got := CompletionPath("fish", false); got != filepath.Join(home, "cfg", "fish", "completions", "cloudvault.fish") {
+		t.Fatalf("CompletionPath(fish, user) = %q", got)
+	}
+	if got := CompletionPath("unknown", false); got != "" {
+		t.Fatalf("CompletionPath(unknown) = %q, want empty", got)
+	}
+
+	// Relative or nonexistent XDG_RUNTIME_DIR must return "".
+	t.Setenv("XDG_RUNTIME_DIR", "relative/run")
+	if got := RuntimeDir(); got != "" || ControlSocketPath() != "" {
+		t.Fatalf("relative XDG_RUNTIME_DIR must be ignored, got %q", got)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "does-not-exist"))
+	if got := RuntimeDir(); got != "" {
+		t.Fatalf("missing XDG_RUNTIME_DIR must be ignored, got %q", got)
+	}
+}
+
 func TestWriteFileAtomicCreatesPermissionsAndReplaces(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "nested", "secret.dat")
