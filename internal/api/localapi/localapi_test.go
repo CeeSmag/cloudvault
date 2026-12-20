@@ -241,8 +241,8 @@ func TestApplied(t *testing.T) {
 		{errors.New("boom"), "Saved, but the running service was not updated: boom"},
 	}
 	for _, tt := range tests {
-		if got := localapi.Applied(tt.err); got != tt.want {
-			t.Errorf("Applied(%v) = %q, want %q", tt.err, got, tt.want)
+		if got := localapi.FormatApplyStatus(tt.err); got != tt.want {
+			t.Errorf("FormatApplyStatus(%v) = %q, want %q", tt.err, got, tt.want)
 		}
 	}
 }

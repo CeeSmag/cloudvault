@@ -142,7 +142,7 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 	tsMgr := newTailscaleManager()
 
 	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
-		profile := system.EvaluateSystem(cfg.StorageDir)
+		profile := system.Evaluate(cfg.StorageDir)
 		cfg.UploadWorkers = profile.OptimalWorkers
 		diag.LogInfo("SYSTEM", "Upload workers auto-tuned to %d (%s, %s, %d threads)",
 			profile.OptimalWorkers, profile.DriveDescription, profile.NetworkDesc, profile.CPUThreads)

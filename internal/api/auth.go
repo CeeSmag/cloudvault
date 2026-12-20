@@ -49,7 +49,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !valid {
-		s.authMgr.RecordFailedLogin(ip)
+		s.authMgr.RecordFailedPassword(ip)
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("AUTH", "Login rejected (bad password) from %s [request_id=%s]", ip, RequestID(r))
 		}

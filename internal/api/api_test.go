@@ -601,7 +601,7 @@ func TestWriteFSErrorLogsUnderlyingCauseOn500(t *testing.T) {
 		t.Fatalf("expected X-Request-ID header")
 	}
 
-	entries := diag.GlobalLogBuffer.GetEntries(10, diag.LevelError, "HTTP")
+	entries := diag.GlobalLogBuffer.Entries(10, diag.LevelError, "HTTP")
 	found := false
 	for _, e := range entries {
 		if strings.Contains(e.Message, reqID) && strings.Contains(e.Details, "simulated disk I/O failure") {

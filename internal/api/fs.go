@@ -17,8 +17,8 @@ import (
 	"cloudvault/internal/storage"
 )
 
-// shortOp wraps fast metadata/tree routes so background rescans yield while they run.
-func (s *Server) shortOp(next http.HandlerFunc) http.HandlerFunc {
+// withOpPriority wraps fast metadata/tree routes so background rescans yield while they run.
+func (s *Server) withOpPriority(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer s.storage.BeginOp()()
 		next(w, r)
@@ -62,23 +62,23 @@ func (s *Server) buildFSHandler() http.Handler {
 		}
 	}
 
-	// Short metadata & tree routes (rescan yields via shortOp)
-	register(s.shortOp(getOrHead(s.handleListDir)), "/api/fs", "/api/fs/{$}", "/api/fs/list")
-	register(s.shortOp(getOrHead(s.handleTree)), "/api/fs/tree")
-	register(s.shortOp(postOnly(s.handleStat)), "/api/fs/stat")
-	register(s.shortOp(postOnly(s.idempotent(s.handleNewItem))), "/api/fs/new", "/api/fs/mkdir")
-	register(s.shortOp(postOnly(s.idempotent(s.handleRename))), "/api/fs/rename")
-	register(s.shortOp(postOnly(s.idempotent(s.handleCopy))), "/api/fs/copy")
-	register(s.shortOp(postOnly(s.idempotent(s.handleCut))), "/api/fs/cut")
-	register(s.shortOp(AllowMethods(s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)),
+	// Short metadata & tree routes (rescan yields via withOpPriority)
+	register(s.withOpPriority(getOrHead(s.handleListDir)), "/api/fs", "/api/fs/{$}", "/api/fs/list")
+	register(s.withOpPriority(getOrHead(s.handleTree)), "/api/fs/tree")
+	register(s.withOpPriority(postOnly(s.handleStat)), "/api/fs/stat")
+	register(s.withOpPriority(postOnly(s.idempotent(s.handleNewItem))), "/api/fs/new", "/api/fs/mkdir")
+	register(s.withOpPriority(postOnly(s.idempotent(s.handleRename))), "/api/fs/rename")
+	register(s.withOpPriority(postOnly(s.idempotent(s.handleCopy))), "/api/fs/copy")
+	register(s.withOpPriority(postOnly(s.idempotent(s.handleCut))), "/api/fs/cut")
+	register(s.withOpPriority(AllowMethods(s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete)),
 		"/api/fs/trash", "/api/fs/trash/")
-	register(s.shortOp(AllowMethods(s.idempotent(s.handlePermanentDelete), http.MethodPost, http.MethodDelete)),
+	register(s.withOpPriority(AllowMethods(s.idempotent(s.handlePermanentDelete), http.MethodPost, http.MethodDelete)),
 		"/api/fs/permanent", "/api/fs/delete")
-	register(s.shortOp(postOnly(s.handleSetTimes)), "/api/fs/touch", "/api/fs/times")
-	register(s.shortOp(getOrHead(s.handleProperties)), "/api/fs/properties")
-	register(s.shortOp(AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)), "/api/fs/content")
-	register(s.shortOp(getOrHead(s.handleSearch)), "/api/fs/search")
-	register(s.shortOp(getOrHead(s.handleStats)), "/api/fs/stats")
+	register(s.withOpPriority(postOnly(s.handleSetTimes)), "/api/fs/touch", "/api/fs/times")
+	register(s.withOpPriority(getOrHead(s.handleProperties)), "/api/fs/properties")
+	register(s.withOpPriority(AllowMethods(s.handleFileContent, http.MethodGet, http.MethodPost)), "/api/fs/content")
+	register(s.withOpPriority(getOrHead(s.handleSearch)), "/api/fs/search")
+	register(s.withOpPriority(getOrHead(s.handleStats)), "/api/fs/stats")
 
 	// Long streaming, upload, batch, checksum, media & long-poll routes
 	register(getOrHead(s.handleChanges), "/api/fs/changes")
@@ -214,9 +214,9 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 	s.writeOpOutcome(w, r, out)
 }
 
-// moveTarget is what a copy or cut names: its sources and its destination, as
+// transferTarget is what a copy or cut names: its sources and its destination, as
 // the arguments the storage operations take (paths or ID references).
-type moveTarget struct {
+type transferTarget struct {
 	src   string   // one source (empty with many)
 	srcs  []string // many sources
 	dest  string
@@ -224,9 +224,9 @@ type moveTarget struct {
 	multi bool
 }
 
-// moveRequest reads the source and destination fields shared by copy and cut.
+// parseTransferRequest reads the source and destination fields shared by copy and cut.
 // It answers the request and reports false when they are wrong.
-func (s *Server) moveRequest(w http.ResponseWriter, r *http.Request, src, dest string, paths []string, id string, ids []string, destParentID, name string) (moveTarget, bool) {
+func (s *Server) parseTransferRequest(w http.ResponseWriter, r *http.Request, src, dest string, paths []string, id string, ids []string, destParentID, name string) (transferTarget, bool) {
 	t, fail := s.parseMoveTarget(src, dest, paths, id, ids, destParentID, name)
 	if fail != nil {
 		s.writeOpOutcome(w, r, *fail)
@@ -249,7 +249,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
-	t, ok := s.moveRequest(w, r, req.Src, req.Dest, req.Paths, req.ID, req.IDs, req.DestParentID, req.Name)
+	t, ok := s.parseTransferRequest(w, r, req.Src, req.Dest, req.Paths, req.ID, req.IDs, req.DestParentID, req.Name)
 	if !ok {
 		return
 	}
@@ -306,7 +306,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, msg)
 		return
 	}
-	t, ok := s.moveRequest(w, r, req.Src, req.Dest, req.Paths, req.ID, req.IDs, req.DestParentID, req.Name)
+	t, ok := s.parseTransferRequest(w, r, req.Src, req.Dest, req.Paths, req.ID, req.IDs, req.DestParentID, req.Name)
 	if !ok {
 		return
 	}
@@ -327,7 +327,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 	s.respondCutMultiple(w, ctx, t, req.Overwrite)
 }
 
-func (s *Server) respondCutMultiple(w http.ResponseWriter, ctx context.Context, t moveTarget, overwrite bool) {
+func (s *Server) respondCutMultiple(w http.ResponseWriter, ctx context.Context, t transferTarget, overwrite bool) {
 	ctx, result := storage.WithOpResult(ctx)
 	moved, failed, replaced := s.storage.CutMultiple(ctx, t.srcs, t.dest, overwrite)
 	for i, p := range moved {
@@ -348,7 +348,7 @@ func (s *Server) respondCutMultiple(w http.ResponseWriter, ctx context.Context, 
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-func validateSingleMoveHeaders(w http.ResponseWriter, r *http.Request, t moveTarget, ifMatch string) bool {
+func validateSingleMoveHeaders(w http.ResponseWriter, r *http.Request, t transferTarget, ifMatch string) bool {
 	if ifMatch != "" && (t.src == "" || t.multi) {
 		WriteError(w, r, http.StatusBadRequest, "If-Match works on a single src move only")
 		return false
@@ -473,7 +473,7 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 	// or small enough to read right now. Bigger files use /api/fs/checksum.
 	if !fi.IsDir {
 		if fullPath, pathErr := s.storage.SafePath(relPath); pathErr == nil {
-			fi.SHA256, fi.Damaged = s.cheapSHA256(r.Context(), fullPath, fi.SizeBytes)
+			fi.SHA256, fi.Damaged = s.inlineOrCachedSHA256(r.Context(), fullPath, fi.SizeBytes)
 		}
 	}
 
@@ -485,10 +485,10 @@ func (s *Server) handleProperties(w http.ResponseWriter, r *http.Request) {
 // will compute while the request waits.
 const inlineChecksumMaxBytes = 32 << 20
 
-// cheapSHA256 returns the file's SHA-256 if it is recorded or the file is small
+// inlineOrCachedSHA256 returns the file's SHA-256 if it is recorded or the file is small
 // enough to hash inline (an empty string otherwise), and whether the file is
 // marked damaged.
-func (s *Server) cheapSHA256(ctx context.Context, fullPath string, size int64) (sum string, damaged bool) {
+func (s *Server) inlineOrCachedSHA256(ctx context.Context, fullPath string, size int64) (sum string, damaged bool) {
 	if info, err := os.Stat(fullPath); err == nil {
 		if rec := storage.RecordedChecksum(fullPath, info); rec.SHA256 != "" {
 			return rec.SHA256, rec.Damaged
@@ -716,8 +716,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"dir_count":              stats.DirCount,
 		"trash_count":            stats.TrashCount,
 		"trash_bytes":            stats.TrashBytes,
-		"upload_workers":         config.NormalizeUploadWorkers(s.config().UploadWorkers),
-		"upload_workers_mode":    config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
+		"upload_workers":         config.NormalizeUploadWorkers(s.configSnapshot().UploadWorkers),
+		"upload_workers_mode":    config.NormalizeUploadWorkersMode(s.configSnapshot().UploadWorkersMode),
 		"cpu_cores":              runtime.NumCPU(),
 		"tailscale": map[string]any{
 			"online":      tsStatus.Connected,

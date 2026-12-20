@@ -37,8 +37,8 @@ var (
 // Tray hooks (variables so tests never start, stop or install a real tray).
 var (
 	hasGraphicalSession  = tray.HasGraphicalSession
-	startTrayNow         = tray.StartTrayNow
-	stopTray             = tray.StopTrayProcesses
+	startTrayNow         = tray.Start
+	stopTray             = tray.StopAll
 	installTrayAutostart = tray.InstallAutostart
 	removeTrayAutostart  = tray.RemoveAutostart
 	trayAutostartPath    = tray.AutostartPath

@@ -252,9 +252,9 @@ func DesktopExecQuote(s string) string {
 	return `"` + r.Replace(escaped) + `"`
 }
 
-// StartTrayNow launches exe --tray in a detached session if a graphical
+// Start launches exe --tray in a detached session if a graphical
 // session is active.
-func StartTrayNow(exe string) {
+func Start(exe string) {
 	if !HasGraphicalSession() {
 		return
 	}
@@ -262,9 +262,9 @@ func StartTrayNow(exe string) {
 	_ = StartDetached(exec.Command(exe, "--tray"))
 }
 
-// StopTrayProcesses sends SIGTERM to any running `cloudvault ... --tray`
+// StopAll sends SIGTERM to any running `cloudvault ... --tray`
 // process owned by the current effective UID.
-func StopTrayProcesses() {
+func StopAll() {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return
@@ -299,7 +299,7 @@ func StopTrayProcesses() {
 // RemoveAutostart stops running tray instances owned by the current user and
 // removes the XDG Autostart .desktop entry.
 func RemoveAutostart(home string) {
-	StopTrayProcesses()
+	StopAll()
 	// Best effort: entry may already be absent during uninstall.
 	_ = os.Remove(AutostartPath(home))
 }

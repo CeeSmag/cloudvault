@@ -45,11 +45,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 	return json.NewDecoder(r.Body).Decode(dst)
 }
 
-func authResultFromContext(r *http.Request) (auth.AuthResult, bool) {
+func authResultFromContext(r *http.Request) (auth.Result, bool) {
 	if r == nil {
-		return auth.AuthResult{}, false
+		return auth.Result{}, false
 	}
-	res, ok := r.Context().Value(authResultKey).(auth.AuthResult)
+	res, ok := r.Context().Value(authResultKey).(auth.Result)
 	return res, ok
 }
 
@@ -380,7 +380,7 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		ip := auth.ClientIP(r)
-		throttled := auth.HeaderCredentials(r) && !isDirectLocalRequest(r)
+		throttled := auth.HasHeaderCredentials(r) && !isDirectLocalRequest(r)
 		if throttled {
 			if wait := s.authMgr.LoginRetryAfter(ip); wait > 0 {
 				if diag.IsVerboseDebug() {
@@ -410,7 +410,7 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 		if authRes.Status == auth.StatusNoPassword {
 			code = "no_password"
 		} else if throttled {
-			s.authMgr.RecordFailedCredentialLogin(ip, auth.ExtractHeaderCredential(r))
+			s.authMgr.RecordFailedAuth(ip, auth.ExtractHeaderCredential(r))
 		}
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("AUTH", "Unauthorized %s %s from %s (code=%s) [request_id=%s]", r.Method, r.URL.Path, ip, code, RequestID(r))

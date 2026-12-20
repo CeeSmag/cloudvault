@@ -167,7 +167,7 @@ func (s *Server) Routes() http.Handler {
 			uiRoot, _ = fs.Sub(s.uiFS, "ui/fallback")
 		}
 	}
-	mux.Handle("/", SPAHandler(uiRoot, func() bool { return s.config().WebappEnabled }))
+	mux.Handle("/", SPAHandler(uiRoot, func() bool { return s.configSnapshot().WebappEnabled }))
 
 	handler := RequestIDMiddleware(SecurityHeadersMiddleware(DebugLoggingMiddleware(
 		RecoverMiddleware(SameOriginWritesMiddleware(mux)))))
@@ -178,7 +178,7 @@ func (s *Server) Routes() http.Handler {
 
 // config returns a read-only immutable snapshot of the active server configuration
 // without locks or heap allocations.
-func (s *Server) config() *config.Config {
+func (s *Server) configSnapshot() *config.Config {
 	if cur := s.cfg.Load(); cur != nil {
 		return cur
 	}

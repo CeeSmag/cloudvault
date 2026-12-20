@@ -28,7 +28,7 @@ func TestRingBuffer_AddAndWrap(t *testing.T) {
 		t.Fatalf("Expected count to be capped at 5, got %d", rb.Count())
 	}
 
-	entries := rb.GetEntries(10, diag.LevelDebug, "")
+	entries := rb.Entries(10, diag.LevelDebug, "")
 	if len(entries) != 5 {
 		t.Fatalf("Expected 5 entries, got %d", len(entries))
 	}
@@ -42,19 +42,19 @@ func TestRingBuffer_FilterAndErrors(t *testing.T) {
 	rb.Add(diag.LogEntry{Level: diag.LevelError, Category: "FS", Message: "error fs"})
 
 	// Errors (WARN + ERROR)
-	errs := rb.GetErrors(10)
+	errs := rb.Issues(10)
 	if len(errs) != 2 {
 		t.Fatalf("Expected 2 error entries, got %d", len(errs))
 	}
 
 	// Filter by Category
-	fsEntries := rb.GetEntries(10, diag.LevelDebug, "FS")
+	fsEntries := rb.Entries(10, diag.LevelDebug, "FS")
 	if len(fsEntries) != 2 {
 		t.Fatalf("Expected 2 FS entries, got %d", len(fsEntries))
 	}
 
 	// Filter by Level
-	warnEntries := rb.GetEntries(10, diag.LevelWarn, "")
+	warnEntries := rb.Entries(10, diag.LevelWarn, "")
 	if len(warnEntries) != 2 {
 		t.Fatalf("Expected 2 entries >= WARN, got %d", len(warnEntries))
 	}
@@ -63,13 +63,13 @@ func TestRingBuffer_FilterAndErrors(t *testing.T) {
 func TestStreamTracker(t *testing.T) {
 	// Let's test GlobalStreamTracker directly
 	cleanup := diag.GlobalStreamTracker.RegisterStream("s1", "/video.mp4", "192.0.2.1", "720p")
-	streams := diag.GlobalStreamTracker.GetActiveStreams()
+	streams := diag.GlobalStreamTracker.ActiveStreams()
 	if len(streams) != 1 || streams[0].Path != "/video.mp4" {
 		t.Fatalf("Expected 1 active stream, got %+v", streams)
 	}
 
 	cleanup()
-	streamsAfter := diag.GlobalStreamTracker.GetActiveStreams()
+	streamsAfter := diag.GlobalStreamTracker.ActiveStreams()
 	if len(streamsAfter) != 0 {
 		t.Fatalf("Expected 0 active streams after cleanup, got %d", len(streamsAfter))
 	}
@@ -107,7 +107,7 @@ func TestLoggingHelpers(t *testing.T) {
 	diag.LogWarn("TEST", "hello warn")
 	diag.LogError("TEST", errors.New("underlying"), "hello error")
 
-	entries := diag.GlobalLogBuffer.GetEntries(10, diag.LevelDebug, "")
+	entries := diag.GlobalLogBuffer.Entries(10, diag.LevelDebug, "")
 	if len(entries) != 3 {
 		t.Fatalf("Expected 3 entries in global buffer, got %d", len(entries))
 	}

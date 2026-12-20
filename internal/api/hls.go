@@ -35,7 +35,7 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	cacheRoot := filepath.Join(s.storage.RootDir(), ".cache")
 	playlist, err := s.hls.PreparePlaylist(
-		cacheRoot, relPath, fullPath, quality, s.config().HardwareAccel,
+		cacheRoot, relPath, fullPath, quality, s.configSnapshot().HardwareAccel,
 		auth.ClientIP(r), info, meta, s.storage.CacheRoom,
 	)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 	cacheRoot := filepath.Join(s.storage.RootDir(), ".cache")
 
 	segFile, err := s.hls.EnsureSegment(
-		r.Context(), cacheRoot, relPath, fullPath, quality, s.config().HardwareAccel,
+		r.Context(), cacheRoot, relPath, fullPath, quality, s.configSnapshot().HardwareAccel,
 		auth.ClientIP(r), seg, info, media.VideoMetadata{}, s.storage.CacheRoom,
 	)
 	if err != nil {

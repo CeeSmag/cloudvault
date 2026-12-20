@@ -184,13 +184,13 @@ func (s *Storage) commitCopy(tmpPath, finalDest string, srcInfo os.FileInfo, roo
 // over a file replaces it like Copy does, with the old file in the trash, and
 // is named in replaced by its path), except when there is no room: then it
 // stops and says so (ErrStorageFull or ErrReserveExhausted).
-func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel string) (failed []FailedCutItem, replaced map[string]string, err error) {
+func (s *Storage) CopyMultiple(ctx context.Context, srcPaths []string, destRel string) (failed []FailedTransferItem, replaced map[string]string, err error) {
 	if !IsItemRef(destRel) {
 		if _, err := s.SafePath(destRel); err != nil {
 			return nil, nil, err
 		}
 	}
-	failed = []FailedCutItem{}
+	failed = []FailedTransferItem{}
 	replaced = map[string]string{}
 	for _, p := range srcPaths {
 		if !IsItemRef(p) {
@@ -516,7 +516,7 @@ func (s *Storage) resolveMoveLocked(ctx context.Context, srcRel, destRel string,
 	return srcPath, destPath, nil
 }
 
-type FailedCutItem struct {
+type FailedTransferItem struct {
 	Path string `json:"path,omitempty"`
 	// ID names the item when the request named it by its ID (`ops-by-id`).
 	ID    string `json:"id,omitempty"`
@@ -524,19 +524,19 @@ type FailedCutItem struct {
 	Code  string `json:"code"`
 }
 
-// failedItem is a FailedCutItem for the item the request called p: a path, or
+// failedItem is a FailedTransferItem for the item the request called p: a path, or
 // an ID reference (reported by its ID, never as the internal reference).
-func failedItem(p, msg, code string) FailedCutItem {
+func failedItem(p, msg, code string) FailedTransferItem {
 	if kind, id, _, ok := parseItemRef(p); ok && kind == refItem {
-		return FailedCutItem{ID: id, Error: msg, Code: code}
+		return FailedTransferItem{ID: id, Error: msg, Code: code}
 	}
-	return FailedCutItem{Path: p, Error: msg, Code: code}
+	return FailedTransferItem{Path: p, Error: msg, Code: code}
 }
 
 // CutMultiple moves multiple items into the folder destRel. replaced maps the
 // path of each moved item to the trash id of the destination it replaced
 // (overwrite). Each item is moved under the namespace lock on its own.
-func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedCutItem, replaced map[string]string) {
+func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel string, overwrite bool) (moved []string, failed []FailedTransferItem, replaced map[string]string) {
 	if !IsItemRef(destRel) {
 		if _, err := s.SafePath(destRel); err != nil {
 			for _, p := range srcPaths {
@@ -547,7 +547,7 @@ func (s *Storage) CutMultiple(ctx context.Context, srcPaths []string, destRel st
 	}
 
 	moved = []string{}
-	failed = []FailedCutItem{}
+	failed = []FailedTransferItem{}
 	replaced = map[string]string{}
 
 	for _, p := range srcPaths {

@@ -101,7 +101,7 @@ func TestEval_CalculateTuningMatrix(t *testing.T) {
 		{DriveTypeNVMe, NetworkTypeWiFi, 0, 2},
 	}
 	for _, tc := range cases {
-		p := SystemProfile{
+		p := Profile{
 			CPUThreads:       tc.threads,
 			DriveType:        tc.drive,
 			NetworkType:      tc.net,
@@ -114,7 +114,7 @@ func TestEval_CalculateTuningMatrix(t *testing.T) {
 	}
 
 	// evaluateDrive with missing path falls back cleanly
-	var p SystemProfile
+	var p Profile
 	evaluateDrive(filepath.Join(t.TempDir(), "does-not-exist"), &p)
 	if p.DriveType != DriveTypeUnknown {
 		t.Fatalf("missing drive type = %v", p.DriveType)

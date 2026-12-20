@@ -109,7 +109,7 @@ func (c *Center) Read(ctx context.Context, cfg config.Config) Snapshot {
 		Debug:   debugOn,
 	}
 	if len(s.Recent) == 0 {
-		s.Recent = GlobalLogBuffer.GetErrors(25)
+		s.Recent = GlobalLogBuffer.Issues(25)
 	}
 	for _, e := range s.Recent {
 		switch {
@@ -164,7 +164,7 @@ func reportWith(ctx context.Context, cfg config.Config, client *localapi.Client)
 		OverallStatus: "UNKNOWN",
 		Checks:        []DoctorCheckItem{vt},
 		Metrics:       map[string]any{"video_transcoding": vt.Details},
-		RecentErrors:  GlobalLogBuffer.GetErrors(25),
+		RecentErrors:  GlobalLogBuffer.Issues(25),
 	}
 }
 
@@ -387,7 +387,7 @@ func writeReportRecentLogs(b *strings.Builder, thin string) {
 	b.WriteString("\n" + thin)
 	b.WriteString("RECENT LOG STREAM (Last 50 entries):\n")
 	b.WriteString(thin)
-	recent := GlobalLogBuffer.GetEntries(50, LevelDebug, "")
+	recent := GlobalLogBuffer.Entries(50, LevelDebug, "")
 	for i := len(recent) - 1; i >= 0; i-- {
 		e := recent[i]
 		if e.Method != "" {

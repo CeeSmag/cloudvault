@@ -324,8 +324,8 @@ func (s *Server) resolveRenameTargets(srcRel string, req renameRequest) (string,
 	return srcRel, destRel, nil
 }
 
-func (s *Server) parseMoveTarget(src, dest string, paths []string, id string, ids []string, destParentID, name string) (moveTarget, *fsOpOutcome) {
-	var t moveTarget
+func (s *Server) parseMoveTarget(src, dest string, paths []string, id string, ids []string, destParentID, name string) (transferTarget, *fsOpOutcome) {
+	var t transferTarget
 	byPath := src != "" || len(paths) > 0
 	byID := id != "" || len(ids) > 0
 	if (byPath && byID) || (dest != "" && destParentID != "") {
@@ -348,7 +348,7 @@ func (s *Server) parseMoveTarget(src, dest string, paths []string, id string, id
 	return finishMoveTarget(t, src, dest, paths, id, ids, destParentID, name)
 }
 
-func finishMoveTarget(t moveTarget, src, dest string, paths []string, id string, ids []string, destParentID, name string) (moveTarget, *fsOpOutcome) {
+func finishMoveTarget(t transferTarget, src, dest string, paths []string, id string, ids []string, destParentID, name string) (transferTarget, *fsOpOutcome) {
 	if destParentID != "" {
 		t.dest = storage.ItemRefDest(destParentID, name)
 	} else {
@@ -375,7 +375,7 @@ func finishMoveTarget(t moveTarget, src, dest string, paths []string, id string,
 	return t, nil
 }
 
-func (s *Server) execCopySingle(ctx context.Context, t moveTarget, ifMatch string) fsOpOutcome {
+func (s *Server) execCopySingle(ctx context.Context, t transferTarget, ifMatch string) fsOpOutcome {
 	ctx, result := storage.WithOpResult(ctx)
 	newETag, replacedID, err := s.storage.Copy(ctx, t.src, t.dest, ifMatch)
 	if err != nil {
@@ -397,7 +397,7 @@ func (s *Server) execCopySingle(ctx context.Context, t moveTarget, ifMatch strin
 	return out
 }
 
-func (s *Server) execCutSingle(ctx context.Context, t moveTarget, overwrite bool, ifMatch string) fsOpOutcome {
+func (s *Server) execCutSingle(ctx context.Context, t transferTarget, overwrite bool, ifMatch string) fsOpOutcome {
 	ctx, result := storage.WithOpResult(ctx)
 	newETag, replacedID, err := s.storage.Cut(ctx, t.src, t.dest, overwrite, ifMatch)
 	if err != nil {

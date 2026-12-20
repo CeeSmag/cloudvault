@@ -62,8 +62,8 @@ func (st *StreamTracker) RegisterStream(id, path, clientIP, quality string) func
 	}
 }
 
-// GetActiveStreams returns a deterministically sorted snapshot of all active streams.
-func (st *StreamTracker) GetActiveStreams() []ActiveStream {
+// ActiveStreams returns a deterministically sorted snapshot of all active streams.
+func (st *StreamTracker) ActiveStreams() []ActiveStream {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 

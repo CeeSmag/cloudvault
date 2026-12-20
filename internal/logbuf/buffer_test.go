@@ -19,14 +19,14 @@ func TestRingBufferWrapFilterAndClear(t *testing.T) {
 	if rb.Count() != 3 {
 		t.Fatalf("wrapped count = %d, want 3", rb.Count())
 	}
-	all := rb.GetEntries(0, LevelDebug, "")
+	all := rb.Entries(0, LevelDebug, "")
 	if len(all) != 3 || all[0].Message != "m4" || all[2].Message != "m2" {
 		t.Fatalf("entries newest-first = %+v", all)
 	}
-	if errs := rb.GetErrors(10); len(errs) != 2 {
+	if errs := rb.Issues(10); len(errs) != 2 {
 		t.Fatalf("errors = %d, want 2", len(errs))
 	}
-	if fsOnly := rb.GetEntries(10, LevelDebug, "fs"); len(fsOnly) != 2 {
+	if fsOnly := rb.Entries(10, LevelDebug, "fs"); len(fsOnly) != 2 {
 		t.Fatalf("FS entries = %d, want 2", len(fsOnly))
 	}
 	if !all[0].IsError() || !all[1].IsWarn() || !all[2].IsInfo() {
@@ -57,25 +57,25 @@ func TestLoggerAndStreamTracker(t *testing.T) {
 	logger.Error("SYS", nil, "err-no-cause")
 
 	// Normal operation buffer holds INFO/WARN/ERROR only; debug buffer holds DEBUG only.
-	opsEntries := logger.Buffer().GetEntries(10, LevelDebug, "SYS")
-	dbgEntries := logger.DebugBuffer().GetEntries(10, LevelDebug, "SYS")
+	opsEntries := logger.Buffer().Entries(10, LevelDebug, "SYS")
+	dbgEntries := logger.DebugBuffer().Entries(10, LevelDebug, "SYS")
 	if len(opsEntries) != 4 || len(dbgEntries) != 1 || !dbgEntries[0].IsDebug() {
 		t.Fatalf("ops=%d dbg=%d, want 4 and 1", len(opsEntries), len(dbgEntries))
 	}
 	// Merged stream preserves exact newest-first causal order across both buffers.
-	merged := logger.GetEntries(10, LevelDebug, "SYS", StreamAll)
+	merged := logger.Entries(10, LevelDebug, "SYS", StreamAll)
 	if len(merged) != 5 || merged[1].Details != "boom" || merged[0].Details != "" || merged[4].Message != "dbg 1" {
 		t.Fatalf("unexpected merged logger entries: %+v", merged)
 	}
 
 	tracker := NewStreamTracker(logger)
 	stop := tracker.RegisterStream("s1", "/clip.mkv", "192.0.2.1", "720p")
-	active := tracker.GetActiveStreams()
+	active := tracker.ActiveStreams()
 	if len(active) != 1 || active[0].ID != "s1" {
 		t.Fatalf("active streams = %+v", active)
 	}
 	stop()
-	if got := tracker.GetActiveStreams(); len(got) != 0 {
+	if got := tracker.ActiveStreams(); len(got) != 0 {
 		t.Fatalf("streams after stop = %+v, want empty", got)
 	}
 }
@@ -106,16 +106,16 @@ func TestLoggerSeparatesOpsAndDebugStreams(t *testing.T) {
 	logger.RecordHTTP(Entry{Category: "FS", Method: "GET", Path: "/api/fs/list", StatusCode: 200, LatencyMs: 4, RequestID: "r-ok"})
 	logger.RecordHTTP(Entry{Category: "AUTH", Method: "POST", Path: "/api/login", StatusCode: 401, LatencyMs: 2, RequestID: "r-401"})
 
-	if errs := logger.Buffer().GetErrors(10); len(errs) != 3 {
+	if errs := logger.Buffer().Issues(10); len(errs) != 3 {
 		t.Fatalf("opsBuf errors were evicted by debug flood: got %d, want 3", len(errs))
 	}
-	if opsOnly := logger.GetEntries(20, LevelDebug, "", StreamOps); len(opsOnly) != 3 {
+	if opsOnly := logger.Entries(20, LevelDebug, "", StreamOps); len(opsOnly) != 3 {
 		t.Fatalf("StreamOps count = %d, want 3", len(opsOnly))
 	}
-	if dbgOnly := logger.GetEntries(5, LevelDebug, "", StreamDebug); len(dbgOnly) != 5 || !dbgOnly[0].IsDebug() {
+	if dbgOnly := logger.Entries(5, LevelDebug, "", StreamDebug); len(dbgOnly) != 5 || !dbgOnly[0].IsDebug() {
 		t.Fatalf("StreamDebug = %+v", dbgOnly)
 	}
-	if infoOnly := logger.GetEntries(20, LevelInfo, "", StreamAll); len(infoOnly) != 3 {
+	if infoOnly := logger.Entries(20, LevelInfo, "", StreamAll); len(infoOnly) != 3 {
 		t.Fatalf("minLevel=INFO should skip debugBuf, got %d", len(infoOnly))
 	}
 

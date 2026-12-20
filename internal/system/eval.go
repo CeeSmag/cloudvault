@@ -33,8 +33,8 @@ const (
 	NetworkTypeUnknown  NetworkType = "unknown"
 )
 
-// SystemProfile holds the hardware evaluation across CPU, drive, and network.
-type SystemProfile struct {
+// Profile holds the hardware evaluation across CPU, drive, and network.
+type Profile struct {
 	CPUThreads       int         `json:"cpu_threads"`
 	CPUModel         string      `json:"cpu_model,omitempty"`
 	HasHardwareSHA   bool        `json:"has_hardware_sha"`
@@ -50,11 +50,11 @@ type SystemProfile struct {
 	Reason           string      `json:"reason"`
 }
 
-// EvaluateSystem analyzes the machine's CPU, storage drive, and network link
+// Evaluate analyzes the machine's CPU, storage drive, and network link
 // to determine optimal upload worker concurrency and safe hardware ceilings.
 // All hardware probes have resilient fallbacks and never fail or crash.
-func EvaluateSystem(storageDir string) SystemProfile {
-	profile := SystemProfile{
+func Evaluate(storageDir string) Profile {
+	profile := Profile{
 		CPUThreads:     max(runtime.NumCPU(), 1),
 		DriveType:      DriveTypeUnknown,
 		NetworkType:    NetworkTypeUnknown,
@@ -70,7 +70,7 @@ func EvaluateSystem(storageDir string) SystemProfile {
 	return profile
 }
 
-func evaluateCPU(p *SystemProfile) {
+func evaluateCPU(p *Profile) {
 	p.CPUThreads = max(runtime.NumCPU(), 1)
 	f, err := os.Open("/proc/cpuinfo")
 	if err != nil {
@@ -101,7 +101,7 @@ func evaluateCPU(p *SystemProfile) {
 	}
 }
 
-func evaluateDrive(storageDir string, p *SystemProfile) {
+func evaluateDrive(storageDir string, p *Profile) {
 	dir := strings.TrimSpace(storageDir)
 	if dir == "" {
 		dir = "."
@@ -174,7 +174,7 @@ func evaluateDrive(storageDir string, p *SystemProfile) {
 	}
 }
 
-func evaluateNetwork(p *SystemProfile) {
+func evaluateNetwork(p *Profile) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		p.NetworkType = NetworkTypeUnknown
@@ -204,7 +204,7 @@ func interfaceHasRoutableIPv4(ifc net.Interface) bool {
 	return false
 }
 
-func classifyInterface(p *SystemProfile, name string) {
+func classifyInterface(p *Profile, name string) {
 	p.NetworkInterface = name
 	if _, err := os.Stat(filepath.Join("/sys/class/net", name, "wireless")); err == nil {
 		p.NetworkType = NetworkTypeWiFi
@@ -226,7 +226,7 @@ func classifyInterface(p *SystemProfile, name string) {
 	p.NetworkDesc = fmt.Sprintf("Ethernet (%s)", name)
 }
 
-func calculateTuning(p *SystemProfile) {
+func calculateTuning(p *Profile) {
 	threads := p.CPUThreads
 	driveOpt := 4
 	driveCeiling := threads

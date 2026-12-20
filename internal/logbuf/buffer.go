@@ -104,8 +104,8 @@ func (rb *RingBuffer) Add(entry Entry) {
 	rb.mu.Unlock()
 }
 
-// GetEntries returns up to limit entries (newest first) matching minLevel and category.
-func (rb *RingBuffer) GetEntries(limit int, minLevel Level, category string) []Entry {
+// Entries returns up to limit entries (newest first) matching minLevel and category.
+func (rb *RingBuffer) Entries(limit int, minLevel Level, category string) []Entry {
 	rb.mu.RLock()
 	defer rb.mu.RUnlock()
 
@@ -130,9 +130,9 @@ func (rb *RingBuffer) GetEntries(limit int, minLevel Level, category string) []E
 	return results
 }
 
-// GetErrors returns up to limit WARN and ERROR entries (newest first).
-func (rb *RingBuffer) GetErrors(limit int) []Entry {
-	return rb.GetEntries(limit, LevelWarn, "")
+// Issues returns up to limit WARN and ERROR entries (newest first).
+func (rb *RingBuffer) Issues(limit int) []Entry {
+	return rb.Entries(limit, LevelWarn, "")
 }
 
 // Clear empties the ring buffer.
@@ -286,20 +286,20 @@ func (l *Logger) RecordHTTP(entry Entry) {
 		entry.StatusCode, entry.LatencyMs, entry.RequestID, entry.ClientIP)
 }
 
-// GetEntries returns up to limit entries (newest first) filtered by minLevel,
+// Entries returns up to limit entries (newest first) filtered by minLevel,
 // category, and stream ("ops", "debug", or "all"/"").
-func (l *Logger) GetEntries(limit int, minLevel Level, category, stream string) []Entry {
+func (l *Logger) Entries(limit int, minLevel Level, category, stream string) []Entry {
 	switch strings.ToLower(strings.TrimSpace(stream)) {
 	case StreamOps:
-		return l.buf.GetEntries(limit, minLevel, category)
+		return l.buf.Entries(limit, minLevel, category)
 	case StreamDebug:
-		return l.debugBuf.GetEntries(limit, minLevel, category)
+		return l.debugBuf.Entries(limit, minLevel, category)
 	}
 	if levelWeight(minLevel) > levelWeight(LevelDebug) {
-		return l.buf.GetEntries(limit, minLevel, category)
+		return l.buf.Entries(limit, minLevel, category)
 	}
-	ops := l.buf.GetEntries(limit, minLevel, category)
-	dbg := l.debugBuf.GetEntries(limit, minLevel, category)
+	ops := l.buf.Entries(limit, minLevel, category)
+	dbg := l.debugBuf.Entries(limit, minLevel, category)
 	if len(dbg) == 0 {
 		return ops
 	}

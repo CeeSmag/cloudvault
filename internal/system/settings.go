@@ -415,7 +415,7 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 // machine can take, and restarts a running server to apply it.
 func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	cfg := loadConfig()
-	profile := EvaluateSystem(cfg.StorageDir)
+	profile := Evaluate(cfg.StorageDir)
 	v := strings.ToLower(strings.TrimSpace(value))
 	if v == "auto" {
 		if err := updateSettings(func(c *config.Config) {
@@ -457,7 +457,7 @@ func (Settings) CheckWorkers(value string) error {
 	case n < 1:
 		return errors.New("must be at least 1 worker")
 	}
-	if ceiling := EvaluateSystem(loadConfig().StorageDir).CeilingWorkers; n > ceiling {
+	if ceiling := Evaluate(loadConfig().StorageDir).CeilingWorkers; n > ceiling {
 		return fmt.Errorf("cannot exceed the evaluator limit of %d on this system", ceiling)
 	}
 	return nil
@@ -465,8 +465,8 @@ func (Settings) CheckWorkers(value string) error {
 
 // Evaluate inspects the CPU, the storage drive and the network for the
 // upload worker tuning.
-func (Settings) Evaluate() SystemProfile {
-	return EvaluateSystem(loadConfig().StorageDir)
+func (Settings) Evaluate() Profile {
+	return Evaluate(loadConfig().StorageDir)
 }
 
 // EmptyTrash deletes everything in the trash for good. A running server does

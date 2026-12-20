@@ -9,7 +9,7 @@ import (
 
 func TestEvaluateSystem(t *testing.T) {
 	tempDir := t.TempDir()
-	profile := EvaluateSystem(tempDir)
+	profile := Evaluate(tempDir)
 
 	if profile.CPUThreads != runtime.NumCPU() {
 		t.Errorf("expected CPUThreads = %d, got %d", runtime.NumCPU(), profile.CPUThreads)
@@ -31,7 +31,7 @@ func TestEvaluateSystem(t *testing.T) {
 func TestCalculateTuningHeuristics(t *testing.T) {
 	tests := []struct {
 		name       string
-		profile    SystemProfile
+		profile    Profile
 		wantOpt    int
 		wantCeil   int
 		wantReason []string
@@ -39,7 +39,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 	}{
 		{
 			name: "HDD with 16 threads Ethernet",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:  16,
 				DriveType:   DriveTypeHDD,
 				NetworkType: NetworkTypeEthernet,
@@ -51,7 +51,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "NVMe SSD with 8 threads Wi-Fi",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:       8,
 				DriveType:        DriveTypeNVMe,
 				NetworkType:      NetworkTypeWiFi,
@@ -64,7 +64,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "NVMe SSD with 8 threads Gigabit",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:       8,
 				DriveType:        DriveTypeNVMe,
 				NetworkType:      NetworkTypeEthernet,
@@ -76,7 +76,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "SATA SSD with 4 threads sub-Gigabit Ethernet",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:       4,
 				DriveType:        DriveTypeSSD,
 				NetworkType:      NetworkTypeEthernet,
@@ -89,7 +89,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "SATA SSD with 12 threads Ethernet",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:  12,
 				DriveType:   DriveTypeSSD,
 				NetworkType: NetworkTypeEthernet,
@@ -100,7 +100,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "Unknown storage with 6 threads",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:  6,
 				DriveType:   DriveTypeUnknown,
 				NetworkType: NetworkTypeEthernet,
@@ -111,7 +111,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 		},
 		{
 			name: "Single core CPU fallback",
-			profile: SystemProfile{
+			profile: Profile{
 				CPUThreads:  1,
 				DriveType:   DriveTypeNVMe,
 				NetworkType: NetworkTypeEthernet,
@@ -147,7 +147,7 @@ func TestCalculateTuningHeuristics(t *testing.T) {
 }
 
 func TestEvaluateDriveNonExistentFallback(t *testing.T) {
-	var p SystemProfile
+	var p Profile
 	evaluateDrive(filepath.Join(t.TempDir(), "nonexistent-dir-12345"), &p)
 	if p.DriveType != DriveTypeUnknown {
 		t.Errorf("expected DriveTypeUnknown for non-existent path, got %v", p.DriveType)
@@ -157,7 +157,7 @@ func TestEvaluateDriveNonExistentFallback(t *testing.T) {
 	}
 
 	// Empty path falls back to current directory rather than failing stat.
-	var cur SystemProfile
+	var cur Profile
 	evaluateDrive("   ", &cur)
 	if cur.DriveDescription == "" {
 		t.Error("expected DriveDescription to be populated for empty path")

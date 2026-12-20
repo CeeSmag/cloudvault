@@ -59,7 +59,7 @@ func LogError(category string, err error, format string, args ...any) {
 }
 func RecordHTTP(entry LogEntry) { DefaultLogger.RecordHTTP(entry) }
 func GetLogEntries(limit int, minLevel LogLevel, category, stream string) []LogEntry {
-	return DefaultLogger.GetEntries(limit, minLevel, category, stream)
+	return DefaultLogger.Entries(limit, minLevel, category, stream)
 }
 func ClearLogs() { DefaultLogger.Clear() }
 
@@ -211,8 +211,8 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	vtCheck := BuildVideoTranscodingCheck(hwMode)
 	addCheck(vtCheck.Name, vtCheck.Status, vtCheck.Details, vtCheck.Error)
 
-	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
-	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
+	report.ActiveStreams = GlobalStreamTracker.ActiveStreams()
+	report.RecentErrors = GlobalLogBuffer.Issues(25)
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
 	report.Metrics["debug_log_buffer_count"] = GlobalDebugBuffer.Count()
 	report.Metrics["video_transcoding"] = vtCheck.Details

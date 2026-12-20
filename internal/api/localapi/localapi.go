@@ -301,9 +301,9 @@ func (c *Client) ResetAll(ctx context.Context, cfg config.Config) error {
 	return err
 }
 
-// Applied reports whether a change saved to the config reached the running
+// FormatApplyStatus reports whether a change saved to the config reached the running
 // service, as a sentence for the footer.
-func Applied(err error) string {
+func FormatApplyStatus(err error) string {
 	switch {
 	case err == nil:
 		return "Applied."

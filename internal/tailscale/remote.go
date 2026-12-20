@@ -63,7 +63,7 @@ func (r Remote) updateAndSync(ctx context.Context, mut func(*config.Config), res
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	_, err := r.sendSettings(ctx, loadConfig(), resetNode)
-	return what + " " + localapi.Applied(err), nil
+	return what + " " + localapi.FormatApplyStatus(err), nil
 }
 
 // Toggle turns CloudVault's Tailscale node on or off.

@@ -41,8 +41,8 @@ func TestAuth_ManagerLifecycleAndRevocationExpiry(t *testing.T) {
 	}
 
 	ip := "192.0.2.99"
-	m.RecordFailedLogin(ip)
-	m.RecordFailedCredentialLogin(ip, "bad-token")
+	m.RecordFailedPassword(ip)
+	m.RecordFailedAuth(ip, "bad-token")
 	_ = m.LoginRetryAfter(ip)
 }
 

@@ -20,7 +20,7 @@ import (
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
-	uploadID, uploadOffset, ok := uploadTarget(w, r)
+	uploadID, uploadOffset, ok := parseUploadSessionHeaders(w, r)
 	if !ok {
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		skipped:      []string{},
 		conflictMode: "overwrite",
 		form:         make(map[string][]string),
-		target:       uploadTargetFrom(r.URL.Query().Get("parent_id"), r.URL.Query().Get("id"), r.URL.Query().Get("name")),
+		target:       buildUploadTarget(r.URL.Query().Get("parent_id"), r.URL.Query().Get("id"), r.URL.Query().Get("name")),
 	}
 	defer u.release()
 	destDir, ok := u.complete(reader)
@@ -122,9 +122,9 @@ func (u *multipartUpload) complete(reader *multipart.Reader) (string, bool) {
 	return destDir, true
 }
 
-// uploadTarget reads the Upload-ID and Upload-Offset of an upload request,
+// parseUploadSessionHeaders reads the Upload-ID and Upload-Offset of an upload request,
 // from the headers or the query. A malformed value is answered with 400.
-func uploadTarget(w http.ResponseWriter, r *http.Request) (uploadID string, uploadOffset int64, ok bool) {
+func parseUploadSessionHeaders(w http.ResponseWriter, r *http.Request) (uploadID string, uploadOffset int64, ok bool) {
 	uploadID = strings.TrimSpace(r.Header.Get("Upload-ID"))
 	if uploadID == "" {
 		uploadID = strings.TrimSpace(r.URL.Query().Get("upload_id"))
@@ -639,8 +639,8 @@ func (u *multipartUpload) respond(res *uploadResult) {
 	_ = json.NewEncoder(u.w).Encode(resp)
 }
 
-// uploadTargetFrom builds the upload target of the parameters a request gave.
-func uploadTargetFrom(parentID, id, name string) storage.UploadTarget {
+// buildUploadTarget builds the upload target of the parameters a request gave.
+func buildUploadTarget(parentID, id, name string) storage.UploadTarget {
 	return storage.UploadTarget{ParentID: strings.TrimSpace(parentID), ID: strings.TrimSpace(id), Name: strings.TrimSpace(name)}
 }
 

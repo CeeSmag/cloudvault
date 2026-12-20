@@ -176,8 +176,8 @@ func TestHasGraphicalSessionAndDesktopExecQuote(t *testing.T) {
 	if HasGraphicalSession() {
 		t.Errorf("expected false when neither DISPLAY nor WAYLAND_DISPLAY is set")
 	}
-	// StartTrayNow must be a safe no-op with no graphical session.
-	StartTrayNow("/nonexistent/cloudvault")
+	// Start must be a safe no-op with no graphical session.
+	Start("/nonexistent/cloudvault")
 
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	if !HasGraphicalSession() {
@@ -234,7 +234,7 @@ func TestStopTrayProcessesFiltersByUIDAndArgv(t *testing.T) {
 		return nil
 	}
 
-	StopTrayProcesses()
+	StopAll()
 	if len(killed) != 2 || !((killed[0] == 201 && killed[1] == 202) || (killed[0] == 202 && killed[1] == 201)) {
 		t.Fatalf("killed = %v, want [201 202]", killed)
 	}
@@ -242,7 +242,7 @@ func TestStopTrayProcessesFiltersByUIDAndArgv(t *testing.T) {
 	// Changing currentEUID to a different UID must skip all processes owned by the test user.
 	killed = nil
 	currentEUID = func() int { return os.Geteuid() + 1 }
-	StopTrayProcesses()
+	StopAll()
 	if len(killed) != 0 {
 		t.Fatalf("UID filter failed: killed = %v, want empty", killed)
 	}

@@ -34,19 +34,19 @@ const (
 	TokenInvalid
 )
 
-// AuthStatus represents the overall authentication result of a request.
-type AuthStatus int
+// Status represents the overall authentication result of a request.
+type Status int
 
 const (
-	StatusValid AuthStatus = iota
+	StatusValid Status = iota
 	StatusExpired
 	StatusBadPassword
 	StatusNoPassword
 )
 
-// AuthResult holds the outcome of authenticating a request or candidate.
-type AuthResult struct {
-	Status    AuthStatus
+// Result holds the outcome of authenticating a request or candidate.
+type Result struct {
+	Status    Status
 	ExpiresAt int64 // Unix millisecond epoch timestamp (if available)
 }
 
@@ -247,8 +247,8 @@ func (m *Manager) LoginRetryAfter(ip string) time.Duration {
 	return valid[len(valid)-maxFailedLogins].Add(loginWindowDur).Sub(now)
 }
 
-// RecordFailedLogin records a failed attempt for ip and amortizes stale-entry pruning.
-func (m *Manager) RecordFailedLogin(ip string) {
+// RecordFailedPassword records a failed attempt for ip and amortizes stale-entry pruning.
+func (m *Manager) RecordFailedPassword(ip string) {
 	m.failedLoginsMu.Lock()
 	defer m.failedLoginsMu.Unlock()
 	now := time.Now()
@@ -324,12 +324,12 @@ func LooksLikeSessionToken(raw string) bool {
 	return hasPipe && bytes.HasPrefix(payload, []byte("session:"))
 }
 
-// RecordFailedCredentialLogin records a failed login attempt for ip, deduplicating bursts of identical invalid tokens.
-func (m *Manager) RecordFailedCredentialLogin(ip, cred string) {
+// RecordFailedAuth records a failed login attempt for ip, deduplicating bursts of identical invalid tokens.
+func (m *Manager) RecordFailedAuth(ip, cred string) {
 	if hash, ok := invalidSessionTokenHash(cred); ok && m.isDuplicateFailedToken(hash) {
 		return
 	}
-	m.RecordFailedLogin(ip)
+	m.RecordFailedPassword(ip)
 }
 
 func invalidSessionTokenHash(cred string) ([32]byte, bool) {
@@ -685,29 +685,29 @@ func (m *Manager) VerifyMasterPasswordContext(ctx context.Context, candidate, ma
 }
 
 // AuthenticateToken checks a candidate strictly as a signed HMAC session token.
-func (m *Manager) AuthenticateToken(candidate string, masterPassword ...string) AuthResult {
+func (m *Manager) AuthenticateToken(candidate string, masterPassword ...string) Result {
 	if candidate == "" {
-		return AuthResult{Status: StatusNoPassword}
+		return Result{Status: StatusNoPassword}
 	}
 	status, expiresMs := m.CheckSessionToken(candidate, masterPassword...)
 	if status == TokenValid {
-		return AuthResult{Status: StatusValid, ExpiresAt: expiresMs}
+		return Result{Status: StatusValid, ExpiresAt: expiresMs}
 	}
 	if status == TokenExpired {
-		return AuthResult{Status: StatusExpired, ExpiresAt: expiresMs}
+		return Result{Status: StatusExpired, ExpiresAt: expiresMs}
 	}
-	return AuthResult{Status: StatusBadPassword}
+	return Result{Status: StatusBadPassword}
 }
 
 // AuthenticateCandidate checks a credential against the master password or as an HMAC session token.
-func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) AuthResult {
+func (m *Manager) AuthenticateCandidate(candidate, masterPassword string) Result {
 	return m.AuthenticateCandidateContext(context.Background(), candidate, masterPassword)
 }
 
 // AuthenticateCandidateContext checks a credential while honoring ctx cancellation during Argon2id verification.
-func (m *Manager) AuthenticateCandidateContext(ctx context.Context, candidate, masterPassword string) AuthResult {
+func (m *Manager) AuthenticateCandidateContext(ctx context.Context, candidate, masterPassword string) Result {
 	if candidate == "" {
-		return AuthResult{Status: StatusNoPassword}
+		return Result{Status: StatusNoPassword}
 	}
 	// The token check is a cheap HMAC; the password check is an Argon2id
 	// hash, so a session token never pays for one.
@@ -717,20 +717,20 @@ func (m *Manager) AuthenticateCandidateContext(ctx context.Context, candidate, m
 		}
 	}
 	if ok, _ := config.VerifyPasswordContext(ctx, candidate, masterPassword); ok {
-		return AuthResult{Status: StatusValid}
+		return Result{Status: StatusValid}
 	}
-	return AuthResult{Status: StatusBadPassword}
+	return Result{Status: StatusBadPassword}
 }
 
 // AuthenticateRequest inspects cookies and authorization headers of an HTTP request.
 // Bearer tokens, API keys, and cookies must be signed session tokens (not the raw password);
 // HTTP Basic Auth accepts either a session token or the master password.
-func (m *Manager) AuthenticateRequest(r *http.Request, masterPassword string) AuthResult {
+func (m *Manager) AuthenticateRequest(r *http.Request, masterPassword string) Result {
 	return m.AuthenticateRequestContext(r.Context(), r, masterPassword)
 }
 
 // AuthenticateRequestContext inspects cookies and authorization headers while honoring ctx cancellation.
-func (m *Manager) AuthenticateRequestContext(ctx context.Context, r *http.Request, masterPassword string) AuthResult {
+func (m *Manager) AuthenticateRequestContext(ctx context.Context, r *http.Request, masterPassword string) Result {
 	// 1. Authorization: Bearer <session_token>
 	authHeader := r.Header.Get("Authorization")
 	if strings.HasPrefix(authHeader, "Bearer ") {
@@ -765,7 +765,7 @@ func (m *Manager) AuthenticateRequestContext(ctx context.Context, r *http.Reques
 		return m.AuthenticateToken(cookie.Value, masterPassword)
 	}
 
-	return AuthResult{Status: StatusNoPassword}
+	return Result{Status: StatusNoPassword}
 }
 
 // ExtractRequestToken returns the session token from Bearer, Basic Auth (if token-shaped),
@@ -806,8 +806,8 @@ func ClientIP(r *http.Request) string {
 	return ip
 }
 
-// HeaderCredentials reports whether the request sent authentication credentials in headers.
-func HeaderCredentials(r *http.Request) bool {
+// HasHeaderCredentials reports whether the request sent authentication credentials in headers.
+func HasHeaderCredentials(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("Authorization")) != "" ||
 		strings.TrimSpace(r.Header.Get("X-CloudVault-Token")) != "" ||
 		strings.TrimSpace(r.Header.Get("X-API-Key")) != ""

@@ -132,7 +132,7 @@ type Settings interface {
 	CheckReserve(string) (system.SpaceCheck, error)
 	Limits() (system.StorageLimits, error)
 	CheckWorkers(string) error
-	Evaluate() system.SystemProfile
+	Evaluate() system.Profile
 	TranscodeChoices() []system.TranscodeChoice
 }
 

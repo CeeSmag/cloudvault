@@ -262,8 +262,8 @@ func (b *Backend) CheckWorkers(v string) error {
 }
 
 // Evaluate reports a typical machine.
-func (b *Backend) Evaluate() system.SystemProfile {
-	return system.SystemProfile{CPUThreads: 8, OptimalWorkers: 4, CeilingWorkers: 16,
+func (b *Backend) Evaluate() system.Profile {
+	return system.Profile{CPUThreads: 8, OptimalWorkers: 4, CeilingWorkers: 16,
 		DriveDescription: "NVMe SSD", NetworkDesc: "Gigabit Ethernet", Reason: "fast drive and network"}
 }
 

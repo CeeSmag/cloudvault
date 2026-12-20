@@ -146,14 +146,14 @@ func TestRateLimitingAndBurstDeduplication(t *testing.T) {
 
 	// 9 failed attempts: not yet throttled
 	for i := 0; i < 9; i++ {
-		mgr.RecordFailedLogin(ip)
+		mgr.RecordFailedPassword(ip)
 	}
 	if wait := mgr.LoginRetryAfter(ip); wait > 0 {
 		t.Errorf("unexpected throttle at 9 attempts: %v", wait)
 	}
 
 	// 10th failed attempt: throttled
-	mgr.RecordFailedLogin(ip)
+	mgr.RecordFailedPassword(ip)
 	if wait := mgr.LoginRetryAfter(ip); wait <= 0 {
 		t.Errorf("expected throttle at 10 attempts, got %v", wait)
 	}
@@ -163,7 +163,7 @@ func TestRateLimitingAndBurstDeduplication(t *testing.T) {
 	invalidTok := base64.URLEncoding.EncodeToString([]byte("session:12345|badbadbad"))
 	// Send 20 attempts with same invalid token within 1 minute
 	for i := 0; i < 20; i++ {
-		mgr.RecordFailedCredentialLogin(ip2, invalidTok)
+		mgr.RecordFailedAuth(ip2, invalidTok)
 	}
 	// Should only be counted once, so not throttled
 	if wait := mgr.LoginRetryAfter(ip2); wait > 0 {
@@ -189,7 +189,7 @@ func TestFailedLoginsPrunesStaleIPs(t *testing.T) {
 	mgr.failedLogins[staleIP] = []time.Time{time.Now().Add(-2 * loginWindowDur)}
 	mgr.failedLoginsMu.Unlock()
 
-	mgr.RecordFailedLogin("192.0.2.51")
+	mgr.RecordFailedPassword("192.0.2.51")
 
 	mgr.failedLoginsMu.Lock()
 	_, exists := mgr.failedLogins[staleIP]
@@ -304,8 +304,8 @@ func TestHeaderExtractorsAndAuthModes(t *testing.T) {
 	// X-CloudVault-Token
 	reqCV := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqCV.Header.Set("X-CloudVault-Token", tok)
-	if !HeaderCredentials(reqCV) {
-		t.Errorf("HeaderCredentials(X-CloudVault-Token) = false, want true")
+	if !HasHeaderCredentials(reqCV) {
+		t.Errorf("HasHeaderCredentials(X-CloudVault-Token) = false, want true")
 	}
 	if got := ExtractRequestToken(reqCV); got != tok {
 		t.Errorf("ExtractRequestToken(X-CloudVault-Token) = %q, want %q", got, tok)
@@ -320,8 +320,8 @@ func TestHeaderExtractorsAndAuthModes(t *testing.T) {
 	// X-API-Key
 	reqAPI := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqAPI.Header.Set("X-API-Key", tok)
-	if !HeaderCredentials(reqAPI) {
-		t.Errorf("HeaderCredentials(X-API-Key) = false, want true")
+	if !HasHeaderCredentials(reqAPI) {
+		t.Errorf("HasHeaderCredentials(X-API-Key) = false, want true")
 	}
 	if got := ExtractRequestToken(reqAPI); got != tok {
 		t.Errorf("ExtractRequestToken(X-API-Key) = %q, want %q", got, tok)
@@ -336,8 +336,8 @@ func TestHeaderExtractorsAndAuthModes(t *testing.T) {
 	// Cookie extraction
 	reqCookie := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqCookie.AddCookie(&http.Cookie{Name: "cv_session", Value: tok})
-	if HeaderCredentials(reqCookie) {
-		t.Errorf("HeaderCredentials(cookie only) = true, want false")
+	if HasHeaderCredentials(reqCookie) {
+		t.Errorf("HasHeaderCredentials(cookie only) = true, want false")
 	}
 	if got := ExtractRequestToken(reqCookie); got != tok {
 		t.Errorf("ExtractRequestToken(cookie) = %q, want %q", got, tok)
@@ -410,7 +410,7 @@ func TestResetFailedLoginsAndVerifyMasterPassword(t *testing.T) {
 	mgr := NewManager()
 	ip := "192.0.2.200"
 	for range 12 {
-		mgr.RecordFailedLogin(ip)
+		mgr.RecordFailedPassword(ip)
 	}
 	if mgr.LoginRetryAfter(ip) <= 0 {
 		t.Fatalf("expected ip to be throttled before reset")
@@ -446,7 +446,7 @@ func TestConcurrentTokenOperations(t *testing.T) {
 				t.Errorf("worker %d: expected revoked token, got %v", id, st)
 			}
 			ip := fmt.Sprintf("192.0.2.%d", (id%10)+1)
-			mgr.RecordFailedCredentialLogin(ip, "bad-pass")
+			mgr.RecordFailedAuth(ip, "bad-pass")
 			_ = mgr.LoginRetryAfter(ip)
 		}(i)
 	}

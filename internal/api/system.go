@@ -66,7 +66,7 @@ func (s *Server) GetHealthSummary() HealthSummary {
 	var summary HealthSummary
 	summary.Timestamp = time.Now().Format(time.RFC3339)
 
-	cfg := s.config()
+	cfg := s.configSnapshot()
 
 	// 1. CloudVault Core
 	summary.CloudVault.Online = true
@@ -130,7 +130,7 @@ func (s *Server) GetHealthSummary() HealthSummary {
 	}
 
 	// 4. Errors & Diagnostics
-	recentErrors := diag.GlobalLogBuffer.GetErrors(10)
+	recentErrors := diag.GlobalLogBuffer.Issues(10)
 	summary.Errors.Count = len(recentErrors)
 	summary.Errors.Recent = recentErrors
 	for _, errLog := range recentErrors {
@@ -214,7 +214,7 @@ func (s *Server) handleSystemDebug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.config()
+	cfg := s.configSnapshot()
 	report := diag.RunCloudVaultDoctor(cfg, s.storage)
 	for i := range report.Checks {
 		detail := report.Checks[i].Details
@@ -283,7 +283,7 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeTailscaleStatus(w http.ResponseWriter) {
-	cfg := s.config()
+	cfg := s.configSnapshot()
 	info := s.tailscale.Status()
 	active, loginErr := s.tailscale.LoginProgress()
 	_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{
@@ -320,7 +320,7 @@ func (s *Server) handleTailscaleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.config()
+	cfg := s.configSnapshot()
 	changed, err := applyTailscaleUpdate(cfg, req)
 	if err != nil {
 		WriteError(w, r, http.StatusBadRequest, err.Error())
@@ -431,7 +431,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Cancel {
-		s.tailscale.CancelLogin(true, s.routesHandler, s.config)
+		s.tailscale.CancelLogin(true, s.routesHandler, s.configSnapshot)
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "cancelled": true})
 		return
 	}
@@ -453,7 +453,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.config()
+	cfg := s.configSnapshot()
 	if req.Force {
 		s.tailscale.CancelLogin(false, nil, nil)
 		if err := s.tailscale.ResetState(); err != nil {
@@ -471,7 +471,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.tailscale.BeginLogin(req.Force, func(method string, clearAuthKey bool) error {
-		curCfg := s.config()
+		curCfg := s.configSnapshot()
 		curCfg.TailscaleEnabled = true
 		if clearAuthKey {
 			curCfg.TailscaleAuthKey = ""
@@ -532,10 +532,10 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		StorageLimitMB:    s.storage.LimitBytes() >> 20,
 		DiskReserveMB:     s.storage.ReserveBytes() >> 20,
 		IgnoreOSJunk:      s.storage.GetIgnoreOSJunk(),
-		WebappEnabled:     s.config().WebappEnabled,
-		HardwareAccel:     config.NormalizeHardwareAccel(s.config().HardwareAccel),
-		UploadWorkers:     config.NormalizeUploadWorkers(s.config().UploadWorkers),
-		UploadWorkersMode: config.NormalizeUploadWorkersMode(s.config().UploadWorkersMode),
+		WebappEnabled:     s.configSnapshot().WebappEnabled,
+		HardwareAccel:     config.NormalizeHardwareAccel(s.configSnapshot().HardwareAccel),
+		UploadWorkers:     config.NormalizeUploadWorkers(s.configSnapshot().UploadWorkers),
+		UploadWorkersMode: config.NormalizeUploadWorkersMode(s.configSnapshot().UploadWorkersMode),
 	})
 }
 
