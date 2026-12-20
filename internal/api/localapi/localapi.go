@@ -68,9 +68,12 @@ type Client struct {
 	httpClient *http.Client
 	debugLog   func(format string, args ...any)
 
-	authMu      sync.Mutex
-	authMgr     *auth.Manager
-	authKeyPath string
+	authMu         sync.Mutex
+	authMgr        *auth.Manager
+	authKeyPath    string
+	cachedToken    string
+	cachedTokenPW  string
+	cachedTokenExp time.Time
 }
 
 // NewClient constructs a pooled local IPC client.
@@ -101,6 +104,7 @@ func (c *Client) tokenFor(masterPassword string) string {
 		return ""
 	}
 	keyPath := auth.SessionKeyPath()
+	now := time.Now()
 	c.authMu.Lock()
 	defer c.authMu.Unlock()
 	if c.authMgr == nil || c.authKeyPath != keyPath {
@@ -110,9 +114,15 @@ func (c *Client) tokenFor(masterPassword string) string {
 		}
 		c.authMgr = mgr
 		c.authKeyPath = keyPath
+		c.cachedToken = ""
 	}
-	// The second value is the expiry timestamp, not needed by the caller.
+	if c.cachedToken != "" && c.cachedTokenPW == masterPassword && now.Before(c.cachedTokenExp) {
+		return c.cachedToken
+	}
 	tok, _ := c.authMgr.CreateSessionToken(tokenLifetime, masterPassword)
+	c.cachedToken = tok
+	c.cachedTokenPW = masterPassword
+	c.cachedTokenExp = now.Add(tokenLifetime - 30*time.Second)
 	return tok
 }
 
@@ -145,6 +155,7 @@ func (c *Client) Call(ctx context.Context, cfg config.Config, method, path strin
 	defer resp.Body.Close()
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	_, _ = io.CopyN(io.Discard, resp.Body, 4096) // drain small residual bytes for keep-alive reuse
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("reading the service's answer: %w", err)
 	}

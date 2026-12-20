@@ -38,8 +38,8 @@ type Server struct {
 	tailscale      *tailscale.Manager
 	hls            *media.HLSManager
 	thumbs         *media.Thumbnailer
-	cfgMu          sync.RWMutex
-	cfg            *config.Config
+	cfgMu          sync.Mutex
+	cfg            atomic.Pointer[config.Config]
 	locked         atomic.Bool
 	startTime      time.Time
 	uiFS           fs.FS
@@ -92,6 +92,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		},
 	})
 
+	cfgCopy := *cfg
 	s := &Server{
 		storage:        opts.Storage,
 		authMgr:        opts.AuthManager,
@@ -99,12 +100,12 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		hls:            hlsMgr,
 		thumbs:         thumbs,
 		idem:           idemStore,
-		cfg:            cfg,
 		startTime:      time.Now(),
 		uiFS:           opts.UIFS,
 		onReset:        opts.OnReset,
 		onUpdateConfig: opts.OnUpdateConfig,
 	}
+	s.cfg.Store(&cfgCopy)
 
 	// Answers of requests with an Idempotency-Key survive a restart. Without the
 	// file they are kept in memory only and the feature is not announced.
@@ -175,14 +176,13 @@ func (s *Server) Routes() http.Handler {
 	return handler
 }
 
+// config returns a read-only immutable snapshot of the active server configuration
+// without locks or heap allocations.
 func (s *Server) config() *config.Config {
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	if s.cfg == nil {
-		return config.DefaultConfig()
+	if cur := s.cfg.Load(); cur != nil {
+		return cur
 	}
-	cp := *s.cfg
-	return &cp
+	return config.DefaultConfig()
 }
 
 // updateConfig applies mut to the settings the server runs with and to the
@@ -190,12 +190,15 @@ func (s *Server) config() *config.Config {
 // while the server keeps its older copy (waiting for a restart) stays saved.
 func (s *Server) updateConfig(mut func(*config.Config)) error {
 	s.cfgMu.Lock()
-	if s.cfg == nil {
-		s.cfg = config.DefaultConfig()
+	cur := s.cfg.Load()
+	var cp config.Config
+	if cur != nil {
+		cp = *cur
+	} else {
+		cp = *config.DefaultConfig()
 	}
-	cp := *s.cfg
 	mut(&cp)
-	s.cfg = &cp
+	s.cfg.Store(&cp)
 	s.cfgMu.Unlock()
 	if s.onUpdateConfig != nil {
 		return s.onUpdateConfig(mut)
@@ -204,12 +207,10 @@ func (s *Server) updateConfig(mut func(*config.Config)) error {
 }
 
 func (s *Server) masterPassword() string {
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	if s.cfg == nil {
-		return ""
+	if cur := s.cfg.Load(); cur != nil {
+		return cur.MasterPassword
 	}
-	return s.cfg.MasterPassword
+	return ""
 }
 
 func (s *Server) isLocked() bool {

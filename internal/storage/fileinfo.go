@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -47,7 +47,113 @@ type FileInfo struct {
 
 // FileETag produces a strong version tag for a file based on size and modtime.
 func FileETag(info os.FileInfo) string {
-	return fmt.Sprintf("\"%d-%d\"", info.Size(), info.ModTime().UnixNano())
+	return formatFileETag(info.Size(), info.ModTime().UnixNano())
+}
+
+func formatFileETag(size, mtimeNs int64) string {
+	var buf [48]byte
+	b := append(buf[:0], '"')
+	b = strconv.AppendInt(b, size, 10)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, mtimeNs, 10)
+	b = append(b, '"')
+	return string(b)
+}
+
+func formatDirETag(mtimeNs, size int64) string {
+	var buf [48]byte
+	b := append(buf[:0], `"dir-`...)
+	b = strconv.AppendInt(b, mtimeNs, 16)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, size, 10)
+	b = append(b, '"')
+	return string(b)
+}
+
+func formatFilePerm(m fs.FileMode) string {
+	switch m {
+	case 0o644:
+		return "-rw-r--r-- (0644)"
+	case fs.ModeDir | 0o755:
+		return "drwxr-xr-x (0755)"
+	case 0o600:
+		return "-rw------- (0600)"
+	case fs.ModeDir | 0o700:
+		return "drwx------ (0700)"
+	case 0o755:
+		return "-rwxr-xr-x (0755)"
+	case 0o664:
+		return "-rw-rw-r-- (0664)"
+	case fs.ModeDir | 0o775:
+		return "drwxrwxr-x (0775)"
+	}
+	var buf [24]byte
+	b := append(buf[:0], m.String()...)
+	b = append(b, ' ', '(')
+	perm := uint64(m.Perm())
+	b = append(b, byte('0'+((perm>>9)&7)), byte('0'+((perm>>6)&7)), byte('0'+((perm>>3)&7)), byte('0'+(perm&7)))
+	b = append(b, ')')
+	return string(b)
+}
+
+type statxFileInfo struct {
+	name    string
+	size    int64
+	mode    fs.FileMode
+	modTime time.Time
+	sys     syscall.Stat_t
+}
+
+func (s *statxFileInfo) Name() string       { return s.name }
+func (s *statxFileInfo) Size() int64        { return s.size }
+func (s *statxFileInfo) Mode() fs.FileMode  { return s.mode }
+func (s *statxFileInfo) ModTime() time.Time { return s.modTime }
+func (s *statxFileInfo) IsDir() bool        { return s.mode.IsDir() }
+func (s *statxFileInfo) Sys() any           { return &s.sys }
+
+func unixModeToFileMode(m uint16) fs.FileMode {
+	fm := fs.FileMode(m & 0o777)
+	switch m & unix.S_IFMT {
+	case unix.S_IFDIR:
+		fm |= fs.ModeDir
+	case unix.S_IFLNK:
+		fm |= fs.ModeSymlink
+	case unix.S_IFIFO:
+		fm |= fs.ModeNamedPipe
+	case unix.S_IFSOCK:
+		fm |= fs.ModeSocket
+	case unix.S_IFCHR:
+		fm |= fs.ModeDevice | fs.ModeCharDevice
+	case unix.S_IFBLK:
+		fm |= fs.ModeDevice
+	}
+	if m&unix.S_ISUID != 0 {
+		fm |= fs.ModeSetuid
+	}
+	if m&unix.S_ISGID != 0 {
+		fm |= fs.ModeSetgid
+	}
+	if m&unix.S_ISVTX != 0 {
+		fm |= fs.ModeSticky
+	}
+	return fm
+}
+
+func statxToFileInfo(name string, stx *unix.Statx_t) os.FileInfo {
+	dev := unix.Mkdev(stx.Dev_major, stx.Dev_minor)
+	return &statxFileInfo{
+		name:    name,
+		size:    int64(stx.Size),
+		mode:    unixModeToFileMode(stx.Mode),
+		modTime: time.Unix(stx.Mtime.Sec, int64(stx.Mtime.Nsec)),
+		sys: syscall.Stat_t{
+			Dev:  dev,
+			Ino:  stx.Ino,
+			Size: int64(stx.Size),
+			Mtim: syscall.Timespec{Sec: stx.Mtime.Sec, Nsec: int64(stx.Mtime.Nsec)},
+			Ctim: syscall.Timespec{Sec: stx.Ctime.Sec, Nsec: int64(stx.Ctime.Nsec)},
+		},
+	}
 }
 
 // MatchETag checks an If-Match header value against the item at fullPath.
@@ -105,9 +211,9 @@ func SetFileCreatedAttr(fullPath string, t int64) {
 
 // GetFileBirthtime determines the true upload/creation time using xattr, statx btime, or fallback.
 func GetFileBirthtime(fullPath string, fi os.FileInfo) int64 {
-	// 1. Try extended attribute user.cloudvault.created
-	buf := make([]byte, 64)
-	sz, err := unix.Getxattr(fullPath, "user.cloudvault.created", buf)
+	// 1. Try extended attribute user.cloudvault.created (stack-allocated buffer)
+	var buf [64]byte
+	sz, err := unix.Getxattr(fullPath, "user.cloudvault.created", buf[:])
 	if err == nil && sz > 0 {
 		if t, err := strconv.ParseInt(string(buf[:sz]), 10, 64); err == nil && t > 0 {
 			return t

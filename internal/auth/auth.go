@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"cloudvault/internal/config"
 )
@@ -49,8 +51,28 @@ type AuthResult struct {
 }
 
 type derivedKey struct {
-	pw  string
-	key [sha256.Size]byte
+	pw      string
+	key     []byte
+	macPool sync.Pool
+}
+
+func newDerivedKey(pw string, key []byte) *derivedKey {
+	cp := make([]byte, len(key))
+	copy(cp, key)
+	dk := &derivedKey{pw: pw, key: cp}
+	dk.macPool.New = func() any {
+		return hmac.New(sha256.New, dk.key)
+	}
+	return dk
+}
+
+func (dk *derivedKey) sumHMAC(msg []byte, dst *[sha256.Size]byte) []byte {
+	mac := dk.macPool.Get().(hash.Hash)
+	mac.Reset()
+	mac.Write(msg)
+	out := mac.Sum(dst[:0])
+	dk.macPool.Put(mac)
+	return out
 }
 
 // Manager handles session secrets, token issuance, revocation, and login rate-limiting.
@@ -273,8 +295,9 @@ func decodeTokenStrict(token string, buf []byte) ([]byte, bool) {
 	if token == "" {
 		return nil, false
 	}
-	if maxLen := strictBase64URL.DecodedLen(len(token)); maxLen <= len(buf) {
-		n, err := strictBase64URL.Decode(buf, []byte(token))
+	src := unsafe.Slice(unsafe.StringData(token), len(token))
+	if maxLen := strictBase64URL.DecodedLen(len(src)); maxLen <= len(buf) {
+		n, err := strictBase64URL.Decode(buf, src)
 		if err != nil {
 			return nil, false
 		}
@@ -357,8 +380,8 @@ func (m *Manager) CreateSessionToken(duration time.Duration, masterPassword ...s
 	if len(masterPassword) > 0 {
 		pw = masterPassword[0]
 	}
-	signingKey, ok := m.effectiveSecret(pw)
-	if !ok {
+	dk := m.effectiveKey(pw)
+	if dk == nil {
 		return "", 0
 	}
 
@@ -375,44 +398,44 @@ func (m *Manager) CreateSessionToken(duration time.Duration, masterPassword ...s
 	p = strconv.AppendInt(p, expires, 10)
 	msgLen := len(p)
 
-	mac := hmac.New(sha256.New, signingKey)
-	mac.Write(p[:msgLen])
 	var sig [sha256.Size]byte
-	mac.Sum(sig[:0])
+	dk.sumHMAC(p[:msgLen], &sig)
 
 	p = append(p, '|')
 	var hexSig [sha256.Size * 2]byte
 	hex.Encode(hexSig[:], sig[:])
 	p = append(p, hexSig[:]...)
 
-	token := base64.URLEncoding.EncodeToString(p)
+	var b64Buf [200]byte
+	base64.URLEncoding.Encode(b64Buf[:], p)
+	token := string(b64Buf[:base64.URLEncoding.EncodedLen(len(p))])
 	return token, expires * 1000
 }
 
-func (m *Manager) effectiveSecret(masterPassword string) ([]byte, bool) {
-	if masterPassword != "" {
-		if dk := m.cachedKey.Load(); dk != nil && dk.pw == masterPassword {
-			return dk.key[:], true
-		}
+func (m *Manager) effectiveKey(masterPassword string) *derivedKey {
+	if dk := m.cachedKey.Load(); dk != nil && dk.pw == masterPassword {
+		return dk
 	}
 	m.secretMu.RLock()
 	defer m.secretMu.RUnlock()
 	if len(m.secret) == 0 {
-		return nil, false
-	}
-	if masterPassword == "" {
-		return m.secret, true
+		return nil
 	}
 	if dk := m.cachedKey.Load(); dk != nil && dk.pw == masterPassword {
-		return dk.key[:], true
+		return dk
 	}
-	mac := hmac.New(sha256.New, m.secret)
-	mac.Write([]byte("cv-pw-bind:"))
-	mac.Write([]byte(masterPassword))
-	dk := &derivedKey{pw: masterPassword}
-	mac.Sum(dk.key[:0])
+	var keyBytes []byte
+	if masterPassword == "" {
+		keyBytes = m.secret
+	} else {
+		mac := hmac.New(sha256.New, m.secret)
+		mac.Write([]byte("cv-pw-bind:"))
+		mac.Write([]byte(masterPassword))
+		keyBytes = mac.Sum(nil)
+	}
+	dk := newDerivedKey(masterPassword, keyBytes)
 	m.cachedKey.Store(dk)
-	return dk.key[:], true
+	return dk
 }
 
 // RevokeToken invalidates a session token until its expiration time.
@@ -607,14 +630,12 @@ func (m *Manager) CheckSessionToken(token string, masterPassword ...string) (Tok
 	if len(masterPassword) > 0 {
 		pw = masterPassword[0]
 	}
-	signingKey, hasSecret := m.effectiveSecret(pw)
-	if !hasSecret {
+	dk := m.effectiveKey(pw)
+	if dk == nil {
 		return TokenInvalid, 0
 	}
-	mac := hmac.New(sha256.New, signingKey)
-	mac.Write(payload)
 	var expectedSig [sha256.Size]byte
-	mac.Sum(expectedSig[:0])
+	dk.sumHMAC(payload, &expectedSig)
 	if !hmac.Equal(gotSig[:], expectedSig[:]) {
 		return TokenInvalid, 0
 	}

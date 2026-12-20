@@ -30,7 +30,8 @@ func (x *Index) ReadAttr(path, name string) (string, error) {
 	if x.noXattr {
 		return "", ErrXattrUnsupported
 	}
-	buf := make([]byte, 64)
+	var stackBuf [64]byte
+	buf := stackBuf[:]
 	n, err := unix.Lgetxattr(path, name, buf)
 	if errors.Is(err, unix.ERANGE) {
 		buf = make([]byte, 4096)

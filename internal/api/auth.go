@@ -73,10 +73,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"success":    true,
-		"token":      token,
-		"expires_at": expiresAtMs,
+	type loginResponse struct {
+		Success   bool   `json:"success"`
+		Token     string `json:"token"`
+		ExpiresAt int64  `json:"expires_at"`
+	}
+	_ = json.NewEncoder(w).Encode(loginResponse{
+		Success:   true,
+		Token:     token,
+		ExpiresAt: expiresAtMs,
 	})
 }
 
@@ -100,9 +105,13 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"success": true,
-		"message": "Logged out successfully",
+	type logoutResponse struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	_ = json.NewEncoder(w).Encode(logoutResponse{
+		Success: true,
+		Message: "Logged out successfully",
 	})
 }
 
@@ -112,17 +121,31 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		authRes = s.authMgr.AuthenticateRequestContext(r.Context(), r, s.masterPassword())
 	}
-	resp := map[string]any{"authenticated": true}
-	if authRes.ExpiresAt > 0 {
-		resp["expires_at"] = authRes.ExpiresAt
+	type sessionResponse struct {
+		Authenticated bool  `json:"authenticated"`
+		ExpiresAt     int64 `json:"expires_at,omitempty"`
 	}
-	_ = json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(sessionResponse{
+		Authenticated: true,
+		ExpiresAt:     authRes.ExpiresAt,
+	})
+}
+
+type pingResponse struct {
+	App          string   `json:"app"`
+	Status       string   `json:"status"`
+	Version      string   `json:"version"`
+	Commit       string   `json:"commit,omitempty"`
+	AuthRequired bool     `json:"auth_required"`
+	VaultID      string   `json:"vault_id,omitempty"`
+	Features     []string `json:"features"`
 }
 
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 
-	features := append([]string(nil), advertisedFeatures...)
+	features := make([]string, len(advertisedFeatures), len(advertisedFeatures)+6)
+	copy(features, advertisedFeatures)
 	if s.storage.GetIgnoreOSJunk() {
 		features = append(features, featureOSJunkFilter)
 	}
@@ -139,18 +162,13 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp := map[string]any{
-		"app":           "cloudvault",
-		"status":        "ok",
-		"version":       config.Version,
-		"auth_required": true,
-		"features":      features,
-	}
-	if config.Commit != "" {
-		resp["commit"] = config.Commit
-	}
-	if vaultID != "" {
-		resp["vault_id"] = vaultID
-	}
-	_ = json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(pingResponse{
+		App:          "cloudvault",
+		Status:       "ok",
+		Version:      config.Version,
+		Commit:       config.Commit,
+		AuthRequired: true,
+		VaultID:      vaultID,
+		Features:     features,
+	})
 }

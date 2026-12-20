@@ -2,10 +2,14 @@ package storage
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TreeEntry is one item of a recursive listing.
@@ -41,7 +45,7 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 		return nil, "", err
 	}
 	base := cleanListPath(relPath)
-	info, err := os.Stat(start)
+	info, err := s.StatFull(start)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, "", ErrNotFound
@@ -74,14 +78,31 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 		if depth > maxTreeDepth {
 			return false
 		}
-		entries, err := os.ReadDir(dirFull) // sorted by name
+		dirFile, err := s.OpenFull(dirFull)
 		if err != nil {
 			return false
 		}
+		entries, err := dirFile.ReadDir(-1)
+		if err != nil {
+			_ = dirFile.Close()
+			return false
+		}
+		dirfd := int(dirFile.Fd())
+		defer dirFile.Close()
+
+		slices.SortFunc(entries, func(a, b fs.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
+		})
+
 		ids := s.newDirIDs(dirFull)
+		isRootDir := dirFull == s.rootDir
+		relPrefix := dirRel
+		if relPrefix != "/" {
+			relPrefix += "/"
+		}
 		for _, e := range entries {
 			name := e.Name()
-			if dirFull == s.rootDir && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
+			if isRootDir && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
 				continue
 			}
 			var sub []string
@@ -96,18 +117,38 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 				sub = resume[1:]
 			}
 
-			childFull := filepath.Join(dirFull, name)
-			childRel := path.Join(dirRel, name)
-			fi, err := s.StatFull(childFull)
-			if err != nil {
-				continue // vanished, or a dangling/escaping link: listings skip those too
-			}
+			childFull := dirFull + string(filepath.Separator) + name
+			childRel := relPrefix + name
+			sym := isSymlink(e)
 			if emit {
-				te := TreeEntry{Name: name, Path: childRel, IsDir: fi.IsDir(), Size: fi.Size(), MtimeMs: fi.ModTime().UnixMilli()}
-				if !fi.IsDir() {
-					te.ETag = FileETag(fi)
+				var te TreeEntry
+				if !sym {
+					var stx unix.Statx_t
+					if err := unix.Statx(dirfd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &stx); err != nil {
+						continue
+					}
+					isDir := (stx.Mode & unix.S_IFMT) == unix.S_IFDIR
+					mtime := time.Unix(stx.Mtime.Sec, int64(stx.Mtime.Nsec))
+					te = TreeEntry{Name: name, Path: childRel, IsDir: isDir, Size: int64(stx.Size), MtimeMs: mtime.UnixMilli()}
+					if !isDir {
+						te.ETag = formatFileETag(int64(stx.Size), mtime.UnixNano())
+					}
+					if ids != nil {
+						te.ID, te.ParentID = ids.of(name, statxToFileInfo(name, &stx), false)
+					}
+				} else {
+					fi, err := s.StatFull(childFull)
+					if err != nil {
+						continue // vanished, or a dangling/escaping link: listings skip those too
+					}
+					te = TreeEntry{Name: name, Path: childRel, IsDir: fi.IsDir(), Size: fi.Size(), MtimeMs: fi.ModTime().UnixMilli()}
+					if !fi.IsDir() {
+						te.ETag = FileETag(fi)
+					}
+					if ids != nil {
+						te.ID, te.ParentID = ids.of(name, fi, true)
+					}
 				}
-				te.ID, te.ParentID = ids.of(name, fi, isSymlink(e))
 				items = append(items, te)
 				if len(items) >= want {
 					return true

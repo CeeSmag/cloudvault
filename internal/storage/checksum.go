@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -85,10 +86,18 @@ func HashFile(ctx context.Context, path string) (string, error) {
 	return hashReader(ctx, f)
 }
 
+var hashBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 1<<20)
+		return &b
+	},
+}
+
 func hashReader(ctx context.Context, r io.Reader) (string, error) {
 	h := sha256.New()
-	buf := make([]byte, 1<<20)
-	if _, err := io.CopyBuffer(h, ctxReader{ctx: ctx, r: r}, buf); err != nil {
+	bp := hashBufPool.Get().(*[]byte)
+	defer hashBufPool.Put(bp)
+	if _, err := io.CopyBuffer(h, ctxReader{ctx: ctx, r: r}, *bp); err != nil {
 		return "", fmt.Errorf("failed to hash file: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -98,10 +107,20 @@ func checksumRecord(info os.FileInfo, sum string) string {
 	return fmt.Sprintf("v1:%d:%d:%s", info.Size(), info.ModTime().UnixNano(), sum)
 }
 
-// getAttr reads an extended attribute of the open file f. The value's size is
-// asked for first, so a value longer than any fixed buffer is still read.
+// getAttr reads an extended attribute of the open file f using a stack-allocated
+// fast-path buffer (1 syscall) before falling back to a dynamic probe on ERANGE.
 func getAttr(f *os.File, name string) ([]byte, bool) {
 	fd := int(f.Fd())
+	var stackBuf [160]byte
+	n, err := unix.Fgetxattr(fd, name, stackBuf[:])
+	if err == nil && n > 0 {
+		out := make([]byte, n)
+		copy(out, stackBuf[:n])
+		return out, true
+	}
+	if !errors.Is(err, unix.ERANGE) {
+		return nil, false
+	}
 	for range 2 { // the value may grow between the size query and the read
 		n, err := unix.Fgetxattr(fd, name, nil)
 		if err != nil || n <= 0 {

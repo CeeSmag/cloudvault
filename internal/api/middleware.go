@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"cloudvault/internal/auth"
@@ -58,10 +61,28 @@ func RequestID(r *http.Request) string {
 	return id
 }
 
+var (
+	reqIDPrefixOnce sync.Once
+	reqIDPrefix     [4]byte
+	reqIDSeq        atomic.Uint32
+)
+
 func newRequestID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	reqIDPrefixOnce.Do(func() {
+		_, _ = rand.Read(reqIDPrefix[:])
+	})
+	var raw [8]byte
+	copy(raw[:4], reqIDPrefix[:])
+	binary.BigEndian.PutUint32(raw[4:], reqIDSeq.Add(1))
+	var dst [16]byte
+	hex.Encode(dst[:], raw[:])
+	return string(dst[:])
+}
+
+type apiErrorBody struct {
+	Error     string `json:"error"`
+	Code      string `json:"code,omitempty"`
+	RequestID string `json:"request_id"`
 }
 
 func WriteError(w http.ResponseWriter, r *http.Request, status int, msg string) {
@@ -72,7 +93,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, msg string) 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "request_id": id})
+	_ = json.NewEncoder(w).Encode(apiErrorBody{Error: msg, RequestID: id})
 }
 
 func WriteErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, code string) {
@@ -87,7 +108,7 @@ func WriteErrorCodeErr(w http.ResponseWriter, r *http.Request, status int, msg, 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code, "request_id": id})
+	_ = json.NewEncoder(w).Encode(apiErrorBody{Error: msg, Code: code, RequestID: id})
 }
 
 func WriteFSError(w http.ResponseWriter, r *http.Request, err error, defaultMsg string) {
@@ -156,7 +177,7 @@ func ServerError(w http.ResponseWriter, r *http.Request, msg string, err error) 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "request_id": id})
+	_ = json.NewEncoder(w).Encode(apiErrorBody{Error: msg, RequestID: id})
 }
 
 func RequestIDMiddleware(next http.Handler) http.Handler {
@@ -266,26 +287,33 @@ func (r *responseRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+var responseRecorderPool = sync.Pool{
+	New: func() any { return &responseRecorder{} },
+}
+
 func DebugLoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rec := &responseRecorder{
-			ResponseWriter: w,
-			statusCode:     http.StatusOK,
-		}
+		rec := responseRecorderPool.Get().(*responseRecorder)
+		rec.ResponseWriter = w
+		rec.statusCode = http.StatusOK
 
 		defer func() {
+			statusCode := rec.statusCode
+			rec.ResponseWriter = nil
+			responseRecorderPool.Put(rec)
+
 			verbose := diag.IsVerboseDebug()
-			if rec.statusCode < 400 && !verbose {
+			if statusCode < 400 && !verbose {
 				return
 			}
 			latency := time.Since(start).Milliseconds()
 			clientIP := auth.ClientIP(r)
 
 			level := diag.LevelDebug
-			if rec.statusCode >= 500 {
+			if statusCode >= 500 {
 				level = diag.LevelError
-			} else if rec.statusCode >= 400 {
+			} else if statusCode >= 400 {
 				level = diag.LevelWarn
 			}
 
@@ -303,9 +331,9 @@ func DebugLoggingMiddleware(next http.Handler) http.Handler {
 			diag.RecordHTTP(diag.LogEntry{
 				Level:      level,
 				Category:   category,
-				Message:    fmt.Sprintf("%s %s", r.Method, r.URL.Path),
+				Message:    r.Method + " " + r.URL.Path,
 				RequestID:  RequestID(r),
-				StatusCode: rec.statusCode,
+				StatusCode: statusCode,
 				LatencyMs:  latency,
 				ClientIP:   clientIP,
 				Method:     r.Method,
