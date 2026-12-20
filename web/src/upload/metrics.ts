@@ -1,4 +1,4 @@
-import { formatBytes } from './index'
+import { formatBytes } from '@/format'
 import type { UploadTask } from '../types'
 
 export interface UploadRoom {

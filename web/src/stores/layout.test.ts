@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useLayoutStore } from './layout'
-import { setViewport, PHONE, DESKTOP } from '../test/helpers'
+import { setViewport, PHONE, DESKTOP } from '@/test/harness'
 
 describe('layout store', () => {
   beforeEach(() => {

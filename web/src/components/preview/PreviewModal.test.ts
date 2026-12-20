@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import PreviewModal from './PreviewModal.vue'
 import { api } from '../../api/client'
-import { usePinia, DESKTOP, file, dir } from '../../test/helpers'
+import { usePinia, DESKTOP, file, dir } from '@/test/harness'
 
 let mounted: VueWrapper[] = []
 

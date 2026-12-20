@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useUploadStore } from '../../stores/upload'
-import { formatBytes } from '../../utils'
+import { formatBytes } from '@/format'
 import {
   ChevronDown,
   ChevronUp,

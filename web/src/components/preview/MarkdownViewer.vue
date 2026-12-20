@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { marked } from 'marked'
 import { sanitizeMarkdownHtml } from '@/dom/sanitize'

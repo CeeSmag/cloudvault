@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import FileGridCard from './FileGridCard.vue'
 import { useFileStore } from '../../stores/files'
-import { usePinia, PHONE, DESKTOP, file, dir, captureDownloads, tap, doubleTap } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, file, dir, captureDownloads, tap, doubleTap } from '@/test/harness'
 
 function card(item = file('photo.jpg', { mime_type: 'image/jpeg' }), isSelected = false) {
   return mount(FileGridCard, { props: { item, isSelected } })

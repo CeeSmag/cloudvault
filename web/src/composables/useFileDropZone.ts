@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { collectDropped, type UploadSource } from '../utils/uploadSources'
+import { collectDropped, type UploadSource } from '@/upload/sources'
 
 export interface DropPayload {
   sources: UploadSource[]

@@ -6,7 +6,7 @@ import { router } from '../router'
 import { useFileStore } from '../stores/files'
 import { useUploadStore } from '../stores/upload'
 import { useToastStore } from '../stores/toast'
-import { usePinia, PHONE, DESKTOP, file, dir, captureDownloads, tap, doubleTap } from '../test/helpers'
+import { usePinia, PHONE, DESKTOP, file, dir, captureDownloads, tap, doubleTap } from '@/test/harness'
 
 // Mounted views are torn down after each test; one left attached to the
 // document keeps reacting to the next test's stores.

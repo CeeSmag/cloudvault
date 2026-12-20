@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import PropertiesModal from './PropertiesModal.vue'
-import { usePinia, file } from '../../test/helpers'
+import { usePinia, file } from '@/test/harness'
 import { api } from '../../api/client'
-import * as clipboard from '../../utils/clipboard'
+import * as clipboard from '@/dom/clipboard'
 
 describe('PropertiesModal', () => {
   beforeEach(() => {

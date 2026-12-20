@@ -6,9 +6,9 @@ import PropertiesModal from './PropertiesModal.vue'
 import { api } from '../../api/client'
 import { useFileStore } from '../../stores/files'
 import { useToastStore } from '../../stores/toast'
-import { usePinia, DESKTOP, file } from '../../test/helpers'
+import { usePinia, DESKTOP, file } from '@/test/harness'
 
-// These dialogs render into <body> through BaseDialog's teleport, so the
+// These dialogs render into <body> through ModalDialog's teleport, so the
 // tests read the document rather than the wrapper's own tree.
 function submit() {
   document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))

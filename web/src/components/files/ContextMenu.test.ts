@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import ContextMenu from './ContextMenu.vue'
-import { usePinia, PHONE, DESKTOP, file, dir, touchEvent } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, file, dir, touchEvent } from '@/test/harness'
 
 const base = {
   visible: true,

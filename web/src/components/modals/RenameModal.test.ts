@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import RenameModal from './RenameModal.vue'
-import { usePinia, file } from '../../test/helpers'
+import { usePinia, file } from '@/test/harness'
 import { api } from '../../api/client'
 import { useFileStore } from '../../stores/files'
 

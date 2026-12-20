@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { usePinia, trashItem } from '../test/helpers'
+import { usePinia, trashItem } from '@/test/harness'
 import { useTrashStore } from './trash'
 import { api } from '../api/client'
 

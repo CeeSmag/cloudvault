@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { ref, onMounted, computed } from 'vue'
 import { useTrashStore } from '../stores/trash'
 import { useLayoutStore } from '../stores/layout'
 import { useVirtualWindow } from '../composables/useVirtualWindow'
 import type { TrashItem } from '../types'
-import { formatBytes, formatDate } from '../utils'
+import { formatBytes, formatDate } from '@/format'
 import ConfirmModal from '../components/modals/ConfirmModal.vue'
-import BaseDialog from '../components/common/BaseDialog.vue'
+import ModalDialog from '@/components/ui/ModalDialog.vue'
 import { useToastStore } from '../stores/toast'
 import {
   Trash2,
@@ -300,7 +300,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
     </main>
 
     <!-- Trashed File Information Modal -->
-    <BaseDialog v-if="itemInfo" width-class="max-w-sm sm:max-w-md" @close="itemInfo = null">
+    <ModalDialog v-if="itemInfo" width-class="max-w-sm sm:max-w-md" @close="itemInfo = null">
       <template #default="{ titleId }">
           <!-- Header -->
           <div class="flex items-center justify-between mb-4 pb-3 border-b border-vault-800">
@@ -389,7 +389,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
             </button>
           </div>
       </template>
-    </BaseDialog>
+    </ModalDialog>
 
     <!-- Empty Trash Confirmation Modal -->
     <ConfirmModal

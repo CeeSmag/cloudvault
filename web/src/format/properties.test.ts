@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
 import { formatBytes, getFileCategory, validateItemName, errorMessage } from './index'
 
-describe('utils property-based invariants (fast-check)', () => {
+describe('format and upload property-based invariants (fast-check)', () => {
   it('formatBytes always returns a non-empty "<number> <unit>" string for finite numbers', () => {
     fc.assert(
       fc.property(

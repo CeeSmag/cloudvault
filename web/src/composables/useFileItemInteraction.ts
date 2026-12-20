@@ -1,8 +1,8 @@
 import type { FileItem } from '../types'
 import { useFileStore } from '../stores/files'
 import { useLayoutStore } from '../stores/layout'
-import { isPreviewable } from '../utils'
-import { createActivator, createDoubleTapDetector } from '../utils/tap'
+import { isPreviewable } from '@/format'
+import { createActivator, createDoubleTapDetector } from '@/dom/tap'
 
 export interface FileItemCallbacks {
   onNavigate: (item: FileItem) => void

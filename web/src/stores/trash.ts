@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { api } from '../api/client'
 import type { TrashItem, RestoreTrashResponse } from '../types'
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { useSystemStore } from './system'
 
 export const useTrashStore = defineStore('trash', () => {

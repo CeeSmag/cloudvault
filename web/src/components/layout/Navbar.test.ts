@@ -6,7 +6,7 @@ import { router } from '../../router'
 import { useFileStore } from '../../stores/files'
 import { useUploadStore } from '../../stores/upload'
 import { useLayoutStore } from '../../stores/layout'
-import { usePinia, PHONE, DESKTOP, file } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, file } from '@/test/harness'
 
 function navbar() {
   return mount(Navbar, { attachTo: document.body, global: { plugins: [router] } })

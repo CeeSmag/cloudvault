@@ -5,7 +5,7 @@ import { useAuthStore } from './stores/auth'
 import Sidebar from './components/layout/Sidebar.vue'
 import UploadHUD from './components/upload/UploadHUD.vue'
 import ConflictModal from './components/upload/ConflictModal.vue'
-import ToastHost from './components/common/ToastHost.vue'
+import ToastHost from '@/components/ui/ToastHost.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()

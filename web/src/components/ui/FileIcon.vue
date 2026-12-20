@@ -11,7 +11,7 @@ import {
   Archive,
   File as GenericFile
 } from 'lucide-vue-next'
-import { getFileCategory } from '../../utils'
+import { getFileCategory } from '@/format'
 import type { FileItem } from '../../types'
 
 const props = defineProps<{

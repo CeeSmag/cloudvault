@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AlertCircle } from 'lucide-vue-next'
-import BaseDialog from '../common/BaseDialog.vue'
+import ModalDialog from '@/components/ui/ModalDialog.vue'
 
 const props = defineProps<{
   title: string
@@ -24,7 +24,7 @@ function confirm() {
 </script>
 
 <template>
-  <BaseDialog role="alertdialog" :busy="busy" @close="emit('cancel')">
+  <ModalDialog role="alertdialog" :busy="busy" @close="emit('cancel')">
     <template #default="{ titleId }">
       <div class="flex items-center gap-3 mb-4">
         <div
@@ -62,5 +62,5 @@ function confirm() {
         </button>
       </div>
     </template>
-  </BaseDialog>
+  </ModalDialog>
 </template>

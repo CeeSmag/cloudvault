@@ -5,7 +5,7 @@ import { api } from '../../api/client'
 import { router } from '../../router'
 import { useLayoutStore } from '../../stores/layout'
 import { useToastStore } from '../../stores/toast'
-import { usePinia, PHONE, DESKTOP, touchEvent } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, touchEvent } from '@/test/harness'
 import type { StorageStats } from '../../types'
 
 const stats = (extra: Partial<StorageStats> = {}): StorageStats => ({

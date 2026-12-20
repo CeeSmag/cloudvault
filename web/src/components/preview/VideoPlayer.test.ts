@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import VideoPlayer from './VideoPlayer.vue'
 import { api } from '../../api/client'
-import { usePinia, DESKTOP, file } from '../../test/helpers'
+import { usePinia, DESKTOP, file } from '@/test/harness'
 
 // A stand-in for hls.js that lets the test fire its error event.
 type ErrorHandler = (event: string, data: unknown) => void

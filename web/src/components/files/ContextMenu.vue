@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, computed, ref, watch, nextTick } from 'vue'
 import type { FileItem } from '../../types'
-import { isPreviewable } from '../../utils'
+import { isPreviewable } from '@/format'
 import {
   Eye,
   Download,

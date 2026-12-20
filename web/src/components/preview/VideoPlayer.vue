@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import type { FileItem } from '../../types'
 import { useFileStore } from '../../stores/files'
-import { formatBytes } from '../../utils'
+import { formatBytes } from '@/format'
 import { useVideoPlayback, subtitleLabel, type StreamMode } from '../../composables/useVideoPlayback'
 import {
   Download,

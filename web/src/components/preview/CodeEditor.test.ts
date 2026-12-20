@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import CodeEditor from './CodeEditor.vue'
 import { api } from '../../api/client'
-import { usePinia, DESKTOP, file } from '../../test/helpers'
+import { usePinia, DESKTOP, file } from '@/test/harness'
 
 const item = file('notes.txt', { mime_type: 'text/plain' })
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useFileStore } from '../stores/files'

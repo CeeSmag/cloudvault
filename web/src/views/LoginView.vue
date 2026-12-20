@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { ref, computed, useId } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'

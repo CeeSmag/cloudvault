@@ -1,16 +1,16 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { h } from 'vue'
-import BaseDialog from './BaseDialog.vue'
+import ModalDialog from './ModalDialog.vue'
 import ConfirmModal from '../modals/ConfirmModal.vue'
 
 afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('BaseDialog', () => {
+describe('ModalDialog', () => {
   it('is an accessible modal that closes on Esc and focuses its first field', async () => {
-    const w = mount(BaseDialog, {
+    const w = mount(ModalDialog, {
       attachTo: document.body,
       slots: { default: ({ titleId }: { titleId: string }) => [h('h2', { id: titleId }, 'Rename'), h('input', { id: 'f' })] }
     })
@@ -24,7 +24,7 @@ describe('BaseDialog', () => {
   })
 
   it('cannot be dismissed while busy', () => {
-    const w = mount(BaseDialog, { attachTo: document.body, props: { busy: true }, slots: { default: () => 'x' } })
+    const w = mount(ModalDialog, { attachTo: document.body, props: { busy: true }, slots: { default: () => 'x' } })
     const overlay = document.querySelector('[role="dialog"]')!.parentElement!
     overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     overlay.click()

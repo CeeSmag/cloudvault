@@ -5,7 +5,7 @@ import { useFileStore, normalizePath } from './files'
 import { useSystemStore } from './system'
 import { useToastStore } from './toast'
 import type { UploadTask, ConflictResolution, ConflictItem, FileItem } from '../types'
-import { errorMessage, formatBytes } from '@/utils'
+import { errorMessage, formatBytes } from '@/format'
 import {
   type UploadSource,
   sourcesFromFiles,
@@ -13,7 +13,7 @@ import {
   splitRelative,
   topFolder,
   uniqueName
-} from '@/utils/uploadSources'
+} from '@/upload/sources'
 import {
   type UploadRoom,
   DEFAULT_BATCH_LIMITS,
@@ -21,7 +21,7 @@ import {
   computeEtaSeconds,
   formatNoRoomMessage,
   collectBatchCandidates
-} from '@/utils/uploadMetrics'
+} from '@/upload/metrics'
 
 function maxLastModified(sources: UploadSource[]): number {
   let maxTs = 0

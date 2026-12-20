@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import BaseDialog from '../common/BaseDialog.vue'
+import ModalDialog from '@/components/ui/ModalDialog.vue'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useFileStore } from '../../stores/files'
 import type { FileItem, FileProperties } from '../../types'
-import { formatBytes, formatDate } from '../../utils'
-import { copyText } from '../../utils/clipboard'
+import { formatBytes, formatDate } from '@/format'
+import { copyText } from '@/dom/clipboard'
 import { useToastStore } from '../../stores/toast'
-import FileIcon from '../common/FileIcon.vue'
+import FileIcon from '@/components/ui/FileIcon.vue'
 import { Info, X, Copy, Check } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -61,7 +61,7 @@ async function copySha() {
 </script>
 
 <template>
-  <BaseDialog width-class="max-w-md" @close="emit('close')">
+  <ModalDialog width-class="max-w-md" @close="emit('close')">
     <template #default="{ titleId }">
       <!-- Title -->
       <div class="flex items-center justify-between mb-5">
@@ -145,5 +145,5 @@ async function copySha() {
         </button>
       </div>
     </template>
-  </BaseDialog>
+  </ModalDialog>
 </template>

@@ -5,7 +5,7 @@ import {
   formatNoRoomMessage,
   collectBatchCandidates,
   DEFAULT_BATCH_LIMITS
-} from './uploadMetrics'
+} from './metrics'
 import type { UploadTask } from '../types'
 
 function task(name: string, totalBytes: number, overrides: Partial<UploadTask> = {}): UploadTask {

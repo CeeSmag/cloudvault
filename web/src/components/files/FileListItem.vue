@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { FileItem } from '../../types'
-import { formatBytes, formatDate } from '../../utils'
+import { formatBytes, formatDate } from '@/format'
 import { useFileItemInteraction } from '../../composables/useFileItemInteraction'
-import FileIcon from '../common/FileIcon.vue'
+import FileIcon from '@/components/ui/FileIcon.vue'
 import {
   Download,
   Trash2,

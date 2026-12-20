@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import BaseDialog from '../common/BaseDialog.vue'
+import ModalDialog from '@/components/ui/ModalDialog.vue'
 import { useUploadStore } from '../../stores/upload'
-import { formatBytes, formatDate } from '../../utils'
+import { formatBytes, formatDate } from '@/format'
 import {
   AlertTriangle,
   FileDiff,
@@ -38,7 +38,7 @@ function cancel() {
   <!-- The upload waits for an answer, so the dialog cannot be dismissed
        (busy): Esc and the backdrop do nothing, Tab stays inside it, and the
        first button is focused. One of the choices has to be made. -->
-  <BaseDialog
+  <ModalDialog
     v-if="uploadStore.activeConflict"
     role="alertdialog"
     busy
@@ -150,5 +150,5 @@ function cancel() {
         </button>
       </div>
     </template>
-  </BaseDialog>
+  </ModalDialog>
 </template>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { usePinia } from '../test/helpers'
+import { usePinia } from '@/test/harness'
 import { useAuthStore } from './auth'
 import { api } from '../api/client'
 

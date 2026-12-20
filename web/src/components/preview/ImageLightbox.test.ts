@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ImageLightbox from './ImageLightbox.vue'
 import { useFileStore } from '../../stores/files'
-import { usePinia, PHONE, DESKTOP, file, touchEvent, mouse } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, file, touchEvent, mouse } from '@/test/harness'
 
 const photos = [file('a.jpg'), file('b.jpg'), file('c.png'), file('notes.txt')]
 

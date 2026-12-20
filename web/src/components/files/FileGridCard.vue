@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { FileItem } from '../../types'
-import { formatBytes, getFileCategory } from '../../utils'
+import { formatBytes, getFileCategory } from '@/format'
 import { useFileItemInteraction } from '../../composables/useFileItemInteraction'
-import FileIcon from '../common/FileIcon.vue'
+import FileIcon from '@/components/ui/FileIcon.vue'
 import { MoreVertical, Play } from 'lucide-vue-next'
 
 const props = defineProps<{

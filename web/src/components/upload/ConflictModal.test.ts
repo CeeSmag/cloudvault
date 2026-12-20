@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ConflictModal from './ConflictModal.vue'
-import { usePinia, file } from '../../test/helpers'
+import { usePinia, file } from '@/test/harness'
 import { useUploadStore } from '../../stores/upload'
 
 describe('ConflictModal', () => {

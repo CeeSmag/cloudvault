@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import BaseDialog from '../common/BaseDialog.vue'
-import { errorMessage, validateItemName } from '@/utils'
+import ModalDialog from '@/components/ui/ModalDialog.vue'
+import { errorMessage, validateItemName } from '@/format'
 import { useToastStore } from '../../stores/toast'
 import { ref, onMounted, nextTick, useId } from 'vue'
 import { useFileStore } from '../../stores/files'
@@ -70,7 +70,7 @@ async function submit() {
 </script>
 
 <template>
-  <BaseDialog :busy="isSubmitting" width-class="max-w-sm" @close="emit('close')">
+  <ModalDialog :busy="isSubmitting" width-class="max-w-sm" @close="emit('close')">
     <template #default="{ titleId }">
       <!-- Title -->
       <div class="flex items-center justify-between mb-4">
@@ -127,5 +127,5 @@ async function submit() {
         </div>
       </form>
     </template>
-  </BaseDialog>
+  </ModalDialog>
 </template>

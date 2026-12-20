@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils'
-import { parseCsvText } from '@/utils/csv'
+import { errorMessage } from '@/format'
+import { parseCsvText } from '@/format/csv'
 import { ref, shallowRef, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useFileStore } from '../../stores/files'
 import { useVirtualWindow } from '../../composables/useVirtualWindow'

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { collectDropped, joinPath, sourcesFromFiles, splitRelative, topFolder, uniqueName } from './uploadSources'
+import { collectDropped, joinPath, sourcesFromFiles, splitRelative, topFolder, uniqueName } from './sources'
 
 function fileWithPath(name: string, rel: string) {
   const f = new File(['x'], name)

@@ -2,7 +2,7 @@
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
 import { useFileStore } from '../../stores/files'
 import type { FileItem } from '../../types'
-import { getFileCategory } from '../../utils'
+import { getFileCategory } from '@/format'
 
 const fileStore = useFileStore()
 

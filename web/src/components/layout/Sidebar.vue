@@ -3,8 +3,8 @@ import { onMounted, computed, ref, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSystemStore } from '../../stores/system'
 import { useLayoutStore } from '../../stores/layout'
-import { formatBytes } from '../../utils'
-import { copyText } from '../../utils/clipboard'
+import { formatBytes } from '@/format'
+import { copyText } from '@/dom/clipboard'
 import { useToastStore } from '../../stores/toast'
 import {
   HardDrive,

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import MarkdownViewer from './MarkdownViewer.vue'
 import { api } from '../../api/client'
-import { usePinia } from '../../test/helpers'
+import { usePinia } from '@/test/harness'
 
 const item = { name: 'x.md', path: '/x.md', is_dir: false, size: 1, mime_type: 'text/markdown', created_at: 0, modified_at: 0, permissions: '' }
 

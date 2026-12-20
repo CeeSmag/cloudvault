@@ -4,7 +4,7 @@ import LoginView from './LoginView.vue'
 import { api, ApiError } from '../api/client'
 import { router } from '../router'
 import { useAuthStore } from '../stores/auth'
-import { usePinia, PHONE, DESKTOP } from '../test/helpers'
+import { usePinia, PHONE, DESKTOP } from '@/test/harness'
 
 let mounted: VueWrapper[] = []
 

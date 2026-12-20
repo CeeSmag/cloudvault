@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useFileStore } from '../../stores/files'
 import { useToastStore } from '../../stores/toast'
 import { useUploadStore } from '../../stores/upload'
-import { errorMessage, formatBytes } from '../../utils'
+import { errorMessage, formatBytes } from '@/format'
 import ConfirmModal from '../modals/ConfirmModal.vue'
 import {
   Download,

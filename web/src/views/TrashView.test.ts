@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import { router } from '../router'
 import { useLayoutStore } from '../stores/layout'
 import { useToastStore } from '../stores/toast'
-import { usePinia, PHONE, DESKTOP, trashItem } from '../test/helpers'
+import { usePinia, PHONE, DESKTOP, trashItem } from '@/test/harness'
 
 let mounted: VueWrapper[] = []
 

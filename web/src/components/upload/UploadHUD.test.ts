@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import UploadHUD from './UploadHUD.vue'
 import ConflictModal from './ConflictModal.vue'
 import { useUploadStore } from '../../stores/upload'
-import { usePinia, PHONE, DESKTOP, file } from '../../test/helpers'
+import { usePinia, PHONE, DESKTOP, file } from '@/test/harness'
 import type { UploadTask } from '../../types'
 
 function task(name: string, extra: Partial<UploadTask> = {}): UploadTask {

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '../api/client'
-import { errorMessage } from '@/utils'
+import { errorMessage } from '@/format'
 import { useFileStore } from './files'
 import { useSelectionStore } from './selection'
 import { useSystemStore } from './system'
