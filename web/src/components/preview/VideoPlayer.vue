@@ -284,13 +284,13 @@ async function setMode(mode: StreamMode) {
         @error="handleVideoError"
       >
         <track
-          v-for="sub in subtitleTracks"
+          v-for="(sub, idx) in subtitleTracks"
           :key="sub.index"
           kind="subtitles"
           :label="subtitleLabel(sub)"
           :srclang="sub.language || 'en'"
           :src="api.getVideoSubtitleUrl(activeItem.path, sub.index)"
-          :default="sub.index === 0"
+          :default="idx === 0"
         />
         Your browser does not support HTML5 video playback.
       </video>

@@ -38,11 +38,11 @@ function focusMain() {
       <router-view />
     </template>
 
-    <!-- Global Floating Upload HUD -->
-    <UploadHUD />
-
-    <!-- Global Upload Conflict Modal -->
-    <ConflictModal />
+    <!-- Global Floating Upload HUD & Conflict Modal (authenticated sessions only) -->
+    <template v-if="authStore.isAuthenticated && !isLoginPage">
+      <UploadHUD />
+      <ConflictModal />
+    </template>
 
     <!-- Notifications (success / error feedback for every action) -->
     <ToastHost />

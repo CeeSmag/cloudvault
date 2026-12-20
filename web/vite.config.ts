@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 import { cpSync, createReadStream, existsSync, statSync } from 'node:fs'
-import { join, normalize, resolve } from 'node:path'
+import { join, normalize, resolve, sep } from 'node:path'
 
 // PDF.js loads these at runtime (character maps for CJK text, standard
 // fonts, WebAssembly image decoders for scanned PDFs, ICC colour profiles).
@@ -19,10 +19,16 @@ function pdfjsAssets(): Plugin {
     },
     configureServer(server) {
       server.middlewares.use('/pdfjs', (req, res, next) => {
-        const rel = normalize(decodeURIComponent((req.url || '').split('?')[0])).replace(/^([/\\])+/, '')
+        let decoded: string
+        try {
+          decoded = decodeURIComponent((req.url || '').split('?')[0])
+        } catch {
+          return next()
+        }
+        const rel = normalize(decoded).replace(/^([/\\])+/, '')
         const top = rel.split(/[/\\]/)[0]
         const file = join(PDFJS_DIR, rel)
-        if (!PDFJS_ASSETS.includes(top) || !file.startsWith(PDFJS_DIR) || !existsSync(file) || !statSync(file).isFile()) return next()
+        if (!PDFJS_ASSETS.includes(top) || !file.startsWith(PDFJS_DIR + sep) || !existsSync(file) || !statSync(file).isFile()) return next()
         if (file.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm')
         createReadStream(file).pipe(res)
       })

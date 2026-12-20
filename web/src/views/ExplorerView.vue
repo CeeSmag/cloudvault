@@ -545,7 +545,9 @@ async function handleDeleteConfirm() {
     <ConfirmModal
       v-if="deletingItem"
       title="Move to Trash"
-      :message="`Are you sure you want to move '${deletingItem.name}' to the trash bin?`"
+      :message="fileStore.selectedPaths.has(deletingItem.path) && fileStore.selectedCount > 1
+        ? `Are you sure you want to move ${fileStore.selectedCount} selected items to the trash bin?`
+        : `Are you sure you want to move '${deletingItem.name}' to the trash bin?`"
       confirm-text="Move to Trash"
       danger
       :busy="isDeleting"

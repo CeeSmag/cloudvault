@@ -26,24 +26,35 @@ const error = ref<string | null>(null)
 const isDirty = computed(() => content.value !== initialContent.value)
 const showDiscardConfirm = ref(false)
 
+let unmounted = false
+let savedTimer: ReturnType<typeof setTimeout> | null = null
+
 onMounted(async () => {
+  window.addEventListener('keydown', handleKeyShortcut)
   try {
     const res = await api.getContent(props.item.path)
+    if (unmounted) return
     content.value = res.content || ''
     initialContent.value = content.value
   } catch (err) {
+    if (unmounted) return
     error.value = errorMessage(err, 'Failed to load file content')
   } finally {
-    isLoading.value = false
+    if (!unmounted) {
+      isLoading.value = false
+    }
   }
-
-  window.addEventListener('keydown', handleKeyShortcut)
 })
 
 // Without this the editor's Ctrl+S kept working after it was closed and saved
 // a file nobody had open any more.
 onBeforeUnmount(() => {
+  unmounted = true
   window.removeEventListener('keydown', handleKeyShortcut)
+  if (savedTimer) {
+    clearTimeout(savedTimer)
+    savedTimer = null
+  }
 })
 
 /** Closing with unsaved edits asks first; an easy mis-tap used to lose them. */
@@ -63,16 +74,19 @@ function handleKeyShortcut(e: KeyboardEvent) {
 }
 
 async function save() {
-  if (!isDirty.value && !isSaving.value) return
+  if (!isDirty.value || isSaving.value) return
   isSaving.value = true
   error.value = null
+  const snapshot = content.value
   try {
-    await api.saveContent(props.item.path, content.value)
-    initialContent.value = content.value
+    await api.saveContent(props.item.path, snapshot)
+    initialContent.value = snapshot
     savedSuccess.value = true
     emit('saved')
-    setTimeout(() => {
+    if (savedTimer) clearTimeout(savedTimer)
+    savedTimer = setTimeout(() => {
       savedSuccess.value = false
+      savedTimer = null
     }, 2000)
   } catch (err) {
     error.value = errorMessage(err, 'Failed to save changes')

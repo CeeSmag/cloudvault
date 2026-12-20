@@ -30,7 +30,7 @@ async function handleLogin() {
   try {
     await authStore.login(password.value)
     const r = route.query.redirect
-    const redirect = typeof r === 'string' && r.startsWith('/') ? r : '/'
+    const redirect = typeof r === 'string' && r.startsWith('/') && !r.startsWith('//') && !r.startsWith('/login') ? r : '/'
     router.push(redirect)
   } catch (err) {
     error.value = errorMessage(err, 'That password didn\'t work. Check it and try again.')

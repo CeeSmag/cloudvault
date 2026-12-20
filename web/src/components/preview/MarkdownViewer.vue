@@ -2,7 +2,7 @@
 import { errorMessage } from '@/utils'
 import { ref, onMounted, computed } from 'vue'
 import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { sanitizeMarkdownHtml } from '@/dom/sanitize'
 import { api } from '../../api/client'
 import type { FileItem } from '../../types'
 import { FileText, Edit2, Code, Eye, Download, X } from 'lucide-vue-next'
@@ -42,7 +42,7 @@ const renderedHtml = computed(() => {
   } catch {
     return ''
   }
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
+  return sanitizeMarkdownHtml(html)
 })
 </script>
 

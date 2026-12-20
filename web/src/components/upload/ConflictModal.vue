@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import BaseDialog from '../common/BaseDialog.vue'
 import { useUploadStore } from '../../stores/upload'
 import { formatBytes, formatDate } from '../../utils'
@@ -15,6 +15,13 @@ import type { ConflictResolution } from '../../types'
 const uploadStore = useUploadStore()
 const applyToAll = ref(false)
 const isFolder = computed(() => !!uploadStore.activeConflict?.item.isFolder)
+
+watch(
+  () => uploadStore.activeConflict,
+  (next) => {
+    if (!next) applyToAll.value = false
+  }
+)
 
 function resolve(choice: ConflictResolution) {
   if (uploadStore.activeConflict) {
