@@ -87,13 +87,6 @@ func NewManager() *Manager {
 	}
 }
 
-var defaultManager = NewManager()
-
-// DefaultManager returns the global authentication manager.
-func DefaultManager() *Manager {
-	return defaultManager
-}
-
 // SessionKeyPath locates the session key file in $XDG_CONFIG_HOME/cloudvault-session.key
 // (falling back to ~/.config, os.UserConfigDir or os.TempDir, never the working directory).
 func SessionKeyPath() string {
@@ -799,27 +792,4 @@ func ExtractHeaderCredential(r *http.Request) string {
 		return tok
 	}
 	return ""
-}
-
-// Global convenience wrappers that delegate to DefaultManager
-func Init(keyPath ...string) error { return defaultManager.Init(keyPath...) }
-func CreateSessionToken(dur time.Duration, masterPassword ...string) (string, int64) {
-	return defaultManager.CreateSessionToken(dur, masterPassword...)
-}
-func CheckSessionToken(token string, masterPassword ...string) (TokenStatus, int64) {
-	return defaultManager.CheckSessionToken(token, masterPassword...)
-}
-func RevokeToken(token string, masterPassword ...string) {
-	defaultManager.RevokeToken(token, masterPassword...)
-}
-func AuthenticateCandidate(c, pw string) AuthResult {
-	return defaultManager.AuthenticateCandidate(c, pw)
-}
-func AuthenticateRequest(r *http.Request, pw string) AuthResult {
-	return defaultManager.AuthenticateRequest(r, pw)
-}
-func LoginRetryAfter(ip string) time.Duration { return defaultManager.LoginRetryAfter(ip) }
-func RecordFailedLogin(ip string)             { defaultManager.RecordFailedLogin(ip) }
-func RecordFailedCredentialLogin(ip, cred string) {
-	defaultManager.RecordFailedCredentialLogin(ip, cred)
 }

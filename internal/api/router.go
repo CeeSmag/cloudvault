@@ -216,10 +216,6 @@ func (s *Server) isLocked() bool {
 	return s.locked.Load()
 }
 
-func (s *Server) SetLocked(locked bool) {
-	s.locked.Store(locked)
-}
-
 // goneDAV answers the removed WebDAV mount with a JSON 404, not the web app.
 func goneDAV(w http.ResponseWriter, r *http.Request) {
 	WriteErrorCode(w, r, http.StatusNotFound, "WebDAV was removed from CloudVault; use the JSON API under /api/fs", "not_found")

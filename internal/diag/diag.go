@@ -17,12 +17,11 @@ import (
 // Type aliases preserve the domain vocabulary while keeping the core log
 // buffer and stream tracker in the zero-dependency inner package logbuf.
 type (
-	LogLevel           = logbuf.Level
-	LogEntry           = logbuf.Entry
-	RingBuffer         = logbuf.RingBuffer
-	ActiveStreamInfo   = logbuf.ActiveStream
-	ActiveOptimizeInfo = logbuf.ActiveOptimize
-	StreamTracker      = logbuf.StreamTracker
+	LogLevel         = logbuf.Level
+	LogEntry         = logbuf.Entry
+	RingBuffer       = logbuf.RingBuffer
+	ActiveStreamInfo = logbuf.ActiveStream
+	StreamTracker    = logbuf.StreamTracker
 )
 
 const (
@@ -77,14 +76,13 @@ type DoctorCheckItem struct {
 }
 
 type DoctorReport struct {
-	Timestamp           time.Time            `json:"timestamp"`
-	OverallStatus       string               `json:"overall_status"` // HEALTHY, DEGRADED, CRITICAL
-	Checks              []DoctorCheckItem    `json:"checks"`
-	Metrics             map[string]any       `json:"metrics"`
-	ActiveStreams       []ActiveStreamInfo   `json:"active_streams"`
-	ActiveOptimizations []ActiveOptimizeInfo `json:"active_optimizations,omitempty"`
-	RecentErrors        []LogEntry           `json:"recent_errors"`
-	VerboseDebug        bool                 `json:"verbose_debug"`
+	Timestamp     time.Time          `json:"timestamp"`
+	OverallStatus string             `json:"overall_status"` // HEALTHY, DEGRADED, CRITICAL
+	Checks        []DoctorCheckItem  `json:"checks"`
+	Metrics       map[string]any     `json:"metrics"`
+	ActiveStreams []ActiveStreamInfo `json:"active_streams"`
+	RecentErrors  []LogEntry         `json:"recent_errors"`
+	VerboseDebug  bool               `json:"verbose_debug"`
 }
 
 func getFilesystemType(path string) string {
@@ -179,7 +177,6 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	report.ActiveStreams = GlobalStreamTracker.GetActiveStreams()
 	report.RecentErrors = GlobalLogBuffer.GetErrors(25)
 	report.Metrics["log_buffer_count"] = GlobalLogBuffer.Count()
-	report.Metrics["ops_log_buffer_count"] = GlobalLogBuffer.Count()
 	report.Metrics["debug_log_buffer_count"] = GlobalDebugBuffer.Count()
 	report.Metrics["video_transcoding"] = vtCheck.Details
 

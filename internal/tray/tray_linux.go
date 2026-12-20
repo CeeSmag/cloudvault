@@ -36,7 +36,6 @@ type Callbacks struct {
 	CheckStatus func() (bool, error)
 	LaunchDash  func()
 	LaunchWeb   func()
-	LogWarn     func(format string, args ...any)
 	LogDebug    func(format string, args ...any)
 }
 

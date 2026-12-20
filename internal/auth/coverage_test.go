@@ -10,44 +10,40 @@ import (
 	"time"
 )
 
-func TestAuth_DefaultWrappersAndRevocationExpiry(t *testing.T) {
+func TestAuth_ManagerLifecycleAndRevocationExpiry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
-	if DefaultManager() == nil {
-		t.Fatal("DefaultManager() returned nil")
-	}
-
+	m := NewManager()
 	keyPath := filepath.Join(home, "keys", "session.key")
-	if err := Init(keyPath); err != nil {
+	if err := m.Init(keyPath); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	tok, exp := CreateSessionToken(time.Minute, "pw")
+	tok, exp := m.CreateSessionToken(time.Minute, "pw")
 	if tok == "" || exp <= 0 {
 		t.Fatalf("CreateSessionToken = (%q, %d)", tok, exp)
 	}
-	if st, _ := CheckSessionToken(tok, "pw"); st != TokenValid {
+	if st, _ := m.CheckSessionToken(tok, "pw"); st != TokenValid {
 		t.Fatalf("CheckSessionToken = %v, want TokenValid", st)
 	}
-	if res := AuthenticateCandidate(tok, "pw"); res.Status != StatusValid {
+	if res := m.AuthenticateCandidate(tok, "pw"); res.Status != StatusValid {
 		t.Fatalf("AuthenticateCandidate failed: %+v", res)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
-	if res := AuthenticateRequest(req, "pw"); res.Status != StatusValid {
+	if res := m.AuthenticateRequest(req, "pw"); res.Status != StatusValid {
 		t.Fatalf("AuthenticateRequest failed: %+v", res)
 	}
-	RevokeToken(tok, "pw")
-	if st, _ := CheckSessionToken(tok, "pw"); st != TokenInvalid {
+	m.RevokeToken(tok, "pw")
+	if st, _ := m.CheckSessionToken(tok, "pw"); st != TokenInvalid {
 		t.Fatalf("revoked token status = %v, want TokenInvalid", st)
 	}
 
-	// Global throttle wrappers
 	ip := "192.0.2.99"
-	RecordFailedLogin(ip)
-	RecordFailedCredentialLogin(ip, "bad-token")
-	_ = LoginRetryAfter(ip)
+	m.RecordFailedLogin(ip)
+	m.RecordFailedCredentialLogin(ip, "bad-token")
+	_ = m.LoginRetryAfter(ip)
 }
 
 func TestAuth_RevokeAndInitErrorEdges(t *testing.T) {

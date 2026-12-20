@@ -1,66 +1,14 @@
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"cloudvault/internal/storage"
 )
-
-var (
-	streamCancelsMu sync.Mutex
-	streamCancels   = make(map[string]context.CancelFunc)
-)
-
-func registerStream(id string, cancel context.CancelFunc) {
-	streamCancelsMu.Lock()
-	streamCancels[id] = cancel
-	streamCancelsMu.Unlock()
-}
-
-func unregisterStream(id string) {
-	streamCancelsMu.Lock()
-	delete(streamCancels, id)
-	streamCancelsMu.Unlock()
-}
-
-func cancelStream(id string) bool {
-	streamCancelsMu.Lock()
-	cancel, ok := streamCancels[id]
-	if ok {
-		delete(streamCancels, id)
-	}
-	streamCancelsMu.Unlock()
-	if ok && cancel != nil {
-		cancel()
-		return true
-	}
-	return false
-}
-
-func (s *Server) handleAbortStream(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		StreamID string `json:"stream_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.StreamID == "" {
-		WriteError(w, r, http.StatusBadRequest, "stream_id required")
-		return
-	}
-
-	aborted := cancelStream(req.StreamID)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"success":   true,
-		"aborted":   aborted,
-		"stream_id": req.StreamID,
-	})
-}
 
 func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	relPath := r.URL.Query().Get("path")
@@ -126,15 +74,6 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
-	streamID := r.URL.Query().Get("stream_id")
-	if streamID != "" {
-		registerStream(streamID, cancel)
-		defer unregisterStream(streamID)
-	}
-
 	// the name asked for: an opened link reports its target's name
 	name := filepath.Base(fullPath)
 	mimeType := storage.ResolveMimeType(name)
@@ -162,5 +101,5 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.ServeContent(w, r.WithContext(ctx), name, info.ModTime(), file)
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }

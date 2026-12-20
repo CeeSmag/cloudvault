@@ -46,10 +46,6 @@ var (
 // sudoPrompt is what sudo asks with when the dashboard needs the password.
 const sudoPrompt = "CloudVault needs administrator rights (sudo) for this action.\nPassword for %u: "
 
-// SudoReady reports whether sudo's credentials are cached, so a privileged
-// action can run without asking for the password.
-func SudoReady() bool { return sudoReady() }
-
 // SudoCommand is `sudo -v`: run in the terminal, it asks for the password once
 // and caches the credentials for the privileged action that follows.
 func SudoCommand() *exec.Cmd {

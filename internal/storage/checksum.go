@@ -182,13 +182,6 @@ func RecordedChecksum(fullPath string, info os.FileInfo) ChecksumInfo {
 	return ChecksumInfo{SHA256: st.sum, Damaged: st.damaged, DamagedSum: st.damagedSum, DamagedAt: st.damagedAt}
 }
 
-// CachedSHA256 returns the recorded SHA-256 of the file when it is still valid
-// for the file's current size and modification time. It never reads the file.
-func CachedSHA256(fullPath string, info os.FileInfo) (string, bool) {
-	rec := RecordedChecksum(fullPath, info)
-	return rec.SHA256, rec.SHA256 != ""
-}
-
 // RecordSHA256 stores sum as the checksum of the file as it is now. Filesystems
 // without extended attributes simply do not cache.
 func RecordSHA256(fullPath, sum string) {

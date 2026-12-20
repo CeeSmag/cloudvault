@@ -246,14 +246,6 @@ func (r *Reservation) Track(n int) error {
 	return nil
 }
 
-// Written is how many bytes the write has stored.
-func (r *Reservation) Written() int64 {
-	if r == nil {
-		return 0
-	}
-	return r.written
-}
-
 // Release gives back what the write did not use. It may be called more than
 // once.
 func (r *Reservation) Release() {

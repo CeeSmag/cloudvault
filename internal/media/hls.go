@@ -173,7 +173,6 @@ type hlsSession struct {
 	fullPath      string
 	quality       string
 	cacheDir      string
-	meta          VideoMetadata
 	hwDevice      Device
 	fallbackChain []Device
 	cmd           *exec.Cmd
@@ -345,7 +344,6 @@ func (m *HLSManager) getOrCreateSession(
 		fullPath:      fullPath,
 		quality:       quality,
 		cacheDir:      sessionDir,
-		meta:          meta,
 		hwDevice:      res.Device,
 		fallbackChain: chain,
 		startSeg:      -1,

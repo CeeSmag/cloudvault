@@ -98,8 +98,6 @@ func (s *Server) buildFSHandler() http.Handler {
 		http.MethodHead: s.handleUploadStatus,
 		http.MethodPost: s.handleUpload,
 	}), "/api/fs/upload/resume")
-	register(AllowMethods(s.handleAbortStream, http.MethodPost, http.MethodDelete),
-		"/api/fs/abort-stream", "/api/fs/cancel-stream", "/api/fs/stream/abort")
 	register(getOrHead(s.handleDownloadArchive), "/api/fs/download", "/api/fs/archive")
 	register(getOrHead(s.handleRawFile), "/api/fs/raw", "/api/fs/raw/")
 	register(getOrHead(s.handleThumbnail), "/api/fs/thumbnail")
@@ -845,8 +843,6 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(resp)
 		return
 	}
-
-	WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {

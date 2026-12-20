@@ -1,6 +1,8 @@
 package logbuf
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,17 +15,6 @@ type ActiveStream struct {
 	Quality   string    `json:"quality"`
 	StartTime time.Time `json:"start_time"`
 	Duration  string    `json:"duration"`
-}
-
-// ActiveOptimize describes an active background media optimization task.
-type ActiveOptimize struct {
-	SrcPath      string  `json:"src_path"`
-	DestFilename string  `json:"dest_filename"`
-	Status       string  `json:"status"`
-	Progress     float64 `json:"progress"`
-	Speed        string  `json:"speed"`
-	ETASeconds   int     `json:"eta_seconds"`
-	Duration     string  `json:"duration"`
 }
 
 // StreamTracker tracks currently active video streams safely across goroutines.
@@ -71,7 +62,7 @@ func (st *StreamTracker) RegisterStream(id, path, clientIP, quality string) func
 	}
 }
 
-// GetActiveStreams returns a snapshot of all currently active streams.
+// GetActiveStreams returns a deterministically sorted snapshot of all active streams.
 func (st *StreamTracker) GetActiveStreams() []ActiveStream {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -83,5 +74,14 @@ func (st *StreamTracker) GetActiveStreams() []ActiveStream {
 		item.Duration = now.Sub(s.StartTime).Round(time.Second).String()
 		list = append(list, item)
 	}
+	slices.SortFunc(list, func(a, b ActiveStream) int {
+		if !a.StartTime.Equal(b.StartTime) {
+			if a.StartTime.Before(b.StartTime) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return list
 }

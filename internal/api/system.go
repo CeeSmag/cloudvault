@@ -388,8 +388,6 @@ func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-
-	WriteError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 }
 
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {

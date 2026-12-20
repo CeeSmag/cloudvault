@@ -22,7 +22,7 @@ var diagnosticsStreamsSubview = dashboard.View{
 	Session: diagnosticsStreamsSession,
 	Badge: func(c *dashboard.Ctx) string {
 		th, r := c.Theme(), c.State().Snap.Diag.Report
-		if n := len(r.ActiveStreams) + len(r.ActiveOptimizations); n > 0 {
+		if n := len(r.ActiveStreams); n > 0 {
 			return th.Green.Render(fmt.Sprintf("%s %d In-Flight", th.G.Bullet, n))
 		}
 		return th.Muted.Render(th.G.Bullet + " Idle (0 Active)")
@@ -40,15 +40,6 @@ var diagnosticsStreamsSubview = dashboard.View{
 				th.White.Render(text.Trunc(path.Base(st.Path), inner-2)),
 				panel.Row(th, "  Path", th.Muted.Render(text.Trunc(st.Path, max(inner-14, 8)))),
 				panel.Row(th, "  Client", fmt.Sprintf("%s %s %s %s %s", st.ClientIP, sep, st.Quality, sep, st.Duration)))
-		}
-		lines = append(lines, "", th.Key.Render(fmt.Sprintf("OPTIMIZATIONS / TRANSCODES (%d in flight)", len(r.ActiveOptimizations))))
-		if len(r.ActiveOptimizations) == 0 {
-			lines = append(lines, th.Muted.Render("none"))
-		}
-		for _, j := range r.ActiveOptimizations {
-			lines = append(lines,
-				th.White.Render(text.Trunc(j.DestFilename, inner-2)),
-				panel.Row(th, "  Progress", fmt.Sprintf("%s %.0f%% %s %s %s ETA %ds", j.Status, j.Progress, sep, j.Speed, sep, j.ETASeconds)))
 		}
 		return append(lines, "", th.Key.Render("BACKGROUND WORKERS"),
 			panel.Row(th, "Trash", fmt.Sprintf("Auto-cleaner active %s %s", sep,

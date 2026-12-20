@@ -259,9 +259,6 @@ func runTrayMode(cfg *config.Config) {
 				}
 			}
 		},
-		LogWarn: func(format string, args ...any) {
-			diag.LogWarn("TRAY", format, args...)
-		},
 		LogDebug: func(format string, args ...any) {
 			if diag.IsVerboseDebug() {
 				diag.LogDebug("TRAY", format, args...)
