@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { marked } from 'marked'
 import { sanitizeMarkdownHtml } from '@/dom/sanitize'
-import { api } from '../../api/client'
+import { useFileStore } from '../../stores/files'
 import type { FileItem } from '../../types'
 import { FileText, Edit2, Code, Eye, Download, X } from 'lucide-vue-next'
 
@@ -16,20 +16,31 @@ const emit = defineEmits<{
   (e: 'edit'): void
 }>()
 
+const fileStore = useFileStore()
 const rawContent = ref('')
 const isLoading = ref(true)
 const viewMode = ref<'rendered' | 'raw'>('rendered')
 const error = ref<string | null>(null)
+let controller: AbortController | null = null
 
 onMounted(async () => {
+  controller = new AbortController()
   try {
-    const res = await api.getContent(props.item.path)
+    const res = await fileStore.getContent(props.item.path, controller.signal)
+    if (controller.signal.aborted) return
     rawContent.value = res.content || ''
   } catch (err) {
+    if (controller.signal.aborted) return
     error.value = errorMessage(err, 'Failed to load markdown content')
   } finally {
-    isLoading.value = false
+    if (!controller.signal.aborted) {
+      isLoading.value = false
+    }
   }
+})
+
+onBeforeUnmount(() => {
+  controller?.abort()
 })
 
 // Markdown comes from user files: always sanitise the generated HTML so a
@@ -87,7 +98,7 @@ const renderedHtml = computed(() => {
         </button>
 
         <a
-          :href="api.getRawUrl(item.path)"
+          :href="fileStore.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download Markdown"

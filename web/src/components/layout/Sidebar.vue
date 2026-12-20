@@ -34,10 +34,9 @@ const copiedTs = ref(false)
 const isHidden = computed(() => layoutStore.isMobile && !layoutStore.isMobileSidebarOpen)
 
 // Storage stats walk the whole vault on the server, so refresh them slowly
-// and only while the tab is visible; actions refresh them explicitly.
-let statsTimer: ReturnType<typeof setInterval> | null = null
+// via the system store and on tab focus; actions refresh them explicitly.
 function refreshIfVisible() {
-  if (!document.hidden) systemStore.fetchStats()
+  if (!document.hidden) void systemStore.fetchStats()
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -45,14 +44,14 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
-  statsTimer = setInterval(refreshIfVisible, 60000)
+  systemStore.startPolling(60000)
   document.addEventListener('visibilitychange', refreshIfVisible)
   window.addEventListener('keydown', onKeydown)
   await systemStore.init()
 })
 
 onUnmounted(() => {
-  if (statsTimer) clearInterval(statsTimer)
+  systemStore.stopPolling()
   document.removeEventListener('visibilitychange', refreshIfVisible)
   window.removeEventListener('keydown', onKeydown)
 })
@@ -137,7 +136,7 @@ async function copyTailscaleUrl() {
               <h1 class="text-base font-bold tracking-tight text-white flex items-center gap-1.5">
                 CloudVault
                 <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-primary-950 text-primary-300 border border-primary-800/60">
-                  v2.0
+                  {{ systemStore.serverVersion ? `v${systemStore.serverVersion.replace(/^v/, '')}` : 'v2.0' }}
                 </span>
               </h1>
               <p class="text-[11px] text-slate-400">Private Cloud & Stream</p>

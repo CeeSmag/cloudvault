@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import BaseDialog from '../common/BaseDialog.vue'
-import { ref, onMounted } from 'vue'
-import { api } from '../../api/client'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { useFileStore } from '../../stores/files'
 import type { FileItem, FileProperties } from '../../types'
 import { formatBytes, formatDate } from '../../utils'
 import { copyText } from '../../utils/clipboard'
@@ -17,13 +17,17 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const fileStore = useFileStore()
 const properties = ref<FileProperties | null>(null)
 const copied = ref(false)
+let controller: AbortController | null = null
 
 onMounted(async () => {
+  controller = new AbortController()
   try {
-    properties.value = await api.getProperties(props.item.path)
+    properties.value = await fileStore.getProperties(props.item.path, controller.signal)
   } catch {
+    if (controller.signal.aborted) return
     // Fallback to basic file item info
     properties.value = {
       name: props.item.name,
@@ -36,6 +40,10 @@ onMounted(async () => {
       permissions: props.item.permissions
     }
   }
+})
+
+onBeforeUnmount(() => {
+  controller?.abort()
 })
 
 async function copySha() {

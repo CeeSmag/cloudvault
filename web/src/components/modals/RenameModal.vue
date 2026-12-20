@@ -3,7 +3,6 @@ import BaseDialog from '../common/BaseDialog.vue'
 import { errorMessage, validateItemName } from '@/utils'
 import { useToastStore } from '../../stores/toast'
 import { ref, onMounted, nextTick, useId } from 'vue'
-import { api } from '../../api/client'
 import { useFileStore } from '../../stores/files'
 import type { FileItem } from '../../types'
 import { Edit2, X } from 'lucide-vue-next'
@@ -57,7 +56,7 @@ async function submit() {
   isSubmitting.value = true
   error.value = null
   try {
-    await api.renameItem(props.item.path, trimmed)
+    await fileStore.renameItem(props.item, trimmed)
     await fileStore.refresh()
     toast.success(`Renamed to “${trimmed}”`)
     emit('renamed', trimmed)
@@ -83,8 +82,9 @@ async function submit() {
         </div>
         <button
           @click="emit('close')"
+          :disabled="isSubmitting"
           aria-label="Close"
-          class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
+          class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors disabled:opacity-40"
         >
           <X :size="16" />
         </button>
@@ -110,8 +110,9 @@ async function submit() {
         <div class="flex items-center justify-end gap-2 pt-2">
           <button
             type="button"
+            :disabled="isSubmitting"
             @click="emit('close')"
-            class="min-h-[44px] px-4 py-2 text-sm font-medium text-slate-300 hover:text-white hover:bg-vault-800 rounded-xl transition-colors"
+            class="min-h-[44px] px-4 py-2 text-sm font-medium text-slate-300 hover:text-white hover:bg-vault-800 rounded-xl transition-colors disabled:opacity-40"
           >
             Cancel
           </button>

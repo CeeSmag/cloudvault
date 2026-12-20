@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { api } from '@/api/client'
 import { ref, computed } from 'vue'
 import type { FileItem } from '../../types'
-import { useFileStore } from '../../stores/files'
-import { useLayoutStore } from '../../stores/layout'
-import { formatBytes, getFileCategory, isPreviewable } from '../../utils'
-import { createActivator, createDoubleTapDetector } from '../../utils/tap'
+import { formatBytes, getFileCategory } from '../../utils'
+import { useFileItemInteraction } from '../../composables/useFileItemInteraction'
 import FileIcon from '../common/FileIcon.vue'
 import { MoreVertical, Play } from 'lucide-vue-next'
 
@@ -20,8 +17,6 @@ const emit = defineEmits<{
   (e: 'context-menu', event: MouseEvent, item: FileItem): void
 }>()
 
-const fileStore = useFileStore()
-const layoutStore = useLayoutStore()
 const thumbError = ref(false)
 
 const category = computed(() => getFileCategory(props.item))
@@ -29,63 +24,15 @@ const category = computed(() => getFileCategory(props.item))
 // page, audio cover art); anything without one falls back to the icon.
 const hasThumb = computed(() => ['image', 'video', 'pdf', 'audio'].includes(category.value))
 
-const isDoubleActivation = createDoubleTapDetector()
-
-// One gesture opens the item once, however many events it produces.
-const handleOpen = createActivator(() => {
-  if (props.item.is_dir) {
-    emit('navigate', props.item)
-  } else if (isPreviewable(props.item)) {
-    emit('preview', props.item)
-  } else {
-    // Non-previewable file: direct download on double-click
-    const a = document.createElement('a')
-    a.href = api.getRawUrl(props.item.path)
-    a.download = props.item.name
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-  }
+const {
+  fileStore,
+  handleOpen,
+  handleItemClick: handleCardClick,
+  handleDoubleClick
+} = useFileItemInteraction(() => props.item, {
+  onNavigate: (item) => emit('navigate', item),
+  onPreview: (item) => emit('preview', item)
 })
-
-function handleCardClick(e: MouseEvent) {
-  // If user tapped checkbox or more-menu, do not handle card click
-  if ((e.target as HTMLElement).closest('.stop-propagation')) {
-    return
-  }
-
-  // 1. If at least one file is already checked/selected (multi-select mode):
-  // "if one file is checked by touching the box the rest of the files/folders can be checked as well but anywhere on there borders."
-  if (fileStore.selectedCount > 0) {
-    fileStore.toggleSelect(props.item.path, e)
-    return
-  }
-
-  // 2. No files are checked yet (selectedCount === 0):
-  // "selecting a file/folder make it only happen when touching the [check box]"
-  // Touching anywhere on the border/card does NOT select the file.
-
-  // 3. Double touch on mobile to open:
-  // "1- on mobile phones to open a file or folder make it double touch."
-  if (isDoubleActivation(e)) {
-    handleOpen(e.timeStamp)
-    return
-  }
-
-  // On desktop PC, if user holds Ctrl, Cmd or Shift, allow keyboard multi-selection
-  if (!layoutStore.isMobile && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-    fileStore.toggleSelect(props.item.path, e)
-  }
-}
-
-function handleDoubleClick(e: MouseEvent) {
-  // Double-click opening on desktop (only when not in batch selection mode).
-  // The click handler above may already have opened it for this gesture;
-  // handleOpen drops the repeat.
-  if (fileStore.selectedCount === 0) {
-    handleOpen(e.timeStamp)
-  }
-}
 </script>
 
 <template>
@@ -128,7 +75,7 @@ function handleDoubleClick(e: MouseEvent) {
     <div class="relative h-28 sm:h-32 w-full rounded-xl bg-vault-950/60 flex items-center justify-center overflow-hidden mb-2 border border-vault-850/50">
       <template v-if="hasThumb && !thumbError">
         <img
-          :src="api.getThumbnailUrl(item.path)"
+          :src="fileStore.getThumbnailUrl(item.path)"
           :alt="item.name"
           @error="thumbError = true"
           loading="lazy"

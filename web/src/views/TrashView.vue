@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, onMounted } from 'vue'
-import { api } from '../api/client'
-import { useSystemStore } from '../stores/system'
+import { ref, onMounted, computed } from 'vue'
+import { useTrashStore } from '../stores/trash'
 import { useLayoutStore } from '../stores/layout'
+import { useVirtualWindow } from '../composables/useVirtualWindow'
 import type { TrashItem } from '../types'
 import { formatBytes, formatDate } from '../utils'
 import ConfirmModal from '../components/modals/ConfirmModal.vue'
@@ -22,11 +22,18 @@ import {
   AlertTriangle
 } from 'lucide-vue-next'
 
-const systemStore = useSystemStore()
+const trashStore = useTrashStore()
 const layoutStore = useLayoutStore()
-const items = ref<TrashItem[]>([])
-const isLoading = ref(true)
-const error = ref<string | null>(null)
+const items = computed(() => trashStore.items)
+const isLoading = computed(() => trashStore.isLoading)
+const error = computed(() => trashStore.error)
+const mainEl = ref<HTMLElement | null>(null)
+
+const { visibleItems: visibleTrashItems, topPadding, bottomPadding } = useVirtualWindow(
+  () => trashStore.items,
+  mainEl,
+  { threshold: 150, rowHeight: 56, overscan: 10 }
+)
 
 const showEmptyModal = ref(false)
 const itemToDelete = ref<TrashItem | null>(null)
@@ -40,25 +47,19 @@ onMounted(async () => {
 })
 
 async function loadTrash() {
-  isLoading.value = true
-  error.value = null
-  try {
-    items.value = await api.listTrash()
-  } catch (err) {
-    error.value = errorMessage(err, 'Failed to load trash items')
-  } finally {
-    isLoading.value = false
-  }
+  await trashStore.loadTrash()
 }
 
 async function restore(item: TrashItem) {
   if (busyId.value) return
   busyId.value = item.id
   try {
-    await api.restoreTrash(item.id)
-    toast.success(`Restored “${item.name}” to ${item.original_path.replace(/\/[^/]*$/, '') || '/'}`)
-    await loadTrash()
-    await systemStore.fetchStats()
+    const res = await trashStore.restoreItem(item)
+    if (res.renamed && res.restored_path) {
+      toast.success(`Restored “${item.name}” as ${res.restored_path}`)
+    } else {
+      toast.success(`Restored “${item.name}” to ${item.original_path.replace(/\/[^/]*$/, '') || '/'}`)
+    }
   } catch (err) {
     toast.error(errorMessage(err, `Couldn't restore “${item.name}”. A file with the same name may already exist there.`))
   } finally {
@@ -71,11 +72,9 @@ async function deletePermanently() {
   if (!item || busyId.value) return
   busyId.value = item.id
   try {
-    await api.deleteTrashPermanently(item.id)
+    await trashStore.deletePermanently(item)
     toast.success(`Deleted “${item.name}” permanently`)
     itemToDelete.value = null
-    await loadTrash()
-    await systemStore.fetchStats()
   } catch (err) {
     toast.error(errorMessage(err, `Couldn't delete “${item.name}”.`))
   } finally {
@@ -87,12 +86,9 @@ async function emptyTrash() {
   if (isEmptying.value) return
   isEmptying.value = true
   try {
-    const n = items.value.length
-    await api.emptyTrash()
+    const n = await trashStore.emptyTrash()
     showEmptyModal.value = false
     toast.success(`Emptied the trash (${n} item${n === 1 ? '' : 's'})`)
-    await loadTrash()
-    await systemStore.fetchStats()
   } catch (err) {
     toast.error(errorMessage(err, "Couldn't empty the trash."))
   } finally {
@@ -161,7 +157,7 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
     </header>
 
     <!-- Main Table / List -->
-    <main id="main-content" tabindex="-1" aria-label="Trash" class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12 focus:outline-hidden">
+    <main ref="mainEl" id="main-content" tabindex="-1" aria-label="Trash" class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-12 focus:outline-hidden">
       <!-- Loading -->
       <div v-if="isLoading && items.length === 0" role="status" aria-label="Loading trash" class="bg-vault-900/60 border border-vault-800/80 rounded-2xl overflow-hidden">
         <div v-for="n in 4" :key="n" class="flex items-center gap-3 px-4 py-3.5 border-b border-vault-850/50 last:border-0">
@@ -213,8 +209,11 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
             </tr>
           </thead>
           <tbody class="divide-y divide-vault-850/50">
+            <tr v-if="topPadding > 0" aria-hidden="true">
+              <td colspan="6" :style="{ height: `${topPadding}px`, padding: 0, border: 0 }"></td>
+            </tr>
             <tr
-              v-for="item in items"
+              v-for="item in visibleTrashItems"
               :key="item.id"
               class="hover:bg-vault-850/40 transition-colors"
             >
@@ -291,6 +290,9 @@ function calculateDaysLeft(expiresAt: number, deletedAt: number): number {
                   </button>
                 </div>
               </td>
+            </tr>
+            <tr v-if="bottomPadding > 0" aria-hidden="true">
+              <td colspan="6" :style="{ height: `${bottomPadding}px`, padding: 0, border: 0 }"></td>
             </tr>
           </tbody>
         </table>

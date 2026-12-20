@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, ref, watch, nextTick } from 'vue'
+import { onUnmounted, computed, ref, watch, nextTick } from 'vue'
 import type { FileItem } from '../../types'
 import { isPreviewable } from '../../utils'
 import {
@@ -97,16 +97,35 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
 }
 
-onMounted(() => {
+let listenersAttached = false
+
+function attachListeners() {
+  if (listenersAttached) return
+  listenersAttached = true
   window.addEventListener('click', handleDocumentClick)
   window.addEventListener('keydown', handleKeyDown)
   window.addEventListener('scroll', handleScroll, true)
-})
+}
 
-onUnmounted(() => {
+function detachListeners() {
+  if (!listenersAttached) return
+  listenersAttached = false
   window.removeEventListener('click', handleDocumentClick)
   window.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('scroll', handleScroll, true)
+}
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) attachListeners()
+    else detachListeners()
+  },
+  { immediate: true }
+)
+
+onUnmounted(() => {
+  detachListeners()
 })
 </script>
 

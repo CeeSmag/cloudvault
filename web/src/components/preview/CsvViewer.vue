@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
-import { ref, onMounted, computed } from 'vue'
-import { api } from '../../api/client'
+import { parseCsvText } from '@/utils/csv'
+import { ref, shallowRef, onMounted, onBeforeUnmount, computed } from 'vue'
+import { useFileStore } from '../../stores/files'
+import { useVirtualWindow } from '../../composables/useVirtualWindow'
 import type { FileItem } from '../../types'
 import { FileSpreadsheet, Search, Download, X } from 'lucide-vue-next'
 
@@ -13,62 +15,48 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const fileStore = useFileStore()
 const isLoading = ref(true)
 const error = ref<string | null>(null)
-const headers = ref<string[]>([])
-const rows = ref<string[][]>([])
+const headers = shallowRef<string[]>([])
+const rows = shallowRef<string[][]>([])
 const filterQuery = ref('')
+const stageEl = ref<HTMLElement | null>(null)
+let controller: AbortController | null = null
 
 onMounted(async () => {
+  controller = new AbortController()
   try {
-    const res = await api.getContent(props.item.path)
-    parseCsv(res.content || '')
+    const res = await fileStore.getContent(props.item.path, controller.signal)
+    if (controller.signal.aborted) return
+    const parsed = parseCsvText(res.content || '')
+    headers.value = parsed.headers
+    rows.value = parsed.rows
   } catch (err) {
+    if (controller.signal.aborted) return
     error.value = errorMessage(err, 'Failed to load CSV file')
   } finally {
-    isLoading.value = false
+    if (!controller.signal.aborted) {
+      isLoading.value = false
+    }
   }
 })
 
-function parseCsv(text: string) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
-  if (lines.length === 0) return
-
-  // Detect delimiter: comma vs tab vs semicolon
-  const firstLine = lines[0]
-  let delimiter = ','
-  if (firstLine.includes('\t')) delimiter = '\t'
-  else if (firstLine.includes(';') && !firstLine.includes(',')) delimiter = ';'
-
-  // Helper for simple quoted CSV parsing
-  const parseLine = (line: string): string[] => {
-    const pattern = new RegExp(
-      '(\\s*' +
-        (delimiter === '\t' ? '\\t' : delimiter) +
-        '|\\r?\\n|\\r|^)' +
-        '(?:"([^"]*(?:""[^"]*)*)"|([^"' +
-        (delimiter === '\t' ? '\\t' : delimiter) +
-        '\\r\\n]*))',
-      'gi'
-    )
-    const row: string[] = []
-    let match: RegExpExecArray | null = null
-    while ((match = pattern.exec(line))) {
-      let val = match[2] ? match[2].replace(/""/g, '"') : match[3]
-      row.push(val !== undefined ? val.trim() : '')
-    }
-    return row.length > 0 ? row : line.split(delimiter).map((s) => s.trim())
-  }
-
-  headers.value = parseLine(lines[0])
-  rows.value = lines.slice(1).map(parseLine)
-}
+onBeforeUnmount(() => {
+  controller?.abort()
+})
 
 const filteredRows = computed(() => {
   if (!filterQuery.value.trim()) return rows.value
   const q = filterQuery.value.toLowerCase()
   return rows.value.filter((row) => row.some((cell) => cell.toLowerCase().includes(q)))
 })
+
+const { visibleItems: visibleRows, startIndex, topPadding, bottomPadding } = useVirtualWindow(
+  () => filteredRows.value,
+  stageEl,
+  { threshold: 200, rowHeight: 30, overscan: 15 }
+)
 </script>
 
 <template>
@@ -98,7 +86,7 @@ const filteredRows = computed(() => {
         </div>
 
         <a
-          :href="api.getRawUrl(item.path)"
+          :href="fileStore.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download CSV"
@@ -117,7 +105,7 @@ const filteredRows = computed(() => {
     </div>
 
     <!-- Table Stage -->
-    <div class="flex-1 overflow-auto p-4 select-text">
+    <div ref="stageEl" class="flex-1 overflow-auto p-4 select-text">
       <div v-if="isLoading" class="text-slate-400 text-sm py-12 text-center">
         Loading spreadsheet...
       </div>
@@ -138,21 +126,27 @@ const filteredRows = computed(() => {
           </tr>
         </thead>
         <tbody class="divide-y divide-vault-850/60 font-mono">
+          <tr v-if="topPadding > 0" aria-hidden="true">
+            <td :colspan="headers.length + 1" :style="{ height: `${topPadding}px`, padding: 0, border: 0 }"></td>
+          </tr>
           <tr
-            v-for="(row, rIdx) in filteredRows"
-            :key="rIdx"
+            v-for="(row, rIdx) in visibleRows"
+            :key="startIndex + rIdx"
             class="hover:bg-vault-900/60 transition-colors"
           >
             <td class="px-3 py-1.5 text-slate-500 text-center border-r border-vault-850/60 text-[10px]">
-              {{ rIdx + 1 }}
+              {{ startIndex + rIdx + 1 }}
             </td>
             <td
-              v-for="(cell, cIdx) in headers"
+              v-for="(_header, cIdx) in headers"
               :key="cIdx"
               class="px-4 py-1.5 text-slate-300 border-r border-vault-850/60 whitespace-nowrap"
             >
               {{ row[cIdx] !== undefined ? row[cIdx] : '' }}
             </td>
+          </tr>
+          <tr v-if="bottomPadding > 0" aria-hidden="true">
+            <td :colspan="headers.length + 1" :style="{ height: `${bottomPadding}px`, padding: 0, border: 0 }"></td>
           </tr>
         </tbody>
       </table>

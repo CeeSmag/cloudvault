@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { api } from '@/api/client'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import type { FileItem } from '../../types'
 import { useFileStore } from '../../stores/files'
@@ -279,7 +278,7 @@ onUnmounted(() => {
         </button>
 
         <a
-          :href="api.getRawUrl(item.path)"
+          :href="fileStore.getRawUrl(item.path)"
           :download="item.name"
           class="p-1.5 sm:p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download Image"
@@ -314,7 +313,7 @@ onUnmounted(() => {
 
       <!-- Image Element -->
       <img
-        :src="api.getRawUrl(item.path)"
+        :src="fileStore.getRawUrl(item.path)"
         :alt="item.name"
         draggable="false"
         class="max-h-[85dvh] max-w-full object-contain select-none shadow-2xl"

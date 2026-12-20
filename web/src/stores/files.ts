@@ -237,23 +237,17 @@ export const useFileStore = defineStore('files', () => {
 
   // Domain mutations routed through store so components never import api/client
   async function createFolder(name: string, parentPath: string = currentPath.value) {
-    const res = await api.createFolder(parentPath, name)
-    await refresh()
-    return res
+    return api.createFolder(parentPath, name)
   }
 
   async function createFile(name: string, parentPath: string = currentPath.value) {
-    const res = await api.createFile(parentPath, name)
-    await refresh()
-    return res
+    return api.createFile(parentPath, name)
   }
 
   async function renameItem(item: FileItem, newName: string) {
-    const res = item.etag
-      ? await api.renameItem(item.path, newName, item.etag)
-      : await api.renameItem(item.path, newName)
-    await refresh()
-    return res
+    return item.etag
+      ? api.renameItem(item.path, newName, item.etag)
+      : api.renameItem(item.path, newName)
   }
 
   async function getProperties(path: string, signal?: AbortSignal): Promise<FileProperties> {

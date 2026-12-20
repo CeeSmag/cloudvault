@@ -7,6 +7,7 @@ import { useUploadStore } from '../stores/upload'
 import { useToastStore } from '../stores/toast'
 import { useFileDropZone } from '../composables/useFileDropZone'
 import { useExplorerShortcuts } from '../composables/useExplorerShortcuts'
+import { useVirtualWindow } from '../composables/useVirtualWindow'
 import type { FileItem } from '../types'
 import Navbar from '../components/layout/Navbar.vue'
 import FileListItem from '../components/files/FileListItem.vue'
@@ -36,6 +37,37 @@ const fileStore = useFileStore()
 const route = useRoute()
 const uploadStore = useUploadStore()
 const toast = useToastStore()
+const mainEl = ref<HTMLElement | null>(null)
+
+const {
+  visibleItems: visibleListItems,
+  topPadding: listTopPadding,
+  bottomPadding: listBottomPadding
+} = useVirtualWindow(() => fileStore.sortedItems, mainEl, {
+  threshold: 150,
+  rowHeight: 52,
+  overscan: 12
+})
+
+const gridColumns = computed(() => {
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1280
+  if (w >= 1280) return 6
+  if (w >= 1024) return 5
+  if (w >= 768) return 4
+  if (w >= 640) return 3
+  return 2
+})
+
+const {
+  visibleItems: visibleGridItems,
+  topPadding: gridTopPadding,
+  bottomPadding: gridBottomPadding
+} = useVirtualWindow(() => fileStore.sortedItems, mainEl, {
+  threshold: 150,
+  rowHeight: 204,
+  columns: gridColumns,
+  overscan: 4
+})
 
 // The upload window sits over the bottom of a phone screen,
 // so the list gets enough room below to scroll clear of it.
@@ -234,7 +266,7 @@ async function handleDeleteConfirm() {
         toast.success(`Moved ${moved} item${moved === 1 ? '' : 's'} to the trash`)
       }
     } else {
-      await fileStore.deleteItem(item.path)
+      await fileStore.deleteItem(item.path, item.etag)
       toast.success(`Moved “${item.name}” to the trash`)
     }
     deletingItem.value = null
@@ -293,6 +325,7 @@ async function handleDeleteConfirm() {
 
     <!-- Main Content Area -->
     <main
+      ref="mainEl"
       id="main-content"
       tabindex="-1"
       aria-label="Files"
@@ -432,8 +465,11 @@ async function handleDeleteConfirm() {
             </tr>
           </thead>
           <tbody class="divide-y divide-vault-850/50">
+            <tr v-if="listTopPadding > 0" aria-hidden="true">
+              <td colspan="7" :style="{ height: `${listTopPadding}px`, padding: 0, border: 0 }"></td>
+            </tr>
             <FileListItem
-              v-for="item in fileStore.sortedItems"
+              v-for="item in visibleListItems"
               :key="item.path"
               :item="item"
               :is-selected="fileStore.selectedPaths.has(item.path)"
@@ -443,6 +479,9 @@ async function handleDeleteConfirm() {
               @rename="renamingItem = $event"
               @delete="deletingItem = $event"
             />
+            <tr v-if="listBottomPadding > 0" aria-hidden="true">
+              <td colspan="7" :style="{ height: `${listBottomPadding}px`, padding: 0, border: 0 }"></td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -450,10 +489,11 @@ async function handleDeleteConfirm() {
       <!-- Mosaic / Grid Gallery View Mode -->
       <div
         v-else
+        :style="gridTopPadding || gridBottomPadding ? { paddingTop: `${gridTopPadding}px`, paddingBottom: `${gridBottomPadding}px` } : undefined"
         class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5"
       >
         <FileGridCard
-          v-for="item in fileStore.sortedItems"
+          v-for="item in visibleGridItems"
           :key="item.path"
           :item="item"
           :is-selected="fileStore.selectedPaths.has(item.path)"

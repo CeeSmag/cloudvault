@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { api } from '@/api/client'
 import type { FileItem } from '../../types'
-import { useFileStore } from '../../stores/files'
-import { useLayoutStore } from '../../stores/layout'
-import { formatBytes, formatDate, isPreviewable } from '../../utils'
-import { createActivator, createDoubleTapDetector } from '../../utils/tap'
+import { formatBytes, formatDate } from '../../utils'
+import { useFileItemInteraction } from '../../composables/useFileItemInteraction'
 import FileIcon from '../common/FileIcon.vue'
 import {
   Download,
@@ -26,83 +23,19 @@ const emit = defineEmits<{
   (e: 'delete', item: FileItem): void
 }>()
 
-const fileStore = useFileStore()
-const layoutStore = useLayoutStore()
-
-const isDoubleActivation = createDoubleTapDetector()
-
-// One gesture opens the item once, however many events it produces.
-const handleOpen = createActivator(() => {
-  if (props.item.is_dir) {
-    emit('navigate', props.item)
-  } else if (isPreviewable(props.item)) {
-    emit('preview', props.item)
-  } else {
-    // Non-previewable file: direct download on double-click
-    const a = document.createElement('a')
-    a.href = api.getRawUrl(props.item.path)
-    a.download = props.item.name
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-  }
+const {
+  fileStore,
+  handleOpen,
+  handleItemClick: handleRowClick,
+  handleDoubleClick
+} = useFileItemInteraction(() => props.item, {
+  onNavigate: (item) => emit('navigate', item),
+  onPreview: (item) => emit('preview', item)
 })
-
-function handleRowClick(e: MouseEvent) {
-  // If user tapped checkbox or action button, do not handle row click
-  if ((e.target as HTMLElement).closest('.stop-propagation')) {
-    return
-  }
-
-  // 1. If at least one file is already checked/selected (multi-select mode):
-  // "if one file is checked by touching the box the rest of the files/folders can be checked as well but anywhere on there borders."
-  if (fileStore.selectedCount > 0) {
-    fileStore.toggleSelect(props.item.path, e)
-    return
-  }
-
-  // 2. No files are checked yet (selectedCount === 0):
-  // "selecting a file/folder make it only happen when touching the [check box]"
-  // Touching anywhere on the border/card does NOT select the file.
-
-  // 3. Double touch on mobile to open:
-  // "1- on mobile phones to open a file or folder make it double touch."
-  if (isDoubleActivation(e)) {
-    handleOpen(e.timeStamp)
-    return
-  }
-
-  // On desktop PC, if user holds Ctrl, Cmd or Shift, allow keyboard multi-selection
-  if (!layoutStore.isMobile && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-    fileStore.toggleSelect(props.item.path, e)
-  }
-}
-
-function handleDoubleClick(e: MouseEvent) {
-  // Double-click opening on desktop (only when not in batch selection mode).
-  // The click handler above may already have opened it for this gesture;
-  // handleOpen drops the repeat.
-  if (fileStore.selectedCount === 0) {
-    handleOpen(e.timeStamp)
-  }
-}
 
 function handleDownload(e: MouseEvent) {
   e.stopPropagation()
-  if (props.item.is_dir) {
-    const a = document.createElement('a')
-    a.href = api.getArchiveDownloadUrl([props.item.path])
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-  } else {
-    const a = document.createElement('a')
-    a.href = api.getRawUrl(props.item.path)
-    a.download = props.item.name
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-  }
+  fileStore.downloadItem(props.item)
 }
 
 function openMenu(e: MouseEvent) {

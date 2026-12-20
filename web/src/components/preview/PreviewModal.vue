@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { api } from '@/api/client'
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
+import { useFileStore } from '../../stores/files'
 import type { FileItem } from '../../types'
 import { getFileCategory } from '../../utils'
+
+const fileStore = useFileStore()
 
 // Lazy-load every preview viewer so opening the explorer or one file type
 // never downloads parsers (PDF.js, marked/DOMPurify, HLS.js) for other formats.
@@ -127,7 +129,7 @@ function handleChangeItem(newItem: FileItem) {
         </p>
         <div class="flex items-center justify-center gap-3">
           <a
-            :href="api.getRawUrl(activeItem.path)"
+            :href="fileStore.getRawUrl(activeItem.path)"
             :download="activeItem.name"
             class="px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-medium transition-colors shadow-md"
           >

@@ -17,13 +17,36 @@ import {
 const uploadStore = useUploadStore()
 const isExpanded = ref(true)
 
-// Big folder uploads can queue thousands of files; render only the most
-// relevant rows (active and failed first) to keep the page responsive.
+// Big folder uploads can queue thousands of files; collect at most MAX_ROWS in
+// priority order in O(N) without copying or sorting the whole queue.
 const MAX_ROWS = 100
-const order: Record<string, number> = { uploading: 0, failed: 1, pending: 2, skipped: 3, completed: 4 }
-const visibleTasks = computed(() =>
-  [...uploadStore.queue].sort((a, b) => order[a.status] - order[b.status]).slice(0, MAX_ROWS)
-)
+const STATUS_ORDER = ['uploading', 'failed', 'pending', 'skipped', 'completed'] as const
+
+const visibleTasks = computed(() => {
+  const queue = uploadStore.queue
+  if (queue.length === 0) return []
+  const buckets: Record<(typeof STATUS_ORDER)[number], typeof queue> = {
+    uploading: [],
+    failed: [],
+    pending: [],
+    skipped: [],
+    completed: []
+  }
+  for (const t of queue) {
+    const bucket = buckets[t.status]
+    if (bucket && bucket.length < MAX_ROWS) {
+      bucket.push(t)
+    }
+  }
+  const result: typeof queue = []
+  for (const status of STATUS_ORDER) {
+    for (const t of buckets[status]) {
+      result.push(t)
+      if (result.length >= MAX_ROWS) return result
+    }
+  }
+  return result
+})
 const hiddenCount = computed(() => Math.max(0, uploadStore.queue.length - MAX_ROWS))
 
 const hasWork = computed(() => uploadStore.pendingCount > 0)

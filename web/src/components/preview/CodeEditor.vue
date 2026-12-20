@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { errorMessage } from '@/utils'
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
-import { api } from '../../api/client'
+import { useFileStore } from '../../stores/files'
 import type { FileItem } from '../../types'
 import ConfirmModal from '../modals/ConfirmModal.vue'
 import { FileCode, Save, Download, X, WrapText, Check } from 'lucide-vue-next'
@@ -15,6 +15,7 @@ const emit = defineEmits<{
   (e: 'saved'): void
 }>()
 
+const fileStore = useFileStore()
 const content = ref('')
 const initialContent = ref('')
 const isLoading = ref(true)
@@ -27,17 +28,19 @@ const isDirty = computed(() => content.value !== initialContent.value)
 const showDiscardConfirm = ref(false)
 
 let unmounted = false
+let loadController: AbortController | null = null
 let savedTimer: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
   window.addEventListener('keydown', handleKeyShortcut)
+  loadController = new AbortController()
   try {
-    const res = await api.getContent(props.item.path)
+    const res = await fileStore.getContent(props.item.path, loadController.signal)
     if (unmounted) return
     content.value = res.content || ''
     initialContent.value = content.value
   } catch (err) {
-    if (unmounted) return
+    if (unmounted || loadController.signal.aborted) return
     error.value = errorMessage(err, 'Failed to load file content')
   } finally {
     if (!unmounted) {
@@ -50,6 +53,7 @@ onMounted(async () => {
 // a file nobody had open any more.
 onBeforeUnmount(() => {
   unmounted = true
+  loadController?.abort()
   window.removeEventListener('keydown', handleKeyShortcut)
   if (savedTimer) {
     clearTimeout(savedTimer)
@@ -79,7 +83,7 @@ async function save() {
   error.value = null
   const snapshot = content.value
   try {
-    await api.saveContent(props.item.path, snapshot)
+    await fileStore.saveContent(props.item.path, snapshot, props.item.etag)
     initialContent.value = snapshot
     savedSuccess.value = true
     emit('saved')
@@ -145,7 +149,7 @@ const lineCount = computed(() => {
         </button>
 
         <a
-          :href="api.getRawUrl(item.path)"
+          :href="fileStore.getRawUrl(item.path)"
           :download="item.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download File"

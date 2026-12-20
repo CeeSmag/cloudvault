@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { FileItem } from '../../types'
-import { api } from '../../api/client'
+import { useFileStore } from '../../stores/files'
 import { formatBytes } from '../../utils'
 import { useVideoPlayback, subtitleLabel, type StreamMode } from '../../composables/useVideoPlayback'
 import {
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const fileStore = useFileStore()
 const videoRef = ref<HTMLVideoElement | null>(null)
 const isModeDropdownOpen = ref(false)
 
@@ -170,7 +171,7 @@ async function setMode(mode: StreamMode) {
 
         <!-- Download Original -->
         <a
-          :href="api.getRawUrl(activeItem.path)"
+          :href="fileStore.getRawUrl(activeItem.path)"
           :download="activeItem.name"
           class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-vault-800 transition-colors"
           title="Download Video File"
@@ -253,7 +254,7 @@ async function setMode(mode: StreamMode) {
             </button>
 
             <a
-              :href="api.getRawUrl(activeItem.path)"
+              :href="fileStore.getRawUrl(activeItem.path)"
               :download="activeItem.name"
               class="w-full px-4 py-2 bg-vault-800 hover:bg-vault-700 text-slate-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
             >
@@ -288,7 +289,7 @@ async function setMode(mode: StreamMode) {
           kind="subtitles"
           :label="subtitleLabel(sub)"
           :srclang="sub.language || 'en'"
-          :src="api.getVideoSubtitleUrl(activeItem.path, sub.index)"
+          :src="fileStore.getVideoSubtitleUrl(activeItem.path, sub.index)"
           :default="idx === 0"
         />
         Your browser does not support HTML5 video playback.

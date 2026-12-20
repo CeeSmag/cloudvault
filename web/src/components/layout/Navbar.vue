@@ -42,7 +42,13 @@ watch(
   { immediate: true }
 )
 
-const searchInput = ref<string>('')
+const searchInput = ref<string>(fileStore.searchQuery)
+watch(
+  () => fileStore.searchQuery,
+  (val) => {
+    if (val !== searchInput.value) searchInput.value = val
+  }
+)
 const isMobileSearchOpen = ref<boolean>(false)
 const mobileSearchEl = ref<HTMLInputElement | null>(null)
 const isMobileMenuOpen = ref<boolean>(false)
@@ -60,6 +66,8 @@ const sortOptions: { label: string; key: SortKey; order: SortOrder }[] = [
   { label: 'Modified Date (Oldest first)', key: 'modified_at', order: 'asc' },
   { label: 'File Size (Largest first)', key: 'size', order: 'desc' },
   { label: 'File Size (Smallest first)', key: 'size', order: 'asc' },
+  { label: 'Type (A to Z)', key: 'type', order: 'asc' },
+  { label: 'Type (Z to A)', key: 'type', order: 'desc' }
 ]
 
 const currentSortLabel = computed(() => {

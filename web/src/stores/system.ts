@@ -36,7 +36,9 @@ export const useSystemStore = defineStore('system', () => {
   function startPolling(intervalMs: number = DEFAULT_POLL_INTERVAL_MS) {
     if (pollTimer !== null) return
     pollTimer = setInterval(() => {
-      void fetchStats()
+      if (typeof document === 'undefined' || !document.hidden) {
+        void fetchStats()
+      }
     }, intervalMs)
   }
 
