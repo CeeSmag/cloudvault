@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, onScopeDispose } from 'vue'
+
+const MOBILE_QUERY = '(max-width: 767px)'
 
 export const useLayoutStore = defineStore('layout', () => {
   const isMobileSidebarOpen = ref<boolean>(false)
@@ -13,17 +15,26 @@ export const useLayoutStore = defineStore('layout', () => {
     isMobileSidebarOpen.value = false
   }
 
-  function handleResize() {
-    isMobile.value = window.innerWidth < 768
-    if (!isMobile.value) {
+  function applyMobile(mobile: boolean) {
+    isMobile.value = mobile
+    if (!mobile) {
       isMobileSidebarOpen.value = false
     }
   }
 
-  // Stores live for the whole app; component lifecycle hooks never run here,
-  // so the listener is registered directly (it previously never was, and
-  // isMobile stayed at its page-load value after resizing or rotating).
-  window.addEventListener('resize', handleResize)
+  // Prefer matchMedia (fires only when crossing the 768px breakpoint, zero
+  // per-pixel work during window drags). Fall back to resize in headless test
+  // environments (jsdom) where matchMedia is absent.
+  if (typeof window.matchMedia === 'function') {
+    const mql = window.matchMedia(MOBILE_QUERY)
+    const onChange = (e: MediaQueryListEvent) => applyMobile(e.matches)
+    mql.addEventListener('change', onChange)
+    onScopeDispose(() => mql.removeEventListener('change', onChange))
+  } else {
+    const onResize = () => applyMobile(window.innerWidth < 768)
+    window.addEventListener('resize', onResize)
+    onScopeDispose(() => window.removeEventListener('resize', onResize))
+  }
 
   return {
     isMobileSidebarOpen,

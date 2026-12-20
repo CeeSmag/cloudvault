@@ -73,7 +73,7 @@ export type SortOrder = 'asc' | 'desc'
 export interface UploadTask {
   id: string
   name: string
-  file: File
+  file?: File
   path: string
   totalBytes: number
   sentBytes: number
@@ -81,8 +81,48 @@ export interface UploadTask {
   error?: string
   progress: number // 0-100
   xhr?: { abort: () => void }
+  /** Resumable upload session ID when using chunked uploads for large files. */
+  uploadId?: string
   /** Set when the user cancelled this file (vs. a batch-mate being cancelled). */
   cancelRequested?: boolean
+}
+
+export interface BatchOp {
+  id: string
+  op: 'mkdir' | 'rename' | 'cut' | 'copy' | 'trash'
+  path?: string
+  src?: string
+  dest?: string
+  name?: string
+  overwrite?: boolean
+  permanent?: boolean
+  if_match?: string
+  key?: string
+}
+
+export interface BatchOpResult {
+  id: string
+  ok: boolean
+  status?: number
+  code?: string
+  error?: string
+  etag?: string
+  item_id?: string
+  parent_id?: string
+  item?: unknown
+  replayed?: boolean
+  skipped?: boolean
+}
+
+export interface BatchResponse {
+  results: BatchOpResult[]
+}
+
+export interface RestoreTrashResponse {
+  success: boolean
+  message: string
+  restored_path?: string
+  renamed?: boolean
 }
 
 export interface ConflictItem {

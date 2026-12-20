@@ -22,8 +22,9 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 function legacyCopy(text: string): boolean {
+  let area: HTMLTextAreaElement | null = null
   try {
-    const area = document.createElement('textarea')
+    area = document.createElement('textarea')
     area.value = text
     // Off-screen but still selectable (display:none would not be).
     area.setAttribute('readonly', '')
@@ -33,10 +34,10 @@ function legacyCopy(text: string): boolean {
     document.body.appendChild(area)
     area.select()
     area.setSelectionRange(0, text.length)
-    const ok = document.execCommand?.('copy') ?? false
-    document.body.removeChild(area)
-    return ok
+    return document.execCommand?.('copy') ?? false
   } catch {
     return false
+  } finally {
+    area?.remove()
   }
 }

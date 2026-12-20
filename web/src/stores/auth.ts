@@ -5,6 +5,7 @@ import { errorMessage } from '@/utils'
 import { useFileStore } from './files'
 import { useSelectionStore } from './selection'
 import { useSystemStore } from './system'
+import { useTrashStore } from './trash'
 import { useUploadStore } from './upload'
 
 function clearPrivateLocalStorage() {
@@ -61,18 +62,13 @@ export const useAuthStore = defineStore('auth', () => {
       await api.logout()
     } finally {
       isAuthenticated.value = false
-      const fileStore = useFileStore()
+      useFileStore().reset()
+      useTrashStore().reset()
+      useSystemStore().reset()
       const selectionStore = useSelectionStore()
-      const systemStore = useSystemStore()
-      const uploadStore = useUploadStore()
-      fileStore.rawItems = []
-      fileStore.currentPath = '/'
-      fileStore.searchQuery = ''
-      fileStore.closePreview()
       selectionStore.clearSelection()
       selectionStore.clearClipboard()
-      systemStore.stats = null
-      uploadStore.abortAll()
+      useUploadStore().abortAll()
       clearPrivateLocalStorage()
     }
   }

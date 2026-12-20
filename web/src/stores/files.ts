@@ -1,12 +1,14 @@
 import { defineStore, storeToRefs } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, shallowRef, computed } from 'vue'
 import { api } from '../api/client'
-import type { FileItem, ViewMode, SortKey, SortOrder } from '../types'
-import { getFileCategory } from '../utils'
-import { errorMessage } from '@/utils'
+import type { FileItem, FileProperties, ViewMode, SortKey, SortOrder } from '../types'
+import { getFileCategory, errorMessage } from '@/utils'
 import { router } from '../router'
 import { useSelectionStore } from './selection'
 import { useSystemStore } from './system'
+
+// Pre-compiled collator avoids re-constructing Intl.Collator on every sort comparison.
+const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** Canonical folder path: leading slash, no duplicate or trailing slashes. */
 export function normalizePath(p: unknown): string {
@@ -16,15 +18,22 @@ export function normalizePath(p: unknown): string {
   return s
 }
 
+function toTimestamp(value: string | number): number {
+  if (typeof value === 'number') return value || 0
+  return new Date(value).getTime() || 0
+}
+
 export const useFileStore = defineStore('files', () => {
   const selection = useSelectionStore()
   const { selectedPaths, selectedCount, clipboard } = storeToRefs(selection)
 
   const currentPath = ref<string>('/')
-  const rawItems = ref<FileItem[]>([])
+  // shallowRef avoids deeply proxying thousands of immutable FileItem records.
+  const rawItems = shallowRef<FileItem[]>([])
   const searchQuery = ref<string>('')
   const isLoading = ref<boolean>(false)
   const error = ref<string | null>(null)
+  const isServerSearching = ref<boolean>(false)
 
   // View preferences
   const viewMode = ref<ViewMode>((localStorage.getItem('cloudvault_view_mode') as ViewMode) || 'list')
@@ -56,31 +65,27 @@ export const useFileStore = defineStore('files', () => {
       list = list.filter((item) => item.name.toLowerCase().includes(q))
     }
 
+    const key = sortKey.value
+    const dir = sortOrder.value === 'asc' ? 1 : -1
+
     list.sort((a, b) => {
       // Folders always on top
-      if (a.is_dir && !b.is_dir) return -1
-      if (!a.is_dir && b.is_dir) return 1
+      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
 
       let comp = 0
-      if (sortKey.value === 'name') {
-        comp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
-      } else if (sortKey.value === 'size') {
+      if (key === 'name') {
+        comp = nameCollator.compare(a.name, b.name)
+      } else if (key === 'size') {
         comp = (a.size || 0) - (b.size || 0)
-      } else if (sortKey.value === 'created_at') {
-        const timeA = typeof a.created_at === 'number' ? a.created_at : new Date(a.created_at).getTime()
-        const timeB = typeof b.created_at === 'number' ? b.created_at : new Date(b.created_at).getTime()
-        comp = (timeA || 0) - (timeB || 0)
-      } else if (sortKey.value === 'modified_at') {
-        const timeA = typeof a.modified_at === 'number' ? a.modified_at : new Date(a.modified_at).getTime()
-        const timeB = typeof b.modified_at === 'number' ? b.modified_at : new Date(b.modified_at).getTime()
-        comp = (timeA || 0) - (timeB || 0)
-      } else if (sortKey.value === 'type') {
-        const catA = getFileCategory(a)
-        const catB = getFileCategory(b)
-        comp = catA.localeCompare(catB)
+      } else if (key === 'created_at') {
+        comp = toTimestamp(a.created_at) - toTimestamp(b.created_at)
+      } else if (key === 'modified_at') {
+        comp = toTimestamp(a.modified_at) - toTimestamp(b.modified_at)
+      } else if (key === 'type') {
+        comp = nameCollator.compare(getFileCategory(a), getFileCategory(b))
       }
 
-      return sortOrder.value === 'asc' ? comp : -comp
+      return comp * dir
     })
 
     return list
@@ -91,25 +96,32 @@ export const useFileStore = defineStore('files', () => {
   )
 
   const selectedItems = computed(() => {
-    return sortedItems.value.filter((i) => selectedPaths.value.has(i.path))
+    const selected = selectedPaths.value
+    return sortedItems.value.filter((i) => selected.has(i.path))
   })
 
   const selectedTotalBytes = computed(() => {
     return selectedItems.value.reduce((acc, curr) => acc + (curr.size || 0), 0)
   })
 
-  const isServerSearching = ref<boolean>(false)
-
   // Actions
   let loadSeq = 0
+  let activeController: AbortController | null = null
+
+  function beginRequest(): { seq: number; controller: AbortController } {
+    activeController?.abort()
+    const controller = new AbortController()
+    activeController = controller
+    return { seq: ++loadSeq, controller }
+  }
 
   /**
-   * Load a folder's contents. Only the response to the most recent request
-   * is applied, so clicking through folders quickly never shows a stale one.
+   * Load a folder's contents. Cancels any superseded request via AbortController
+   * and guards with loadSeq so rapid navigation never renders stale results.
    */
   async function fetchDir(path: string = '/') {
     path = normalizePath(path)
-    const seq = ++loadSeq
+    const { seq, controller } = beginRequest()
     isLoading.value = true
     error.value = null
     selection.clearSelection()
@@ -120,15 +132,18 @@ export const useFileStore = defineStore('files', () => {
     currentPath.value = path
 
     try {
-      const items = await api.listFiles(path)
+      const items = await api.listFiles(path, true, controller.signal)
       if (seq !== loadSeq) return
       rawItems.value = items
     } catch (err) {
-      if (seq !== loadSeq) return
+      if (seq !== loadSeq || api.isAbortError(err)) return
       error.value = errorMessage(err, 'This folder could not be loaded.')
       rawItems.value = []
     } finally {
-      if (seq === loadSeq) isLoading.value = false
+      if (seq === loadSeq) {
+        isLoading.value = false
+        if (activeController === controller) activeController = null
+      }
     }
   }
 
@@ -154,28 +169,30 @@ export const useFileStore = defineStore('files', () => {
   }
 
   /**
-   * Search the open folder and its subfolders on the server. Typing sends
-   * several of these, so only the newest answer is applied (a slow one for
-   * "ca" used to land after "cat" and show the wrong list).
+   * Search the open folder and its subfolders on the server. Cancels prior
+   * in-flight searches so typing quickly never applies a stale result.
    */
   async function performServerSearch(query: string) {
-    const seq = ++loadSeq
     if (!query.trim()) {
       isServerSearching.value = false
       return fetchDir(currentPath.value)
     }
+    const { seq, controller } = beginRequest()
     isLoading.value = true
     isServerSearching.value = true
     error.value = null
     try {
-      const items = await api.searchFiles(query, currentPath.value)
+      const items = await api.searchFiles(query, currentPath.value, controller.signal)
       if (seq !== loadSeq) return
       rawItems.value = items
     } catch (err) {
-      if (seq !== loadSeq) return
+      if (seq !== loadSeq || api.isAbortError(err)) return
       error.value = errorMessage(err, 'Search failed')
     } finally {
-      if (seq === loadSeq) isLoading.value = false
+      if (seq === loadSeq) {
+        isLoading.value = false
+        if (activeController === controller) activeController = null
+      }
     }
   }
 
@@ -189,7 +206,7 @@ export const useFileStore = defineStore('files', () => {
       sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
     } else {
       sortKey.value = key
-      sortOrder.value = (key === 'created_at' || key === 'modified_at' || key === 'size') ? 'desc' : 'asc'
+      sortOrder.value = key === 'created_at' || key === 'modified_at' || key === 'size' ? 'desc' : 'asc'
     }
     localStorage.setItem('cloudvault_sort_key', sortKey.value)
     localStorage.setItem('cloudvault_sort_order', sortOrder.value)
@@ -218,7 +235,57 @@ export const useFileStore = defineStore('files', () => {
     selection.clearSelection()
   }
 
-  // Single-item clipboard & file operations (used by context menu without requiring item selection)
+  // Domain mutations routed through store so components never import api/client
+  async function createFolder(name: string, parentPath: string = currentPath.value) {
+    const res = await api.createFolder(parentPath, name)
+    await refresh()
+    return res
+  }
+
+  async function createFile(name: string, parentPath: string = currentPath.value) {
+    const res = await api.createFile(parentPath, name)
+    await refresh()
+    return res
+  }
+
+  async function renameItem(item: FileItem, newName: string) {
+    const res = item.etag
+      ? await api.renameItem(item.path, newName, item.etag)
+      : await api.renameItem(item.path, newName)
+    await refresh()
+    return res
+  }
+
+  async function getProperties(path: string, signal?: AbortSignal): Promise<FileProperties> {
+    return signal ? api.getProperties(path, signal) : api.getProperties(path)
+  }
+
+  async function getContent(path: string, signal?: AbortSignal): Promise<{ content: string }> {
+    return signal ? api.getContent(path, signal) : api.getContent(path)
+  }
+
+  async function saveContent(path: string, content: string, ifMatch?: string): Promise<{ success: boolean }> {
+    return ifMatch ? api.saveContent(path, content, ifMatch) : api.saveContent(path, content)
+  }
+
+  // URL builders (store boundary for media/preview components)
+  function getRawUrl(path: string): string {
+    return api.getRawUrl(path)
+  }
+
+  function getThumbnailUrl(path: string): string {
+    return api.getThumbnailUrl(path)
+  }
+
+  function getDownloadUrl(path: string): string {
+    return api.getDownloadUrl(path)
+  }
+
+  function getVideoSubtitleUrl(path: string, trackIndex: number): string {
+    return api.getVideoSubtitleUrl(path, trackIndex)
+  }
+
+  // Single-item clipboard & file operations
   function copyItem(item: FileItem) {
     selection.setClipboard('copy', [item.path])
   }
@@ -235,8 +302,8 @@ export const useFileStore = defineStore('files', () => {
     }
   }
 
-  async function deleteItem(path: string) {
-    await api.moveToTrash(path)
+  async function deleteItem(path: string, ifMatch?: string) {
+    await (ifMatch ? api.moveToTrash(path, ifMatch) : api.moveToTrash(path))
     selection.removeSelected(path)
     await refresh()
   }
@@ -282,16 +349,14 @@ export const useFileStore = defineStore('files', () => {
   }
 
   /**
-   * Move the whole selection to the trash. Returns what happened so the
-   * caller can confirm it ("Moved 3 items") and name the ones that failed.
+   * Move the whole selection to the trash via a single batch API call.
+   * Returns how many moved and which paths failed.
    */
   async function deleteSelected(): Promise<{ moved: number; failed: { path: string; message: string }[] }> {
     const paths = Array.from(selectedPaths.value)
     if (paths.length === 0) return { moved: 0, failed: [] }
     const result = await api.batchMoveToTrash(paths)
     clearSelection()
-    // Reloading the folder drops the items that are gone and brings back the
-    // ones that could not be moved.
     await refresh()
     return result
   }
@@ -325,14 +390,7 @@ export const useFileStore = defineStore('files', () => {
   function downloadSelected() {
     const paths = Array.from(selectedPaths.value)
     if (paths.length === 0) return
-
-    // On-the-fly streaming zip archive
-    const archiveUrl = api.getArchiveDownloadUrl(paths)
-    const a = document.createElement('a')
-    a.href = archiveUrl
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
+    triggerDownload(api.getArchiveDownloadUrl(paths))
   }
 
   function openPreview(item: FileItem) {
@@ -340,6 +398,19 @@ export const useFileStore = defineStore('files', () => {
   }
 
   function closePreview() {
+    previewItem.value = null
+  }
+
+  function reset() {
+    activeController?.abort()
+    activeController = null
+    loadSeq++
+    rawItems.value = []
+    currentPath.value = '/'
+    searchQuery.value = ''
+    isServerSearching.value = false
+    isLoading.value = false
+    error.value = null
     previewItem.value = null
   }
 
@@ -372,6 +443,16 @@ export const useFileStore = defineStore('files', () => {
     selectSingle,
     selectAll,
     clearSelection,
+    createFolder,
+    createFile,
+    renameItem,
+    getProperties,
+    getContent,
+    saveContent,
+    getRawUrl,
+    getThumbnailUrl,
+    getDownloadUrl,
+    getVideoSubtitleUrl,
     copyItem,
     cutItem,
     downloadItem,
@@ -384,6 +465,7 @@ export const useFileStore = defineStore('files', () => {
     downloadSelected,
     downloadSelectedFiles,
     openPreview,
-    closePreview
+    closePreview,
+    reset
   }
 })

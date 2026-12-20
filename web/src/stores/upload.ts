@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { api, ApiError } from '../api/client'
-import { useFileStore } from './files'
+import { api, ApiError, RESUMABLE_UPLOAD_THRESHOLD_BYTES } from '../api/client'
+import { useFileStore, normalizePath } from './files'
 import { useSystemStore } from './system'
 import { useToastStore } from './toast'
 import type { UploadTask, ConflictResolution, ConflictItem, FileItem } from '../types'
@@ -22,12 +22,18 @@ import {
   formatNoRoomMessage,
   collectBatchCandidates
 } from '@/utils/uploadMetrics'
-import { normalizePath } from './files'
+
+function maxLastModified(sources: UploadSource[]): number {
+  let maxTs = 0
+  for (const s of sources) {
+    if (s.file.lastModified > maxTs) maxTs = s.file.lastModified
+  }
+  return maxTs
+}
 
 export const useUploadStore = defineStore('upload', () => {
   const queue = ref<UploadTask[]>([])
   const isUploading = ref<boolean>(false)
-  const isMinimized = ref<boolean>(false)
   const isVisible = ref<boolean>(false)
   /** Paused by the user: nothing new starts until resume(). */
   const isPaused = ref<boolean>(false)
@@ -39,6 +45,9 @@ export const useUploadStore = defineStore('upload', () => {
   let lastBytesTransferred = 0
   let lastTimestamp = 0
 
+  // Cursor into queue.value for amortized O(1) pending lookup
+  let pendingCursor = 0
+
   // Conflict resolution prompt state
   const activeConflict = ref<{
     item: ConflictItem
@@ -48,24 +57,33 @@ export const useUploadStore = defineStore('upload', () => {
 
   let globalConflictChoice: ConflictResolution | null = null
 
-  // Computed metrics
-  const activeTask = computed(() => queue.value.find((t) => t.status === 'uploading'))
-  const pendingCount = computed(
-    () => queue.value.filter((t) => t.status === 'pending' || t.status === 'uploading').length
-  )
-  const totalCount = computed(() => queue.value.length)
-  const completedCount = computed(() => queue.value.filter((t) => t.status === 'completed').length)
-  const failedCount = computed(() => queue.value.filter((t) => t.status === 'failed').length)
+  // Single-pass summary counters to avoid 6 separate O(N) scans per reactive tick
+  const summary = computed(() => {
+    let pending = 0
+    let completed = 0
+    let failed = 0
+    let totalBytesSum = 0
+    let sentBytesSum = 0
+    for (const t of queue.value) {
+      if (t.status === 'pending' || t.status === 'uploading') pending++
+      else if (t.status === 'completed') completed++
+      else if (t.status === 'failed') failed++
+      totalBytesSum += t.totalBytes || 0
+      sentBytesSum += t.sentBytes || 0
+    }
+    return { pending, completed, failed, totalBytes: totalBytesSum, sentBytes: sentBytesSum }
+  })
 
-  const totalBytes = computed(() =>
-    queue.value.reduce((acc, curr) => acc + (curr.totalBytes || 0), 0)
-  )
-  const sentBytes = computed(() =>
-    queue.value.reduce((acc, curr) => acc + (curr.sentBytes || 0), 0)
-  )
+  const pendingCount = computed(() => summary.value.pending)
+  const totalCount = computed(() => queue.value.length)
+  const completedCount = computed(() => summary.value.completed)
+  const failedCount = computed(() => summary.value.failed)
+  const totalBytes = computed(() => summary.value.totalBytes)
+  const sentBytes = computed(() => summary.value.sentBytes)
   const overallProgress = computed(() => {
-    if (totalBytes.value === 0) return 0
-    return Math.min(100, Math.round((sentBytes.value / totalBytes.value) * 100))
+    const total = summary.value.totalBytes
+    if (total === 0) return 0
+    return Math.min(100, Math.round((summary.value.sentBytes / total) * 100))
   })
 
   function startSpeedTracker() {
@@ -96,13 +114,6 @@ export const useUploadStore = defineStore('upload', () => {
     eta.value = 0
   }
 
-  /**
-   * The room the server can still store uploads in: the free disk space
-   * minus the reserve it keeps for the system, or less when the owner's
-   * storage limit is closer. available is -1 when the server did not say, so
-   * nothing is refused on a guess. Checking here means a file that cannot
-   * fit fails at once instead of after a long upload.
-   */
   async function uploadRoom(): Promise<UploadRoom> {
     const system = useSystemStore()
     await system.fetchStats()
@@ -130,24 +141,32 @@ export const useUploadStore = defineStore('upload', () => {
     targetPath = normalizePath(targetPath)
     const existing = new Map<string, FileItem>()
     if (normalizePath(fileStore.currentPath) === targetPath) {
-      fileStore.rawItems.forEach((item) => existing.set(item.name.toLowerCase(), item))
+      for (const item of fileStore.rawItems) {
+        existing.set(item.name.toLowerCase(), item)
+      }
     }
     const taken = new Set(existing.keys())
 
     globalConflictChoice = null
     isVisible.value = true
-    isMinimized.value = false
 
-    // Resolve top-level folder clashes before anything is uploaded.
+    // Group by top-level folder in O(N) without array cloning.
     const tops = new Map<string, UploadSource[]>()
     for (const s of sources) {
       const top = topFolder(s.relativePath)
-      if (top) tops.set(top, [...(tops.get(top) ?? []), s])
+      if (!top) continue
+      let list = tops.get(top)
+      if (!list) {
+        list = []
+        tops.set(top, list)
+      }
+      list.push(s)
     }
     for (const d of emptyDirs) {
       const top = topFolder(d) ?? d
       if (!tops.has(top)) tops.set(top, [])
     }
+
     const rename = new Map<string, string | null>() // null = skip
     const applyAll: { choice: ConflictResolution | null } = { choice: null }
     const clashing = [...tops.keys()].filter((t) => existing.has(t.toLowerCase()))
@@ -155,6 +174,8 @@ export const useUploadStore = defineStore('upload', () => {
       const files = tops.get(top) ?? []
       let choice = applyAll.choice
       if (!choice) {
+        let totalSize = 0
+        for (const f of files) totalSize += f.file.size
         choice = await promptConflictResolution(
           {
             isFolder: true,
@@ -162,8 +183,8 @@ export const useUploadStore = defineStore('upload', () => {
             file: files[0]?.file ?? new File([], top),
             targetPath,
             name: top,
-            size: files.reduce((n, s) => n + s.file.size, 0),
-            lastModified: Math.max(0, ...files.map((s) => s.file.lastModified)),
+            size: totalSize,
+            lastModified: maxLastModified(files),
             existingItem: existing.get(top.toLowerCase())
           },
           clashing.length - i,
@@ -191,13 +212,20 @@ export const useUploadStore = defineStore('upload', () => {
       const rel = mapRel(dir)
       if (rel === null) continue
       const { dir: parent, name } = splitRelative(rel)
-      await api.createFolder(joinPath(targetPath, parent), name).catch(() => {
-        // already exists: nothing to do
-      })
+      try {
+        await api.createFolder(joinPath(targetPath, parent), name)
+      } catch (err) {
+        const alreadyExists =
+          err instanceof ApiError && (err.status === 409 || err.code === 'destination_exists')
+        if (!alreadyExists) {
+          useToastStore().error(errorMessage(err, `Failed to create folder "${name}"`))
+        }
+      }
     }
 
     const room = await uploadRoom()
     const newTasks: UploadTask[] = []
+    let queuedBytes = 0
     for (const s of sources) {
       const rel = mapRel(s.relativePath)
       if (rel === null) continue
@@ -216,26 +244,32 @@ export const useUploadStore = defineStore('upload', () => {
       if (room.available >= 0 && s.file.size > room.available) {
         task.status = 'failed'
         task.error = formatNoRoomMessage(s.file.size, room)
+        task.file = undefined
+      } else {
+        queuedBytes += task.totalBytes
       }
       newTasks.push(task)
     }
 
     // Every file fits on its own, but together they do not: say so up front.
-    const queued = newTasks.reduce((n, t) => (t.status === 'failed' ? n : n + t.totalBytes), 0)
-    if (room.available > 0 && queued > room.available) {
+    if (room.available > 0 && queuedBytes > room.available) {
       useToastStore().error(
-        `These files need ${formatBytes(queued)}, and only ${formatBytes(room.available)} is left for uploads.`
+        `These files need ${formatBytes(queuedBytes)}, and only ${formatBytes(room.available)} is left for uploads.`
       )
     }
 
-    queue.value.push(...newTasks)
+    // Avoid Function.prototype.apply stack overflow when pushing 100k+ tasks.
+    for (const task of newTasks) {
+      queue.value.push(task)
+    }
+
     if (newTasks.length === 0 && !isUploading.value) {
       if (emptyDirs.length) await fileStore.refresh()
       return
     }
 
     if (!isUploading.value && !isPaused.value) {
-      processQueue()
+      void processQueue()
     }
   }
 
@@ -252,46 +286,72 @@ export const useUploadStore = defineStore('upload', () => {
   // Conflict prompts are shown one at a time even with parallel workers.
   let promptChain: Promise<unknown> = Promise.resolve()
 
-  function existingNamesFor(path: string): Map<string, FileItem> {
+  function buildExistingCache(): {
+    currentDir: string
+    byName: Map<string, FileItem>
+    nameSet: Set<string>
+  } {
     const fileStore = useFileStore()
-    const map = new Map<string, FileItem>()
-    if (normalizePath(fileStore.currentPath) === path) {
-      fileStore.rawItems.forEach((item) => map.set(item.name.toLowerCase(), item))
+    const currentDir = normalizePath(fileStore.currentPath)
+    const byName = new Map<string, FileItem>()
+    const nameSet = new Set<string>()
+    for (const item of fileStore.rawItems) {
+      const lower = item.name.toLowerCase()
+      byName.set(lower, item)
+      nameSet.add(lower)
     }
-    return map
+    return { currentDir, byName, nameSet }
+  }
+
+  function findNextPending(): UploadTask | null {
+    const list = queue.value
+    while (pendingCursor < list.length) {
+      const t = list[pendingCursor]
+      if (t.status === 'pending') return t
+      pendingCursor++
+    }
+    return null
   }
 
   /** Claim the next unit of work: one task, or a batch of small ones. */
-  async function claimNext(gen: number): Promise<{ tasks: UploadTask[]; mode: ConflictResolution } | null> {
+  async function claimNext(
+    gen: number,
+    existingCache: { currentDir: string; byName: Map<string, FileItem>; nameSet: Set<string> }
+  ): Promise<{ tasks: UploadTask[]; mode: ConflictResolution } | null> {
+    const emptyNames = new Set<string>()
     for (;;) {
       if (gen !== runGeneration) return null
-      const first = queue.value.find((t) => t.status === 'pending')
+      const first = findNextPending()
       if (!first) return null
       first.status = 'uploading' // claimed: no other worker takes it
 
-      const existing = existingNamesFor(first.path).get(first.name.toLowerCase())
+      const inCurrentDir = existingCache.currentDir === first.path
+      const existing = inCurrentDir ? existingCache.byName.get(first.name.toLowerCase()) : undefined
       let mode: ConflictResolution = 'overwrite'
       if (existing) {
         if (globalConflictChoice) {
           mode = globalConflictChoice
         } else {
-          const ask = promptChain.then(() =>
-            globalConflictChoice ??
-            promptConflictResolution({
-              file: first.file,
-              targetPath: first.path,
-              name: first.name,
-              size: first.file.size,
-              lastModified: first.file.lastModified,
-              existingItem: existing
-            })
+          const ask = promptChain.then(
+            () =>
+              globalConflictChoice ??
+              promptConflictResolution({
+                file: first.file ?? new File([], first.name),
+                targetPath: first.path,
+                name: first.name,
+                size: first.totalBytes,
+                lastModified: first.file?.lastModified ?? 0,
+                existingItem: existing
+              })
           )
           promptChain = ask.catch(() => undefined)
           mode = await ask
         }
         if (gen !== runGeneration) {
-          // Paused or cancelled while the question was open: put it back.
-          if (first.status === 'uploading') first.status = 'pending'
+          if (first.status === 'uploading') {
+            first.status = 'pending'
+            pendingCursor = 0
+          }
           return null
         }
         if (first.status !== 'uploading') return null
@@ -299,6 +359,7 @@ export const useUploadStore = defineStore('upload', () => {
           first.status = 'skipped'
           first.sentBytes = first.totalBytes
           first.progress = 100
+          first.file = undefined
           continue
         }
         return { tasks: [first], mode }
@@ -308,7 +369,7 @@ export const useUploadStore = defineStore('upload', () => {
       const extra = collectBatchCandidates(
         queue.value,
         first,
-        new Set(existingNamesFor(first.path).keys()),
+        inCurrentDir ? existingCache.nameSet : emptyNames,
         DEFAULT_BATCH_LIMITS
       )
       for (const t of extra) {
@@ -320,19 +381,44 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   async function uploadBatch(tasks: UploadTask[], mode: ConflictResolution) {
-    const total = tasks.reduce((n, t) => n + t.totalBytes, 0) || 1
-    const { promise, abort } = api.uploadFiles(
-      tasks.map((t) => t.file),
-      tasks[0].path,
-      mode,
-      (loaded, sent) => {
+    const useResumable =
+      tasks.length === 1 &&
+      tasks[0].file &&
+      tasks[0].totalBytes >= RESUMABLE_UPLOAD_THRESHOLD_BYTES
+
+    let promise: Promise<{ success: boolean; uploaded?: string[] }>
+    let abort: () => void
+
+    if (useResumable) {
+      const task = tasks[0]
+      const handle = api.uploadFileResumable(
+        task.file!,
+        task.path,
+        mode,
+        (loaded, total) => {
+          const denom = total || task.totalBytes || 1
+          task.sentBytes = Math.min(task.totalBytes, loaded)
+          task.progress = Math.min(100, Math.round((loaded / denom) * 100))
+        },
+        { uploadId: task.uploadId }
+      )
+      task.uploadId = handle.uploadId
+      promise = handle.promise
+      abort = handle.abort
+    } else {
+      const total = tasks.reduce((n, t) => n + t.totalBytes, 0) || 1
+      const files = tasks.map((t) => t.file!).filter(Boolean)
+      const handle = api.uploadFiles(files, tasks[0].path, mode, (loaded, sent) => {
         const fraction = Math.min(1, loaded / (sent || total))
         for (const t of tasks) {
           t.sentBytes = Math.round(t.totalBytes * fraction)
           t.progress = Math.round(fraction * 100)
         }
-      }
-    )
+      })
+      promise = handle.promise
+      abort = handle.abort
+    }
+
     for (const t of tasks) t.xhr = { abort }
     try {
       await promise
@@ -340,18 +426,29 @@ export const useUploadStore = defineStore('upload', () => {
         t.status = 'completed'
         t.progress = 100
         t.sentBytes = t.totalBytes
+        t.file = undefined
+        t.uploadId = undefined
       }
     } catch (err) {
-      const cancelled = err instanceof ApiError && err.message.includes('aborted')
+      const cancelled =
+        err instanceof ApiError && (err.code === 'aborted' || err.message.includes('aborted'))
       for (const t of tasks) {
         if (cancelled && !t.cancelRequested) {
-          // Aborted because another file in the same batch was cancelled: retry it.
+          // Aborted due to pause or another file in the batch being cancelled: retry later.
           t.status = 'pending'
-          t.sentBytes = 0
-          t.progress = 0
+          if (!t.uploadId) {
+            t.sentBytes = 0
+            t.progress = 0
+          }
+          pendingCursor = 0
         } else {
+          if (t.uploadId && t.cancelRequested) {
+            void api.cancelUploadSession(t.uploadId)
+            t.uploadId = undefined
+          }
           t.status = 'failed'
           t.error = cancelled ? 'Cancelled' : errorMessage(err, 'Upload failed')
+          t.file = undefined
         }
       }
     } finally {
@@ -364,10 +461,12 @@ export const useUploadStore = defineStore('upload', () => {
     isUploading.value = true
     startSpeedTracker()
     const gen = ++runGeneration
+    pendingCursor = 0
+    const existingCache = buildExistingCache()
 
     const worker = async () => {
       for (;;) {
-        const job = await claimNext(gen)
+        const job = await claimNext(gen, existingCache)
         if (!job) return
         await uploadBatch(job.tasks, job.mode)
       }
@@ -411,26 +510,37 @@ export const useUploadStore = defineStore('upload', () => {
       task.cancelRequested = true
       task.xhr?.abort()
       if (!task.xhr) {
+        if (task.uploadId) {
+          void api.cancelUploadSession(task.uploadId)
+          task.uploadId = undefined
+        }
         task.status = 'failed'
         task.error = 'Cancelled'
+        task.file = undefined
       }
     } else if (task.status === 'pending') {
+      if (task.uploadId) {
+        void api.cancelUploadSession(task.uploadId)
+        task.uploadId = undefined
+      }
       task.status = 'failed'
       task.error = 'Cancelled'
+      task.file = undefined
     }
   }
 
   /**
-   * Pause: nothing new starts and in-flight requests are stopped. The server
-   * cannot continue a half-sent file, so those files start over on resume;
-   * finished files are never sent again.
+   * Pause: nothing new starts and in-flight requests are stopped. Resumable
+   * large files retain their Upload-ID and resume from the last committed
+   * chunk; small files restart cleanly on resume.
    */
   function pause() {
     if (isPaused.value) return
     isPaused.value = true
     runGeneration++
+    pendingCursor = 0
     for (const t of queue.value) {
-      if (t.status === 'uploading') t.xhr?.abort() // returns to 'pending' (not cancelled)
+      if (t.status === 'uploading') t.xhr?.abort()
     }
     isUploading.value = false
     stopSpeedTracker()
@@ -439,22 +549,31 @@ export const useUploadStore = defineStore('upload', () => {
   function resume() {
     if (!isPaused.value) return
     isPaused.value = false
-    if (queue.value.some((t) => t.status === 'pending')) processQueue()
+    pendingCursor = 0
+    if (queue.value.some((t) => t.status === 'pending')) {
+      void processQueue()
+    }
   }
 
   /** Stop everything: in-flight requests are aborted, waiting files dropped. */
   function abortAll() {
     isPaused.value = false
     runGeneration++ // workers stop claiming new files
+    pendingCursor = 0
     if (activeConflict.value) activeConflict.value.resolve('skip', true)
-    queue.value.forEach((t) => {
+    for (const t of queue.value) {
       if (t.status === 'uploading' || t.status === 'pending') {
         t.cancelRequested = true
         t.xhr?.abort()
+        if (t.uploadId) {
+          void api.cancelUploadSession(t.uploadId)
+          t.uploadId = undefined
+        }
         t.status = 'failed'
         t.error = 'Cancelled'
+        t.file = undefined
       }
-    })
+    }
     isUploading.value = false
     stopSpeedTracker()
     void useFileStore().refresh()
@@ -462,6 +581,7 @@ export const useUploadStore = defineStore('upload', () => {
 
   function clearCompleted() {
     queue.value = queue.value.filter((t) => t.status === 'uploading' || t.status === 'pending')
+    pendingCursor = 0
     if (queue.value.length === 0) {
       isVisible.value = false
     }
@@ -470,14 +590,12 @@ export const useUploadStore = defineStore('upload', () => {
   return {
     queue,
     isUploading,
-    isMinimized,
     isVisible,
     isPaused,
     pause,
     resume,
     speed,
     eta,
-    activeTask,
     pendingCount,
     totalCount,
     completedCount,

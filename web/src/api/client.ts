@@ -4,17 +4,29 @@ import type {
   FileProperties,
   StorageStats,
   ConflictResolution,
-  VideoMetadata
+  VideoMetadata,
+  BatchOp,
+  BatchResponse,
+  RestoreTrashResponse
 } from '../types'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  code?: string
+  requestId?: string
+
+  constructor(message: string, status: number, code?: string, requestId?: string) {
     super(message)
     this.status = status
+    this.code = code
+    this.requestId = requestId
     this.name = 'ApiError'
   }
 }
+
+export const RESUMABLE_UPLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024
+export const RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024
+const BATCH_CHUNK_SIZE = 500
 
 // Called when an authenticated request comes back 401 (session expired
 // or revoked). main.ts wires it to "go to the login page".
@@ -23,26 +35,34 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
-/** fetch() that turns HTTP errors into ApiError (server message when given). */
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
+}
+
+/** fetch() that turns HTTP errors into ApiError (preserving code & request_id). */
 async function send(url: string, options: RequestInit = {}): Promise<Response> {
   const res = await fetch(url, options)
 
   if (res.status === 401) {
     onUnauthorized?.()
-    throw new ApiError('Your session has expired. Please sign in again.', res.status)
+    throw new ApiError('Your session has expired. Please sign in again.', res.status, 'unauthorized')
   }
 
   if (!res.ok) {
     let errMsg = `Request failed: ${res.status} ${res.statusText}`
+    let errCode: string | undefined
+    let reqId: string | undefined
     try {
       const errJson = await res.json()
-      if (errJson && errJson.error) {
-        errMsg = errJson.error
+      if (errJson && typeof errJson === 'object') {
+        if (typeof errJson.error === 'string' && errJson.error) errMsg = errJson.error
+        if (typeof errJson.code === 'string' && errJson.code) errCode = errJson.code
+        if (typeof errJson.request_id === 'string' && errJson.request_id) reqId = errJson.request_id
       }
     } catch {
       // Non-JSON error body
     }
-    throw new ApiError(errMsg, res.status)
+    throw new ApiError(errMsg, res.status, errCode, reqId)
   }
   return res
 }
@@ -51,21 +71,103 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await send(url, {
     ...options,
     headers: {
-      'Accept': 'application/json',
+      Accept: 'application/json',
       ...(options.headers || {})
     }
   })
 
-  // Handle empty responses
+  if (res.status === 204 || res.headers.get('content-length') === '0') {
+    return {} as T
+  }
+
   const contentType = res.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
-    return {} as T
+    const text = await res.text()
+    if (!text.trim()) {
+      return {} as T
+    }
+    throw new ApiError(
+      `Unexpected response format (${contentType || 'unknown content type'})`,
+      res.status,
+      'invalid_response'
+    )
   }
 
   return res.json()
 }
 
+function mutationHeaders(ifMatch?: string): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (ifMatch) headers['If-Match'] = ifMatch
+  return headers
+}
+
+function uploadChunkXHR(
+  url: string,
+  formData: FormData,
+  headers: Record<string, string>,
+  onProgress?: (loaded: number, total: number) => void
+): { promise: Promise<{ status: number; body: Record<string, unknown> }>; abort: () => void } {
+  const xhr = new XMLHttpRequest()
+  const promise = new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable && onProgress) {
+        onProgress(e.loaded, e.total)
+      }
+    })
+
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve({ status: xhr.status, body: JSON.parse(xhr.responseText || '{}') })
+        } catch {
+          resolve({ status: xhr.status, body: { success: true } })
+        }
+      } else {
+        if (xhr.status === 401) onUnauthorized?.()
+        let msg = `Upload failed with status ${xhr.status}`
+        let code: string | undefined
+        let reqId: string | undefined
+        try {
+          const data = JSON.parse(xhr.responseText)
+          if (data?.error) msg = data.error
+          if (data?.code) code = data.code
+          if (data?.request_id) reqId = data.request_id
+        } catch {
+          // non-JSON error body
+        }
+        reject(new ApiError(msg, xhr.status, code, reqId))
+      }
+    })
+
+    xhr.addEventListener('error', () => {
+      reject(new ApiError('Network error during upload', 0, 'network_error'))
+    })
+
+    xhr.addEventListener('abort', () => {
+      reject(new ApiError('Upload aborted by user', 0, 'aborted'))
+    })
+
+    xhr.open('POST', url)
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v)
+    }
+    xhr.send(formData)
+  })
+
+  return { promise, abort: () => xhr.abort() }
+}
+
+function generateUploadId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export const api = {
+  isAbortError,
+
   // Authentication
   async login(password: string): Promise<{ success: boolean }> {
     const res = await fetch('/api/login', {
@@ -75,13 +177,17 @@ export const api = {
     })
     if (!res.ok) {
       let errMsg = 'Invalid password'
+      let errCode: string | undefined
+      let reqId: string | undefined
       try {
         const j = await res.json()
         if (j.error) errMsg = j.error
+        if (j.code) errCode = j.code
+        if (j.request_id) reqId = j.request_id
       } catch {
         // non-JSON error body: keep the default message
       }
-      throw new ApiError(errMsg, res.status)
+      throw new ApiError(errMsg, res.status, errCode, reqId)
     }
     return res.json()
   },
@@ -100,17 +206,22 @@ export const api = {
     }
   },
 
+  async ping(signal?: AbortSignal): Promise<{ version?: string; status?: string }> {
+    return request<{ version?: string; status?: string }>('/api/ping', signal ? { signal } : {})
+  },
+
   // File System
-  async listFiles(path: string = '/', itemCount: boolean = true): Promise<FileItem[]> {
+  async listFiles(path: string = '/', itemCount: boolean = true, signal?: AbortSignal): Promise<FileItem[]> {
     const url = itemCount
       ? `/api/fs/list?path=${encodeURIComponent(path)}&item_count=1`
       : `/api/fs/list?path=${encodeURIComponent(path)}`
-    return request<FileItem[]>(url)
+    return request<FileItem[]>(url, signal ? { signal } : {})
   },
 
-  async searchFiles(query: string, path: string = '/'): Promise<FileItem[]> {
+  async searchFiles(query: string, path: string = '/', signal?: AbortSignal): Promise<FileItem[]> {
     return request<FileItem[]>(
-      `/api/fs/search?query=${encodeURIComponent(query)}&path=${encodeURIComponent(path)}`
+      `/api/fs/search?query=${encodeURIComponent(query)}&path=${encodeURIComponent(path)}`,
+      signal ? { signal } : {}
     )
   },
 
@@ -130,18 +241,26 @@ export const api = {
     })
   },
 
-  async renameItem(path: string, newName: string): Promise<{ success: boolean; new_path: string }> {
+  async renameItem(
+    path: string,
+    newName: string,
+    ifMatch?: string
+  ): Promise<{ success: boolean; new_path: string }> {
     return request('/api/fs/rename', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(ifMatch),
       body: JSON.stringify({ path, new_name: newName, src: path })
     })
   },
 
-  async copyItems(paths: string[], dest: string): Promise<{ success: boolean; copied: string[] }> {
+  async copyItems(
+    paths: string[],
+    dest: string,
+    ifMatch?: string
+  ): Promise<{ success: boolean; copied: string[] }> {
     return request('/api/fs/copy', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(ifMatch),
       body: JSON.stringify({ paths, dest })
     })
   },
@@ -149,7 +268,8 @@ export const api = {
   async moveItems(
     paths: string[],
     dest: string,
-    overwrite?: boolean
+    overwrite?: boolean,
+    ifMatch?: string
   ): Promise<{ success: boolean; moved: string[]; failed?: { path: string; error: string; code: string }[] }> {
     const payload: { paths: string[]; dest: string; overwrite?: boolean } = { paths, dest }
     if (overwrite !== undefined) {
@@ -157,46 +277,68 @@ export const api = {
     }
     return request('/api/fs/cut', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(ifMatch),
       body: JSON.stringify(payload)
     })
   },
 
-  async moveToTrash(path: string): Promise<{ success: boolean; item: TrashItem }> {
+  async moveToTrash(path: string, ifMatch?: string): Promise<{ success: boolean; item: TrashItem }> {
     return request('/api/fs/trash', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(ifMatch),
       body: JSON.stringify({ path })
     })
   },
 
+  async batchOps(ops: BatchOp[], stopOnError: boolean = false): Promise<BatchResponse> {
+    return request<BatchResponse>('/api/fs/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ops, stop_on_error: stopOnError })
+    })
+  },
+
   /**
-   * Move several items to the trash. The server has no batch route, so this
-   * walks the list; one failure no longer hides the rest (it used to stop at
-   * the first error and report nothing), and the names that failed come back
-   * so the caller can say what happened.
+   * Move multiple items to the trash via POST /api/fs/batch (single round-trip
+   * per chunk of up to 500 items). Reports how many succeeded and every path
+   * that failed along with its server error message.
    */
   async batchMoveToTrash(paths: string[]): Promise<{ moved: number; failed: { path: string; message: string }[] }> {
+    if (paths.length === 0) return { moved: 0, failed: [] }
+
     const failed: { path: string; message: string }[] = []
     let moved = 0
-    for (const p of paths) {
-      try {
-        await api.moveToTrash(p)
-        moved++
-      } catch (err) {
-        failed.push({ path: p, message: err instanceof Error ? err.message : 'Failed' })
+
+    for (let start = 0; start < paths.length; start += BATCH_CHUNK_SIZE) {
+      const slice = paths.slice(start, start + BATCH_CHUNK_SIZE)
+      const ops: BatchOp[] = slice.map((p, idx) => ({
+        id: String(start + idx),
+        op: 'trash',
+        path: p
+      }))
+      const pathById = new Map(ops.map((o) => [o.id, o.path!]))
+      const res = await api.batchOps(ops)
+      for (const r of res.results || []) {
+        if (r.ok) {
+          moved++
+        } else {
+          failed.push({
+            path: pathById.get(r.id) ?? '',
+            message: r.error || 'Failed'
+          })
+        }
       }
     }
     return { moved, failed }
   },
 
   // Trash Bin
-  async listTrash(): Promise<TrashItem[]> {
-    return request<TrashItem[]>('/api/fs/trash')
+  async listTrash(signal?: AbortSignal): Promise<TrashItem[]> {
+    return request<TrashItem[]>('/api/fs/trash', signal ? { signal } : {})
   },
 
-  async restoreTrash(id: string): Promise<{ success: boolean; message: string }> {
-    return request('/api/fs/trash/restore', {
+  async restoreTrash(id: string): Promise<RestoreTrashResponse> {
+    return request<RestoreTrashResponse>('/api/fs/trash/restore', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id })
@@ -216,29 +358,33 @@ export const api = {
   },
 
   // File Properties & Content
-  async getProperties(path: string): Promise<FileProperties> {
-    return request<FileProperties>(`/api/fs/properties?path=${encodeURIComponent(path)}`)
+  async getProperties(path: string, signal?: AbortSignal): Promise<FileProperties> {
+    return request<FileProperties>(
+      `/api/fs/properties?path=${encodeURIComponent(path)}`,
+      signal ? { signal } : {}
+    )
   },
 
   // The server returns the file as plain text (not JSON).
-  async getContent(path: string): Promise<{ content: string }> {
+  async getContent(path: string, signal?: AbortSignal): Promise<{ content: string }> {
     const res = await send(`/api/fs/content?path=${encodeURIComponent(path)}`, {
-      headers: { Accept: 'text/plain' }
+      headers: { Accept: 'text/plain' },
+      ...(signal ? { signal } : {})
     })
     return { content: await res.text() }
   },
 
-  async saveContent(path: string, content: string): Promise<{ success: boolean }> {
+  async saveContent(path: string, content: string, ifMatch?: string): Promise<{ success: boolean }> {
     return request('/api/fs/content', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(ifMatch),
       body: JSON.stringify({ path, content })
     })
   },
 
   // System & Stats
-  async getStats(): Promise<StorageStats> {
-    return request<StorageStats>('/api/fs/stats')
+  async getStats(signal?: AbortSignal): Promise<StorageStats> {
+    return request<StorageStats>('/api/fs/stats', signal ? { signal } : {})
   },
 
   // URL helpers
@@ -271,63 +417,121 @@ export const api = {
     conflictMode: ConflictResolution = 'overwrite',
     onProgress?: (loaded: number, total: number) => void
   ): { promise: Promise<{ success: boolean; uploaded?: string[] }>; abort: () => void } {
-    const xhr = new XMLHttpRequest()
     const formData = new FormData()
-
     formData.append('path', targetPath)
     formData.append('conflict', conflictMode)
     for (const file of files) {
       formData.append('files', file)
       formData.append('mtimes', String(file.lastModified || Date.now()))
     }
-
-    const promise = new Promise<{ success: boolean; uploaded?: string[] }>((resolve, reject) => {
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable && onProgress) {
-          onProgress(e.loaded, e.total)
-        }
-      })
-
-      xhr.addEventListener('load', () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText))
-          } catch {
-            resolve({ success: true })
-          }
-        } else {
-          if (xhr.status === 401) onUnauthorized?.()
-          let msg = `Upload failed with status ${xhr.status}`
-          try {
-            const data = JSON.parse(xhr.responseText)
-            if (data.error) msg = data.error
-          } catch {
-            // non-JSON error body: keep the default message
-          }
-          reject(new ApiError(msg, xhr.status))
-        }
-      })
-
-      xhr.addEventListener('error', () => {
-        reject(new ApiError('Network error during upload', 0))
-      })
-
-      xhr.addEventListener('abort', () => {
-        reject(new ApiError('Upload aborted by user', 0))
-      })
-
-      xhr.open('POST', '/api/fs/upload')
-      xhr.send(formData)
-    })
-
+    const { promise, abort } = uploadChunkXHR('/api/fs/upload', formData, {}, onProgress)
     return {
-      promise,
-      abort: () => xhr.abort()
+      promise: promise.then((r) => r.body as { success: boolean; uploaded?: string[] }),
+      abort
     }
   },
 
-  async getVideoInfo(path: string): Promise<VideoMetadata> {
-    return request<VideoMetadata>(`/api/fs/video/info?path=${encodeURIComponent(path)}`)
+  async getUploadStatus(uploadId: string): Promise<{ received: number }> {
+    return request<{ received: number }>(`/api/fs/upload/status?id=${encodeURIComponent(uploadId)}`)
+  },
+
+  async cancelUploadSession(uploadId: string): Promise<void> {
+    try {
+      await request(`/api/fs/upload?id=${encodeURIComponent(uploadId)}`, { method: 'DELETE' })
+    } catch {
+      // Best-effort spool cleanup
+    }
+  },
+
+  /**
+   * Upload a large file in chunks using the server's resumable spool protocol
+   * (Upload-ID / Upload-Offset / Upload-Length). If resumed with an existing
+   * uploadId, probes /api/fs/upload/status first and continues from the
+   * committed byte offset.
+   */
+  uploadFileResumable(
+    file: File,
+    targetPath: string,
+    conflictMode: ConflictResolution = 'overwrite',
+    onProgress?: (loaded: number, total: number) => void,
+    options: { uploadId?: string; chunkSize?: number } = {}
+  ): { uploadId: string; promise: Promise<{ success: boolean; uploaded?: string[] }>; abort: () => void } {
+    const uploadId = options.uploadId || generateUploadId()
+    const chunkSize = options.chunkSize || RESUMABLE_CHUNK_BYTES
+    const totalBytes = file.size
+    let aborted = false
+    let currentAbort: (() => void) | null = null
+
+    const run = async (): Promise<{ success: boolean; uploaded?: string[] }> => {
+      let offset = 0
+      if (options.uploadId) {
+        try {
+          const st = await api.getUploadStatus(uploadId)
+          if (typeof st.received === 'number' && st.received > 0 && st.received < totalBytes) {
+            offset = st.received
+            onProgress?.(offset, totalBytes)
+          }
+        } catch {
+          // Spool missing or expired: start cleanly from 0
+          offset = 0
+        }
+      }
+
+      while (offset < totalBytes || totalBytes === 0) {
+        if (aborted) throw new ApiError('Upload aborted by user', 0, 'aborted')
+
+        const end = Math.min(totalBytes, offset + chunkSize)
+        const slice = file.slice(offset, end)
+        const formData = new FormData()
+        if (offset === 0) {
+          formData.append('path', targetPath)
+          formData.append('conflict', conflictMode)
+          formData.append('mtimes', String(file.lastModified || Date.now()))
+        }
+        formData.append('files', slice, file.name)
+
+        const headers: Record<string, string> = { 'Upload-ID': uploadId }
+        if (offset === 0) {
+          headers['Upload-Length'] = String(totalBytes)
+        } else {
+          headers['Upload-Offset'] = String(offset)
+        }
+
+        const chunkStart = offset
+        const chunkLen = end - offset
+        const req = uploadChunkXHR('/api/fs/upload', formData, headers, (loaded, sent) => {
+          const chunkFrac = sent > 0 ? Math.min(1, loaded / sent) : 1
+          onProgress?.(Math.min(totalBytes, chunkStart + Math.round(chunkLen * chunkFrac)), totalBytes)
+        })
+        currentAbort = req.abort
+
+        const resp = await req.promise
+        currentAbort = null
+        offset = end
+        onProgress?.(offset, totalBytes)
+
+        if (offset >= totalBytes) {
+          return resp.body as { success: boolean; uploaded?: string[] }
+        }
+      }
+      return { success: true }
+    }
+
+    return {
+      uploadId,
+      promise: run(),
+      abort: () => {
+        aborted = true
+        currentAbort?.()
+      }
+    }
+  },
+
+  async getVideoInfo(path: string, signal?: AbortSignal): Promise<VideoMetadata> {
+    return request<VideoMetadata>(
+      `/api/fs/video/info?path=${encodeURIComponent(path)}`,
+      signal ? { signal } : {}
+    )
   },
 
   getHLSPlaylistUrl(path: string, quality: 'original' | '720p' | '480p' = 'original'): string {
@@ -348,4 +552,3 @@ export const api = {
     }
   }
 }
-

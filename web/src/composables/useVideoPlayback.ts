@@ -7,6 +7,7 @@ export type StreamMode = 'auto' | 'direct' | 'stream_fast' | 'stream_720p' | 'st
 
 const INCOMPATIBLE_CONTAINERS = new Set(['mkv', 'avi', 'flv', 'wmv', 'ts', 'vob', 'mov'])
 const LARGE_NON_FASTSTART_BYTES = 80 * 1024 * 1024
+const MAX_MEDIA_ERROR_RECOVERIES = 3
 const NO_ROOM_MESSAGE =
   "The server's disk is too full to prepare this video. Free some space on the server, or download the file."
 
@@ -34,6 +35,10 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
 
   let hlsInstance: Hls | null = null
   let activeHLSPath: string | null = null
+  let disposed = false
+  let loadGen = 0
+  let metaController: AbortController | null = null
+  let nativeMetaCleanup: (() => void) | null = null
 
   const ext = computed(() => {
     const parts = activeItem.value.name.toLowerCase().split('.')
@@ -111,7 +116,13 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
     }
   })
 
+  function clearNativeMetaListener() {
+    nativeMetaCleanup?.()
+    nativeMetaCleanup = null
+  }
+
   function destroyHls(stopServerSession = false) {
+    clearNativeMetaListener()
     if (hlsInstance) {
       hlsInstance.destroy()
       hlsInstance = null
@@ -119,7 +130,7 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
     if (stopServerSession && activeHLSPath) {
       const pathToStop = activeHLSPath
       activeHLSPath = null
-      api.stopHLSStream(pathToStop)
+      void api.stopHLSStream(pathToStop)
     }
   }
 
@@ -129,9 +140,9 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
     errorMessage.value = message
   }
 
-  async function attachPlaybackSource(resumeTime = 0) {
+  async function attachPlaybackSource(resumeTime = 0, gen = loadGen) {
     const videoEl = videoRef.value
-    if (!videoEl) return
+    if (!videoEl || disposed || gen !== loadGen) return
 
     destroyHls(false)
     hasError.value = false
@@ -159,6 +170,7 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
 
     try {
       const HlsClass = (await import('hls.js')).default
+      if (disposed || gen !== loadGen) return
       if (HlsClass && HlsClass.isSupported()) {
         const hls = new HlsClass({
           maxBufferLength: 30,
@@ -166,18 +178,21 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
           startPosition: resumeTime > 0 ? resumeTime : -1
         })
         hlsInstance = hls
+        let mediaErrorRecoveries = 0
 
         hls.on(HlsClass.Events.MANIFEST_PARSED, () => {
+          if (disposed || gen !== loadGen) return
           videoEl.play()?.catch(() => {})
         })
 
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return
+          if (disposed || gen !== loadGen || !data.fatal) return
           if (data.response?.code === 507) {
             handleNoRoom()
             return
           }
-          if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR) {
+          if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR && mediaErrorRecoveries < MAX_MEDIA_ERROR_RECOVERIES) {
+            mediaErrorRecoveries++
             hls.recoverMediaError()
           } else {
             handleVideoError()
@@ -189,22 +204,30 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
         return
       }
     } catch {
+      if (disposed || gen !== loadGen) return
       // Fall through to native HLS (iOS Safari / WebKit)
     }
 
+    if (disposed || gen !== loadGen) return
     videoEl.src = m3u8Url
     videoEl.load()
     if (resumeTime > 0) {
       const onLoadedMeta = () => {
         videoEl.currentTime = resumeTime
-        videoEl.removeEventListener('loadedmetadata', onLoadedMeta)
+        clearNativeMetaListener()
       }
       videoEl.addEventListener('loadedmetadata', onLoadedMeta)
+      nativeMetaCleanup = () => videoEl.removeEventListener('loadedmetadata', onLoadedMeta)
     }
     videoEl.play()?.catch(() => {})
   }
 
   async function loadFile(item: FileItem, preferredMode: StreamMode = 'auto') {
+    metaController?.abort()
+    const controller = new AbortController()
+    metaController = controller
+    const gen = ++loadGen
+
     destroyHls(true)
     activeItem.value = { ...item }
     hasError.value = false
@@ -217,23 +240,31 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
     lastPlaybackTime.value = 0
 
     try {
-      metadata.value = await api.getVideoInfo(item.path)
+      const info = await api.getVideoInfo(item.path, controller.signal)
+      if (disposed || gen !== loadGen) return
+      metadata.value = info
     } catch (err) {
+      if (disposed || gen !== loadGen || api.isAbortError(err)) return
       console.warn('Could not probe video metadata:', err)
     } finally {
-      isLoadingMeta.value = false
+      if (!disposed && gen === loadGen) {
+        isLoadingMeta.value = false
+        if (metaController === controller) metaController = null
+      }
     }
 
+    if (disposed || gen !== loadGen) return
     await nextTick()
-    await attachPlaybackSource(0)
+    await attachPlaybackSource(0, gen)
   }
 
   async function setMode(mode: StreamMode) {
+    const gen = ++loadGen
     const currentVideoTime = videoRef.value?.currentTime || 0
     if (currentVideoTime > 0) lastPlaybackTime.value = currentVideoTime
     const resumeTime = currentVideoTime > 0 ? currentVideoTime : lastPlaybackTime.value
     currentMode.value = mode
-    await attachPlaybackSource(resumeTime)
+    await attachPlaybackSource(resumeTime, gen)
   }
 
   function handleTimeUpdate() {
@@ -254,7 +285,7 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
   }
 
   function handleVideoError() {
-    if (isLoadingMeta.value || hasError.value) return
+    if (disposed || isLoadingMeta.value || hasError.value) return
     if (noRoom.value && effectiveMode.value === 'direct') {
       failWith(NO_ROOM_MESSAGE)
       return
@@ -291,6 +322,10 @@ export function useVideoPlayback(itemSource: () => FileItem, videoRef: Ref<HTMLV
   })
 
   onBeforeUnmount(() => {
+    disposed = true
+    loadGen++
+    metaController?.abort()
+    metaController = null
     destroyHls(true)
     if (videoRef.value) {
       videoRef.value.pause()

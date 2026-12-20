@@ -180,24 +180,31 @@ describe('deleting a selection', () => {
     vi.spyOn(api, 'listFiles').mockResolvedValue([])
   })
 
-  it('reports how many moved and which did not', async () => {
-    vi.spyOn(api, 'moveToTrash').mockImplementation(async (path: string) => {
-      if (path === '/b') throw new Error('Permission denied')
-      return { success: true } as never
+  it('reports how many moved and which did not via a single batch call', async () => {
+    const batch = vi.spyOn(api, 'batchOps').mockResolvedValue({
+      results: [
+        { id: '0', ok: true },
+        { id: '1', ok: false, error: 'Permission denied' }
+      ]
     })
     const store = useFileStore()
     store.rawItems = [item('a'), item('b')]
     store.selectAll()
     const result = await store.deleteSelected()
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch).toHaveBeenCalledWith([
+      { id: '0', op: 'trash', path: '/a' },
+      { id: '1', op: 'trash', path: '/b' }
+    ])
     expect(result.moved).toBe(1)
     expect(result.failed).toEqual([{ path: '/b', message: 'Permission denied' }])
     expect(store.selectedCount).toBe(0)
   })
 
   it('does nothing when nothing is selected', async () => {
-    const trash = vi.spyOn(api, 'moveToTrash')
+    const batch = vi.spyOn(api, 'batchOps')
     expect(await useFileStore().deleteSelected()).toEqual({ moved: 0, failed: [] })
-    expect(trash).not.toHaveBeenCalled()
+    expect(batch).not.toHaveBeenCalled()
   })
 })
 
@@ -231,7 +238,7 @@ describe('searching', () => {
     expect(store.rawItems.map((i) => i.name)).toEqual(['hit.txt'])
     await store.performServerSearch('')
     expect(store.rawItems.map((i) => i.name)).toEqual(['all.txt'])
-    expect(list).toHaveBeenLastCalledWith('/docs')
+    expect(list).toHaveBeenLastCalledWith('/docs', true, expect.any(AbortSignal))
   })
 
   it('reports a failed search', async () => {

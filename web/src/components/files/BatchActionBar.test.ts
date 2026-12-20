@@ -106,7 +106,12 @@ describe('selection actions', () => {
   })
 
   it('asks before trashing the whole selection, and reports the result', async () => {
-    const trash = vi.spyOn(api, 'moveToTrash').mockResolvedValue({ success: true } as never)
+    const batch = vi.spyOn(api, 'batchOps').mockResolvedValue({
+      results: [
+        { id: '0', ok: true },
+        { id: '1', ok: true }
+      ]
+    })
     const store = useFileStore()
     store.rawItems = [item('a.jpg'), item('b.pdf')]
     store.selectAll()
@@ -114,15 +119,19 @@ describe('selection actions', () => {
     await w.get('button[aria-label="Move selection to Trash"]').trigger('click')
     await flushPromises()
     expect(document.querySelector('[role=alertdialog]')!.textContent).toContain('Move 2 selected items')
-    expect(trash).not.toHaveBeenCalled()
+    expect(batch).not.toHaveBeenCalled()
     dialogButton('Move to Trash').click()
     await flushPromises()
-    expect(trash).toHaveBeenCalledTimes(2)
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch).toHaveBeenCalledWith([
+      { id: '0', op: 'trash', path: '/a.jpg' },
+      { id: '1', op: 'trash', path: '/b.pdf' }
+    ])
     expect(useToastStore().toasts.at(-1)?.message).toBe('Moved 2 items to the trash')
   })
 
   it('can be backed out of', async () => {
-    const trash = vi.spyOn(api, 'moveToTrash')
+    const batch = vi.spyOn(api, 'batchOps')
     const store = useFileStore()
     store.rawItems = [item('a.jpg')]
     store.selectAll()
@@ -131,14 +140,17 @@ describe('selection actions', () => {
     await flushPromises()
     dialogButton('Cancel').click()
     await flushPromises()
-    expect(trash).not.toHaveBeenCalled()
+    expect(batch).not.toHaveBeenCalled()
     expect(store.selectedCount).toBe(1)
   })
 
   it('names the files it could not trash instead of stopping silently', async () => {
-    vi.spyOn(api, 'moveToTrash').mockImplementation(async (path: string) => {
-      if (path === '/b.pdf') throw new Error('Permission denied')
-      return { success: true } as never
+    const batch = vi.spyOn(api, 'batchOps').mockResolvedValue({
+      results: [
+        { id: '0', ok: true },
+        { id: '1', ok: false, error: 'Permission denied' },
+        { id: '2', ok: true }
+      ]
     })
     const store = useFileStore()
     store.rawItems = [item('a.jpg'), item('b.pdf'), item('c.txt')]
@@ -148,8 +160,8 @@ describe('selection actions', () => {
     await flushPromises()
     dialogButton('Move to Trash').click()
     await flushPromises()
-    // All three were attempted, not just the ones before the failure.
-    expect(api.moveToTrash).toHaveBeenCalledTimes(3)
+    // All three were sent in one batch call, not stopped at the first failure.
+    expect(batch).toHaveBeenCalledTimes(1)
     const toast = useToastStore().toasts.at(-1)!
     expect(toast.kind).toBe('error')
     expect(toast.message).toBe('Moved 2 items to the trash; 1 could not be moved.')

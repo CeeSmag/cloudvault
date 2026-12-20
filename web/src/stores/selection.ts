@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, shallowRef, computed } from 'vue'
 import type { FileItem } from '../types'
 
 export type ClipboardOp = 'copy' | 'cut' | null
@@ -10,7 +10,9 @@ export interface ClipboardState {
 }
 
 export const useSelectionStore = defineStore('selection', () => {
-  const selectedPaths = ref<Set<string>>(new Set())
+  // shallowRef + atomic Set replacement guarantees O(1) reactive triggers even
+  // when selecting or shift-selecting thousands of items at once.
+  const selectedPaths = shallowRef<Set<string>>(new Set())
   const lastSelectedPath = ref<string | null>(null)
   const clipboard = ref<ClipboardState>({ op: null, paths: [] })
 
@@ -23,43 +25,55 @@ export const useSelectionStore = defineStore('selection', () => {
       if (lastIdx !== -1 && currentIdx !== -1) {
         const start = Math.min(lastIdx, currentIdx)
         const end = Math.max(lastIdx, currentIdx)
+        const next = new Set(selectedPaths.value)
         for (let i = start; i <= end; i++) {
-          selectedPaths.value.add(orderedItems[i].path)
+          next.add(orderedItems[i].path)
         }
+        selectedPaths.value = next
         lastSelectedPath.value = path
         return
       }
     }
 
-    if (selectedPaths.value.has(path)) {
-      selectedPaths.value.delete(path)
+    const next = new Set(selectedPaths.value)
+    if (next.has(path)) {
+      next.delete(path)
     } else {
-      selectedPaths.value.add(path)
+      next.add(path)
       lastSelectedPath.value = path
     }
+    selectedPaths.value = next
   }
 
   function selectSingle(path: string) {
-    selectedPaths.value.clear()
-    selectedPaths.value.add(path)
+    selectedPaths.value = new Set([path])
     lastSelectedPath.value = path
   }
 
   function selectAll(orderedItems: FileItem[]) {
     if (orderedItems.length > 0 && selectedPaths.value.size === orderedItems.length) {
-      selectedPaths.value.clear()
+      selectedPaths.value = new Set()
     } else {
-      orderedItems.forEach((item) => selectedPaths.value.add(item.path))
+      const next = new Set<string>()
+      for (const item of orderedItems) {
+        next.add(item.path)
+      }
+      selectedPaths.value = next
     }
   }
 
   function clearSelection() {
-    selectedPaths.value.clear()
+    if (selectedPaths.value.size > 0) {
+      selectedPaths.value = new Set()
+    }
     lastSelectedPath.value = null
   }
 
   function removeSelected(path: string) {
-    selectedPaths.value.delete(path)
+    if (!selectedPaths.value.has(path)) return
+    const next = new Set(selectedPaths.value)
+    next.delete(path)
+    selectedPaths.value = next
   }
 
   function setClipboard(op: Exclude<ClipboardOp, null>, paths: string[]) {
@@ -76,7 +90,10 @@ export const useSelectionStore = defineStore('selection', () => {
   }
 
   function retainClipboardPaths(keep: Set<string>) {
-    clipboard.value.paths = clipboard.value.paths.filter((p) => keep.has(p))
+    clipboard.value = {
+      op: clipboard.value.op,
+      paths: clipboard.value.paths.filter((p) => keep.has(p))
+    }
   }
 
   function clearClipboard() {

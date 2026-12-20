@@ -53,7 +53,53 @@ describe('getContent', () => {
     await expect(api.getContent('/notes.md')).resolves.toEqual({ content: '# Title\nbody' })
   })
   it('reports server errors', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'File not found' }), { status: 404 })))
-    await expect(api.getContent('/x.md')).rejects.toMatchObject({ message: 'File not found', status: 404 })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'File not found', code: 'not_found', request_id: 'r-1' }), { status: 404 })))
+    await expect(api.getContent('/x.md')).rejects.toMatchObject({
+      message: 'File not found',
+      status: 404,
+      code: 'not_found',
+      requestId: 'r-1'
+    })
+  })
+})
+
+describe('response validation and batch trash', () => {
+  it('rejects unexpected HTML on JSON endpoints instead of returning {}', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<html>502 Bad Gateway</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }))
+    )
+    await expect(api.listFiles('/')).rejects.toMatchObject({ code: 'invalid_response', status: 200 })
+  })
+
+  it('sends a single POST /api/fs/batch request for batchMoveToTrash', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          results: [
+            { id: '0', ok: true },
+            { id: '1', ok: false, error: 'Locked' }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await api.batchMoveToTrash(['/a.txt', '/b.txt'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(res).toEqual({ moved: 1, failed: [{ path: '/b.txt', message: 'Locked' }] })
+  })
+
+  it('forwards If-Match header on conditional mutations', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ success: true, new_path: '/b.txt' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await api.renameItem('/a.txt', 'b.txt', '"etag-123"')
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit
+    expect((init.headers as Record<string, string>)['If-Match']).toBe('"etag-123"')
   })
 })

@@ -37,7 +37,7 @@ describe('search', () => {
     expect(api.searchFiles).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(300)
     expect(api.searchFiles).toHaveBeenCalledTimes(1)
-    expect(api.searchFiles).toHaveBeenCalledWith('repo', '/')
+    expect(api.searchFiles).toHaveBeenCalledWith('repo', '/', expect.any(AbortSignal))
   })
 
   it('keeps the typed text visible at once, for the "no matches" message', async () => {
