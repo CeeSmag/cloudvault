@@ -22,6 +22,10 @@ if [ "${free_kb:-0}" -lt $((600 * 1024)) ]; then
     exit 1
 fi
 
+# Isolate the Unix control socket from the host's live XDG_RUNTIME_DIR.
+export XDG_RUNTIME_DIR="$TEST_BASE/run"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+
 # Start CloudVault server in background. The test storage lives under a temp
 # HOME (often a small tmpfs), so the reserve is the smallest one allowed.
 "$BIN" --no-install --password "$PASSWORD" --addr "127.0.0.1:$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB &
