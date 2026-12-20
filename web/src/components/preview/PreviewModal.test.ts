@@ -9,6 +9,7 @@ let mounted: VueWrapper[] = []
 async function preview(item: ReturnType<typeof file>) {
   const w = mount(PreviewModal, { attachTo: document.body, props: { item } })
   mounted.push(w)
+  await vi.dynamicImportSettled()
   await flushPromises()
   return w
 }
@@ -99,6 +100,7 @@ describe('PreviewModal picks a viewer per file type', () => {
     await w.findAll('button').find((b) => b.text() === 'Raw')!.trigger('click')
     expect(w.get('pre').text()).toBe('# Title')
     await w.findAll('button').find((b) => b.text().includes('Edit File'))!.trigger('click')
+    await vi.dynamicImportSettled()
     await flushPromises()
     expect(w.find('textarea').exists()).toBe(true)
   })

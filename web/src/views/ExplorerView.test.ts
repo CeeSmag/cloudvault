@@ -146,7 +146,8 @@ describe('the context menu drives the file actions', () => {
     await flushPromises()
     menuButton('Rename').click()
     await flushPromises()
-    expect(document.querySelector('[role=dialog]')?.textContent).toContain('New name')
+    const dialogs = Array.from(document.querySelectorAll('[role=dialog]'))
+    expect(dialogs.at(-1)?.textContent).toContain('New name')
   })
 
   it('copies, then pastes into another folder, with a confirmation', async () => {

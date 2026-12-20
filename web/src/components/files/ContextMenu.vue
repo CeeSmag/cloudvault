@@ -26,7 +26,6 @@ const props = defineProps<{
   currentPath?: string
   hasClipboard?: boolean
   clipboardCount?: number
-  clipboardOp?: 'copy' | 'cut' | null
 }>()
 
 const emit = defineEmits<{

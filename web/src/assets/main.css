@@ -1,5 +1,3 @@
-@import './palette.css' layer(base);
-
 @import 'tailwindcss';
 
 @custom-variant dark (&:is(.dark *));
@@ -280,10 +278,7 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --sat: env(safe-area-inset-top, 0px);
-    --sab: env(safe-area-inset-bottom, 0px);
-    --sal: env(safe-area-inset-left, 0px);
-    --sar: env(safe-area-inset-right, 0px);
+    --brand-indian-red: #D97757;
   }
 
   body {
@@ -322,37 +317,4 @@
   ::-webkit-scrollbar-thumb {
     @apply bg-vault-800 rounded-full hover:bg-vault-700 transition-colors;
   }
-}
-
-@layer utilities {
-  /* iOS Safe Area Utilities */
-  .pt-safe {
-    padding-top: max(1rem, env(safe-area-inset-top, 0px));
-  }
-  .pb-safe {
-    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-  }
-  .bottom-safe {
-    bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-  }
-
-  /* Rendered Markdown (the @tailwindcss/typography "prose" classes used before
-   were never installed, so documents rendered unstyled). Palette tokens only. */
-}
-
-/* Glassmorphism and utility cards */
-.glass-panel {
-  @apply bg-vault-900/80 backdrop-blur-md border border-vault-800/80;
-}
-
-.glass-modal {
-  @apply bg-vault-900/95 backdrop-blur-xl border border-vault-700/60 shadow-2xl;
-}
-
-.table-row-hover {
-  @apply transition-colors duration-150 hover:bg-vault-850/60 active:bg-vault-850;
-}
-
-.truncate-fade {
-  mask-image: linear-gradient(to right, black 80%, transparent 100%);
 }

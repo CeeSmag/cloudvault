@@ -494,7 +494,6 @@ async function handleDeleteConfirm() {
       :current-path="fileStore.currentPath"
       :has-clipboard="!!fileStore.clipboard.op && fileStore.clipboard.paths.length > 0"
       :clipboard-count="fileStore.clipboard.paths.length"
-      :clipboard-op="fileStore.clipboard.op"
       @close="contextMenu.visible = false"
       @preview="handlePreview"
       @download="handleContextMenuDownload"

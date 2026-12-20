@@ -1,19 +1,25 @@
-import dayjs from 'dayjs'
 import type { FileItem } from '../types'
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const
 
 export function formatBytes(bytes: number = 0, decimals: number = 1): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const k = 1024
   const dm = decimals < 0 ? 0 : decimals
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
-  const idx = Math.max(0, Math.min(i, sizes.length - 1))
-  return `${parseFloat((bytes / Math.pow(k, idx)).toFixed(dm))} ${sizes[idx]}`
+  const idx = Math.max(0, Math.min(i, BYTE_UNITS.length - 1))
+  return `${parseFloat((bytes / Math.pow(k, idx)).toFixed(dm))} ${BYTE_UNITS[idx]}`
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`
 }
 
 export function formatDate(dateInput: string | number): string {
   if (!dateInput) return '-'
-  return dayjs(dateInput).format('YYYY-MM-DD HH:mm')
+  const d = new Date(dateInput)
+  if (Number.isNaN(d.getTime())) return 'Invalid Date'
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
 function getFileExtension(filename: string): string {
@@ -22,7 +28,7 @@ function getFileExtension(filename: string): string {
   return dot > -1 ? filename.slice(dot + 1).toLowerCase() : ''
 }
 
-type FileCategory =
+export type FileCategory =
   | 'folder'
   | 'image'
   | 'video'
@@ -36,55 +42,45 @@ type FileCategory =
   | 'text'
   | 'binary'
 
+const EXT_CATEGORY = new Map<string, FileCategory>([
+  ...(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'] as const).map((e) => [e, 'image'] as const),
+  ...(['mp4', 'webm', 'mkv', 'avi', 'mov', 'flv'] as const).map((e) => [e, 'video'] as const),
+  ...(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus'] as const).map((e) => [e, 'audio'] as const),
+  ...(['md', 'markdown', 'mdown'] as const).map((e) => [e, 'markdown'] as const),
+  ...(['csv', 'tsv'] as const).map((e) => [e, 'csv'] as const),
+  ['pdf', 'pdf'],
+  ...(['zip', 'tar', 'gz', 'bz2', 'xz', '7z', 'rar'] as const).map((e) => [e, 'archive'] as const),
+  ...([
+    'js', 'ts', 'jsx', 'tsx', 'vue', 'html', 'css', 'scss', 'json', 'yaml', 'yml',
+    'go', 'rs', 'py', 'c', 'cpp', 'h', 'hpp', 'java', 'kt', 'php', 'rb', 'sh',
+    'bash', 'sql', 'xml', 'toml', 'env', 'dockerfile', 'makefile'
+  ] as const).map((e) => [e, 'code'] as const),
+  ...(['txt', 'log', 'conf', 'cfg', 'ini', 'service'] as const).map((e) => [e, 'text'] as const),
+  ...(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp'] as const).map((e) => [e, 'document'] as const)
+])
+
+const PREVIEWABLE_CATEGORIES = new Set<FileCategory>([
+  'image', 'video', 'audio', 'markdown', 'csv', 'code', 'text', 'pdf'
+])
+
 export function getFileCategory(item: { name: string; is_dir: boolean; mime_type?: string }): FileCategory {
   if (item.is_dir) return 'folder'
   const ext = getFileExtension(item.name)
+  const byExt = EXT_CATEGORY.get(ext)
+  if (byExt) return byExt
+
   const mime = item.mime_type || ''
-
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'].includes(ext) || mime.startsWith('image/')) {
-    return 'image'
-  }
-  if (['mp4', 'webm', 'mkv', 'avi', 'mov', 'flv'].includes(ext) || mime.startsWith('video/')) {
-    return 'video'
-  }
-  if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus'].includes(ext) || mime.startsWith('audio/')) {
-    return 'audio'
-  }
-  if (['md', 'markdown', 'mdown'].includes(ext)) {
-    return 'markdown'
-  }
-  if (['csv', 'tsv'].includes(ext)) {
-    return 'csv'
-  }
-  if (ext === 'pdf' || mime === 'application/pdf') {
-    return 'pdf'
-  }
-  if (['zip', 'tar', 'gz', 'bz2', 'xz', '7z', 'rar'].includes(ext)) {
-    return 'archive'
-  }
-  if (
-    [
-      'js', 'ts', 'jsx', 'tsx', 'vue', 'html', 'css', 'scss', 'json', 'yaml', 'yml',
-      'go', 'rs', 'py', 'c', 'cpp', 'h', 'hpp', 'java', 'kt', 'php', 'rb', 'sh',
-      'bash', 'sql', 'xml', 'toml', 'env', 'dockerfile', 'makefile'
-    ].includes(ext)
-  ) {
-    return 'code'
-  }
-  if (['txt', 'log', 'conf', 'cfg', 'ini', 'service'].includes(ext) || mime.startsWith('text/')) {
-    return 'text'
-  }
-  if (['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp'].includes(ext)) {
-    return 'document'
-  }
-
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime === 'application/pdf') return 'pdf'
+  if (mime.startsWith('text/')) return 'text'
   return 'binary'
 }
 
 export function isPreviewable(item: FileItem): boolean {
   if (item.is_dir) return false
-  const cat = getFileCategory(item)
-  return ['image', 'video', 'audio', 'markdown', 'csv', 'code', 'text', 'pdf'].includes(cat)
+  return PREVIEWABLE_CATEGORIES.has(getFileCategory(item))
 }
 
 /**

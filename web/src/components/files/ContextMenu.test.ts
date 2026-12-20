@@ -11,8 +11,7 @@ const base = {
   item: null as ReturnType<typeof file> | null,
   currentPath: '/docs',
   hasClipboard: false,
-  clipboardCount: 0,
-  clipboardOp: null as 'copy' | 'cut' | null
+  clipboardCount: 0
 }
 
 function menu(props: Partial<typeof base> = {}) {
@@ -88,7 +87,7 @@ describe('folder (empty space) actions', () => {
     menu({ item: null })
     expect(document.body.textContent).not.toContain('Paste')
     document.body.innerHTML = ''
-    const w = menu({ item: null, hasClipboard: true, clipboardCount: 3, clipboardOp: 'cut' })
+    const w = menu({ item: null, hasClipboard: true, clipboardCount: 3 })
     expect(document.body.textContent).toContain('Paste (3 items)')
     Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Paste'))!.click()
     expect(w.emitted('paste')).toHaveLength(1)
@@ -124,7 +123,7 @@ describe('on a phone the same menu is a bottom sheet', () => {
   })
 
   it('the folder sheet matches the PC menu (uploads, new file, select all, refresh)', () => {
-    menu({ item: null, hasClipboard: true, clipboardCount: 2, clipboardOp: 'copy' })
+    menu({ item: null, hasClipboard: true, clipboardCount: 2 })
     const sheet = labels('sheet').join(' | ')
     for (const label of ['Upload Files', 'Upload Folder', 'New Folder', 'New File', 'Paste (2 items)', 'Select All', 'Refresh', 'Folder Properties']) {
       expect(sheet).toContain(label)

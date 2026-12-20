@@ -18,7 +18,6 @@ const emit = defineEmits<{
 }>()
 
 const properties = ref<FileProperties | null>(null)
-const isLoading = ref(true)
 const copied = ref(false)
 
 onMounted(async () => {
@@ -36,8 +35,6 @@ onMounted(async () => {
       modified_at: props.item.modified_at,
       permissions: props.item.permissions
     }
-  } finally {
-    isLoading.value = false
   }
 })
 

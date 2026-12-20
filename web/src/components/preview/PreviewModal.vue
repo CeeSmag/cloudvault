@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { api } from '@/api/client'
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
 import type { FileItem } from '../../types'
 import { getFileCategory } from '../../utils'
-import ImageLightbox from './ImageLightbox.vue'
-import VideoPlayer from './VideoPlayer.vue'
-import AudioPlayer from './AudioPlayer.vue'
-import MarkdownViewer from './MarkdownViewer.vue'
-import CsvViewer from './CsvViewer.vue'
-import CodeEditor from './CodeEditor.vue'
-import { defineAsyncComponent } from 'vue'
-// PDF.js is large: load it only when a PDF is opened.
+
+// Lazy-load every preview viewer so opening the explorer or one file type
+// never downloads parsers (PDF.js, marked/DOMPurify, HLS.js) for other formats.
+const ImageLightbox = defineAsyncComponent(() => import('./ImageLightbox.vue'))
+const VideoPlayer = defineAsyncComponent(() => import('./VideoPlayer.vue'))
+const AudioPlayer = defineAsyncComponent(() => import('./AudioPlayer.vue'))
+const MarkdownViewer = defineAsyncComponent(() => import('./MarkdownViewer.vue'))
+const CsvViewer = defineAsyncComponent(() => import('./CsvViewer.vue'))
+const CodeEditor = defineAsyncComponent(() => import('./CodeEditor.vue'))
 const PdfViewer = defineAsyncComponent(() => import('./PdfViewer.vue'))
 
 const props = defineProps<{
@@ -75,7 +76,6 @@ function handleChangeItem(newItem: FileItem) {
       v-else-if="category === 'video'"
       :item="activeItem"
       @close="emit('close')"
-      @change-item="handleChangeItem"
     />
 
     <!-- Audio Player -->
@@ -109,7 +109,7 @@ function handleChangeItem(newItem: FileItem) {
 
     <!-- Code / Text Editor -->
     <CodeEditor
-      v-else-if="['code', 'text'].includes(category) || forceEditor"
+      v-else-if="category === 'code' || category === 'text'"
       :item="activeItem"
       @close="emit('close')"
     />

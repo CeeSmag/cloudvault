@@ -21,7 +21,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'change-item', item: FileItem): void
 }>()
 
 const videoRef = ref<HTMLVideoElement | null>(null)
@@ -78,7 +77,7 @@ async function setMode(mode: StreamMode) {
         <div class="relative">
           <button
             @click="isModeDropdownOpen = !isModeDropdownOpen"
-            class="px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-750 rounded-lg text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 transition-colors shadow-xs"
+            class="px-2.5 py-1.5 bg-vault-900 hover:bg-vault-850 border border-vault-700 rounded-lg text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 transition-colors shadow-xs"
             title="Change video stream mode"
           >
             <Zap v-if="effectiveMode.startsWith('stream')" :size="14" class="text-amber-400 shrink-0" />
@@ -98,7 +97,7 @@ async function setMode(mode: StreamMode) {
           <!-- Mode Dropdown Menu -->
           <div
             v-if="isModeDropdownOpen"
-            class="absolute right-0 mt-1.5 w-60 bg-vault-900 border border-vault-750 rounded-xl shadow-2xl p-1.5 text-xs text-slate-200 select-none z-50 divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-100"
+            class="absolute right-0 mt-1.5 w-60 bg-vault-900 border border-vault-700 rounded-xl shadow-2xl p-1.5 text-xs text-slate-200 select-none z-50 divide-y divide-vault-800/80 animate-in fade-in zoom-in-95 duration-100"
           >
             <div class="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Playback Quality & Speed

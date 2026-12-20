@@ -57,8 +57,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   previouslyFocused?.focus?.()
 })
-
-defineExpose({ titleId })
 </script>
 
 <template>

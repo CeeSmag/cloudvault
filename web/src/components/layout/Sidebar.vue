@@ -235,7 +235,7 @@ async function copyTailscaleUrl() {
             </div>
             <span
               :class="systemStore.stats?.tailscale?.online ? 'bg-emerald-950 text-emerald-400 border-emerald-800/60' : 'bg-amber-950 text-amber-400 border-amber-800/60'"
-              class="text-[10px] font-semibold px-1.5 py-0.2 rounded-sm border"
+              class="text-[10px] font-semibold px-1.5 py-0.5 rounded-sm border"
             >
               {{ systemStore.stats?.tailscale?.online ? 'Connected' : 'Offline' }}
             </span>
