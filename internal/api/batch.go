@@ -1,12 +1,12 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"cloudvault/internal/diag"
@@ -68,18 +68,10 @@ type batchResult struct {
 	Skipped         bool   `json:"skipped,omitempty"`
 }
 
-// handleBatch runs the operations in order. Each one is carried out by the
-// handler of its single-request counterpart (mkdir -> /api/fs/mkdir, rename ->
-// /api/fs/rename, cut -> /api/fs/cut, copy -> /api/fs/copy, trash ->
-// /api/fs/trash), called in-process with the same JSON and If-Match header, so
-// the validations, the errors, the durability and the journal events are
-// exactly those of the single request. The namespace lock is taken by each
-// operation on its own, never for the whole batch.
-//
-// The answer is 200 whenever the batch itself was understood, also when
-// operations failed: look at each result. A batch runs to the end even if the
-// client disconnects, so that the answer stored for its Idempotency-Key is the
-// complete one.
+// handleBatch runs the operations in order via direct domain dispatch shared
+// with the single-request handlers (mkdir, rename, cut, copy, trash), so
+// validations, errors, durability, and journal events match single requests
+// without synthetic HTTP requests or redundant JSON round-trips.
 func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, batchMaxBody))
 	if err != nil {
@@ -101,6 +93,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	started := time.Now()
+	reqID := RequestID(r)
 	results := make([]batchResult, 0, len(req.Ops))
 	applied, stopped := 0, false
 	for _, op := range req.Ops {
@@ -108,7 +101,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 			results = append(results, batchResult{ID: op.ID, Skipped: true})
 			continue
 		}
-		res := s.runBatchOp(r.Context(), op)
+		res := s.runBatchOp(r.Context(), op, reqID)
 		if res.OK {
 			applied++
 		} else if req.StopOnError {
@@ -118,7 +111,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if diag.IsVerboseDebug() {
 		diag.LogDebug("FS", "Batch completed (ops=%d, applied=%d, stop_on_error=%v, %s) [request_id=%s]",
-			len(req.Ops), applied, req.StopOnError, time.Since(started).Round(time.Millisecond), RequestID(r))
+			len(req.Ops), applied, req.StopOnError, time.Since(started).Round(time.Millisecond), reqID)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -129,14 +122,30 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// batchTarget maps an operation to the single request it stands for.
-func batchTarget(op batchOp) (handler string, path string, payload map[string]any, ok bool) {
-	first := func(a, b string) string {
-		if a != "" {
-			return a
-		}
-		return b
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
 	}
+	return b
+}
+
+// batchFingerprint computes the same SHA-256 fingerprint as the corresponding
+// single HTTP route so a client can reuse an Idempotency-Key across both.
+func batchFingerprint(op batchOp) (string, bool) {
+	routePath, payload, ok := batchCanonicalPayload(op)
+	if !ok {
+		return "", false
+	}
+	body, _ := json.Marshal(payload)
+	var seqStr, epochStr string
+	if op.IfDirSeq != nil {
+		seqStr = strconv.FormatInt(*op.IfDirSeq, 10)
+		epochStr = op.IfDirEpoch
+	}
+	return idemFingerprintParts(http.MethodPost, routePath, "", op.IfMatch, seqStr, epochStr, body), true
+}
+
+func batchCanonicalPayload(op batchOp) (routePath string, payload map[string]any, ok bool) {
 	payload = map[string]any{}
 	set := func(k, v string) {
 		if v != "" {
@@ -148,110 +157,70 @@ func batchTarget(op batchOp) (handler string, path string, payload map[string]an
 		set("path", op.Path)
 		set("name", op.Name)
 		set("parent_id", op.ParentID)
-		return "new", "/api/fs/mkdir", payload, true
+		return "/api/fs/mkdir", payload, true
 	case "rename":
 		set("id", op.ItemID)
-		set("src", first(op.Src, op.Path))
+		set("src", firstNonEmpty(op.Src, op.Path))
 		set("dest", op.Dest)
 		if op.ItemID != "" {
-			set("name", op.Name) // by id the name is the new name
+			set("name", op.Name)
 		} else {
 			set("new_name", op.Name)
 		}
-		return "rename", "/api/fs/rename", payload, true
+		return "/api/fs/rename", payload, true
 	case "cut":
 		set("id", op.ItemID)
-		set("src", first(op.Src, op.Path))
+		set("src", firstNonEmpty(op.Src, op.Path))
 		set("dest", op.Dest)
 		set("dest_parent_id", op.DestParentID)
 		if op.DestParentID != "" {
-			set("name", op.Name) // the name inside that folder
+			set("name", op.Name)
 		}
 		payload["overwrite"] = op.Overwrite
-		return "cut", "/api/fs/cut", payload, true
+		return "/api/fs/cut", payload, true
 	case "copy":
 		set("id", op.ItemID)
-		set("src", first(op.Src, op.Path))
+		set("src", firstNonEmpty(op.Src, op.Path))
 		set("dest", op.Dest)
 		set("dest_parent_id", op.DestParentID)
 		if op.DestParentID != "" {
-			set("name", op.Name) // the name inside that folder
+			set("name", op.Name)
 		}
-		return "copy", "/api/fs/copy", payload, true
+		return "/api/fs/copy", payload, true
 	case "trash":
 		set("id", op.ItemID)
-		set("path", first(op.Path, op.Src))
+		set("path", firstNonEmpty(op.Path, op.Src))
 		payload["permanent"] = op.Permanent
-		return "trash", "/api/fs/trash", payload, true
+		return "/api/fs/trash", payload, true
+	default:
+		return "", nil, false
 	}
-	return "", "", nil, false
 }
 
-// runBatchOp carries out one operation, through the idempotency store when it
-// has a key of its own.
-func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
-	res = batchResult{ID: op.ID}
-	kind, path, payload, ok := batchTarget(op)
-	if !ok {
+// runBatchOp carries out one operation directly, routing through the
+// idempotency store only when the operation supplies its own key.
+func (s *Server) runBatchOp(ctx context.Context, op batchOp, reqID string) batchResult {
+	res := batchResult{ID: op.ID}
+	switch op.Op {
+	case "mkdir", "rename", "cut", "copy", "trash":
+	default:
 		return failedBatchResult(res, http.StatusBadRequest, "unknown_op", "op must be mkdir, rename, cut, copy or trash")
 	}
-	if op.Key != "" && !idempotency.ValidKey(op.Key) {
-		return failedBatchResult(res, http.StatusBadRequest, "invalid_idempotency_key",
-			"key must be 1 to 128 visible ASCII characters")
-	}
-	body, _ := json.Marshal(payload)
 	if op.Key != "" {
-		ctx = storage.WithOrigin(ctx, op.Key) // else the batch's own key (from the context), if it has one
-	}
-	sub, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
-	if err != nil {
-		return failedBatchResult(res, http.StatusBadRequest, "invalid_request", "Invalid operation")
-	}
-	sub.Header.Set("Content-Type", "application/json")
-	if op.IfMatch != "" {
-		sub.Header.Set("If-Match", op.IfMatch)
-	}
-	if op.IfDirSeq != nil {
-		sub.Header.Set(headerIfDirSeq, strconv.FormatInt(*op.IfDirSeq, 10))
-		if op.IfDirEpoch != "" {
-			sub.Header.Set(headerIfDirEpoch, op.IfDirEpoch)
+		if !idempotency.ValidKey(op.Key) {
+			return failedBatchResult(res, http.StatusBadRequest, "invalid_idempotency_key",
+				"key must be 1 to 128 visible ASCII characters")
 		}
+		ctx = storage.WithOrigin(ctx, op.Key)
+		return s.runBatchOpWithKey(ctx, op, reqID)
 	}
+	return s.dispatchBatchOpSafe(ctx, op, reqID).toBatchResult(op.ID)
+}
 
-	run := func() *captureWriter {
-		cw := &captureWriter{header: make(http.Header)}
-		func() {
-			defer func() {
-				if v := recover(); v != nil { // one operation's panic must not lose the others' results
-					cw.header = make(http.Header)
-					cw.status = http.StatusInternalServerError
-					cw.body.Reset()
-					cw.body.WriteString(`{"error":"Something went wrong. Please try again.","code":"internal_error"}`)
-				}
-			}()
-			sub.Body = io.NopCloser(bytes.NewReader(body))
-			switch kind {
-			case "new":
-				s.handleNewItem(cw, sub)
-			case "rename":
-				s.handleRename(cw, sub)
-			case "cut":
-				s.handleCut(cw, sub)
-			case "copy":
-				s.handleCopy(cw, sub)
-			case "trash":
-				s.handleTrashAPI(cw, sub)
-			}
-		}()
-		return cw
-	}
-
-	if op.Key == "" {
-		return batchResultOf(res, run().response())
-	}
-
-	fp := idemFingerprint(sub, body)
-	for range 3 { // a run that fails hands its waiters a new turn
+func (s *Server) runBatchOpWithKey(ctx context.Context, op batchOp, reqID string) batchResult {
+	res := batchResult{ID: op.ID}
+	fp, _ := batchFingerprint(op)
+	for range 3 {
 		e, state := s.idem.Begin(op.Key, fp)
 		switch state {
 		case idempotency.StateMismatch:
@@ -261,47 +230,144 @@ func (s *Server) runBatchOp(ctx context.Context, op batchOp) (res batchResult) {
 			return failedBatchResult(res, http.StatusTooManyRequests, "rate_limited",
 				"Too many requests are in progress. Try again shortly.")
 		case idempotency.StateReplay:
-			res = batchResultOf(res, e.Response())
-			res.Replayed = true
-			return res
+			replayed := batchResultOf(res, e.Response())
+			replayed.Replayed = true
+			return replayed
 		case idempotency.StateRunning:
-			timer := time.NewTimer(idemWait)
-			select {
-			case <-e.Done():
-				timer.Stop()
-				continue
-			case <-timer.C:
-				return failedBatchResult(res, http.StatusConflict, "in_progress",
-					"A request with this key is still running")
-			case <-ctx.Done():
-				timer.Stop()
-				return failedBatchResult(res, http.StatusServiceUnavailable, "cancelled",
-					"Request was cancelled while waiting on an in-flight key")
+			if waitRes, ok := waitBatchIdem(ctx, res, e); !ok {
+				return waitRes
 			}
+			continue
 		}
 		// idempotency.StateStarted
-		var kept *idempotency.Response
-		func() {
-			defer func() { s.idem.Finish(op.Key, e, kept) }() // also if run panics
-			cw := run()
-			resp := cw.response()
-			if resp.Status < 500 && len(resp.Body) <= idempotency.MaxStoredBody {
-				kept = resp
-			}
-			res = batchResultOf(res, resp)
-		}()
-		return res
+		return s.finishBatchOpWithKey(ctx, op, reqID, e)
 	}
 	return failedBatchResult(res, http.StatusConflict, "in_progress", "A request with this key is still running")
 }
 
-// response is what the handler answered, in the form the store keeps.
-func (c *captureWriter) response() *idempotency.Response {
-	status := c.status
-	if status == 0 {
-		status = http.StatusOK
+func waitBatchIdem(ctx context.Context, res batchResult, e *idempotency.Entry) (batchResult, bool) {
+	timer := time.NewTimer(idemWait)
+	defer timer.Stop()
+	select {
+	case <-e.Done():
+		return res, true
+	case <-timer.C:
+		return failedBatchResult(res, http.StatusConflict, "in_progress",
+			"A request with this key is still running"), false
+	case <-ctx.Done():
+		return failedBatchResult(res, http.StatusServiceUnavailable, "cancelled",
+			"Request was cancelled while waiting on an in-flight key"), false
 	}
-	return &idempotency.Response{Status: status, Header: c.header.Clone(), Body: bytes.Clone(c.body.Bytes())}
+}
+
+func (s *Server) finishBatchOpWithKey(ctx context.Context, op batchOp, reqID string, e *idempotency.Entry) batchResult {
+	var kept *idempotency.Response
+	defer func() { s.idem.Finish(op.Key, e, kept) }()
+	out := s.dispatchBatchOpSafe(ctx, op, reqID)
+	resp := out.toIdemResponse()
+	if resp.Status < 500 && len(resp.Body) <= idempotency.MaxStoredBody {
+		kept = resp
+	}
+	return out.toBatchResult(op.ID)
+}
+
+func (s *Server) dispatchBatchOpSafe(ctx context.Context, op batchOp, reqID string) (out fsOpOutcome) {
+	defer func() {
+		if v := recover(); v != nil {
+			out = outcomeErr(http.StatusInternalServerError, "internal_error", "Something went wrong. Please try again.")
+		}
+	}()
+	return s.dispatchBatchOp(ctx, op, reqID)
+}
+
+func batchDirSeqCtx(ctx context.Context, op batchOp) (context.Context, *fsOpOutcome) {
+	if op.IfDirSeq == nil {
+		return ctx, nil
+	}
+	if *op.IfDirSeq < 0 {
+		out := outcomeErr(http.StatusBadRequest, "invalid_request", "If-Dir-Seq must be a non-negative whole number")
+		return nil, &out
+	}
+	return storage.WithDirSeq(ctx, *op.IfDirSeq, strings.TrimSpace(op.IfDirEpoch)), nil
+}
+
+func (s *Server) dispatchBatchOp(ctx context.Context, op batchOp, reqID string) fsOpOutcome {
+	ifMatch := strings.TrimSpace(op.IfMatch)
+	switch op.Op {
+	case "mkdir":
+		return s.execNewItem(ctx, newItemRequest{
+			Path:     op.Path,
+			Name:     op.Name,
+			ParentID: op.ParentID,
+		}, true)
+	case "rename":
+		dctx, fail := batchDirSeqCtx(ctx, op)
+		if fail != nil {
+			return *fail
+		}
+		req := renameRequest{
+			ID:   op.ItemID,
+			Src:  firstNonEmpty(op.Src, op.Path),
+			Dest: op.Dest,
+		}
+		if op.ItemID != "" {
+			req.Name = op.Name
+		} else {
+			req.NewName = op.Name
+		}
+		return s.execRename(dctx, req, ifMatch)
+	case "cut":
+		return s.dispatchBatchMove(ctx, op, true, ifMatch)
+	case "copy":
+		return s.dispatchBatchMove(ctx, op, false, ifMatch)
+	case "trash":
+		dctx, fail := batchDirSeqCtx(ctx, op)
+		if fail != nil {
+			return *fail
+		}
+		return s.execTrash(dctx, trashRequest{
+			ID:        op.ItemID,
+			Path:      firstNonEmpty(op.Path, op.Src),
+			Permanent: op.Permanent,
+		}, ifMatch, reqID)
+	default:
+		return outcomeErr(http.StatusBadRequest, "unknown_op", "op must be mkdir, rename, cut, copy or trash")
+	}
+}
+
+func (s *Server) dispatchBatchMove(ctx context.Context, op batchOp, isCut bool, ifMatch string) fsOpOutcome {
+	src := firstNonEmpty(op.Src, op.Path)
+	if isCut && src == "" && op.ItemID == "" {
+		if op.Dest == "" && op.DestParentID == "" {
+			return outcomeErr(http.StatusBadRequest, "", "Destination path required")
+		}
+		return outcomeErr(http.StatusBadRequest, "", "Source path or paths required")
+	}
+	name := ""
+	if op.DestParentID != "" {
+		name = op.Name
+	}
+	t, fail := s.parseMoveTarget(src, op.Dest, nil, op.ItemID, nil, op.DestParentID, name)
+	if fail != nil {
+		return *fail
+	}
+	if ifMatch != "" && t.src == "" {
+		if isCut {
+			return outcomeErr(http.StatusBadRequest, "", "If-Match works on a single src move only")
+		}
+		return outcomeErr(http.StatusBadRequest, "", "If-Match works on a single src copy only")
+	}
+	if isCut {
+		if op.IfDirSeq != nil && t.src == "" {
+			return outcomeErr(http.StatusBadRequest, "", "If-Dir-Seq works on a single src move only")
+		}
+		dctx, dfail := batchDirSeqCtx(ctx, op)
+		if dfail != nil {
+			return *dfail
+		}
+		return s.execCutSingle(dctx, t, op.Overwrite, ifMatch)
+	}
+	return s.execCopySingle(ctx, t, ifMatch)
 }
 
 func failedBatchResult(res batchResult, status int, code, msg string) batchResult {
@@ -309,12 +375,12 @@ func failedBatchResult(res batchResult, status int, code, msg string) batchResul
 	return res
 }
 
-// batchResultOf turns a single-request answer into the result of one operation.
+// batchResultOf turns a replayed idempotency response into a batchResult.
 func batchResultOf(res batchResult, resp *idempotency.Response) batchResult {
 	res.Status = resp.Status
 	res.OK = resp.Status >= 200 && resp.Status < 300
 	var m map[string]any
-	_ = json.Unmarshal(resp.Body, &m) // the handlers answer JSON objects; anything else leaves the fields empty
+	_ = json.Unmarshal(resp.Body, &m)
 	if code, _ := m["code"].(string); code != "" {
 		res.Code = code
 	}
@@ -329,7 +395,7 @@ func batchResultOf(res batchResult, resp *idempotency.Response) batchResult {
 	res.ItemID, _ = m["id"].(string)
 	res.ParentID, _ = m["parent_id"].(string)
 	if item, ok := m["item"].(map[string]any); ok && res.ItemID == "" {
-		res.ItemID, _ = item["item_id"].(string) // a trashed item keeps its id
+		res.ItemID, _ = item["item_id"].(string)
 	}
 	res.ReplacedTrashID, _ = m["replaced_trash_id"].(string)
 	return res

@@ -33,10 +33,20 @@ func (s *Server) CloseIdempotency() error {
 }
 
 func idemFingerprint(r *http.Request, body []byte) string {
+	return idemFingerprintParts(
+		r.Method, r.URL.Path, r.URL.RawQuery,
+		r.Header.Get("If-Match"),
+		r.Header.Get(headerIfDirSeq),
+		r.Header.Get(headerIfDirEpoch),
+		body,
+	)
+}
+
+func idemFingerprintParts(method, path, rawQuery, ifMatch, ifDirSeq, ifDirEpoch string, body []byte) string {
 	h := sha256.New()
-	h.Write([]byte(r.Method + "\n" + r.URL.Path + "?" + r.URL.RawQuery + "\n" + r.Header.Get("If-Match") + "\n"))
-	if v := r.Header.Get(headerIfDirSeq); v != "" {
-		h.Write([]byte(v + "\n" + r.Header.Get(headerIfDirEpoch) + "\n"))
+	h.Write([]byte(method + "\n" + path + "?" + rawQuery + "\n" + ifMatch + "\n"))
+	if ifDirSeq != "" {
+		h.Write([]byte(ifDirSeq + "\n" + ifDirEpoch + "\n"))
 	}
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
@@ -99,59 +109,70 @@ func (s *Server) idempotent(next http.HandlerFunc) http.HandlerFunc {
 			WriteErrorCode(w, r, http.StatusRequestEntityTooLarge, "Request body is too large", "request_too_large")
 			return
 		}
-		fp := idemFingerprint(r, body)
-
-		for range 3 {
-			e, state := s.idem.Begin(key, fp)
-			switch state {
-			case idempotency.StateMismatch:
-				WriteErrorCode(w, r, http.StatusUnprocessableEntity,
-					"This Idempotency-Key was already used for a different request", "idempotency_key_reuse")
-				return
-			case idempotency.StateReplay:
-				writeReplay(w, e.Response())
-				return
-			case idempotency.StateFull:
-				WriteRateLimited(w, r, time.Second, "Too many requests are in progress. Try again shortly.")
-				return
-			case idempotency.StateRunning:
-				timer := time.NewTimer(idemWait)
-				select {
-				case <-e.Done():
-					timer.Stop()
-					continue
-				case <-timer.C:
-					w.Header().Set("Retry-After", "1")
-					WriteErrorCode(w, r, http.StatusConflict,
-						"A request with this Idempotency-Key is still running", "in_progress")
-					return
-				case <-r.Context().Done():
-					timer.Stop()
-					return
-				}
-			}
-
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			r = r.WithContext(storage.WithOrigin(r.Context(), key))
-			cw := &captureWriter{header: make(http.Header)}
-			var kept *idempotency.Response
-			func() {
-				defer func() { s.idem.Finish(key, e, kept) }()
-				if s.idemBeforeRun != nil {
-					s.idemBeforeRun()
-				}
-				next(cw, r)
-				if cw.status < 500 && cw.body.Len() <= idempotency.MaxStoredBody {
-					status := cw.status
-					if status == 0 {
-						status = http.StatusOK
-					}
-					kept = &idempotency.Response{Status: status, Header: cw.header.Clone(), Body: bytes.Clone(cw.body.Bytes())}
-				}
-			}()
-			cw.relay(w)
-			return
-		}
-		WriteErrorCode(w, r, http.StatusConflict, "A request with this Idempotency-Key is still running", "in_progress")
+		s.serveIdempotent(w, r, next, key, idemFingerprint(r, body), body)
 	}
+}
+
+func (s *Server) serveIdempotent(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, key, fp string, body []byte) {
+	for range 3 {
+		e, state := s.idem.Begin(key, fp)
+		switch state {
+		case idempotency.StateMismatch:
+			WriteErrorCode(w, r, http.StatusUnprocessableEntity,
+				"This Idempotency-Key was already used for a different request", "idempotency_key_reuse")
+			return
+		case idempotency.StateReplay:
+			writeReplay(w, e.Response())
+			return
+		case idempotency.StateFull:
+			WriteRateLimited(w, r, time.Second, "Too many requests are in progress. Try again shortly.")
+			return
+		case idempotency.StateRunning:
+			if !waitHTTPIdem(w, r, e) {
+				return
+			}
+			continue
+		}
+		s.runAndStoreIdem(w, r, next, key, e, body)
+		return
+	}
+	WriteErrorCode(w, r, http.StatusConflict, "A request with this Idempotency-Key is still running", "in_progress")
+}
+
+func waitHTTPIdem(w http.ResponseWriter, r *http.Request, e *idempotency.Entry) bool {
+	timer := time.NewTimer(idemWait)
+	defer timer.Stop()
+	select {
+	case <-e.Done():
+		return true
+	case <-timer.C:
+		w.Header().Set("Retry-After", "1")
+		WriteErrorCode(w, r, http.StatusConflict,
+			"A request with this Idempotency-Key is still running", "in_progress")
+		return false
+	case <-r.Context().Done():
+		return false
+	}
+}
+
+func (s *Server) runAndStoreIdem(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, key string, e *idempotency.Entry, body []byte) {
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r = r.WithContext(storage.WithOrigin(r.Context(), key))
+	cw := &captureWriter{header: make(http.Header)}
+	var kept *idempotency.Response
+	func() {
+		defer func() { s.idem.Finish(key, e, kept) }()
+		if s.idemBeforeRun != nil {
+			s.idemBeforeRun()
+		}
+		next(cw, r)
+		if cw.status < 500 && cw.body.Len() <= idempotency.MaxStoredBody {
+			status := cw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			kept = &idempotency.Response{Status: status, Header: cw.header.Clone(), Body: bytes.Clone(cw.body.Bytes())}
+		}
+	}()
+	cw.relay(w)
 }

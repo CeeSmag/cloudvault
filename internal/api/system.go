@@ -273,121 +273,142 @@ func (s *Server) handleSystemLogsClear(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSystemTailscale(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		cfg := s.config()
-		info := s.tailscale.Status()
-		active, loginErr := s.tailscale.LoginProgress()
-		_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{
-			Enabled:          cfg.TailscaleEnabled,
-			Connected:        info.Connected,
-			IP:               info.IP,
-			MagicDNS:         info.MagicDNS,
-			ServeURL:         info.ServeURL,
-			ServeActive:      info.ServeActive,
-			AuthURL:          info.AuthURL,
-			Hostname:         cfg.TailscaleHostname,
-			HTTPSEnabled:     cfg.TailscaleHTTPS,
-			HasAuthKey:       cfg.TailscaleAuthKey != "",
-			BackendState:     info.BackendState,
-			LoginName:        info.LoginName,
-			Tailnet:          info.Tailnet,
-			PeersCount:       info.PeersCount,
-			PeersList:        info.PeersList,
-			ActivePeersCount: info.ActivePeersCount,
-			ActivePeersList:  info.ActivePeersList,
-			LoginActive:      active,
-			LoginError:       loginErr,
-			LoginMethod:      cfg.TailscaleLoginMethod,
-			RatesReady:       info.RatesReady,
-			RxRate:           info.RxRate,
-			TxRate:           info.TxRate,
-		})
+		s.writeTailscaleStatus(w)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.handleTailscaleUpdate(w, r)
+	}
+}
+
+func (s *Server) writeTailscaleStatus(w http.ResponseWriter) {
+	cfg := s.config()
+	info := s.tailscale.Status()
+	active, loginErr := s.tailscale.LoginProgress()
+	_ = json.NewEncoder(w).Encode(localapi.TailscaleStatus{
+		Enabled:          cfg.TailscaleEnabled,
+		Connected:        info.Connected,
+		IP:               info.IP,
+		MagicDNS:         info.MagicDNS,
+		ServeURL:         info.ServeURL,
+		ServeActive:      info.ServeActive,
+		AuthURL:          info.AuthURL,
+		Hostname:         cfg.TailscaleHostname,
+		HTTPSEnabled:     cfg.TailscaleHTTPS,
+		HasAuthKey:       cfg.TailscaleAuthKey != "",
+		BackendState:     info.BackendState,
+		LoginName:        info.LoginName,
+		Tailnet:          info.Tailnet,
+		PeersCount:       info.PeersCount,
+		PeersList:        info.PeersList,
+		ActivePeersCount: info.ActivePeersCount,
+		ActivePeersList:  info.ActivePeersList,
+		LoginActive:      active,
+		LoginError:       loginErr,
+		LoginMethod:      cfg.TailscaleLoginMethod,
+		RatesReady:       info.RatesReady,
+		RxRate:           info.RxRate,
+		TxRate:           info.TxRate,
+	})
+}
+
+func (s *Server) handleTailscaleUpdate(w http.ResponseWriter, r *http.Request) {
+	var req localapi.TailscaleUpdate
+	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
+		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
-	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		var req localapi.TailscaleUpdate
-		if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
-			WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
+	cfg := s.config()
+	changed, err := applyTailscaleUpdate(cfg, req)
+	if err != nil {
+		WriteError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if changed {
+		if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
+			ServerError(w, r, "Could not save the settings", err)
 			return
 		}
-
-		cfg := s.config()
-		changed := false
-
-		if req.AuthKey != nil {
-			key := strings.TrimSpace(*req.AuthKey)
-			if key != cfg.TailscaleAuthKey {
-				cfg.TailscaleAuthKey = key
-				if key != "" {
-					cfg.TailscaleEnabled = true
-				}
-				changed = true
-			}
-		}
-		if req.Enabled != nil {
-			cfg.TailscaleEnabled = *req.Enabled
-			changed = true
-		}
-		if req.Hostname != nil && strings.TrimSpace(*req.Hostname) != "" {
-			hn, err := config.NormalizeHostname(*req.Hostname)
-			if err != nil {
-				WriteError(w, r, http.StatusBadRequest, "Invalid hostname: "+err.Error())
-				return
-			}
-			cfg.TailscaleHostname = hn
-			changed = true
-		}
-		if req.HTTPS != nil {
-			cfg.TailscaleHTTPS = *req.HTTPS
-			changed = true
-		}
-
-		if changed {
-			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
-				ServerError(w, r, "Could not save the settings", err)
-				return
-			}
-		}
-
-		if req.ResetNode {
-			cfg.TailscaleLoginMethod = ""
-			if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
-				ServerError(w, r, "Could not save the settings", err)
-				return
-			}
-			s.tailscale.CancelLogin(false, nil, nil)
-			if err := s.tailscale.ResetState(); err != nil {
-				ServerError(w, r, "Could not delete the Tailscale identity", err)
-				return
-			}
-		}
-
-		if s.tailscale != nil {
-			if cfg.TailscaleEnabled || cfg.TailscaleAuthKey != "" {
-				if err := s.tailscale.Restart(s.routesHandler, cfg); err != nil {
-					ServerError(w, r, "Could not start Tailscale", err)
-					return
-				}
-			} else {
-				s.tailscale.Stop()
-			}
-		}
-
-		info := s.tailscale.Status()
-		_ = json.NewEncoder(w).Encode(localapi.TailscaleUpdateResponse{
-			Success:   true,
-			Enabled:   cfg.TailscaleEnabled,
-			Connected: info.Connected,
-			IP:        info.IP,
-			MagicDNS:  info.MagicDNS,
-			ServeURL:  info.ServeURL,
-			Hostname:  cfg.TailscaleHostname,
-		})
+	}
+	if req.ResetNode && !s.resetTailscaleNode(w, r, cfg) {
 		return
 	}
+	if !s.applyTailscaleRuntime(w, r, cfg) {
+		return
+	}
+
+	info := s.tailscale.Status()
+	_ = json.NewEncoder(w).Encode(localapi.TailscaleUpdateResponse{
+		Success:   true,
+		Enabled:   cfg.TailscaleEnabled,
+		Connected: info.Connected,
+		IP:        info.IP,
+		MagicDNS:  info.MagicDNS,
+		ServeURL:  info.ServeURL,
+		Hostname:  cfg.TailscaleHostname,
+	})
+}
+
+func applyTailscaleUpdate(cfg *config.Config, req localapi.TailscaleUpdate) (bool, error) {
+	changed := false
+	if req.AuthKey != nil {
+		key := strings.TrimSpace(*req.AuthKey)
+		if key != cfg.TailscaleAuthKey {
+			cfg.TailscaleAuthKey = key
+			if key != "" {
+				cfg.TailscaleEnabled = true
+			}
+			changed = true
+		}
+	}
+	if req.Enabled != nil {
+		cfg.TailscaleEnabled = *req.Enabled
+		changed = true
+	}
+	if req.Hostname != nil && strings.TrimSpace(*req.Hostname) != "" {
+		hn, err := config.NormalizeHostname(*req.Hostname)
+		if err != nil {
+			return false, err
+		}
+		cfg.TailscaleHostname = hn
+		changed = true
+	}
+	if req.HTTPS != nil {
+		cfg.TailscaleHTTPS = *req.HTTPS
+		changed = true
+	}
+	return changed, nil
+}
+
+func (s *Server) resetTailscaleNode(w http.ResponseWriter, r *http.Request, cfg *config.Config) bool {
+	cfg.TailscaleLoginMethod = ""
+	if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
+		ServerError(w, r, "Could not save the settings", err)
+		return false
+	}
+	s.tailscale.CancelLogin(false, nil, nil)
+	if err := s.tailscale.ResetState(); err != nil {
+		ServerError(w, r, "Could not delete the Tailscale identity", err)
+		return false
+	}
+	return true
+}
+
+func (s *Server) applyTailscaleRuntime(w http.ResponseWriter, r *http.Request, cfg *config.Config) bool {
+	if s.tailscale == nil {
+		return true
+	}
+	if cfg.TailscaleEnabled || cfg.TailscaleAuthKey != "" {
+		if err := s.tailscale.Restart(s.routesHandler, cfg); err != nil {
+			ServerError(w, r, "Could not start Tailscale", err)
+			return false
+		}
+		return true
+	}
+	s.tailscale.Stop()
+	return true
 }
 
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {

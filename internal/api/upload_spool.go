@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
@@ -256,8 +257,7 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 	if err != nil {
 		return fmt.Errorf("%w: %v", errBadResumeBody, err)
 	}
-	files := 0
-	formParts := 0
+	files, formParts := 0, 0
 	var formBytes int64
 	for {
 		part, err := reader.NextPart()
@@ -268,23 +268,9 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 			return err
 		}
 		if part.FileName() == "" {
-			if formParts >= maxFormParts || formBytes >= maxTotalFormBytes {
-				return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
-			}
-			rem := maxTotalFormBytes - formBytes
-			if rem > maxFormFieldBytes {
-				rem = maxFormFieldBytes
-			}
-			buf, err := io.ReadAll(io.LimitReader(part, rem+1))
-			if err != nil {
+			if err := readResumeFormPart(part, form, &formParts, &formBytes); err != nil {
 				return err
 			}
-			if int64(len(buf)) > rem {
-				return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
-			}
-			formParts++
-			formBytes += int64(len(buf))
-			form[part.FormName()] = append(form[part.FormName()], string(buf))
 			continue
 		}
 		if part.FormName() != "files" {
@@ -300,6 +286,24 @@ func copyMultipartChunk(dst io.Writer, r *http.Request, form map[string][]string
 	if files == 0 {
 		return fmt.Errorf("%w: no file part", errBadResumeBody)
 	}
+	return nil
+}
+
+func readResumeFormPart(part *multipart.Part, form map[string][]string, formParts *int, formBytes *int64) error {
+	if *formParts >= maxFormParts || *formBytes >= maxTotalFormBytes {
+		return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
+	}
+	rem := min(maxTotalFormBytes-*formBytes, maxFormFieldBytes)
+	buf, err := io.ReadAll(io.LimitReader(part, rem+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(buf)) > rem {
+		return fmt.Errorf("%w: form metadata exceeds limit", errBadResumeBody)
+	}
+	*formParts++
+	*formBytes += int64(len(buf))
+	form[part.FormName()] = append(form[part.FormName()], string(buf))
 	return nil
 }
 

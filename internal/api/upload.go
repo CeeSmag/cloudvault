@@ -78,41 +78,48 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		target:       uploadTargetFrom(r.URL.Query().Get("parent_id"), r.URL.Query().Get("id"), r.URL.Query().Get("name")),
 	}
 	defer u.release()
-
-	if !u.receive(reader) {
-		return
-	}
-	if len(u.spooled) == 0 {
-		if len(u.skipped) > 0 {
-			s.respondSkippedOnly(w, uploadID, u.skipped)
-			return
-		}
-		WriteError(w, r, http.StatusBadRequest, "No file uploaded")
-		return
-	}
-	if u.sess != nil && !u.adoptLateDeclarations() {
-		return
-	}
-	sums, ok := u.verify()
+	destDir, ok := u.complete(reader)
 	if !ok {
 		return
-	}
-	destDir, ok := u.destination()
-	if !ok {
-		return
-	}
-	result, ok := u.publish(destDir, sums)
-	if !ok {
-		return
-	}
-	if u.sess != nil {
-		s.storage.RemoveActiveUpload(uploadID)
 	}
 	if diag.IsVerboseDebug() {
 		diag.LogDebug("UPLOAD", "Upload committed (%d file(s), dest=%q, skipped=%d, %s) [request_id=%s]",
 			len(u.spooled), destDir, len(u.skipped), time.Since(started).Round(time.Millisecond), RequestID(r))
 	}
+}
+
+func (u *multipartUpload) complete(reader *multipart.Reader) (string, bool) {
+	if !u.receive(reader) {
+		return "", false
+	}
+	if len(u.spooled) == 0 {
+		if len(u.skipped) > 0 {
+			u.s.respondSkippedOnly(u.w, u.uploadID, u.skipped)
+			return "", false
+		}
+		WriteError(u.w, u.r, http.StatusBadRequest, "No file uploaded")
+		return "", false
+	}
+	if u.sess != nil && !u.adoptLateDeclarations() {
+		return "", false
+	}
+	sums, ok := u.verify()
+	if !ok {
+		return "", false
+	}
+	destDir, ok := u.destination()
+	if !ok {
+		return "", false
+	}
+	result, ok := u.publish(destDir, sums)
+	if !ok {
+		return "", false
+	}
+	if u.sess != nil {
+		u.s.storage.RemoveActiveUpload(u.uploadID)
+	}
 	u.respond(result)
+	return destDir, true
 }
 
 // uploadTarget reads the Upload-ID and Upload-Offset of an upload request,
@@ -270,31 +277,13 @@ func (u *multipartUpload) readField(part *multipart.Part) bool {
 // receiveFile writes a file part to a new spool file. A resumable upload
 // registers its session first, so the spool survives a dropped connection.
 func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
-	cleanFilename := filepath.Base(part.FileName())
-	if cleanFilename == "." || cleanFilename == ".." || cleanFilename == string(filepath.Separator) {
-		u.cleanup()
-		WriteError(u.w, u.r, http.StatusBadRequest, "Invalid file name in upload")
+	cleanFilename, ok := u.prepareFilePart(part.FileName())
+	if !ok {
 		return false
 	}
-	if u.target.IsSet() && !u.checkTarget(cleanFilename) {
-		return false
-	}
-	if u.target.Name != "" {
-		cleanFilename = u.target.Name // the file is stored under the name the request gave
-	}
-
-	// Desktop junk (Thumbs.db, .DS_Store, ...) is read and dropped when the
-	// filter is on; the client is told it was skipped.
 	if u.s.storage.IsOSJunk(cleanFilename) {
-		if _, err := io.Copy(io.Discard, part); err != nil {
-			u.cleanup()
-			u.s.failUpload(u.w, u.r, err)
-			return false
-		}
-		u.skipped = append(u.skipped, cleanFilename)
-		return true
+		return u.skipJunkPart(part, cleanFilename)
 	}
-
 	if u.uploadID != "" && len(u.spooled) > 0 {
 		u.cleanup()
 		WriteErrorCode(u.w, u.r, http.StatusBadRequest, "A resumable upload session carries a single file", "single_file_session")
@@ -308,14 +297,40 @@ func (u *multipartUpload) receiveFile(part *multipart.Part) bool {
 		return false
 	}
 	sp := &spooledUpload{tmpPath: tmpFile.Name(), filename: cleanFilename}
-	// Recorded before it is written to, so cleanup also removes a spool
-	// that failed half way.
 	u.spooled = append(u.spooled, sp)
-
 	if u.uploadID != "" && !u.beginSession(tmpFile, sp) {
 		return false
 	}
+	return u.spoolPartToFile(tmpFile, part, sp)
+}
 
+func (u *multipartUpload) prepareFilePart(rawName string) (string, bool) {
+	cleanFilename := filepath.Base(rawName)
+	if cleanFilename == "." || cleanFilename == ".." || cleanFilename == string(filepath.Separator) {
+		u.cleanup()
+		WriteError(u.w, u.r, http.StatusBadRequest, "Invalid file name in upload")
+		return "", false
+	}
+	if u.target.IsSet() && !u.checkTarget(cleanFilename) {
+		return "", false
+	}
+	if u.target.Name != "" {
+		cleanFilename = u.target.Name
+	}
+	return cleanFilename, true
+}
+
+func (u *multipartUpload) skipJunkPart(part *multipart.Part, cleanFilename string) bool {
+	if _, err := io.Copy(io.Discard, part); err != nil {
+		u.cleanup()
+		u.s.failUpload(u.w, u.r, err)
+		return false
+	}
+	u.skipped = append(u.skipped, cleanFilename)
+	return true
+}
+
+func (u *multipartUpload) spoolPartToFile(tmpFile *os.File, part *multipart.Part, sp *spooledUpload) bool {
 	sw := newSpoolWriter(tmpFile, u.res, u.s.storage, u.sess)
 	written, copyErr := io.Copy(sw, part)
 	var flushErr error
@@ -494,87 +509,95 @@ func (u *multipartUpload) publish(destDir string, sums []string) (*uploadResult,
 	res := &uploadResult{uploaded: []string{}, checksums: map[string]string{}, etags: map[string]string{}, ids: map[string]string{}}
 
 	for i, sp := range u.spooled {
-		var (
-			destFile, destFilename string
-			replaced               bool
-			placed                 storage.ItemRef
-		)
-		if u.target.IsSet() {
-			// Named by id: the target is found, checked and filled in one critical
-			// section (If-Match and the conflict mode included).
-			put, err := u.s.storage.PlaceUploadByTarget(sp.tmpPath, u.target, sp.filename, u.conflictMode, u.ifMatch)
-			switch {
-			case err == nil && put.Skipped:
-				u.s.storage.RemoveSpool(sp.tmpPath)
-				u.skipped = append(u.skipped, sp.filename) // conflict=skip
-				continue
-			case err != nil:
-				u.failPlacement(err)
-				return nil, false
-			}
-			if destFile, err = u.s.storage.SafePath(put.Path); err != nil {
-				u.cleanup()
-				u.s.failUpload(u.w, u.r, err)
-				return nil, false
-			}
-			destFilename, placed = put.Name, put.ItemRef
-			u.targetDir = path.Dir(put.Path)
-			replaced = put.Replaced
-		} else {
-			if u.ifMatch != "" {
-				if _, ok := storage.MatchETag(u.ifMatch, filepath.Join(destDir, sp.filename)); !ok {
-					u.cleanup()
-					WriteErrorCode(u.w, u.r, http.StatusPreconditionFailed, "ETag mismatch", "etag_mismatch")
-					return nil, false
-				}
-			}
-
-			var ok bool
-			destFile, destFilename, ok = storage.ResolveConflictFilename(destDir, sp.filename, u.conflictMode)
-			if !ok {
-				u.s.storage.RemoveSpool(sp.tmpPath)
-				u.skipped = append(u.skipped, sp.filename) // conflict=skip
-				continue
-			}
-
-			_, statErr := os.Lstat(destFile)
-			replaced = statErr == nil
-			var err error
-			placed, err = u.s.storage.PlaceUpload(sp.tmpPath, destFile)
-			if err != nil {
-				u.cleanup()
-				u.s.failUpload(u.w, u.r, err)
-				return nil, false
-			}
+		placed, skipped, ok := u.placeSpooled(destDir, sp)
+		if !ok {
+			return nil, false
 		}
-
-		storage.SetFileCreatedAttr(destFile, time.Now().UnixMilli())
-
-		// Preserve client mtime if provided
-		applyClientMtime(destFile, mtimes, i)
-		if sums[i] != "" {
-			storage.RecordSHA256(destFile, sums[i])
-			res.checksums[destFilename] = sums[i]
+		if skipped {
+			continue
 		}
-		u.s.storage.RecordUpload(destFile, replaced)
-
-		res.uploaded = append(res.uploaded, destFilename)
-		// The new tag is read after the mtime was applied, so a client
-		// does not have to re-list to learn it.
-		if info, err := os.Stat(destFile); err == nil {
-			res.etags[destFilename] = storage.FileETag(info)
-		}
-		res.lastID = ""
-		if placed.ID != "" {
-			res.ids[destFilename] = placed.ID
-			res.lastID = placed.ID
-		}
-		res.lastDestFile = destFile
-		res.lastDestFilename = destFilename
-		res.lastWritten = sp.bytes
-		res.lastSum = sums[i]
+		u.finalizePublished(res, placed, sp, sums[i], mtimes, i)
 	}
 	return res, true
+}
+
+type placedSpooled struct {
+	destFile     string
+	destFilename string
+	replaced     bool
+	ref          storage.ItemRef
+}
+
+func (u *multipartUpload) placeSpooled(destDir string, sp *spooledUpload) (placedSpooled, bool, bool) {
+	if u.target.IsSet() {
+		return u.placeSpooledByTarget(sp)
+	}
+	if u.ifMatch != "" {
+		if _, ok := storage.MatchETag(u.ifMatch, filepath.Join(destDir, sp.filename)); !ok {
+			u.cleanup()
+			WriteErrorCode(u.w, u.r, http.StatusPreconditionFailed, "ETag mismatch", "etag_mismatch")
+			return placedSpooled{}, false, false
+		}
+	}
+	destFile, destFilename, ok := storage.ResolveConflictFilename(destDir, sp.filename, u.conflictMode)
+	if !ok {
+		u.s.storage.RemoveSpool(sp.tmpPath)
+		u.skipped = append(u.skipped, sp.filename)
+		return placedSpooled{}, true, true
+	}
+	_, statErr := os.Lstat(destFile)
+	ref, err := u.s.storage.PlaceUpload(sp.tmpPath, destFile)
+	if err != nil {
+		u.cleanup()
+		u.s.failUpload(u.w, u.r, err)
+		return placedSpooled{}, false, false
+	}
+	return placedSpooled{destFile: destFile, destFilename: destFilename, replaced: statErr == nil, ref: ref}, false, true
+}
+
+func (u *multipartUpload) placeSpooledByTarget(sp *spooledUpload) (placedSpooled, bool, bool) {
+	put, err := u.s.storage.PlaceUploadByTarget(sp.tmpPath, u.target, sp.filename, u.conflictMode, u.ifMatch)
+	if err != nil {
+		u.failPlacement(err)
+		return placedSpooled{}, false, false
+	}
+	if put.Skipped {
+		u.s.storage.RemoveSpool(sp.tmpPath)
+		u.skipped = append(u.skipped, sp.filename)
+		return placedSpooled{}, true, true
+	}
+	destFile, err := u.s.storage.SafePath(put.Path)
+	if err != nil {
+		u.cleanup()
+		u.s.failUpload(u.w, u.r, err)
+		return placedSpooled{}, false, false
+	}
+	u.targetDir = path.Dir(put.Path)
+	return placedSpooled{destFile: destFile, destFilename: put.Name, replaced: put.Replaced, ref: put.ItemRef}, false, true
+}
+
+func (u *multipartUpload) finalizePublished(res *uploadResult, p placedSpooled, sp *spooledUpload, sum string, mtimes []string, i int) {
+	storage.SetFileCreatedAttr(p.destFile, time.Now().UnixMilli())
+	applyClientMtime(p.destFile, mtimes, i)
+	if sum != "" {
+		storage.RecordSHA256(p.destFile, sum)
+		res.checksums[p.destFilename] = sum
+	}
+	u.s.storage.RecordUpload(p.destFile, p.replaced)
+
+	res.uploaded = append(res.uploaded, p.destFilename)
+	if info, err := os.Stat(p.destFile); err == nil {
+		res.etags[p.destFilename] = storage.FileETag(info)
+	}
+	res.lastID = ""
+	if p.ref.ID != "" {
+		res.ids[p.destFilename] = p.ref.ID
+		res.lastID = p.ref.ID
+	}
+	res.lastDestFile = p.destFile
+	res.lastDestFilename = p.destFilename
+	res.lastWritten = sp.bytes
+	res.lastSum = sum
 }
 
 // respond answers a finished multipart upload.
@@ -625,36 +648,37 @@ func uploadTargetFrom(parentID, id, name string) storage.UploadTarget {
 // received: not combined with a path, a single file, a folder (or file) that can
 // be found right now. It answers the request and reports false when not.
 func (u *multipartUpload) checkTarget(filename string) bool {
-	t := u.target
-	fail := func(status int, msg, code string) bool {
+	if msg, code := u.validateTargetFields(); msg != "" {
 		u.cleanup()
-		WriteErrorCode(u.w, u.r, status, msg, code)
+		WriteErrorCode(u.w, u.r, http.StatusBadRequest, msg, code)
 		return false
 	}
-	if u.targetDir != "" || u.r.URL.Query().Get("path") != "" || (t.ParentID != "" && t.ID != "") {
-		return fail(http.StatusBadRequest, "Give the target either by path or by id, not both", codePathAndID)
-	}
-	if !storage.ValidItemID(t.ParentID) && t.ParentID != "" || !storage.ValidItemID(t.ID) && t.ID != "" {
-		return fail(http.StatusBadRequest, "Invalid item id", codeInvalidID)
-	}
-	if !u.s.itemsOn() {
-		return fail(http.StatusBadRequest, "This server does not keep item ids", "ids_unsupported")
-	}
-	if t.ID != "" && t.Name != "" {
-		return fail(http.StatusBadRequest, "name goes with parent_id; an upload by id keeps the file's name", "invalid_request")
-	}
-	if t.Name != "" && !storage.ValidItemName(t.Name) {
-		return fail(http.StatusBadRequest, "A single, valid file name is required", "invalid_name")
-	}
-	if len(u.spooled) > 0 && (t.ID != "" || t.Name != "") {
-		return fail(http.StatusBadRequest, "id and name work on a single file", "invalid_request")
-	}
-	if err := u.s.storage.CheckUploadTarget(t, filename); err != nil {
+	if err := u.s.storage.CheckUploadTarget(u.target, filename); err != nil {
 		u.cleanup()
 		WriteFSError(u.w, u.r, err, "Upload destination not found")
 		return false
 	}
 	return true
+}
+
+func (u *multipartUpload) validateTargetFields() (msg, code string) {
+	t := u.target
+	if u.targetDir != "" || u.r.URL.Query().Get("path") != "" || (t.ParentID != "" && t.ID != "") {
+		return "Give the target either by path or by id, not both", codePathAndID
+	}
+	if fail := u.s.validateIDs(t.ParentID, t.ID); fail != nil {
+		return fail.errMsg, fail.code
+	}
+	if t.ID != "" && t.Name != "" {
+		return "name goes with parent_id; an upload by id keeps the file's name", "invalid_request"
+	}
+	if t.Name != "" && !storage.ValidItemName(t.Name) {
+		return "A single, valid file name is required", "invalid_name"
+	}
+	if len(u.spooled) > 0 && (t.ID != "" || t.Name != "") {
+		return "id and name work on a single file", "invalid_request"
+	}
+	return "", ""
 }
 
 // retryablePlacement reports whether an upload that could not be placed should

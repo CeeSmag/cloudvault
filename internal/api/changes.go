@@ -64,17 +64,53 @@ func (s *Server) stampJournalPosition(w http.ResponseWriter) {
 // handleChanges serves the change feed: what changed in the storage folder
 // after the sequence number the client has applied. See docs/client-api.md.
 func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
-	sinceVal, hasSince, ok := intParam(w, r, "since")
+	q, ok := parseChangesQuery(w, r)
 	if !ok {
 		return
+	}
+
+	j := s.storage.Journal()
+	res := j.Read(q.since, q.epoch, q.limit)
+	if res.Stale && queryFlag(r, "catchup") && s.tryServeChangesCatchup(w, r, res.Epoch, q) {
+		return
+	}
+	if q.since != nil && !res.Reset && len(res.Events) == 0 && q.wait > 0 {
+		waited, connected := waitForChanges(w, r, j, res, q)
+		if !connected {
+			return
+		}
+		res = waited
+	}
+	if res.Reset && diag.IsVerboseDebug() {
+		diag.LogDebug("FS", "Change feed reset (since=%v, seq=%d) [request_id=%s]", q.since != nil, res.Seq, RequestID(r))
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(changesResponse{
+		Epoch: res.Epoch, Seq: res.Seq, Events: res.Events, Reset: res.Reset, More: res.More,
+	})
+}
+
+type changesQuery struct {
+	since    *int64
+	sinceVal int64
+	epoch    string
+	limit    int
+	wait     time.Duration
+}
+
+func parseChangesQuery(w http.ResponseWriter, r *http.Request) (changesQuery, bool) {
+	sinceVal, hasSince, ok := intParam(w, r, "since")
+	if !ok {
+		return changesQuery{}, false
 	}
 	waitSecs, _, ok := intParam(w, r, "wait")
 	if !ok {
-		return
+		return changesQuery{}, false
 	}
 	limitVal, _, ok := intParam(w, r, "limit")
 	if !ok {
-		return
+		return changesQuery{}, false
 	}
 	limit := int(min(limitVal, changesMaxLimit))
 	if limit == 0 {
@@ -84,69 +120,62 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		wait = 0
 	}
-	var since *int64
+	q := changesQuery{sinceVal: sinceVal, epoch: r.URL.Query().Get("epoch"), limit: limit, wait: wait}
 	if hasSince {
-		since = &sinceVal
+		q.since = &q.sinceVal
 	}
-	epoch := r.URL.Query().Get("epoch")
+	return q, true
+}
 
-	j := s.storage.Journal()
-	res := j.Read(since, epoch, limit)
-	if res.Stale && queryFlag(r, "catchup") {
-		// Only because the position is older than the ring: the index may be able
-		// to say what changed since (it answers nothing it cannot vouch for).
-		caught, ok, err := s.storage.Catchup(epoch, sinceVal, limit)
-		if err != nil {
-			diag.LogWarn("SYSTEM", "Change feed catch-up failed, answering reset: %v", err)
-		} else if ok {
-			if diag.IsVerboseDebug() {
-				diag.LogDebug("FS", "Change feed catch-up answered (events=%d, seq=%d, more=%v) [request_id=%s]",
-					len(caught.Events), caught.Seq, caught.More, RequestID(r))
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(changesResponse{
-				Epoch: res.Epoch, Seq: caught.Seq, Events: caught.Events, More: caught.More, Catchup: true,
-			})
-			return
-		}
+func (s *Server) tryServeChangesCatchup(w http.ResponseWriter, r *http.Request, resEpoch string, q changesQuery) bool {
+	caught, ok, err := s.storage.Catchup(q.epoch, q.sinceVal, q.limit)
+	if err != nil {
+		diag.LogWarn("SYSTEM", "Change feed catch-up failed, answering reset: %v", err)
+		return false
 	}
-	if hasSince && !res.Reset && len(res.Events) == 0 && wait > 0 {
-		if !j.AcquireWaiter() {
-			WriteRateLimited(w, r, time.Second, "Too many clients are waiting for changes. Try again shortly.")
-			return
-		}
-		waitStarted := time.Now()
-		timer := time.NewTimer(wait)
-		wakeReason := "event"
-		select {
-		case <-res.Wake:
-		case <-j.ShuttingDown(): // the server is stopping: answer now, the client asks again
-			wakeReason = "shutdown"
-		case <-timer.C:
-			wakeReason = "timeout"
-		case <-r.Context().Done(): // the client went away: nobody is left to answer
-			timer.Stop()
-			j.ReleaseWaiter()
-			if diag.IsVerboseDebug() {
-				diag.LogDebug("FS", "Change feed long-poll client disconnected after %s [request_id=%s]",
-					time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
-			}
-			return
-		}
-		timer.Stop()
-		j.ReleaseWaiter()
-		res = j.Read(since, epoch, limit)
-		if diag.IsVerboseDebug() {
-			diag.LogDebug("FS", "Change feed long-poll woke (%s, events=%d, waited=%s) [request_id=%s]",
-				wakeReason, len(res.Events), time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
-		}
+	if !ok {
+		return false
 	}
-	if res.Reset && diag.IsVerboseDebug() {
-		diag.LogDebug("FS", "Change feed reset (since=%v, seq=%d) [request_id=%s]", hasSince, res.Seq, RequestID(r))
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("FS", "Change feed catch-up answered (events=%d, seq=%d, more=%v) [request_id=%s]",
+			len(caught.Events), caught.Seq, caught.More, RequestID(r))
 	}
-
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(changesResponse{
-		Epoch: res.Epoch, Seq: res.Seq, Events: res.Events, Reset: res.Reset, More: res.More,
+		Epoch: resEpoch, Seq: caught.Seq, Events: caught.Events, More: caught.More, Catchup: true,
 	})
+	return true
+}
+
+func waitForChanges(w http.ResponseWriter, r *http.Request, j *storage.Journal, res storage.ReadResult, q changesQuery) (storage.ReadResult, bool) {
+	if !j.AcquireWaiter() {
+		WriteRateLimited(w, r, time.Second, "Too many clients are waiting for changes. Try again shortly.")
+		return res, false
+	}
+	defer j.ReleaseWaiter()
+
+	waitStarted := time.Now()
+	timer := time.NewTimer(q.wait)
+	defer timer.Stop()
+
+	wakeReason := "event"
+	select {
+	case <-res.Wake:
+	case <-j.ShuttingDown():
+		wakeReason = "shutdown"
+	case <-timer.C:
+		wakeReason = "timeout"
+	case <-r.Context().Done():
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("FS", "Change feed long-poll client disconnected after %s [request_id=%s]",
+				time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
+		}
+		return res, false
+	}
+	res = j.Read(q.since, q.epoch, q.limit)
+	if diag.IsVerboseDebug() {
+		diag.LogDebug("FS", "Change feed long-poll woke (%s, events=%d, waited=%s) [request_id=%s]",
+			wakeReason, len(res.Events), time.Since(waitStarted).Round(time.Millisecond), RequestID(r))
+	}
+	return res, true
 }

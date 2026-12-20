@@ -191,153 +191,27 @@ func itemIDMap(items map[string]storage.ItemRef) map[string]string {
 }
 
 func (s *Server) handleNewItem(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Path     string `json:"path"`
-		ParentID string `json:"parent_id"`
-		Name     string `json:"name"`
-		Type     string `json:"type"`
-		Content  string `json:"content,omitempty"`
-	}
+	var req newItemRequest
 	if err := decodeJSON(w, r, maxNewItemBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
-	if pathAndID(w, r, req.Path != "", req.ParentID) || !s.checkIDs(w, r, req.ParentID) {
-		return
-	}
-
-	isDir := strings.HasSuffix(r.URL.Path, "/mkdir") ||
-		req.Type == "directory" || req.Type == "folder" || req.Type == "dir"
-
-	// The item is made at a path, or by name inside the folder with an id.
-	var target string
-	if req.ParentID != "" {
-		if !storage.ValidItemName(req.Name) {
-			WriteErrorCode(w, r, http.StatusBadRequest, "A single, valid item name is required", "invalid_name")
-			return
-		}
-		target = storage.ItemRefDest(req.ParentID, req.Name)
-	} else {
-		target = req.Path
-		if target == "" {
-			target = "/"
-		}
-		if req.Name != "" {
-			target = filepath.ToSlash(filepath.Join(target, req.Name))
-		}
-		if !strings.HasPrefix(target, "/") {
-			target = "/" + target
-		}
-		if target == "" || target == "/" {
-			WriteError(w, r, http.StatusBadRequest, "Item name is required")
-			return
-		}
-		isDir = isDir || strings.HasSuffix(target, "/")
-	}
-
-	ctx, result := storage.WithOpResult(r.Context())
-	if isDir {
-		if err := s.storage.Mkdir(ctx, target); err != nil {
-			WriteFSError(w, r, err, "Failed to create directory")
-			return
-		}
-	} else {
-		if err := s.storage.CreateFile(ctx, target, []byte(req.Content)); err != nil {
-			s.writeFSError(w, r, err, "Failed to create file")
-			return
-		}
-	}
-
-	targetRel := target
-	if req.ParentID != "" {
-		targetRel = result.Path // where the operation put it
-	}
-	resp := map[string]any{
-		"success": true,
-		"path":    targetRel,
-	}
-	if result.ID != "" {
-		addItemIDs(resp, result.ItemRef)
-		if fi, err := s.storage.GetFileInfo(targetRel); err == nil { // the created item
-			resp["item"] = fi
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	out := s.execNewItem(r.Context(), req, strings.HasSuffix(r.URL.Path, "/mkdir"))
+	s.writeOpOutcome(w, r, out)
 }
 
 func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Src          string `json:"src"`
-		Dest         string `json:"dest"`
-		Path         string `json:"path"`
-		NewName      string `json:"new_name"`
-		ID           string `json:"id"`
-		Name         string `json:"name"`
-		DestParentID string `json:"dest_parent_id"`
-	}
+	var req renameRequest
 	if err := decodeJSON(w, r, maxJSONBodyBytes, &req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
-	if req.NewName == "" {
-		req.NewName = req.Name
-	}
-
-	srcRel := req.Src
-	if srcRel == "" {
-		srcRel = req.Path
-	}
-	var destRel string
-	byID := req.ID != ""
-	switch {
-	case pathAndID(w, r, srcRel != "" || req.Dest != "", req.ID) || !s.checkIDs(w, r, req.ID):
-		return
-	case byID && req.DestParentID != "":
-		WriteErrorCode(w, r, http.StatusBadRequest, "A rename by id takes only a name; use cut to move the item to another folder", "invalid_request")
-		return
-	case byID:
-		if !storage.ValidItemName(req.NewName) {
-			WriteErrorCode(w, r, http.StatusBadRequest, "A single, valid new name is required", "invalid_name")
-			return
-		}
-		srcRel, destRel = storage.ItemRefPath(req.ID), storage.ItemRefSibling(req.ID, req.NewName)
-	default:
-		destRel = req.Dest
-		if destRel == "" && req.NewName != "" {
-			destRel = filepath.ToSlash(filepath.Join(filepath.Dir(srcRel), req.NewName))
-		}
-		if srcRel == "" || destRel == "" {
-			WriteError(w, r, http.StatusBadRequest, "Source path and new name required")
-			return
-		}
-	}
-
 	ctx, ok := dirSeqContext(w, r)
 	if !ok {
 		return
 	}
-	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
-	ctx, result := storage.WithOpResult(ctx)
-	newETag, err := s.storage.Rename(ctx, srcRel, destRel, ifMatch)
-	if err != nil {
-		WriteFSError(w, r, err, "Failed to rename item")
-		return
-	}
-
-	newPath := destRel
-	if byID {
-		newPath = result.Path
-	}
-	resp := map[string]any{"success": true, "new_path": newPath}
-	addItemIDs(resp, result.ItemRef)
-	if newETag != "" {
-		w.Header().Set("ETag", newETag)
-		resp["etag"] = newETag
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	out := s.execRename(ctx, req, strings.TrimSpace(r.Header.Get("If-Match")))
+	s.writeOpOutcome(w, r, out)
 }
 
 // moveTarget is what a copy or cut names: its sources and its destination, as
@@ -353,48 +227,10 @@ type moveTarget struct {
 // moveRequest reads the source and destination fields shared by copy and cut.
 // It answers the request and reports false when they are wrong.
 func (s *Server) moveRequest(w http.ResponseWriter, r *http.Request, src, dest string, paths []string, id string, ids []string, destParentID, name string) (moveTarget, bool) {
-	var t moveTarget
-	byPath := src != "" || len(paths) > 0
-	byID := id != "" || len(ids) > 0
-	if (byPath && byID) || (dest != "" && destParentID != "") {
-		WriteErrorCode(w, r, http.StatusBadRequest, "Give the item either by path or by id, not both", codePathAndID)
+	t, fail := s.parseMoveTarget(src, dest, paths, id, ids, destParentID, name)
+	if fail != nil {
+		s.writeOpOutcome(w, r, *fail)
 		return t, false
-	}
-	if id != "" && len(ids) > 0 {
-		WriteErrorCode(w, r, http.StatusBadRequest, "Give id or ids, not both", "invalid_request")
-		return t, false
-	}
-	if !s.checkIDs(w, r, append([]string{id, destParentID}, ids...)...) {
-		return t, false
-	}
-	t.byID = byID
-	t.multi = len(paths) > 0 || len(ids) > 0
-	if name != "" && (dest != "" || t.multi || destParentID == "") {
-		WriteErrorCode(w, r, http.StatusBadRequest, "name names the item inside dest_parent_id and works on a single item only", "invalid_request")
-		return t, false
-	}
-	if destParentID != "" {
-		t.dest = storage.ItemRefDest(destParentID, name)
-	} else {
-		t.dest = dest
-	}
-	if t.dest == "" {
-		WriteError(w, r, http.StatusBadRequest, "Destination path required")
-		return t, false
-	}
-	if name != "" && !storage.ValidItemName(name) {
-		WriteErrorCode(w, r, http.StatusBadRequest, "A single, valid item name is required", "invalid_name")
-		return t, false
-	}
-	switch {
-	case id != "":
-		t.src = storage.ItemRefPath(id)
-	case len(ids) > 0:
-		for _, one := range ids {
-			t.srcs = append(t.srcs, storage.ItemRefPath(one))
-		}
-	default:
-		t.src, t.srcs = src, paths
 	}
 	return t, true
 }
@@ -424,27 +260,12 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, result := storage.WithOpResult(r.Context())
 	if t.src != "" && !t.multi {
-		newETag, replacedID, err := s.storage.Copy(ctx, t.src, t.dest, ifMatch)
-		if err != nil {
-			s.writeFSError(w, r, err, "Failed to copy item")
-			return
-		}
-		resp := map[string]any{"success": true, "replaced_trash_id": replacedID}
-		addItemIDs(resp, result.ItemRef)
-		if t.byID {
-			resp["path"] = result.Path // where the copy is
-		}
-		if newETag != "" {
-			w.Header().Set("ETag", newETag)
-			resp["etag"] = newETag
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		s.writeOpOutcome(w, r, s.execCopySingle(r.Context(), t, ifMatch))
 		return
 	}
 
+	ctx, result := storage.WithOpResult(r.Context())
 	failed, replaced, err := s.storage.CopyMultiple(ctx, t.srcs, t.dest)
 	if err != nil {
 		s.writeFSError(w, r, err, "Failed to copy items")
@@ -478,11 +299,11 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Src == "" && len(req.Paths) == 0 && req.ID == "" && len(req.IDs) == 0 {
+		msg := "Source path or paths required"
 		if req.Dest == "" && req.DestParentID == "" {
-			WriteError(w, r, http.StatusBadRequest, "Destination path required")
-			return
+			msg = "Destination path required"
 		}
-		WriteError(w, r, http.StatusBadRequest, "Source path or paths required")
+		WriteError(w, r, http.StatusBadRequest, msg)
 		return
 	}
 	t, ok := s.moveRequest(w, r, req.Src, req.Dest, req.Paths, req.ID, req.IDs, req.DestParentID, req.Name)
@@ -491,12 +312,7 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
-	if ifMatch != "" && (t.src == "" || t.multi) {
-		WriteError(w, r, http.StatusBadRequest, "If-Match works on a single src move only")
-		return
-	}
-	if r.Header.Get(headerIfDirSeq) != "" && (t.src == "" || t.multi) {
-		WriteError(w, r, http.StatusBadRequest, "If-Dir-Seq works on a single src move only")
+	if !validateSingleMoveHeaders(w, r, t, ifMatch) {
 		return
 	}
 	ctx, ok := dirSeqContext(w, r)
@@ -504,32 +320,16 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, result := storage.WithOpResult(ctx)
 	if t.src != "" && !t.multi {
-		newETag, replacedID, err := s.storage.Cut(ctx, t.src, t.dest, req.Overwrite, ifMatch)
-		if err != nil {
-			WriteFSError(w, r, err, "Failed to move item")
-			return
-		}
-		resp := map[string]any{
-			"success":           true,
-			"moved":             []string{refDisplay(t.src)},
-			"replaced_trash_id": replacedID,
-		}
-		addItemIDs(resp, result.ItemRef)
-		if t.byID {
-			resp["path"] = result.Path // where the item is now
-		}
-		if newETag != "" {
-			w.Header().Set("ETag", newETag)
-			resp["etag"] = newETag
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		s.writeOpOutcome(w, r, s.execCutSingle(ctx, t, req.Overwrite, ifMatch))
 		return
 	}
+	s.respondCutMultiple(w, ctx, t, req.Overwrite)
+}
 
-	moved, failed, replaced := s.storage.CutMultiple(ctx, t.srcs, t.dest, req.Overwrite)
+func (s *Server) respondCutMultiple(w http.ResponseWriter, ctx context.Context, t moveTarget, overwrite bool) {
+	ctx, result := storage.WithOpResult(ctx)
+	moved, failed, replaced := s.storage.CutMultiple(ctx, t.srcs, t.dest, overwrite)
 	for i, p := range moved {
 		moved[i] = refDisplay(p)
 	}
@@ -539,13 +339,25 @@ func (s *Server) handleCut(w http.ResponseWriter, r *http.Request) {
 		"failed":  failed,
 	}
 	if ids := itemIDMap(result.Items); ids != nil {
-		resp["ids"] = ids // the moved item's id by source path (or source id)
+		resp["ids"] = ids
 	}
 	if len(replaced) > 0 {
 		resp["replaced_trash_ids"] = displayKeys(replaced)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func validateSingleMoveHeaders(w http.ResponseWriter, r *http.Request, t moveTarget, ifMatch string) bool {
+	if ifMatch != "" && (t.src == "" || t.multi) {
+		WriteError(w, r, http.StatusBadRequest, "If-Match works on a single src move only")
+		return false
+	}
+	if r.Header.Get(headerIfDirSeq) != "" && (t.src == "" || t.multi) {
+		WriteError(w, r, http.StatusBadRequest, "If-Dir-Seq works on a single src move only")
+		return false
+	}
+	return true
 }
 
 // displayKeys renames the keys of a per-source map from ID references to ids.
@@ -719,42 +531,14 @@ func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
-	opts := storage.CheckOptions{Refresh: queryFlag(r, "refresh"), Accept: queryFlag(r, "accept")}
-	switch {
-	case opts.Accept && r.Method != http.MethodPost:
-		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 changes what the server vouches for, so it needs POST", "accept_requires_post")
+	opts, ok := parseChecksumOptions(w, r)
+	if !ok {
 		return
-	case r.Method == http.MethodPost && !opts.Accept:
-		WriteErrorCode(w, r, http.StatusBadRequest, "POST is only for accept=1", "invalid_request")
-		return
-	case opts.Accept && !opts.Refresh:
-		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 needs refresh=1", "accept_requires_refresh")
-		return
-	}
-	if v := r.URL.Query().Get("sha256"); v != "" {
-		if !opts.Accept {
-			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 is only used with accept=1", "invalid_request")
-			return
-		}
-		if opts.Expect, err = storage.NormalizeSHA256(v); err != nil {
-			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 must be 64 hexadecimal characters", "invalid_checksum")
-			return
-		}
 	}
 
 	res, err := storage.CheckFile(r.Context(), fullPath, opts)
 	if err != nil {
-		switch {
-		case errors.Is(err, storage.ErrNotAFile):
-			WriteError(w, r, http.StatusBadRequest, "Checksums are only available for files")
-		case errors.Is(err, storage.ErrAcceptMismatch):
-			WriteErrorCode(w, r, http.StatusConflict, "The file no longer hashes to the checksum you asked to keep", "accept_mismatch")
-		case errors.Is(err, storage.ErrFileChanged):
-			WriteErrorCode(w, r, http.StatusConflict, "The file changed while it was being read; try again", "file_changed")
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		default:
-			WriteFSError(w, r, err, "Failed to checksum file")
-		}
+		writeChecksumError(w, r, err)
 		return
 	}
 	info, err := os.Stat(fullPath)
@@ -762,6 +546,51 @@ func (s *Server) handleChecksum(w http.ResponseWriter, r *http.Request) {
 		WriteFSError(w, r, err, "Failed to checksum file")
 		return
 	}
+	writeChecksumResponse(w, relPath, info, res)
+}
+
+func parseChecksumOptions(w http.ResponseWriter, r *http.Request) (storage.CheckOptions, bool) {
+	opts := storage.CheckOptions{Refresh: queryFlag(r, "refresh"), Accept: queryFlag(r, "accept")}
+	switch {
+	case opts.Accept && r.Method != http.MethodPost:
+		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 changes what the server vouches for, so it needs POST", "accept_requires_post")
+		return opts, false
+	case r.Method == http.MethodPost && !opts.Accept:
+		WriteErrorCode(w, r, http.StatusBadRequest, "POST is only for accept=1", "invalid_request")
+		return opts, false
+	case opts.Accept && !opts.Refresh:
+		WriteErrorCode(w, r, http.StatusBadRequest, "accept=1 needs refresh=1", "accept_requires_refresh")
+		return opts, false
+	}
+	if v := r.URL.Query().Get("sha256"); v != "" {
+		if !opts.Accept {
+			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 is only used with accept=1", "invalid_request")
+			return opts, false
+		}
+		var err error
+		if opts.Expect, err = storage.NormalizeSHA256(v); err != nil {
+			WriteErrorCode(w, r, http.StatusBadRequest, "sha256 must be 64 hexadecimal characters", "invalid_checksum")
+			return opts, false
+		}
+	}
+	return opts, true
+}
+
+func writeChecksumError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, storage.ErrNotAFile):
+		WriteError(w, r, http.StatusBadRequest, "Checksums are only available for files")
+	case errors.Is(err, storage.ErrAcceptMismatch):
+		WriteErrorCode(w, r, http.StatusConflict, "The file no longer hashes to the checksum you asked to keep", "accept_mismatch")
+	case errors.Is(err, storage.ErrFileChanged):
+		WriteErrorCode(w, r, http.StatusConflict, "The file changed while it was being read; try again", "file_changed")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	default:
+		WriteFSError(w, r, err, "Failed to checksum file")
+	}
+}
+
+func writeChecksumResponse(w http.ResponseWriter, relPath string, info os.FileInfo, res storage.ChecksumResult) {
 	switch {
 	case res.NewlyDamaged:
 		diag.LogError("INTEGRITY", nil, "%s is damaged: it hashes to %s but %s was recorded and its size and time are unchanged", relPath, res.DamagedSum, res.Previous)
@@ -902,78 +731,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
-	rawPaths := r.URL.Query()["paths"]
-	if len(rawPaths) == 0 {
-		if p := r.URL.Query().Get("path"); p != "" {
-			rawPaths = []string{p}
-		}
-	}
-
-	// Items named by id (`ops-by-id`): `id`, and `ids` repeated or separated by commas.
-	var ids []string
-	if id := queryID(r); id != "" {
-		ids = append(ids, id)
-	}
-	for _, v := range r.URL.Query()["ids"] {
-		for _, part := range strings.Split(v, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				ids = append(ids, part)
-			}
-		}
-	}
-	if len(rawPaths) > 0 && len(ids) > 0 {
-		WriteErrorCode(w, r, http.StatusBadRequest, "Give the items either by path or by id, not both", codePathAndID)
+	targetPaths, ok := s.resolveArchiveTargets(w, r)
+	if !ok {
 		return
 	}
-	if !s.checkIDs(w, r, ids...) {
+	if len(targetPaths) == 1 && r.URL.Query().Get("zip") != "1" && s.tryServeSingleDownload(w, r, targetPaths[0]) {
 		return
-	}
-
-	var targetPaths []string
-	if len(ids) > 0 {
-		for _, id := range ids {
-			rel, err := s.storage.ResolveItemPath(id)
-			if err != nil {
-				WriteFSError(w, r, err, "File not found")
-				return
-			}
-			targetPaths = append(targetPaths, rel)
-		}
-	} else if len(rawPaths) == 1 && !s.storage.ItemExists(rawPaths[0]) {
-		for _, part := range strings.Split(rawPaths[0], ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				targetPaths = append(targetPaths, part)
-			}
-		}
-	} else {
-		for _, rp := range rawPaths {
-			if rp != "" {
-				targetPaths = append(targetPaths, rp)
-			}
-		}
-	}
-
-	if len(targetPaths) == 0 {
-		WriteError(w, r, http.StatusBadRequest, "No files or directories specified")
-		return
-	}
-
-	if len(targetPaths) == 1 && r.URL.Query().Get("zip") != "1" {
-		fullPath, err := s.storage.SafePath(targetPaths[0])
-		if err == nil {
-			if f, err := s.storage.OpenFull(fullPath); err == nil {
-				if info, err := f.Stat(); err == nil && !info.IsDir() {
-					defer f.Close()
-					name := filepath.Base(fullPath) // an opened link reports its target's name
-					if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
-						w.Header().Set("Content-Disposition", disp)
-					}
-					http.ServeContent(w, r, name, info.ModTime(), f)
-					return
-				}
-				_ = f.Close()
-			}
-		}
 	}
 
 	archiveName := "CloudVault-Export.zip"
@@ -990,4 +753,98 @@ func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.storage.WriteZipArchive(w, targetPaths)
+}
+
+func (s *Server) resolveArchiveTargets(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	rawPaths := r.URL.Query()["paths"]
+	if len(rawPaths) == 0 {
+		if p := r.URL.Query().Get("path"); p != "" {
+			rawPaths = []string{p}
+		}
+	}
+
+	ids := collectArchiveIDs(r)
+	if len(rawPaths) > 0 && len(ids) > 0 {
+		WriteErrorCode(w, r, http.StatusBadRequest, "Give the items either by path or by id, not both", codePathAndID)
+		return nil, false
+	}
+	if !s.checkIDs(w, r, ids...) {
+		return nil, false
+	}
+
+	var targetPaths []string
+	if len(ids) > 0 {
+		for _, id := range ids {
+			rel, err := s.storage.ResolveItemPath(id)
+			if err != nil {
+				WriteFSError(w, r, err, "File not found")
+				return nil, false
+			}
+			targetPaths = append(targetPaths, rel)
+		}
+	} else {
+		targetPaths = s.splitArchiveRawPaths(rawPaths)
+	}
+
+	if len(targetPaths) == 0 {
+		WriteError(w, r, http.StatusBadRequest, "No files or directories specified")
+		return nil, false
+	}
+	return targetPaths, true
+}
+
+func collectArchiveIDs(r *http.Request) []string {
+	var ids []string
+	if id := queryID(r); id != "" {
+		ids = append(ids, id)
+	}
+	for _, v := range r.URL.Query()["ids"] {
+		for _, part := range strings.Split(v, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				ids = append(ids, part)
+			}
+		}
+	}
+	return ids
+}
+
+func (s *Server) splitArchiveRawPaths(rawPaths []string) []string {
+	var out []string
+	if len(rawPaths) == 1 && !s.storage.ItemExists(rawPaths[0]) {
+		for _, part := range strings.Split(rawPaths[0], ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+		return out
+	}
+	for _, rp := range rawPaths {
+		if rp != "" {
+			out = append(out, rp)
+		}
+	}
+	return out
+}
+
+func (s *Server) tryServeSingleDownload(w http.ResponseWriter, r *http.Request, relPath string) bool {
+	fullPath, err := s.storage.SafePath(relPath)
+	if err != nil {
+		return false
+	}
+	f, err := s.storage.OpenFull(fullPath)
+	if err != nil {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		_ = f.Close()
+		return false
+	}
+	defer f.Close()
+	name := filepath.Base(fullPath)
+	if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
+		w.Header().Set("Content-Disposition", disp)
+	}
+	http.ServeContent(w, r, name, info.ModTime(), f)
+	return true
 }
