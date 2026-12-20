@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -61,7 +59,7 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
 
 	thumbFile, noneFile := media.ThumbnailCachePaths(cacheDir, fullPath, info)
 	if thumbInfo, err := os.Stat(thumbFile); err == nil && thumbInfo.Size() > 0 {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 		http.ServeFile(w, r, thumbFile)
 		return
 	}
@@ -129,7 +127,7 @@ func decodeImageByExt(r io.Reader, ext string) (image.Image, error) {
 
 func (s *Server) serveFallbackImageThumb(w http.ResponseWriter, r *http.Request, file *os.File, fullPath, thumbFile string, cacheOK bool) {
 	if cacheOK && s.thumbs.GenerateExternal(r.Context(), media.ThumbImage, fullPath, thumbFile) == nil {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 		http.ServeFile(w, r, thumbFile)
 		return
 	}
@@ -138,7 +136,7 @@ func (s *Server) serveFallbackImageThumb(w http.ResponseWriter, r *http.Request,
 		ServerError(w, r, "Failed to read image", err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, filepath.Base(fullPath), info.ModTime(), file)
 }
 
@@ -149,31 +147,36 @@ func writeAndServeThumbnail(w http.ResponseWriter, r *http.Request, thumb image.
 		return
 	}
 
-	tmpThumb := thumbFile + ".tmp." + strconv.Itoa(os.Getpid())
-	out, err := os.Create(tmpThumb)
+	out, err := os.CreateTemp(filepath.Dir(thumbFile), ".thumb-*.tmp")
 	if err != nil {
 		w.Header().Set("Content-Type", "image/jpeg")
 		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
 		return
 	}
+	tmpThumb := out.Name()
 	err = jpeg.Encode(out, thumb, &jpeg.Options{Quality: 85})
-	_ = out.Close() // error handled below via encode/rename checks
-	if err != nil {
+	closeErr := out.Close()
+	if err != nil || closeErr != nil {
 		_ = os.Remove(tmpThumb) // best effort temp cleanup
 		w.Header().Set("Content-Type", "image/jpeg")
 		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
 		return
 	}
 
-	_ = os.Rename(tmpThumb, thumbFile) // best effort atomic publish
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if err := os.Rename(tmpThumb, thumbFile); err != nil {
+		_ = os.Remove(tmpThumb) // best effort temp cleanup
+		w.Header().Set("Content-Type", "image/jpeg")
+		_ = jpeg.Encode(w, thumb, &jpeg.Options{Quality: 85}) // best effort fallback
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, thumbFile)
 }
 
 func (s *Server) serveExternalThumb(w http.ResponseWriter, r *http.Request, kind media.ThumbKind, fullPath, thumbFile, noneFile string) {
 	err := s.thumbs.GenerateExternal(r.Context(), kind, fullPath, thumbFile)
 	if err == nil {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 		http.ServeFile(w, r, thumbFile)
 		return
 	}
@@ -205,7 +208,7 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	meta, err := media.ProbeVideo(fullPath)
+	meta, err := media.ProbeVideoContext(r.Context(), fullPath)
 	if err != nil {
 		diag.LogError("VIDEO", err, "Failed to probe video metadata for %s", relPath)
 		ServerError(w, r, "Could not read this video's details", err)
@@ -248,9 +251,15 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	releaseSlot, err := media.AcquireTranscodeSlot(ctx)
+	if err != nil {
+		return
+	}
+	defer releaseSlot()
+
 	canDirectRemux := false
 	if quality != "720p" && quality != "480p" {
-		if meta, probeErr := media.ProbeVideo(fullPath); probeErr == nil {
+		if meta, probeErr := media.ProbeVideoContext(ctx, fullPath); probeErr == nil {
 			canDirectRemux = meta.CanDirectRemux
 		}
 	}
@@ -263,8 +272,8 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 		ServerError(w, r, "Failed to start streaming pipeline", err)
 		return
 	}
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	stderrBuf := media.NewCappedBuffer(16 << 10)
+	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
 		if r.Context().Err() != nil {

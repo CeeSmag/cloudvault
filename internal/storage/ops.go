@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -201,14 +202,19 @@ func (s *Storage) ReapDeleting() {
 
 // SetTimes sets the access and modification times of an item.
 func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch string) (modTimeMs int64, newETag string, err error) {
-	if IsItemRef(relPath) {
-		// the item is found and touched in one critical section
-		s.nsMu.Lock()
-		defer s.nsMu.Unlock()
-	}
+	s.nsMu.Lock()
+	defer s.nsMu.Unlock()
+
 	fullPath, err := s.resolveLocked(relPath)
 	if err != nil {
 		return 0, "", err
+	}
+	before, beforeErr := s.StatFull(fullPath)
+	if beforeErr != nil {
+		if os.IsNotExist(beforeErr) {
+			return 0, "", ErrNotFound
+		}
+		return 0, "", beforeErr
 	}
 	if ifMatch != "" {
 		if _, ok := MatchETag(ifMatch, fullPath); !ok {
@@ -222,18 +228,24 @@ func (s *Storage) SetTimes(relPath string, atimeMs, mtimeMs int64, ifMatch strin
 	if mtimeMs > 0 {
 		mtime = time.UnixMilli(mtimeMs)
 	}
-	before, beforeErr := os.Stat(fullPath)
-	if err := os.Chtimes(fullPath, atime, mtime); err != nil {
-		return 0, "", err
+	// Open through os.Root (RESOLVE_BENEATH) and update times on the open FD
+	// via /proc/self/fd/<fd> to prevent symlink TOCTOU swaps.
+	f, openErr := s.OpenFull(fullPath)
+	if openErr != nil {
+		return 0, "", openErr
 	}
-	if info, err := os.Stat(fullPath); err == nil {
+	chErr := os.Chtimes(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), atime, mtime)
+	info, statErr := f.Stat()
+	_ = f.Close()
+	if chErr != nil {
+		return 0, "", chErr
+	}
+	if statErr == nil {
 		modTimeMs = info.ModTime().UnixMilli()
 		if !info.IsDir() {
 			newETag = FileETag(info)
 			// The content is the same, so what is recorded about it still holds.
-			if beforeErr == nil {
-				CarryChecksum(fullPath, before, info)
-			}
+			CarryChecksum(fullPath, before, info)
 		}
 		s.recordInfo("", OpChange, fullPath, info)
 	}
@@ -259,6 +271,16 @@ func (s *Storage) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 	}
 	if maxBytes > 0 && info.Size() > maxBytes {
 		return nil, fmt.Errorf("file size %d exceeds limit %d", info.Size(), maxBytes)
+	}
+	if maxBytes > 0 {
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("file size exceeds limit %d", maxBytes)
+		}
+		return data, nil
 	}
 	return io.ReadAll(f)
 }
@@ -313,12 +335,12 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 		s.noteChurn(fullPath) // its temp file came and went in the folder
 		return "", err
 	}
-	var stillThere []func() error
+	var checks []func() error
 	if IsItemRef(relPath) {
 		// The data was written without the lock. If the item was renamed or moved
 		// meanwhile its temp file is in the wrong folder: say so instead of
 		// publishing it at the old path.
-		stillThere = append(stillThere, func() error {
+		checks = append(checks, func() error {
 			now, err := s.resolveLocked(relPath)
 			if err != nil {
 				return err
@@ -329,47 +351,60 @@ func (s *Storage) WriteFile(relPath string, content []byte, ifMatch string) (new
 			return nil
 		})
 	}
-	if err := s.publishSaved(tmpPath, fullPath, &id, stillThere...); err != nil {
+	if ifMatch != "" {
+		// Re-check If-Match inside nsMu so concurrent writes cannot bypass it.
+		checks = append(checks, func() error {
+			if _, ok := MatchETag(ifMatch, fullPath); !ok {
+				return ErrETagMismatch
+			}
+			return nil
+		})
+	}
+	op := OpAdd
+	if existed {
+		op = OpChange
+	}
+	publishedInfo, err := s.publishSaved(tmpPath, fullPath, &id, func(info os.FileInfo) {
+		s.recordInfo("", op, fullPath, info)
+	}, checks...)
+	if err != nil {
 		_ = os.Remove(tmpPath)
 		s.noteChurn(fullPath)
 		return "", err
 	}
 	s.usageAdded(int64(len(content)))
 	s.usageRemoved(before)
-	op := OpAdd
-	if existed {
-		op = OpChange
-	}
-	if info, err := os.Stat(fullPath); err == nil {
-		newETag = FileETag(info)
-		s.recordInfo("", op, fullPath, info)
+	if publishedInfo != nil {
+		newETag = FileETag(publishedInfo)
 	}
 	return newETag, nil
 }
 
 // publishSaved renames the flushed temp file over fullPath under the namespace
-// lock and records the ID it carries. id is the ID put on the temp file; it is
-// checked again (recheckUploadID) because the file at fullPath may have been
-// renamed, replaced, trashed or deleted since it was read, and the temp file is
-// re-tagged if the ID has to change.
-func (s *Storage) publishSaved(tmpPath, fullPath string, id *string, verify ...func() error) error {
+// lock, records the ID and invokes onPublished atomically under nsMu, and syncs
+// the parent directory.
+func (s *Storage) publishSaved(tmpPath, fullPath string, id *string, onPublished func(os.FileInfo), verify ...func() error) (os.FileInfo, error) {
 	s.nsMu.Lock()
 	defer s.nsMu.Unlock()
 	for _, check := range verify {
 		if err := check(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	now, err := s.recheckUploadID(tmpPath, fullPath, *id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	*id = now
 	if err := s.rename(tmpPath, fullPath); err != nil {
-		return fmt.Errorf("failed to move file into place: %w", err)
+		return nil, fmt.Errorf("failed to move file into place: %w", err)
 	}
 	s.idxPlaceAs(fullPath, *id)
-	return SyncDir(filepath.Dir(fullPath))
+	info, _ := s.StatFull(fullPath)
+	if info != nil && onPublished != nil {
+		onPublished(info)
+	}
+	return info, SyncDir(filepath.Dir(fullPath))
 }
 
 // Search searches for files or directories matching query inside startPath.
@@ -424,10 +459,75 @@ func (s *Storage) Search(startPath, query, mode string) ([]FileInfo, error) {
 	return matches, nil
 }
 
+var zipCopyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 128<<10)
+		return &b
+	},
+}
+
+func zipMethodForExt(name string) uint16 {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".mp3", ".aac", ".m4a", ".ogg", ".flac",
+		".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic", ".pdf",
+		".zip", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar", ".br":
+		return zip.Store
+	default:
+		return zip.Deflate
+	}
+}
+
+func uniqueZipName(seen map[string]int, name string) string {
+	n := seen[name]
+	seen[name] = n + 1
+	if n == 0 {
+		return name
+	}
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	return fmt.Sprintf("%s (%d)%s", stem, n, ext)
+}
+
 // WriteZipArchive creates a zip archive of the requested paths and writes it to w.
-func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
+// Internal vault directories (.trash, .cache), temp files, OS junk, and escaping symlinks are excluded.
+func (s *Storage) WriteZipArchive(w io.Writer, paths []string) (retErr error) {
 	zipWriter := zip.NewWriter(w)
-	defer zipWriter.Close()
+	defer func() {
+		if err := zipWriter.Close(); err != nil && retErr == nil {
+			retErr = err
+		}
+	}()
+
+	bufPtr := zipCopyBufPool.Get().(*[]byte)
+	defer zipCopyBufPool.Put(bufPtr)
+	copyBuf := *bufPtr
+
+	cleanRoot := filepath.Clean(s.rootDir)
+	seenTop := make(map[string]int, len(paths))
+
+	writeFileEntry := func(entryName, fullPath string) error {
+		file, err := s.OpenFull(fullPath)
+		if err != nil {
+			return nil // vanished or symlink escape
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return err
+		}
+		header.Name = entryName
+		header.Method = zipMethodForExt(entryName)
+		writer, err := zipWriter.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyBuffer(writer, file, copyBuf)
+		return err
+	}
 
 	for _, relP := range paths {
 		fullP, err := s.SafePath(relP)
@@ -440,60 +540,60 @@ func (s *Storage) WriteZipArchive(w io.Writer, paths []string) error {
 		}
 
 		if !info.IsDir() {
-			header, err := zip.FileInfoHeader(info)
-			if err != nil {
-				continue
-			}
-			header.Name = info.Name()
-			header.Method = zip.Deflate
-			writer, err := zipWriter.CreateHeader(header)
-			if err != nil {
-				continue
-			}
-			file, err := s.OpenFull(fullP)
-			if err == nil {
-				_, _ = io.Copy(writer, file)
-				_ = file.Close()
+			name := uniqueZipName(seenTop, info.Name())
+			if err := writeFileEntry(name, fullP); err != nil {
+				return err
 			}
 			continue
 		}
 
 		baseDirName := filepath.Base(fullP)
-		_ = filepath.Walk(fullP, func(path string, fi os.FileInfo, err error) error {
-			if err != nil {
+		if filepath.Clean(fullP) == cleanRoot {
+			baseDirName = "archive"
+		}
+		baseDirName = uniqueZipName(seenTop, baseDirName)
+
+		walkErr := filepath.WalkDir(fullP, func(curPath string, d os.DirEntry, wErr error) error {
+			if wErr != nil {
 				return nil
 			}
-			rel, err := filepath.Rel(fullP, path)
+			rel, err := filepath.Rel(fullP, curPath)
 			if err != nil || rel == "." {
 				return nil
 			}
-
-			header, err := zip.FileInfoHeader(fi)
-			if err != nil {
+			name := d.Name()
+			if filepath.Dir(curPath) == cleanRoot && (name == ".trash" || name == ".cache") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
-
+			if isTempName(name) || s.IsOSJunk(name) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			fi, err := s.StatFull(curPath)
+			if err != nil {
+				return nil // vanished or symlink outside root
+			}
 			zipEntryName := filepath.ToSlash(filepath.Join(baseDirName, rel))
 			if fi.IsDir() {
-				zipEntryName += "/"
-			}
-			header.Name = zipEntryName
-			header.Method = zip.Deflate
-
-			writer, err := zipWriter.CreateHeader(header)
-			if err != nil {
-				return nil
-			}
-
-			if !fi.IsDir() {
-				file, err := s.OpenFull(path)
-				if err == nil {
-					_, _ = io.Copy(writer, file)
-					_ = file.Close()
+				header, err := zip.FileInfoHeader(fi)
+				if err != nil {
+					return err
 				}
+				header.Name = zipEntryName + "/"
+				header.Method = zip.Store
+				_, err = zipWriter.CreateHeader(header)
+				return err
 			}
-			return nil
+			return writeFileEntry(zipEntryName, curPath)
 		})
+		if walkErr != nil {
+			return walkErr
+		}
 	}
 	return nil
 }

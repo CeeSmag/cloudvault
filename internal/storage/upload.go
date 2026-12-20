@@ -165,6 +165,17 @@ func (s *Storage) SaveUploadMeta(u *ActiveUpload) error {
 	return WriteFileAtomic(uploadMetaPath(spoolDir, u.UploadID), data, 0644)
 }
 
+const maxActiveUploads = 1024
+
+func (s *Storage) validSpoolPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	spoolDir := filepath.Clean(filepath.Join(s.rootDir, ".cache", "uploads"))
+	clean := filepath.Clean(p)
+	return clean != spoolDir && IsWithin(clean, spoolDir)
+}
+
 func (s *Storage) LoadUploadMeta(uploadID string) (*ActiveUpload, error) {
 	if !IsValidUploadID(uploadID) {
 		return nil, ErrInvalidUploadID
@@ -181,6 +192,9 @@ func (s *Storage) LoadUploadMeta(uploadID string) (*ActiveUpload, error) {
 	var u ActiveUpload
 	if err := json.Unmarshal(data, &u); err != nil {
 		return nil, err
+	}
+	if !s.validSpoolPath(u.TmpPath) {
+		return nil, ErrInvalidPath
 	}
 	return &u, nil
 }
@@ -201,30 +215,70 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 	}
 	activeUploadsMu.RLock()
 	u, ok := activeUploads[uploadID]
+	var expired bool
+	var staleTmp string
+	if ok {
+		expired = time.Since(u.LastActivity) > activeUploadIdleTTL
+		staleTmp = u.TmpPath
+	}
 	activeUploadsMu.RUnlock()
 	if ok {
-		if time.Since(u.LastActivity) > activeUploadIdleTTL {
+		if expired {
 			s.RemoveActiveUpload(uploadID)
-			s.RemoveSpool(u.TmpPath)
+			s.RemoveSpool(staleTmp)
 			return nil
 		}
 		return u
 	}
 
-	// Try recovering from sidecar file
-	if recovered, err := s.LoadUploadMeta(uploadID); err == nil && recovered != nil {
-		if time.Since(recovered.LastActivity) > activeUploadIdleTTL {
-			s.DeleteUploadMeta(uploadID)
-			s.RemoveSpool(recovered.TmpPath)
+	// Serialize sidecar recovery under activeUploadsMu.Lock so two concurrent
+	// requests cannot materialize two distinct ActiveUpload structs for the same ID.
+	activeUploadsMu.Lock()
+	if u, ok := activeUploads[uploadID]; ok {
+		expired := time.Since(u.LastActivity) > activeUploadIdleTTL
+		staleTmp := u.TmpPath
+		activeUploadsMu.Unlock()
+		if expired {
+			s.RemoveActiveUpload(uploadID)
+			s.RemoveSpool(staleTmp)
 			return nil
 		}
-		if s.reconcileSpool(recovered) {
-			s.RegisterActiveUpload(recovered)
-			return recovered
-		}
-		s.DeleteUploadMeta(uploadID)
+		return u
 	}
+	recovered, err := s.LoadUploadMeta(uploadID)
+	if err != nil || recovered == nil {
+		activeUploadsMu.Unlock()
+		return nil
+	}
+	if time.Since(recovered.LastActivity) > activeUploadIdleTTL {
+		s.DeleteUploadMeta(uploadID)
+		activeUploadsMu.Unlock()
+		s.RemoveSpool(recovered.TmpPath)
+		return nil
+	}
+	if s.reconcileSpool(recovered) {
+		evictUploadsLocked(s, time.Now())
+		activeUploads[recovered.UploadID] = recovered
+		_ = s.SaveUploadMeta(recovered)
+		activeUploadsMu.Unlock()
+		return recovered
+	}
+	s.DeleteUploadMeta(uploadID)
+	activeUploadsMu.Unlock()
 	return nil
+}
+
+func evictUploadsLocked(s *Storage, now time.Time) {
+	if len(activeUploads) < maxActiveUploads {
+		return
+	}
+	for id, u := range activeUploads {
+		if now.Sub(u.LastActivity) > activeUploadIdleTTL {
+			s.RemoveSpool(u.TmpPath)
+			s.DeleteUploadMeta(id)
+			delete(activeUploads, id)
+		}
+	}
 }
 
 // reconcileSpool makes the spool file of a session recovered from its sidecar
@@ -234,6 +288,9 @@ func (s *Storage) GetActiveUpload(uploadID string) *ActiveUpload {
 // A spool shorter than the sidecar says has lost data, so the session is dropped
 // and the client starts over. It reports whether the session is usable.
 func (s *Storage) reconcileSpool(u *ActiveUpload) bool {
+	if !s.validSpoolPath(u.TmpPath) {
+		return false
+	}
 	fi, err := os.Stat(u.TmpPath)
 	if err != nil {
 		return false
@@ -309,6 +366,7 @@ func (s *Storage) RegisterActiveUpload(u *ActiveUpload) {
 		return
 	}
 	activeUploadsMu.Lock()
+	evictUploadsLocked(s, time.Now())
 	activeUploads[u.UploadID] = u
 	_ = s.SaveUploadMeta(u)
 	activeUploadsMu.Unlock()
@@ -339,7 +397,8 @@ func (s *Storage) ReapStaleUploadSpools() {
 	}
 	activeUploadsMu.Unlock()
 
-	// 2. Orphaned spool files in .cache/uploads (>30m and unclaimed)
+	// 2. Build the set of active/recoverable spools (including fresh .meta.json sidecars)
+	// and reap expired .meta.json sidecars (> activeUploadIdleTTL).
 	spoolDir, err := s.UploadSpoolDir()
 	if err != nil {
 		return
@@ -349,6 +408,36 @@ func (s *Storage) ReapStaleUploadSpools() {
 		return
 	}
 
+	claimedSpools := make(map[string]struct{}, len(entries))
+	activeUploadsMu.RLock()
+	for _, u := range activeUploads {
+		claimedSpools[filepath.Base(u.TmpPath)] = struct{}{}
+	}
+	activeUploadsMu.RUnlock()
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".meta.json") {
+			continue
+		}
+		uploadID := strings.TrimSuffix(name, ".meta.json")
+		meta, err := s.LoadUploadMeta(uploadID)
+		if err != nil {
+			fi, sErr := entry.Info()
+			if sErr == nil && now.Sub(fi.ModTime()) > activeUploadIdleTTL {
+				_ = os.Remove(filepath.Join(spoolDir, name))
+			}
+			continue
+		}
+		if now.Sub(meta.LastActivity) > activeUploadIdleTTL {
+			s.RemoveSpool(meta.TmpPath)
+			s.DeleteUploadMeta(uploadID)
+			continue
+		}
+		claimedSpools[filepath.Base(meta.TmpPath)] = struct{}{}
+	}
+
+	// 3. Orphaned spool files in .cache/uploads (>30m and unclaimed)
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasSuffix(name, ".meta.json") {
@@ -361,18 +450,7 @@ func (s *Storage) ReapStaleUploadSpools() {
 		if now.Sub(fi.ModTime()) <= 30*time.Minute {
 			continue
 		}
-
-		claimed := false
-		activeUploadsMu.RLock()
-		for _, u := range activeUploads {
-			if filepath.Base(u.TmpPath) == name {
-				claimed = true
-				break
-			}
-		}
-		activeUploadsMu.RUnlock()
-
-		if !claimed {
+		if _, claimed := claimedSpools[name]; !claimed {
 			s.RemoveSpool(filepath.Join(spoolDir, name))
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 
@@ -31,14 +30,14 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
-	info, err := os.Stat(fullPath)
+	info, err := s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
 	quality := media.NormalizeHLSQuality(r.URL.Query().Get("quality"))
-	meta, err := media.ProbeVideo(fullPath)
+	meta, err := media.ProbeVideoContext(r.Context(), fullPath)
 	if err != nil {
 		diag.LogError("VIDEO", err, "Failed to read video metadata for HLS playlist: %s", relPath)
 		ServerError(w, r, "Could not read video details for streaming", err)
@@ -81,20 +80,18 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
-	info, err := os.Stat(fullPath)
+	info, err := s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return
 	}
 
 	quality := media.NormalizeHLSQuality(r.URL.Query().Get("quality"))
-	// Probe failure degrades to default metadata; segment generation still works.
-	meta, _ := media.ProbeVideo(fullPath)
 	cacheRoot := filepath.Join(s.storage.RootDir(), ".cache")
 
 	segFile, err := s.hls.EnsureSegment(
 		r.Context(), cacheRoot, relPath, fullPath, quality, s.config().HardwareAccel,
-		auth.ClientIP(r), seg, info, meta, s.storage.CacheRoom,
+		auth.ClientIP(r), seg, info, media.VideoMetadata{}, s.storage.CacheRoom,
 	)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -149,7 +146,7 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusBadRequest, "Invalid path")
 		return
 	}
-	info, err := os.Stat(fullPath)
+	info, err := s.storage.StatFull(fullPath)
 	if err != nil || info.IsDir() {
 		WriteErrorCode(w, r, http.StatusNotFound, "File not found", "not_found")
 		return

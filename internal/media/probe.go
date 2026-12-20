@@ -10,12 +10,87 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const subtitleExtractTimeout = 30 * time.Second
+const (
+	subtitleExtractTimeout = 30 * time.Second
+	probeVideoTimeout      = 15 * time.Second
+	maxMP4Atoms            = 4096
+	probeCacheMax          = 256
+)
+
+var (
+	transcodeSemOnce sync.Once
+	transcodeSem     chan struct{}
+)
+
+// AcquireTranscodeSlot caps concurrent live/HLS FFmpeg transcoding processes.
+func AcquireTranscodeSlot(ctx context.Context) (func(), error) {
+	transcodeSemOnce.Do(func() {
+		n := runtime.NumCPU() / 2
+		if n < 2 {
+			n = 2
+		}
+		if n > 8 {
+			n = 8
+		}
+		transcodeSem = make(chan struct{}, n)
+	})
+	select {
+	case transcodeSem <- struct{}{}:
+		var once sync.Once
+		return func() { once.Do(func() { <-transcodeSem }) }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type probeCacheKey struct {
+	path    string
+	size    int64
+	mtimeNs int64
+}
+
+var (
+	probeCacheMu sync.Mutex
+	probeCache   = make(map[probeCacheKey]VideoMetadata)
+)
+
+// CappedBuffer retains at most max bytes written to it, preventing runaway
+// subprocess stderr from exhausting RAM.
+type CappedBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func NewCappedBuffer(maxBytes int) *CappedBuffer {
+	return &CappedBuffer{max: maxBytes}
+}
+
+func (b *CappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rem := b.max - len(b.buf); rem > 0 {
+		if len(p) > rem {
+			b.buf = append(b.buf, p[:rem]...)
+		} else {
+			b.buf = append(b.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *CappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
 
 // ErrFFmpegUnavailable indicates the ffmpeg binary is missing from PATH.
 var ErrFFmpegUnavailable = errors.New("ffmpeg executable not found")
@@ -66,7 +141,7 @@ func IsMP4FastStart(filePath string) bool {
 	defer f.Close()
 
 	var buf [8]byte
-	for {
+	for range maxMP4Atoms {
 		n, err := io.ReadFull(f, buf[:])
 		if err != nil || n < 8 {
 			return false
@@ -90,6 +165,7 @@ func IsMP4FastStart(filePath string) bool {
 			return false
 		}
 	}
+	return false
 }
 
 func mp4AtomSkipOffset(r io.Reader, size uint32) (int64, bool) {
@@ -109,20 +185,43 @@ func mp4AtomSkipOffset(r io.Reader, size uint32) (int64, bool) {
 	}
 }
 
-// ProbeVideo uses ffprobe to analyze video, audio, and subtitle streams.
+// ProbeVideo uses ffprobe to analyze video, audio, and subtitle streams,
+// caching results by (path, size, mtime) and restricting ffprobe to local files.
 func ProbeVideo(fullPath string) (VideoMetadata, error) {
+	return ProbeVideoContext(context.Background(), fullPath)
+}
+
+// ProbeVideoContext is ProbeVideo with context cancellation and a bounded timeout.
+func ProbeVideoContext(ctx context.Context, fullPath string) (VideoMetadata, error) {
+	var cacheKey probeCacheKey
+	hasKey := false
+	if fi, err := os.Stat(fullPath); err == nil {
+		cacheKey = probeCacheKey{path: fullPath, size: fi.Size(), mtimeNs: fi.ModTime().UnixNano()}
+		hasKey = true
+		probeCacheMu.Lock()
+		if cached, ok := probeCache[cacheKey]; ok {
+			probeCacheMu.Unlock()
+			return cached, nil
+		}
+		probeCacheMu.Unlock()
+	}
+
 	meta := VideoMetadata{}
 	ext := strings.ToLower(filepath.Ext(fullPath))
 	if ext == ".mp4" || ext == ".m4v" || ext == ".mov" {
 		meta.IsFastStart = IsMP4FastStart(fullPath)
 	}
 
-	cmd := exec.Command("ffprobe",
+	probeCtx, cancel := context.WithTimeout(ctx, probeVideoTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(probeCtx, "ffprobe",
 		"-v", "quiet",
+		"-protocol_whitelist", "file",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		fullPath,
+		"file:"+fullPath,
 	)
 
 	out, err := cmd.Output()
@@ -137,7 +236,16 @@ func ProbeVideo(fullPath string) (VideoMetadata, error) {
 		return meta, nil
 	}
 
-	return parseFFProbeJSON(out, ext, meta.IsFastStart)
+	parsed, err := parseFFProbeJSON(out, ext, meta.IsFastStart)
+	if err == nil && hasKey {
+		probeCacheMu.Lock()
+		if len(probeCache) >= probeCacheMax {
+			clear(probeCache)
+		}
+		probeCache[cacheKey] = parsed
+		probeCacheMu.Unlock()
+	}
+	return parsed, err
 }
 
 func parseFFProbeJSON(out []byte, ext string, isFastStart bool) (VideoMetadata, error) {
@@ -238,6 +346,7 @@ func ExtractSubtitles(ctx context.Context, fullPath string, trackIdx int) ([]byt
 		"-nostdin",
 		"-hide_banner",
 		"-loglevel", "error",
+		"-protocol_whitelist", "file",
 		"-i", "file:"+fullPath,
 		"-map", fmt.Sprintf("0:s:%d", trackIdx),
 		"-f", "webvtt",
@@ -252,13 +361,13 @@ func ExtractSubtitles(ctx context.Context, fullPath string, trackIdx int) ([]byt
 
 // BuildStreamArgs constructs FFmpeg CLI arguments for fragmented MP4 live streaming.
 func BuildStreamArgs(fullPath, ss, quality string, canDirectRemux bool) []string {
-	args := []string{"-v", "warning"}
+	args := []string{"-v", "warning", "-protocol_whitelist", "file"}
 	if ss != "" {
 		if sec, err := strconv.ParseFloat(ss, 64); err == nil && sec > 0 {
 			args = append(args, "-ss", fmt.Sprintf("%.2f", sec))
 		}
 	}
-	args = append(args, "-i", fullPath, "-map", "0:v:0", "-map", "0:a:0?")
+	args = append(args, "-i", "file:"+fullPath, "-map", "0:v:0", "-map", "0:a:0?")
 
 	switch quality {
 	case "720p":

@@ -119,7 +119,7 @@ func TestPublishSaved_DoesNotTakeTheIDOfAFileThatIsGone(t *testing.T) {
 			s.idxTagAs(tmp, id)
 			vanish(t, s)
 
-			if err := s.publishSaved(tmp, full, &id); err != nil {
+			if _, err := s.publishSaved(tmp, full, &id, nil); err != nil {
 				t.Fatal(err)
 			}
 			onDisk, err := s.ix().ReadID(full)

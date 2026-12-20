@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -72,9 +71,6 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 		} else if len(relPath) >= 11 && relPath[:11] == "/api/fs/raw" {
 			relPath = relPath[11:]
 		}
-	}
-	if unesc, err := url.PathUnescape(relPath); err == nil && unesc != "" {
-		relPath = unesc
 	}
 
 	var (
@@ -147,7 +143,9 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	if r.URL.Query().Get("download") == "true" {
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(fullPath)))
+		if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
+			w.Header().Set("Content-Disposition", disp)
+		}
 	}
 
 	w.Header().Set("ETag", storage.FileETag(info))

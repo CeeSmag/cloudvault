@@ -98,9 +98,9 @@ func (s *Storage) WalkTree(relPath, cursor string, limit int) (items []TreeEntry
 
 			childFull := filepath.Join(dirFull, name)
 			childRel := path.Join(dirRel, name)
-			fi, err := os.Stat(childFull)
+			fi, err := s.StatFull(childFull)
 			if err != nil {
-				continue // vanished, or a dangling link: listings skip those too
+				continue // vanished, or a dangling/escaping link: listings skip those too
 			}
 			if emit {
 				te := TreeEntry{Name: name, Path: childRel, IsDir: fi.IsDir(), Size: fi.Size(), MtimeMs: fi.ModTime().UnixMilli()}

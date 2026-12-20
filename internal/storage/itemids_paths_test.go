@@ -48,6 +48,7 @@ var idExempt = map[string]string{
 	"internal/storage/trash.go:Storage.DeletePermanentlyFromTrash": "retires through idxRetireTrash",
 	"internal/storage/checksum.go:RecordSHA256":                    "other attributes only",
 	"internal/storage/syncdirs.go:Storage.copyThenRemove":          "CopyInternal carries the IDs",
+	"internal/storage/upload.go:Storage.ReapStaleUploadSpools":     "reaps expired upload cache files and sidecars inside .cache/uploads",
 }
 
 func TestItemIDs_EveryMutationPathHandlesIDsOrIsListed(t *testing.T) {

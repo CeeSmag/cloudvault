@@ -69,6 +69,7 @@ var unjournaled = map[string]string{
 	"internal/storage/trash.go:Storage.EmptyTrash":                 "purging inside .trash is never journaled",
 	"internal/storage/trash.go:Storage.PurgeExpiredTrash":          "purging inside .trash is never journaled",
 	"internal/storage/checksum.go:RecordSHA256":                    "extended attributes only, the file content and times stay",
+	"internal/storage/upload.go:Storage.ReapStaleUploadSpools":     "reaps expired upload cache files and sidecars inside .cache/uploads",
 }
 
 func funcKey(rel string, fd *ast.FuncDecl) string {

@@ -28,12 +28,29 @@ type TrashItem struct {
 	ExpiresAt    int64  `json:"expires_at"` // Unix timestamp in seconds
 }
 
+const (
+	maxTrashBaseLen = 180 // leaves room for "<ts>_<8hex>_" + ".meta.json" within NAME_MAX (255)
+	maxFilenameLen  = 255
+)
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	return s[:n]
+}
+
 func generateTrashID(name string) string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	randSuffix := hex.EncodeToString(b)
 	cleanName := filepath.Base(name)
 	cleanName = strings.ReplaceAll(cleanName, " ", "_")
+	cleanName = truncateUTF8Bytes(cleanName, maxTrashBaseLen)
 	return fmt.Sprintf("%d_%s_%s", time.Now().Unix(), randSuffix, cleanName)
 }
 
@@ -281,6 +298,9 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 	if err != nil {
 		return RestoreResult{}, err
 	}
+	if filepath.Clean(destPath) == filepath.Clean(s.rootDir) {
+		return RestoreResult{}, fmt.Errorf("%w: cannot restore onto storage root", ErrInvalidPath)
+	}
 
 	parentDir := filepath.Dir(destPath)
 	origin := OriginFrom(ctx)
@@ -288,21 +308,41 @@ func (s *Storage) RestoreTrash(ctx context.Context, id string) (RestoreResult, e
 		return RestoreResult{}, fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
-	// If the destination already exists, pick an alternate name that is free.
+	// If the destination already exists, pick an alternate name that is free
+	// while keeping the filename within NAME_MAX (255 bytes).
 	renamed := false
 	if _, err := os.Lstat(destPath); err == nil {
-		ext := filepath.Ext(destPath)
-		base := strings.TrimSuffix(destPath, ext)
+		origBase := filepath.Base(destPath)
+		ext := filepath.Ext(origBase)
+		if len(ext) > 64 {
+			ext = ""
+		}
+		stem := strings.TrimSuffix(origBase, ext)
 		stamp := time.Now().Unix()
-		for n := 0; ; n++ {
-			candidate := fmt.Sprintf("%s_restored_%d%s", base, stamp, ext)
+		found := false
+		for n := 0; n < 10000; n++ {
+			suffix := fmt.Sprintf("_restored_%d%s", stamp, ext)
 			if n > 0 {
-				candidate = fmt.Sprintf("%s_restored_%d_%d%s", base, stamp, n, ext)
+				suffix = fmt.Sprintf("_restored_%d_%d%s", stamp, n, ext)
 			}
-			if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			maxStem := maxFilenameLen - len(suffix)
+			if maxStem < 1 {
+				maxStem = 1
+			}
+			candName := truncateUTF8Bytes(stem, maxStem) + suffix
+			candidate := filepath.Join(parentDir, candName)
+			_, statErr := os.Lstat(candidate)
+			if os.IsNotExist(statErr) {
 				destPath = candidate
+				found = true
 				break
 			}
+			if statErr != nil && errors.Is(statErr, syscall.ENAMETOOLONG) {
+				return RestoreResult{}, fmt.Errorf("restored filename exceeds filesystem limit: %w", statErr)
+			}
+		}
+		if !found {
+			return RestoreResult{}, errors.New("could not find an unused restore filename")
 		}
 		renamed = true
 	}
@@ -365,7 +405,7 @@ func (s *Storage) EmptyTrash() error {
 	}
 	s.idxRetireAllTrash()
 	s.UsageChanged()
-	return nil
+	return s.syncDirs(s.trashDir)
 }
 
 // PurgeExpiredTrash deletes items older than the configured TTL (default 30 days).
@@ -402,18 +442,25 @@ func (s *Storage) PurgeExpiredTrash() int {
 			}
 
 			if (item.ExpiresAt > 0 && now >= item.ExpiresAt) || (now-item.DeletedAt) > ttlSeconds {
-				itemID := item.ID
-				if itemID == "" {
-					itemID = strings.TrimSuffix(entry.Name(), ".meta.json")
+				trashID := strings.TrimSuffix(entry.Name(), ".meta.json")
+				if item.ID != "" && validTrashID(item.ID) {
+					trashID = item.ID
 				}
-				itemPath := filepath.Join(s.trashDir, itemID)
+				if !validTrashID(trashID) {
+					s.emitWarn("skipping invalid trash manifest %q during expiry purge", entry.Name())
+					continue
+				}
+				itemPath := filepath.Join(s.trashDir, trashID)
 				_ = os.RemoveAll(itemPath)
 				_ = os.Remove(manifestPath)
-				s.idxRetireTrash(itemID)
+				s.idxRetireTrash(trashID)
 				purgedCount++
-				s.UsageChanged()
 			}
 		}
+	}
+	if purgedCount > 0 {
+		s.UsageChanged()
+		_ = s.syncDirs(s.trashDir)
 	}
 	dur := time.Since(started).Round(time.Millisecond)
 	if purgedCount > 0 {

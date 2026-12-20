@@ -306,7 +306,15 @@ func (s *Storage) copyTree(srcPath, destPath string, res *Reservation, ids idMod
 		if IsWithin(filepath.Clean(src), s.rootDir) {
 			srcF, err = s.OpenFull(src)
 		} else {
-			srcF, err = os.Open(src)
+			// Sources outside rootDir (e.g. external trashDir on EXDEV restore) must
+			// never follow symlinks to exfiltrate host files into the vault.
+			if lfi, lerr := os.Lstat(src); lerr != nil {
+				err = lerr
+			} else if lfi.Mode()&os.ModeSymlink != 0 {
+				err = fmt.Errorf("%w: refusing to copy symlink from outside storage root", ErrInvalidPath)
+			} else {
+				srcF, err = os.Open(src)
+			}
 		}
 		if err != nil {
 			return err

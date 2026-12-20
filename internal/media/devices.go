@@ -107,9 +107,11 @@ func (d *DeviceDetector) Resolve(configured string) Resolution {
 	return ResolveDevice(configured, d.Detect())
 }
 
-// DetectAvailableDevices probes encoders using a fresh host detector.
+var defaultDeviceDetector = NewDeviceDetector()
+
+// DetectAvailableDevices returns cached host hardware encoders, probing once per process.
 func DetectAvailableDevices() []Device {
-	return NewDeviceDetector().Detect()
+	return defaultDeviceDetector.Detect()
 }
 
 func detectDevices(

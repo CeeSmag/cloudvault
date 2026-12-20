@@ -156,13 +156,18 @@ func ThumbnailCachePaths(cacheDir, fullPath string, info os.FileInfo) (thumbFile
 	return thumbFile, noneFile
 }
 
+const maxResizePixels = 100_000_000 // 100 MP guard against decompression bombs
+
 // ResizeImage resizes an image keeping aspect ratio using box-filter area averaging.
 func ResizeImage(src image.Image, maxW, maxH int) image.Image {
 	bounds := src.Bounds()
 	srcW := bounds.Dx()
 	srcH := bounds.Dy()
-	if srcW <= maxW && srcH <= maxH {
+	if srcW <= 0 || srcH <= 0 || (srcW <= maxW && srcH <= maxH) {
 		return src
+	}
+	if int64(srcW)*int64(srcH) > maxResizePixels {
+		return image.NewRGBA(image.Rect(0, 0, max(1, min(maxW, srcW)), max(1, min(maxH, srcH))))
 	}
 
 	ratio := min(float64(maxW)/float64(srcW), float64(maxH)/float64(srcH))
@@ -173,16 +178,115 @@ func ResizeImage(src image.Image, maxW, maxH int) image.Image {
 	stepX := float64(srcW) / float64(newW)
 	stepY := float64(srcH) / float64(newH)
 
-	for y := range newH {
-		sy0 := int(float64(y) * stepY)
-		sy1 := min(max(int(float64(y+1)*stepY), sy0+1), srcH)
-		for x := range newW {
-			sx0 := int(float64(x) * stepX)
-			sx1 := min(max(int(float64(x+1)*stepX), sx0+1), srcW)
-			dst.SetRGBA(x, y, avgBox(src, bounds.Min.X, bounds.Min.Y, sx0, sx1, sy0, sy1))
+	switch img := src.(type) {
+	case *image.RGBA:
+		resizeRGBA(dst, img, bounds.Min.X, bounds.Min.Y, srcW, srcH, newW, newH, stepX, stepY)
+	case *image.NRGBA:
+		resizeNRGBA(dst, img, bounds.Min.X, bounds.Min.Y, srcW, srcH, newW, newH, stepX, stepY)
+	case *image.YCbCr:
+		resizeYCbCr(dst, img, bounds.Min.X, bounds.Min.Y, srcW, srcH, newW, newH, stepX, stepY)
+	default:
+		for y := range newH {
+			sy0 := int(float64(y) * stepY)
+			sy1 := min(max(int(float64(y+1)*stepY), sy0+1), srcH)
+			for x := range newW {
+				sx0 := int(float64(x) * stepX)
+				sx1 := min(max(int(float64(x+1)*stepX), sx0+1), srcW)
+				dst.SetRGBA(x, y, avgBox(src, bounds.Min.X, bounds.Min.Y, sx0, sx1, sy0, sy1))
+			}
 		}
 	}
 	return dst
+}
+
+func resizeRGBA(dst *image.RGBA, src *image.RGBA, minX, minY, srcW, srcH, newW, newH int, stepX, stepY float64) {
+	for y := range newH {
+		sy0 := int(float64(y) * stepY)
+		sy1 := min(max(int(float64(y+1)*stepY), sy0+1), srcH)
+		dstRow := y * dst.Stride
+		for x := range newW {
+			sx0 := int(float64(x) * stepX)
+			sx1 := min(max(int(float64(x+1)*stepX), sx0+1), srcW)
+			var rSum, gSum, bSum, aSum, count uint32
+			for sy := sy0; sy < sy1; sy++ {
+				off := src.PixOffset(minX+sx0, minY+sy)
+				for sx := sx0; sx < sx1; sx++ {
+					rSum += uint32(src.Pix[off])
+					gSum += uint32(src.Pix[off+1])
+					bSum += uint32(src.Pix[off+2])
+					aSum += uint32(src.Pix[off+3])
+					off += 4
+					count++
+				}
+			}
+			dOff := dstRow + x*4
+			dst.Pix[dOff] = uint8(rSum / count)
+			dst.Pix[dOff+1] = uint8(gSum / count)
+			dst.Pix[dOff+2] = uint8(bSum / count)
+			dst.Pix[dOff+3] = uint8(aSum / count)
+		}
+	}
+}
+
+func resizeNRGBA(dst *image.RGBA, src *image.NRGBA, minX, minY, srcW, srcH, newW, newH int, stepX, stepY float64) {
+	for y := range newH {
+		sy0 := int(float64(y) * stepY)
+		sy1 := min(max(int(float64(y+1)*stepY), sy0+1), srcH)
+		dstRow := y * dst.Stride
+		for x := range newW {
+			sx0 := int(float64(x) * stepX)
+			sx1 := min(max(int(float64(x+1)*stepX), sx0+1), srcW)
+			var rSum, gSum, bSum, aSum, count uint32
+			for sy := sy0; sy < sy1; sy++ {
+				off := src.PixOffset(minX+sx0, minY+sy)
+				for sx := sx0; sx < sx1; sx++ {
+					a := uint32(src.Pix[off+3])
+					rSum += (uint32(src.Pix[off]) * a) / 255
+					gSum += (uint32(src.Pix[off+1]) * a) / 255
+					bSum += (uint32(src.Pix[off+2]) * a) / 255
+					aSum += a
+					off += 4
+					count++
+				}
+			}
+			dOff := dstRow + x*4
+			dst.Pix[dOff] = uint8(rSum / count)
+			dst.Pix[dOff+1] = uint8(gSum / count)
+			dst.Pix[dOff+2] = uint8(bSum / count)
+			dst.Pix[dOff+3] = uint8(aSum / count)
+		}
+	}
+}
+
+func resizeYCbCr(dst *image.RGBA, src *image.YCbCr, minX, minY, srcW, srcH, newW, newH int, stepX, stepY float64) {
+	for y := range newH {
+		sy0 := int(float64(y) * stepY)
+		sy1 := min(max(int(float64(y+1)*stepY), sy0+1), srcH)
+		dstRow := y * dst.Stride
+		for x := range newW {
+			sx0 := int(float64(x) * stepX)
+			sx1 := min(max(int(float64(x+1)*stepX), sx0+1), srcW)
+			var rSum, gSum, bSum, count uint32
+			for sy := sy0; sy < sy1; sy++ {
+				yy := minY + sy
+				for sx := sx0; sx < sx1; sx++ {
+					xx := minX + sx
+					yi := src.YOffset(xx, yy)
+					ci := src.COffset(xx, yy)
+					r, g, b := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
+					rSum += uint32(r)
+					gSum += uint32(g)
+					bSum += uint32(b)
+					count++
+				}
+			}
+			dOff := dstRow + x*4
+			dst.Pix[dOff] = uint8(rSum / count)
+			dst.Pix[dOff+1] = uint8(gSum / count)
+			dst.Pix[dOff+2] = uint8(bSum / count)
+			dst.Pix[dOff+3] = 255
+		}
+	}
 }
 
 func avgBox(src image.Image, minX, minY, sx0, sx1, sy0, sy1 int) color.RGBA {

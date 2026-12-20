@@ -390,9 +390,9 @@ func (s *Storage) rescanDir(ctx context.Context, dir string, rd *rescanRound) (e
 			if dir == "/" && (name == ".trash" || name == ".cache") || isTempName(name) || s.IsOSJunk(name) {
 				continue
 			}
-			info, err := os.Stat(filepath.Join(full, name))
+			info, err := s.StatFull(filepath.Join(full, name))
 			if err != nil {
-				continue // vanished, or a dangling link: ListDir skips those too
+				continue // vanished, or a dangling/escaping link: ListDir skips those too
 			}
 			current[name] = pendingScan{name: name, info: info, entry: snapEntry{
 				isDir: info.IsDir(), size: info.Size(), mtimeMs: info.ModTime().UnixMilli(),

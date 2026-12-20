@@ -1,7 +1,6 @@
 package media
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -300,6 +299,34 @@ func (m *HLSManager) getOrCreateSession(
 	key := fmt.Sprintf("%x", sum[:12])
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, errors.New("HLS manager is closed")
+	}
+	if existing, ok := m.sessions[key]; ok {
+		existing.mu.Lock()
+		existing.lastAccess = time.Now()
+		existing.mu.Unlock()
+		m.mu.Unlock()
+		return existing, nil
+	}
+	m.mu.Unlock()
+
+	// Probe hardware devices and create cache directory OUTSIDE m.mu so other
+	// HLS requests are never blocked during initial GPU probing.
+	available := m.devices.Detect()
+	res, chain := BuildFallbackChain(hwAccelConfig, available)
+	if res.Fallback {
+		m.emitWarn("Video transcoding fallback for %s: %s", normRel, res.FallbackReason)
+	}
+
+	sessionDir := filepath.Join(cacheRoot, "hls", key)
+	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+		m.emitError(err, "Failed to create HLS cache directory for %s", normRel)
+		return nil, fmt.Errorf("creating HLS cache directory: %w", err)
+	}
+
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, errors.New("HLS manager is closed")
@@ -309,18 +336,6 @@ func (m *HLSManager) getOrCreateSession(
 		existing.lastAccess = time.Now()
 		existing.mu.Unlock()
 		return existing, nil
-	}
-
-	sessionDir := filepath.Join(cacheRoot, "hls", key)
-	if err := os.MkdirAll(sessionDir, 0755); err != nil {
-		m.emitError(err, "Failed to create HLS cache directory for %s", normRel)
-		return nil, fmt.Errorf("creating HLS cache directory: %w", err)
-	}
-
-	available := m.devices.Detect()
-	res, chain := BuildFallbackChain(hwAccelConfig, available)
-	if res.Fallback {
-		m.emitWarn("Video transcoding fallback for %s: %s", normRel, res.FallbackReason)
 	}
 
 	sess := &hlsSession{
@@ -423,15 +438,35 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	if s.mgr != nil && s.mgr.ctx != nil {
 		parentCtx = s.mgr.ctx
 	}
+	releaseSlot, err := AcquireTranscodeSlot(parentCtx)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(parentCtx)
 	args := buildHLSFFmpegArgs(s.fullPath, s.cacheDir, s.quality, s.hwDevice, startSeg, startTime, batchDuration)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	stderrBuf := NewCappedBuffer(16 << 10)
+	cmd.Stderr = stderrBuf
+
+	if s.mgr != nil {
+		s.mgr.mu.Lock()
+		if s.mgr.closed {
+			s.mgr.mu.Unlock()
+			cancel()
+			releaseSlot()
+			return errors.New("HLS manager is closed")
+		}
+		s.mgr.wg.Add(2)
+		s.mgr.mu.Unlock()
+	}
 
 	if err := cmd.Start(); err != nil {
 		cancel()
+		releaseSlot()
+		if s.mgr != nil {
+			s.mgr.wg.Add(-2)
+		}
 		s.mgr.emitError(err, "Failed to start ffmpeg HLS process for %s (encoder: %s)", s.relPath, s.hwDevice.Name)
 		return fmt.Errorf("starting ffmpeg HLS process: %w", err)
 	}
@@ -453,9 +488,6 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	s.doneCh = doneCh
 	s.lastErr = ""
 
-	if s.mgr != nil {
-		s.mgr.wg.Add(2)
-	}
 	go func() {
 		if s.mgr != nil {
 			defer s.mgr.wg.Done()
@@ -464,6 +496,7 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	}()
 
 	go func(c *exec.Cmd, done chan struct{}, cleanup func()) {
+		defer releaseSlot()
 		if s.mgr != nil {
 			defer s.mgr.wg.Done()
 		}
@@ -493,7 +526,7 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 }
 
 func buildHLSFFmpegArgs(fullPath, cacheDir, quality string, dev Device, startSeg int, startTime, batchDuration float64) []string {
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning"}
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-protocol_whitelist", "file"}
 	if dev.Encoder == "vaapi" {
 		renderNode := dev.RenderNode
 		if renderNode == "" {
@@ -618,16 +651,17 @@ func (s *hlsSession) ensureSegment(ctx context.Context, seg int, clientIP string
 		if produced {
 			return segFile, nil
 		}
-		if seg > 0 && s.hasSegmentFile(seg-1) {
-			return s.segmentPath(seg - 1), nil
-		}
 		retry, fallbackErr := s.handleSegmentFailure(seg, devUsed)
 		if fallbackErr != nil {
 			return "", fallbackErr
 		}
-		if !retry {
-			break
+		if retry {
+			continue
 		}
+		if seg > 0 && s.hasSegmentFile(seg-1) {
+			return s.segmentPath(seg - 1), nil
+		}
+		break
 	}
 	return "", fmt.Errorf("failed to generate HLS segment %d", seg)
 }

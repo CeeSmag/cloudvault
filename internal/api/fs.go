@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -969,7 +969,9 @@ func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 				if info, err := f.Stat(); err == nil && !info.IsDir() {
 					defer f.Close()
 					name := filepath.Base(fullPath) // an opened link reports its target's name
-					w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+					if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
+						w.Header().Set("Content-Disposition", disp)
+					}
 					http.ServeContent(w, r, name, info.ModTime(), f)
 					return
 				}
@@ -987,7 +989,9 @@ func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", archiveName))
+	if disp := mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}); disp != "" {
+		w.Header().Set("Content-Disposition", disp)
+	}
 
 	_ = s.storage.WriteZipArchive(w, targetPaths)
 }
