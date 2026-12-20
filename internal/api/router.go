@@ -132,15 +132,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/fs/", fsHandler)
 
 	// System diagnostics, logs, debug toggle and Tailscale control
-	system := func(h http.HandlerFunc) http.Handler { return s.LocalOnly(s.AuthMiddleware(h)) }
-	mux.Handle("/api/system/health", system(AllowMethods(s.handleSystemHealth, http.MethodGet, http.MethodHead)))
-	mux.Handle("/api/system/debug", system(AllowMethods(s.handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
-	mux.Handle("/api/system/logs", system(AllowMethods(s.handleSystemLogs, http.MethodGet, http.MethodHead)))
-	mux.Handle("/api/system/settings", system(AllowMethods(s.handleSystemSettings, http.MethodGet, http.MethodHead, http.MethodPost)))
-	mux.Handle("/api/system/logs/clear", system(AllowMethods(s.handleSystemLogsClear, http.MethodPost)))
-	mux.Handle("/api/system/tailscale", system(AllowMethods(s.handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
-	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))
-	mux.Handle("/api/system/reset", system(AllowMethods(s.handleSystemReset, http.MethodPost)))
+	s.registerSystemRoutes(mux)
 
 	// /dav/ was the WebDAV mount (removed 2026-10-19); old clients get a clear answer.
 	mux.HandleFunc("/dav/", goneDAV)
@@ -169,11 +161,43 @@ func (s *Server) Routes() http.Handler {
 	}
 	mux.Handle("/", SPAHandler(uiRoot, func() bool { return s.configSnapshot().WebappEnabled }))
 
-	handler := RequestIDMiddleware(SecurityHeadersMiddleware(DebugLoggingMiddleware(
-		RecoverMiddleware(SameOriginWritesMiddleware(mux)))))
+	handler := wrapMiddleware(mux)
 
 	s.routesHandler = handler
 	return handler
+}
+
+// ControlRoutes returns an HTTP handler restricted to local control-plane
+// endpoints (/api/ping, /api/system/*, and /api/fs/trash) for the Unix domain
+// socket listener. Both SO_PEERCRED UID verification and HMAC Bearer auth apply.
+func (s *Server) ControlRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/ping", AllowMethods(s.handlePing, http.MethodGet, http.MethodHead))
+	s.registerSystemRoutes(mux)
+	mux.Handle("/api/fs/trash", s.LocalOnly(s.AuthMiddleware(AllowMethods(
+		s.idempotent(s.handleTrashAPI), http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete,
+	))))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		WriteError(w, r, http.StatusNotFound, "Not found")
+	})
+	return wrapMiddleware(mux)
+}
+
+func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
+	system := func(h http.HandlerFunc) http.Handler { return s.LocalOnly(s.AuthMiddleware(h)) }
+	mux.Handle("/api/system/health", system(AllowMethods(s.handleSystemHealth, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/debug", system(AllowMethods(s.handleSystemDebug, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/logs", system(AllowMethods(s.handleSystemLogs, http.MethodGet, http.MethodHead)))
+	mux.Handle("/api/system/settings", system(AllowMethods(s.handleSystemSettings, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/logs/clear", system(AllowMethods(s.handleSystemLogsClear, http.MethodPost)))
+	mux.Handle("/api/system/tailscale", system(AllowMethods(s.handleSystemTailscale, http.MethodGet, http.MethodHead, http.MethodPost)))
+	mux.Handle("/api/system/tailscale/login", system(AllowMethods(s.handleTailscaleLogin, http.MethodPost)))
+	mux.Handle("/api/system/reset", system(AllowMethods(s.handleSystemReset, http.MethodPost)))
+}
+
+func wrapMiddleware(mux http.Handler) http.Handler {
+	return RequestIDMiddleware(SecurityHeadersMiddleware(DebugLoggingMiddleware(
+		RecoverMiddleware(SameOriginWritesMiddleware(mux)))))
 }
 
 // config returns a read-only immutable snapshot of the active server configuration

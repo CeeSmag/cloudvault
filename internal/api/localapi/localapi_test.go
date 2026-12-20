@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 		"XDG_DATA_HOME":   filepath.Join(dir, ".local", "share"),
 		"XDG_CACHE_HOME":  filepath.Join(dir, ".cache"),
 		"XDG_STATE_HOME":  filepath.Join(dir, ".local", "state"),
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "run"),
 		"TMPDIR":          dir,
 		"SUDO_USER":       "",
 		"DISPLAY":         "",
@@ -244,5 +245,87 @@ func TestApplied(t *testing.T) {
 		if got := localapi.FormatApplyStatus(tt.err); got != tt.want {
 			t.Errorf("FormatApplyStatus(%v) = %q, want %q", tt.err, got, tt.want)
 		}
+	}
+}
+
+func shortSockDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "cvla-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestCallPrefersUnixControlSocket(t *testing.T) {
+	t.Parallel()
+	sockPath := filepath.Join(shortSockDir(t), "c.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("net.Listen unix: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var viaUnix bool
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			viaUnix = true
+			if r.URL.Path == "/api/system/health" {
+				_, _ = w.Write([]byte(`{"status":"HEALTHY"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"logs":[]}`))
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	// Point TCP ListenAddr at an unreachable port so only the Unix socket can succeed.
+	cfg := *config.DefaultConfig()
+	cfg.MasterPassword = "test-password"
+	cfg.ListenAddr = "127.0.0.1:1"
+
+	c := localapi.NewClient(localapi.WithControlSocket(sockPath))
+	t.Cleanup(c.CloseIdleConnections)
+
+	var health map[string]string
+	if err := c.GetHealth(context.Background(), cfg, &health); err != nil {
+		t.Fatalf("GetHealth via unix socket: %v", err)
+	}
+	if !viaUnix || health["status"] != "HEALTHY" {
+		t.Fatalf("viaUnix=%v health=%v, want true HEALTHY", viaUnix, health)
+	}
+	var logs map[string]any
+	if err := c.GetLogs(context.Background(), cfg, "limit=10", &logs); err != nil {
+		t.Fatalf("GetLogs via unix socket: %v", err)
+	}
+}
+
+func TestCallFallsBackToLoopbackWhenSocketStale(t *testing.T) {
+	t.Parallel()
+	staleSock := filepath.Join(shortSockDir(t), "s.sock")
+	ln, err := net.Listen("unix", staleSock)
+	if err != nil {
+		t.Fatalf("net.Listen unix: %v", err)
+	}
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false)
+	}
+	_ = ln.Close()
+
+	var viaTCP bool
+	cfg := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		viaTCP = true
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	c := localapi.NewClient(localapi.WithControlSocket(staleSock))
+	t.Cleanup(c.CloseIdleConnections)
+
+	data, status, err := c.CallFor(context.Background(), time.Second, cfg, http.MethodPost, "/api/system/debug", map[string]bool{"verbose": true})
+	if err != nil || status != http.StatusOK || string(data) != `{"ok":true}` || !viaTCP {
+		t.Fatalf("fallback Call = %q, %d, %v, viaTCP=%v", data, status, err, viaTCP)
 	}
 }

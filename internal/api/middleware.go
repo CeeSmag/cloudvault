@@ -30,7 +30,14 @@ type ctxKey int
 const (
 	requestIDKey ctxKey = iota
 	authResultKey
+	verifiedLocalPeerKey
 )
+
+// WithVerifiedLocalPeer marks a connection context as originating from a local
+// Unix domain socket peer whose UID has been verified via SO_PEERCRED.
+func WithVerifiedLocalPeer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, verifiedLocalPeerKey, true)
+}
 
 const (
 	maxLoginBodyBytes   = 8 << 10  // 8 KiB
@@ -356,20 +363,27 @@ func (s *Server) LocalOnly(next http.Handler) http.Handler {
 }
 
 func isDirectLocalRequest(r *http.Request) bool {
+	if hasProxyHeaders(r) {
+		return false
+	}
+	if v, _ := r.Context().Value(verifiedLocalPeerKey).(bool); v {
+		return true
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return false
-	}
+	return ip != nil && ip.IsLoopback()
+}
+
+func hasProxyHeaders(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-Ip", "Tailscale-User-Login", "Tailscale-User-Name"} {
 		if _, exists := r.Header[http.CanonicalHeaderKey(h)]; exists {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (s *Server) AuthMiddleware(next http.Handler) http.Handler {

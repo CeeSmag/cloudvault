@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -46,11 +47,22 @@ const (
 type ClientOption func(*Client)
 
 // WithHTTPClient injects a custom HTTP client (primarily for tests).
+// When set, requests go directly through hc without attempting the Unix socket.
 func WithHTTPClient(hc *http.Client) ClientOption {
 	return func(c *Client) {
 		if hc != nil {
 			c.httpClient = hc
+			c.customHTTPClient = true
 		}
+	}
+}
+
+// WithControlSocket overrides the Unix domain socket path used for local IPC.
+// Passing an empty string disables the Unix socket and forces loopback TCP.
+func WithControlSocket(path string) ClientOption {
+	return func(c *Client) {
+		c.controlSocket = path
+		c.controlSocketSet = true
 	}
 }
 
@@ -62,11 +74,19 @@ func WithDebugLog(fn func(format string, args ...any)) ClientOption {
 	}
 }
 
-// Client talks to the local CloudVault daemon over loopback HTTP with a
-// dedicated connection pool and cached session-key signer.
+// Client talks to the local CloudVault daemon over the XDG runtime Unix control
+// socket when available, falling back cleanly to loopback HTTP with a dedicated
+// connection pool and cached session-key signer.
 type Client struct {
-	httpClient *http.Client
-	debugLog   func(format string, args ...any)
+	httpClient       *http.Client
+	customHTTPClient bool
+	controlSocket    string
+	controlSocketSet bool
+	debugLog         func(format string, args ...any)
+
+	unixMu       sync.Mutex
+	unixSockPath string
+	unixClient   *http.Client
 
 	authMu         sync.Mutex
 	authMgr        *auth.Manager
@@ -94,9 +114,58 @@ func NewClient(opts ...ClientOption) *Client {
 
 // CloseIdleConnections releases any pooled keep-alive sockets.
 func (c *Client) CloseIdleConnections() {
-	if c != nil && c.httpClient != nil {
+	if c == nil {
+		return
+	}
+	if c.httpClient != nil {
 		c.httpClient.CloseIdleConnections()
 	}
+	c.unixMu.Lock()
+	if c.unixClient != nil {
+		c.unixClient.CloseIdleConnections()
+	}
+	c.unixMu.Unlock()
+}
+
+func (c *Client) resolveControlSocket() string {
+	if c.customHTTPClient {
+		return ""
+	}
+	if c.controlSocketSet {
+		return c.controlSocket
+	}
+	return config.ControlSocketPath()
+}
+
+func (c *Client) unixClientFor(sockPath string) *http.Client {
+	c.unixMu.Lock()
+	defer c.unixMu.Unlock()
+	if c.unixClient != nil && c.unixSockPath == sockPath {
+		return c.unixClient
+	}
+	if c.unixClient != nil {
+		c.unixClient.CloseIdleConnections()
+	}
+	tr := &http.Transport{
+		MaxIdleConns:        4,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     60 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sockPath)
+		},
+	}
+	c.unixSockPath = sockPath
+	c.unixClient = &http.Client{Transport: tr}
+	return c.unixClient
+}
+
+func isUnixSocket(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 func (c *Client) tokenFor(masterPassword string) string {
@@ -128,26 +197,21 @@ func (c *Client) tokenFor(masterPassword string) string {
 
 // Call sends one request to the local CloudVault service and returns the
 // response body and HTTP status. A non-nil payload is encoded as JSON.
+// When the local Unix control socket is available, Call uses it first and falls
+// back transparently to loopback HTTP if dialing the socket fails.
 func (c *Client) Call(ctx context.Context, cfg config.Config, method, path string, payload any) ([]byte, int, error) {
 	started := time.Now()
-	var body io.Reader
+	var payloadBytes []byte
 	if payload != nil {
-		data, err := json.Marshal(payload)
+		var err error
+		payloadBytes, err = json.Marshal(payload)
 		if err != nil {
 			return nil, 0, fmt.Errorf("encoding the request: %w", err)
 		}
-		body = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+config.DialListenAddr(cfg.ListenAddr)+path, body)
-	if err != nil {
-		return nil, 0, fmt.Errorf("building the request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if tok := c.tokenFor(cfg.MasterPassword); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
+	tok := c.tokenFor(cfg.MasterPassword)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.sendWithFallback(ctx, cfg, method, path, payloadBytes, tok)
 	if err != nil {
 		c.logDebug("%s %s failed (%s): %v", method, path, time.Since(started).Round(time.Millisecond), err)
 		return nil, 0, classifyTransportErr(err)
@@ -165,6 +229,36 @@ func (c *Client) Call(ctx context.Context, cfg config.Config, method, path strin
 		return data, resp.StatusCode, classifyHTTPError(resp.StatusCode, resp.Status, data)
 	}
 	return data, resp.StatusCode, nil
+}
+
+func (c *Client) sendWithFallback(ctx context.Context, cfg config.Config, method, path string, payloadBytes []byte, tok string) (*http.Response, error) {
+	if sockPath := c.resolveControlSocket(); isUnixSocket(sockPath) {
+		resp, err := doRequest(ctx, c.unixClientFor(sockPath), "http://cloudvault.local"+path, method, payloadBytes, tok)
+		if err == nil {
+			return resp, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		c.logDebug("unix socket %s failed (%v); falling back to loopback TCP", sockPath, err)
+	}
+	return doRequest(ctx, c.httpClient, "http://"+config.DialListenAddr(cfg.ListenAddr)+path, method, payloadBytes, tok)
+}
+
+func doRequest(ctx context.Context, hc *http.Client, rawURL, method string, payloadBytes []byte, tok string) (*http.Response, error) {
+	var body io.Reader
+	if payloadBytes != nil {
+		body = bytes.NewReader(payloadBytes)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		return nil, fmt.Errorf("building the request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	return hc.Do(req)
 }
 
 // CallFor is Call with a bounded timeout derived from ctx.
@@ -277,6 +371,41 @@ func (c *Client) GetDebugReport(ctx context.Context, cfg config.Config, dst any)
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
 		return fmt.Errorf("reading the server diagnostics: %w", err)
+	}
+	return nil
+}
+
+// GetHealth queries GET /api/system/health and decodes the response into dst.
+func (c *Client) GetHealth(ctx context.Context, cfg config.Config, dst any) error {
+	data, status, err := c.CallFor(ctx, debugReadLimit, cfg, http.MethodGet, "/api/system/health", nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("server returned HTTP %d", status)
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return fmt.Errorf("decoding health report: %w", err)
+	}
+	return nil
+}
+
+// GetLogs queries GET /api/system/logs (with optional query string like
+// "limit=50&level=ERROR") and decodes the response into dst.
+func (c *Client) GetLogs(ctx context.Context, cfg config.Config, query string, dst any) error {
+	path := "/api/system/logs"
+	if query != "" {
+		path += "?" + query
+	}
+	data, status, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("server returned HTTP %d", status)
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return fmt.Errorf("decoding log entries: %w", err)
 	}
 	return nil
 }

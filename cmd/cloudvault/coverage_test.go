@@ -147,7 +147,7 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	httpSrv := &http.Server{Addr: "127.0.0.1:0", Handler: srv.Routes()}
 
 	cleaned := false
-	done := watchServerShutdown(runCtx, httpSrv, nil, func() {
+	done := watchServerShutdown(runCtx, httpSrv, nil, nil, func() {
 		close(stopCleaners)
 		store.WakeJournalWaiters()
 		srv.CloseMedia()

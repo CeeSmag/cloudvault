@@ -79,6 +79,7 @@ func runServer(cfg *config.Config) int {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	ctrlServer, ctrlCleanup := startControlServer(server)
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
@@ -87,12 +88,17 @@ func runServer(cfg *config.Config) int {
 	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
 	watchReloadRequests(runCtx, &wg, server)
 	startSDWatchdog(runCtx, &wg)
-	shutdownDone := watchServerShutdown(runCtx, httpServer, func() {
+	shutdownDone := watchServerShutdown(runCtx, httpServer, ctrlServer, func() {
 		store.WakeJournalWaiters()
 		if tsMgr != nil {
 			tsMgr.Stop()
 		}
-	}, cleanupResources)
+	}, func() {
+		if ctrlCleanup != nil {
+			ctrlCleanup()
+		}
+		cleanupResources()
+	})
 
 	sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(cfg.ListenAddr)))
 
@@ -291,7 +297,7 @@ func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays 
 		config.FormatListenAddr(cfg.ListenAddr), cfg.StorageDir, diag.IsVerboseDebug())
 }
 
-func watchServerShutdown(ctx context.Context, httpServer *http.Server, beforeDrain, cleanup func()) <-chan struct{} {
+func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Server, beforeDrain, cleanup func()) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -303,6 +309,11 @@ func watchServerShutdown(ctx context.Context, httpServer *http.Server, beforeDra
 		}
 		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpShutdownTimeout)
 		defer cancel()
+		if ctrlServer != nil {
+			if err := ctrlServer.Shutdown(drainCtx); err != nil {
+				diag.LogWarn("SYSTEM", "Control socket shutdown timed out: %v", err)
+			}
+		}
 		if err := httpServer.Shutdown(drainCtx); err != nil {
 			diag.LogWarn("SYSTEM", "Requests still running after %s were cut off: %v", httpShutdownTimeout, err)
 		}
