@@ -408,28 +408,6 @@ func TestSystemEndpoints(t *testing.T) {
 	}
 }
 
-// The WebDAV mount was removed: /dav/ answers with a JSON 404 for every method.
-func TestRemovedWebDAVAnswersJSONNotFound(t *testing.T) {
-	_, handler, _, _ := setupTestServer(t)
-	for _, method := range []string{"PROPFIND", "PUT", http.MethodGet, "OPTIONS"} {
-		for _, path := range []string{"/dav/", "/dav/a.txt", "/dav"} {
-			req := httptest.NewRequest(method, path, nil)
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			if rec.Code != http.StatusNotFound {
-				t.Errorf("%s %s: HTTP %d, want 404", method, path, rec.Code)
-				continue
-			}
-			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-				t.Errorf("%s %s: Content-Type %q, want JSON", method, path, ct)
-			}
-			if !strings.Contains(rec.Body.String(), `"not_found"`) {
-				t.Errorf("%s %s: body %q has no not_found code", method, path, rec.Body.String())
-			}
-		}
-	}
-}
-
 func TestRawFileStreaming(t *testing.T) {
 	_, handler, masterPass, storeDir := setupTestServer(t)
 	token := loginAndGetToken(t, handler, masterPass)

@@ -7,7 +7,7 @@ This document is the authoritative API and protocol specification for developers
 ## 1. Overview & Core Principles
 
 CloudVault is a single-binary, self-hosted personal cloud storage and web file manager. Client applications talk to it through one protocol:
-**the RESTful JSON API**, a high-performance HTTP API with granular POSIX metadata, streaming, resumable uploads, ETags, and atomic collision controls. (WebDAV at `/dav/` was removed on 2026-10-19; see section 5.)
+**the RESTful JSON API**, a high-performance HTTP API with granular POSIX metadata, streaming, resumable uploads, ETags, and atomic collision controls.
 
 ### Fundamental Guarantees
 - **Path Sandboxing**: All filesystem paths are rooted at `/` representing the server's storage folder (`~/VaultStorage`). Any attempt to traverse above root (`..`), inject NUL bytes, or resolve symlinks escaping the storage directory is rejected with HTTP `400` or `403`.
@@ -1054,13 +1054,7 @@ Queue changes with `id` (and `dest_parent_id`) for every item the server has tol
 
 ---
 
-## 5. WebDAV (removed)
-
-WebDAV (`/dav/`) was removed on 2026-10-19, together with the `webdav_quota` feature flag. It was the one write path without integrity checks. Every method on `/dav` and `/dav/...` answers `404` with `{"code":"not_found"}`. Use the JSON API under `/api/fs`; its space figures are in section 4.8.
-
----
-
-## 6. Error Codes & Status Reference
+## 5. Error Codes & Status Reference
 
 All error responses return a standardized JSON structure:
 ```json

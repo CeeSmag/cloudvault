@@ -134,10 +134,6 @@ func (s *Server) Routes() http.Handler {
 	// System diagnostics, logs, debug toggle and Tailscale control
 	s.registerSystemRoutes(mux)
 
-	// /dav/ was the WebDAV mount (removed 2026-10-19); old clients get a clear answer.
-	mux.HandleFunc("/dav/", goneDAV)
-	mux.HandleFunc("/dav", goneDAV)
-
 	// Direct raw file access endpoint (with byte range streaming)
 	mux.Handle("/files/", s.AuthMiddleware(AllowMethods(s.handleRawFile, http.MethodGet, http.MethodHead)))
 
@@ -286,9 +282,4 @@ func (s *Server) ReloadConfig(fresh *config.Config) []string {
 		s.storage.SetQuotaLimits(cp.StorageLimitMB, cp.DiskReserveMB)
 	}
 	return restartNeeded
-}
-
-// goneDAV answers the removed WebDAV mount with a JSON 404, not the web app.
-func goneDAV(w http.ResponseWriter, r *http.Request) {
-	WriteErrorCode(w, r, http.StatusNotFound, "WebDAV was removed from CloudVault; use the JSON API under /api/fs", "not_found")
 }
