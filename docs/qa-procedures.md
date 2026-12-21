@@ -17,10 +17,10 @@ Every layer targets a specific failure class and has a single runnable command v
 | **Gherkin BDD Specs** | Go `cucumber/godog`, Web `playwright-bdd` | Human-readable acceptance contracts for API & Web UI | Every commit & PR | `just bdd` |
 | **E2E & Accessibility** | Playwright (PC, Android, iPhone) + `@axe-core/playwright` | Real-binary browser flows & WCAG 2.1 Level A/AA compliance | PR & pre-release | `just e2e && just a11y` |
 | **Smoke & Bundle Guard** | `scripts/smoke-test.sh`, `web/scripts/check-bundle.mjs` | End-to-end HTTP lifecycle, host-leak scanning, JS/CSS/dist size budgets | Every commit & PR | `just smoke` |
-| **Security & Supply Chain** | `govulncheck`, `npm audit`, `gitleaks`, `trivy` | CVEs, committed secrets/tailnet leaks, misconfigurations | PR (fast) & nightly (full) | `just security` |
-| **Fuzz Testing** | Go native `testing.F` | Path sandboxing, token parsing, size/address parsing against adversarial inputs | Seed corpus on PR; timed fuzz nightly | `just fuzz` |
-| **Mutation Testing** | Go `gremlins`, Web `Stryker` | Verifies test assertion strength by injecting faults | Nightly & pre-release | `just mutate` |
-| **Benchmarks & Load** | Go `Benchmark*`, `oha`, `hyperfine` | Allocation/latency regressions & concurrent HTTP p95 budgets | Nightly & pre-release | `just bench && just load` |
+| **Security & Supply Chain** | `govulncheck`, `npm audit`, `gitleaks`, `trivy` | CVEs, committed secrets/tailnet leaks, misconfigurations | CI & pre-release | `just security` |
+| **Fuzz Testing** | Go native `testing.F` | Path sandboxing, token parsing, size/address parsing against adversarial inputs | Seed corpus in CI; timed fuzz locally | `just fuzz` |
+| **Mutation Testing** | Go `gremlins`, Web `Stryker` | Verifies test assertion strength by injecting faults | Local & pre-release | `just mutate` |
+| **Benchmarks & Load** | Go `Benchmark*`, `oha`, `hyperfine` | Allocation/latency regressions & concurrent HTTP p95 budgets | Local & pre-release | `just bench && just load` |
 
 ---
 
