@@ -2,6 +2,8 @@ package addons
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +106,41 @@ func TestStopAndExitCancelled(t *testing.T) {
 	d.Press("ctrl+q", "esc")
 	requireCalls(t, b)
 	d.RequireContains("Cancelled. CloudVault keeps running.")
+}
+
+// chooseFolder opens Choose Storage Folder on a folder that holds only
+// "uploads" and selects that. It returns the folder it started in.
+func chooseFolder(t *testing.T, b *fakebackend.Backend) (d *dashtest.Driver, old string) {
+	t.Helper()
+	old = t.TempDir()
+	if err := os.Mkdir(filepath.Join(old, "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.Update(func(s *dashboard.Snapshot) { s.Settings.StorageDir, s.Service.StorageDir = old, old })
+	d = start(t, b)
+	d.Type("2")
+	d.Press("enter")
+	d.RequireContains("uploads")
+	d.Press("ctrl+enter")
+	return d, old
+}
+
+func TestStorageFolderAsksFirst(t *testing.T) {
+	b := fakebackend.New()
+	d, old := chooseFolder(t, b)
+	d.RequireContains("Use This Folder?", "uploads", "are not moved", "Use it")
+	requireCalls(t, b)
+	d.Press("enter")
+	requireCalls(t, b, "set_storage_folder "+filepath.Join(old, "uploads"))
+}
+
+func TestStorageFolderCancelled(t *testing.T) {
+	b := fakebackend.New()
+	d, _ := chooseFolder(t, b)
+	d.Press("esc")
+	requireCalls(t, b)
+	requireRow(t, d, 2, "Choose Storage Folder")
+	d.RequireContains("The storage folder is unchanged.")
 }
 
 func TestStorageLimitOutOfRangeOffersTheNearest(t *testing.T) {

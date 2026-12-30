@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
   - Switched `rawItems`/`trashStore.items`/CSV rows to `shallowRef`, pre-compiled `Intl.Collator`, atomic `Set` selection updates, O(1) upload queue claiming & O(N) `UploadHUD` bucketing, `matchMedia` layout detection, zero-dep virtual scrolling (`useVirtualWindow`) for large folders/trash/CSV tables, RFC 4180 CSV parsing, and complete PDF.js/HLS.js lifecycle teardown.
 
 ### Changed
+- **Choose Storage Folder asks before it saves (`internal/dashboard/addons/storagefolder_opt.go`)**: selecting a folder shows its full path, says that it is used from the next restart and that files in the current folder are not moved, and saves only after "Use it".
 - **Architecture Decomposition, Unambiguous Naming & Tightened QA Gates**:
   - Extracted `internal/fsatomic`, split `internal/media/hls.go` into cohesive session/ffmpeg/playlist/manager files, isolated upload registries per `storage.Storage` instance, and decomposed all 40+ Go complexity hotspots to pass strict `gocyclo <= 15` / `gocognit <= 25` in `.golangci.yml`.
   - Decoupled all `.vue` components from `@/api/client` (enforced by ESLint `no-restricted-imports`), replaced generic `web/src/utils/`, `components/common/`, and `test/helpers.ts` with domain-specific `format/`, `dom/`, `upload/`, `components/ui/ModalDialog.vue`, and `test/harness.ts`, and removed stuttering Go symbol names (`auth.Status/Result`, `system.Profile/Evaluate`, `tray.Start/StopAll`, `logbuf.Entries/Issues/ActiveStreams`).
