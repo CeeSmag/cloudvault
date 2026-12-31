@@ -94,11 +94,17 @@ func TestNumbersAndTabs(t *testing.T) {
 		1: "Master Password", 2: "Files Folder", 3: "Start CloudVault", 4: "Start With the PC",
 		5: "At Home", 6: "Away From Home",
 		10: "Storage Limits", 11: "Keep Deleted Files", 12: "Trash", 13: "Video Playback", 14: "Hide Junk Files",
-		15: "Browser Access", 16: "Health and Logs", 18: "Files at Once", 97: "Stop CloudVault and Exit", 98: "Reset All Settings", 99: "Uninstall CloudVault",
+		15: "Browser Access", 16: "Health and Logs", 17: "Set Up or Check", 18: "Files at Once", 25: "Video Tools", 26: "Stay Awake",
+		97: "Stop CloudVault and Exit", 98: "Reset All Settings", 99: "Uninstall CloudVault",
 	} {
 		requireRow(t, d, n, label)
 	}
 	d.RequireContains("6/6 ready")
+	small := start(t, fakebackend.New())
+	small.Press("tab")
+	small.Resize(80, 24)
+	small.RequireContains("[6] Away", "[17] Set Up or Check", "[26] Stay Awake", "[99] Uninstall") // without scrolling
+	small.RequireAbsent("rows 1-")
 	d.Press("tab")
 	d.RequireContains("This Computer", "Away From Home", "Remote Traffic", "Disk Traffic")
 	d.Press("tab")

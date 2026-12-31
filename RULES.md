@@ -3,9 +3,9 @@
 ## 1. Architecture & Dependency Direction
 - **Strict one-way DAG (zero cycles, no `pkg/`)**:
   - `cmd/cloudvault` (wiring only: parse -> load -> construct -> start)
-  - -> outer adapters (`internal/api`, `internal/cli`, `internal/dashboard`, `internal/install`, `internal/system`, `internal/tailscale`, `internal/tray`, `internal/diag`)
+  - -> outer adapters (`internal/api`, `internal/cli`, `internal/dashboard`, `internal/system`, `internal/tailscale`, `internal/tray`, `internal/diag`)
   - -> inner domains (`internal/storage`, `internal/auth`, `internal/config`, `internal/fsatomic`, `internal/assets`, `internal/termstyle`).
-  - Inner domains (`storage`, `auth`, `config`, `fsatomic`, `assets`, `termstyle`) **MUST NOT** import outer packages (`api`, `cli`, `dashboard`, `diag`, `install`, `system`, `tailscale`, `tray`).
+  - Inner domains (`storage`, `auth`, `config`, `fsatomic`, `assets`, `termstyle`) **MUST NOT** import outer packages (`api`, `cli`, `dashboard`, `diag`, `system`, `tailscale`, `tray`).
 - **Decoupling**: single responsibility per package/type; consumers define small interfaces (`1–3` methods); inject via `New*` constructors; no hidden mutable globals or `init()` side effects.
 - **No god-structs**: do not keep piling methods onto `api.Server` or `storage.Storage`; extract cohesive collaborators or domain subpackages.
 - **Pattern selection**: for each non-trivial job, pick the simplest, most idiomatic, optimized pattern (strategy, table-driven dispatch, functional options, port/adapter, worker pool, state machine) — avoid both ad-hoc hacks and premature abstraction.

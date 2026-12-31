@@ -407,9 +407,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := *s.configSnapshot()
-	cfg.TailscaleEnabled, cfg.TailscaleAuthKey = true, ""
-	err := s.tailscale.Login(s.routesHandler, &cfg, req.Force, func(method string) error {
+	err := s.tailscale.Login(s.routesHandler, s.configSnapshot, req.Force, func(method string) error {
 		return s.updateConfig(func(c *config.Config) {
 			c.TailscaleEnabled, c.TailscaleLoginMethod = true, method
 			if req.Force {

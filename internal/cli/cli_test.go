@@ -127,9 +127,8 @@ func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, 
 			_ = follow
 			return nil
 		},
-		InstallBinary: func(scope system.ServiceScope, noPrompt bool, _ io.Reader, w io.Writer) error {
+		InstallBinary: func(scope system.ServiceScope, w io.Writer) error {
 			_, _ = io.WriteString(w, "install-bin:"+string(scope)+"\n")
-			_ = noPrompt
 			return nil
 		},
 	}

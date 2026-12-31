@@ -103,11 +103,15 @@ func TestStopAsksBeforeTheFirstLook(t *testing.T) {
 	d.RequireContains("Stop CloudVault?")
 }
 
-// A step that nobody has looked at yet is not done: the key starts the server.
+// A step that nobody has looked at yet is not done: the key starts the server. As it may have
+// to be installed for that, what this changes is read first.
 func TestStartBeforeTheFirstLook(t *testing.T) {
 	b := fakebackend.New()
 	d := startUnknown(t, b)
 	d.Press("s")
+	requireCalls(t, b)
+	d.RequireContains("This will happen:", "Adds a service")
+	d.Press("enter")
 	requireCalls(t, b, "start")
 	d.RequireAbsent("already running")
 }

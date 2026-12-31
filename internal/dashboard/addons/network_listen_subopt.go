@@ -36,5 +36,5 @@ var networkListenSubopt = stdaddons.Pick[dashboard.State]{
 	Save: func(ctx context.Context, s dashboard.State, address string) (string, error) {
 		return s.Service.SetListen(ctx, address)
 	},
-	OnChange: func(c *dashboard.Ctx, _ string) tea.Cmd { return c.State().RestartNow(c) },
+	OnChange: func(c *dashboard.Ctx, _ string) tea.Cmd { return c.State().RestartNow(c, "network.listen") },
 }

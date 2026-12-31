@@ -1,7 +1,7 @@
 package system
 
-// The first-time setup checklist: six steps, each done, still to do, done but
-// wrong, or deliberately not used.
+// How the steps of the setup stand: each done, still to do, done once and wrong now, or
+// deliberately not used.
 
 import (
 	"path/filepath"
@@ -14,11 +14,10 @@ import (
 // RemoteStatus is the narrow remote-access view ReadSetup evaluates,
 // decoupling internal/system from internal/tailscale.
 type RemoteStatus struct {
-	Err           string
-	StalePassword bool
-	LoginPending  bool
-	Connected     bool
-	ServeActive   bool
+	Err          string
+	LoginPending bool
+	Connected    bool
+	ServeActive  bool
 }
 
 // StepState is how far one setup step has got.
@@ -28,7 +27,7 @@ type StepState int
 const (
 	StepDone     StepState = iota // finished
 	StepTodo                      // still to do
-	StepWrong                     // done, but something is off
+	StepWrong                     // done once, and something is off now
 	StepOptional                  // deliberately not used
 	StepUnknown                   // nobody can tell; not a step that is left to do
 )
@@ -56,45 +55,36 @@ func (s Step) IsUnknown() bool { return s.State == StepUnknown }
 
 // Setup is the checklist.
 type Setup struct {
-	Password, Storage, Server, Boot, Network, Remote Step
+	Password, Storage, Server, Boot, Network, Tools, Remote, Awake Step
 }
 
-// Steps lists the steps in order.
-func (s Setup) Steps() []Step {
-	return []Step{s.Password, s.Storage, s.Server, s.Boot, s.Network, s.Remote}
-}
-
-// Ready counts the steps that need no further attention, out of all of which that is known.
-func (s Setup) Ready() (ok, total int) {
-	for _, st := range s.Steps() {
-		if st.IsDone() || st.IsOptional() {
-			ok++
-		}
-		if !st.IsUnknown() {
-			total++
-		}
-	}
-	return ok, total
-}
-
-// ReadSetup works out the checklist from the config and what was probed.
-func ReadSetup(cfg config.Config, svc ServiceState, remote RemoteStatus) Setup {
+// ReadSetup works out the checklist from the config and what was probed. fresh says that
+// CloudVault had not been set up when the program was started: then nothing was done once,
+// and the video tools belong to the setup.
+func ReadSetup(cfg config.Config, svc ServiceState, remote RemoteStatus, fresh bool) Setup {
 	return Setup{
-		Password: passwordStep(cfg, remote),
+		Password: passwordStep(cfg),
 		Storage:  storageStep(cfg, svc),
 		Server:   serverStep(svc),
 		Boot:     bootStep(svc),
-		Network:  networkStep(svc),
+		Network:  networkStep(svc, fresh),
+		Tools:    toolsStep(svc.Tools, fresh),
 		Remote:   remoteStep(cfg, svc, remote),
+		Awake:    awakeStep(svc),
 	}
 }
 
-func passwordStep(cfg config.Config, remote RemoteStatus) Step {
-	switch {
-	case cfg.MasterPassword == "":
+// NotSetUp reports whether CloudVault was never set up on this computer: there is no
+// password, or neither a service nor a server that was started by hand. It asks nobody who
+// may take their time.
+func NotSetUp(cfg config.Config) bool {
+	service := systemService() || fileExists(packagedUnitPath) || DetectServiceScope() == ScopeUser
+	return cfg.MasterPassword == "" || !service && len(serverPIDs()) == 0
+}
+
+func passwordStep(cfg config.Config) Step {
+	if cfg.MasterPassword == "" {
 		return Step{StepTodo, "Not set"}
-	case remote.StalePassword:
-		return Step{StepWrong, "Restart"}
 	}
 	return Step{StepDone, "Set"}
 }
@@ -104,6 +94,9 @@ func storageStep(cfg config.Config, svc ServiceState) Step {
 	case "":
 		return Step{StepDone, ShortPath(cfg.StorageDir, 12)}
 	case "not set", "folder missing":
+		if !svc.Installed {
+			return Step{StepTodo, "Not chosen"} // nothing is missing on a new computer
+		}
 		return Step{StepTodo, capitalize(svc.StorageProblem)}
 	}
 	return Step{StepWrong, capitalize(svc.StorageProblem)}
@@ -111,14 +104,18 @@ func storageStep(cfg config.Config, svc ServiceState) Step {
 
 func serverStep(svc ServiceState) Step {
 	switch {
+	case svc.Online && svc.Unit.Active && svc.Pending.Any():
+		return Step{StepWrong, "Restart"}
 	case svc.Online:
 		return Step{StepDone, "On"}
 	case svc.StorageGone != "":
 		return storageStep(config.Config{}, svc) // it cannot start: say why
 	case svc.Unit.Active:
 		return Step{StepWrong, "No answer"}
+	case svc.Installed:
+		return Step{StepWrong, "Off"}
 	}
-	return Step{StepTodo, "Off"}
+	return Step{StepTodo, "Not installed"}
 }
 
 func bootStep(svc ServiceState) Step {
@@ -128,20 +125,43 @@ func bootStep(svc ServiceState) Step {
 	return Step{StepTodo, "Off"}
 }
 
-func networkStep(svc ServiceState) Step {
-	switch {
+func networkStep(svc ServiceState, fresh bool) Step {
+	switch fw := svc.Firewall; {
 	case !svc.OnNetwork:
 		return Step{StepOptional, "This PC only"}
-	case svc.Firewall.Blocked() && len(svc.LAN) == 0: // on purpose, as on a rented server
-		return Step{StepOptional, "Firewall closed"}
-	case svc.Firewall.Blocked():
+	case len(svc.LAN) == 0: // as on a rented server, whose address is not one of a home
+		return Step{StepOptional, "No home network"}
+	case fw.Blocked() && !fresh:
 		return Step{StepWrong, "Firewall closed"}
-	case svc.Firewall.Unknown():
-		return Step{StepUnknown, "Not checked"}
-	case svc.Firewall.OtherNetwork:
+	case fw.Blocked(), fresh && fw.Ours() != "" && len(fw.Allowed) == 0: // on many systems only root may read that it is shut
+		return Step{StepTodo, "Not opened yet"}
+	case fw.OtherNetwork:
 		return Step{StepWrong, "Other network"}
+	case fw.Noted:
+		return Step{StepUnknown, "Opened, not checked"}
+	case fw.Unknown():
+		return Step{StepUnknown, "Not checked"}
 	}
 	return Step{StepDone, "Open"}
+}
+
+func toolsStep(t Tools, fresh bool) Step {
+	switch {
+	case len(t.Missing) == 0:
+		return Step{StepDone, "Installed"}
+	case t.Manager == "":
+		return Step{StepOptional, "By hand"}
+	case fresh:
+		return Step{StepTodo, "Missing"}
+	}
+	return Step{StepOptional, "Missing"}
+}
+
+func awakeStep(svc ServiceState) Step {
+	if svc.Awake {
+		return Step{StepDone, "Never sleeps"}
+	}
+	return Step{StepOptional, "Sleeps"}
 }
 
 func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
@@ -152,6 +172,8 @@ func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
 		return Step{StepOptional, "Off"}
 	case remote.Err != "":
 		return Step{StepTodo, "Stopped"}
+	case !remote.Connected && !remote.LoginPending && cfg.TailscaleLoginMethod != "":
+		return Step{StepWrong, "Log in again"} // it was logged in before
 	case remote.LoginPending, !remote.Connected:
 		return Step{StepTodo, "Log in"}
 	case cfg.TailscaleHTTPS && !remote.ServeActive:

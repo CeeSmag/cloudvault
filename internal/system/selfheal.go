@@ -34,6 +34,7 @@ import (
 var (
 	serviceUnitPath   = "/etc/systemd/system/cloudvault.service"
 	systemCommandLink = "/usr/local/bin/cloudvault"
+	packagedUnitPath  = "/usr/lib/systemd/user/cloudvault.service" // of the Arch package
 )
 
 // Tray hooks (variables so tests never start, stop or install a real tray).
@@ -194,11 +195,12 @@ func SyncInstalledBinary(src string) (bool, error) {
 	return true, nil
 }
 
-// UnitExecStart returns the program path of a unit's ExecStart line.
+// UnitExecStart returns the program path of a unit's ExecStart line, with env before it or, as
+// older versions wrote it, without.
 func UnitExecStart(unit string) string {
 	for _, line := range strings.Split(unit, "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ExecStart="); ok {
-			if f := strings.Fields(strings.TrimLeft(v, "-@:+!")); len(f) > 0 {
+			if f := strings.Fields(strings.TrimPrefix(strings.TrimLeft(v, "-@:+!"), viaEnv)); len(f) > 0 {
 				return strings.Trim(f[0], `"`)
 			}
 		}
@@ -306,14 +308,18 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 	}
 
 	problems = append(problems, repairServiceUnit(cfg, home, installed, run, out)...)
-	problems = append(problems, repairBrokenCommandLinks(home, installed, run, out)...)
+	problems = append(problems, repairBrokenCommandLinks(installed, run, out)...)
 	problems = append(problems, repairTrayAutostart(home, installed, out)...)
 
 	if scope := DetectServiceScope(); updated && serviceRunsBinary(scope, installed) && scope.is("is-active") {
 		fmt.Fprintln(out, "Restarting the service to run the new version...")
-		if err := startProblem(cfg); err != nil {
-			problems = append(problems, fmt.Errorf("the old version goes on running, because the new one could not start: %w", err))
-		} else if err := scope.systemctl(run, "try-restart"); err != nil {
+		err := startProblem(cfg)
+		if err != nil {
+			err = fmt.Errorf("the old version goes on running, because the new one could not start: %w", err)
+		} else if err = selfRestart(cfg); errors.Is(err, errNoSelfRestart) { // it needs no password
+			err = scope.systemctl(run, "try-restart")
+		}
+		if err != nil {
 			problems = append(problems, fmt.Errorf("could not restart the service: %w", err))
 		}
 	}
@@ -367,14 +373,10 @@ func maybeUpgradeServiceUnit(cfg config.Config, unit, installed string, run func
 	return nil
 }
 
-func repairBrokenCommandLinks(home, installed string, run func(...string) error, out io.Writer) []error {
+func repairBrokenCommandLinks(installed string, run func(...string) error, out io.Writer) []error {
 	var problems []error
-	for _, link := range []string{systemCommandLink, filepath.Join(home, ".local", "bin", "cloudvault")} {
-		fi, err := os.Lstat(link)
-		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		if _, err := os.Stat(link); err == nil {
+	for _, link := range []string{systemCommandLink, userCommandLink()} {
+		if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 || fileExists(link) {
 			continue
 		}
 		if err := relink(run, link, installed); err != nil {
@@ -383,7 +385,95 @@ func repairBrokenCommandLinks(home, installed string, run func(...string) error,
 			paintf(out, termstyle.Green, "✓ Fixed the broken command link %s", link)
 		}
 	}
+	if link := userCommandLink(); copiedCommand(link) {
+		if err := linkCommand(out); err != nil {
+			problems = append(problems, fmt.Errorf("could not renew %s: %w", link, err))
+		} else {
+			paintf(out, termstyle.Green, "✓ The command %s leads to the installed version now; what was there is kept as cloudvault.old", link)
+		}
+	}
 	return problems
+}
+
+func userCommandLink() string {
+	return filepath.Join(config.GetUserHome(), ".local", "bin", "cloudvault")
+}
+
+// copiedCommand reports whether path is the program itself, as versions before this one
+// installed the command: it would stay old with every update. No script is that large.
+func copiedCommand(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 1<<20
+}
+
+// addCommand adds the command cloudvault for the terminal, unless there is one.
+func addCommand(out io.Writer) error {
+	if _, err := lookPath("cloudvault"); err == nil || fileExists(userCommandLink()) {
+		return nil
+	}
+	return linkCommand(out)
+}
+
+// linkCommand makes the command cloudvault of this user, with what the desktop and the shells
+// need of it. It leads to the installed copy or, from a git workspace, to the program that is
+// built there anew all the time.
+func linkCommand(out io.Writer) error {
+	link, target := userCommandLink(), InstalledBinaryPath()
+	if exe := CurrentExecutable(); inWorkspace(exe) {
+		target = exe
+	}
+	if fi, err := os.Lstat(link); err == nil && fi.Mode().IsRegular() {
+		_ = os.Rename(link, link+".old") // what is wrong with it shows below
+	}
+	_ = os.Remove(link)
+	err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Symlink(target, link), InstallUserAssets(link))
+	if hint := CommandHint(); hint != "" {
+		fmt.Fprintln(out, hint)
+	}
+	return err
+}
+
+// CommandHint is what to do where this terminal does not find the command that was added: one
+// that was open before may not look into the folder of it. It is "" where there is nothing to do.
+func CommandHint() string {
+	link := userCommandLink()
+	if _, err := lookPath("cloudvault"); err == nil || !fileExists(link) {
+		return ""
+	}
+	return "This terminal does not find the command cloudvault. Log in again, or type " + link + "."
+}
+
+func inWorkspace(exe string) bool { return fileExists(filepath.Join(filepath.Dir(exe), ".git")) }
+
+// InstallCommand installs this program as the command cloudvault, for this user or, with
+// ScopeSystem, for everybody on this computer.
+func InstallCommand(scope ServiceScope, out io.Writer) error {
+	exe, link := CurrentExecutable(), systemCommandLink
+	if scope != ScopeSystem {
+		link = userCommandLink()
+		if installed := InstalledBinaryPath(); exe != installed && !inWorkspace(exe) {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(installed), 0o755), CopyBinary(exe, installed)); err != nil {
+				return err
+			}
+		}
+		if err := linkCommand(out); err != nil {
+			return fmt.Errorf("installing %s: %w", link, err)
+		}
+		fmt.Fprintln(out, "A server that runs already uses it after: cloudvault restart")
+	} else {
+		install := []string{"install", "-D", "-m", "0755", exe, link}
+		if inWorkspace(exe) {
+			install = []string{"ln", "-sfn", exe, link}
+		}
+		if err := runPrivileged(install...); err != nil {
+			return fmt.Errorf("installing %s: %w", link, err)
+		}
+		if err := InstallSystemAssets(link, runPrivileged); err != nil {
+			fmt.Fprintf(out, "Note: could not install all system assets: %v\n", err)
+		}
+	}
+	fmt.Fprintf(out, "Installed CloudVault to %s.\n", link)
+	return nil
 }
 
 func repairTrayAutostart(home, installed string, out io.Writer) []error {

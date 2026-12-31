@@ -36,6 +36,19 @@ func (s Service) alone(ctx context.Context, action func(context.Context) (string
 	return action(ctx)
 }
 
+// act is alone for an action that runs something as root. In the command line, which waits,
+// sudo can ask for the password.
+func (s Service) act(ctx context.Context, action func(run func(...string) error) (string, error)) (msg string, err error) {
+	if !s.Wait {
+		return s.alone(ctx, func(context.Context) (string, error) { return action(runPrivilegedQuiet) })
+	}
+	err = s.withRights(func(run func(...string) error) error {
+		msg, err = action(run)
+		return err
+	})
+	return msg, err
+}
+
 // withRights is alone for a program that owns the terminal. work runs its
 // commands for the whole computer with run. When sudo has to ask for the
 // password, the lock is given back for as long as the question stands: nobody
@@ -52,7 +65,9 @@ func (s Service) withRights(work func(run func(...string) error) error) error {
 	return work(func(args ...string) error {
 		if !asked && !sudoReady() {
 			unlock()
-			refused = runPrivileged("-v", "-p", sudoPrompt)
+			if runPrivileged("-v", "-p", sudoPrompt) != nil { // sudo has said why
+				refused = ErrNoRights
+			}
 			if unlock, err = lockActions(context.Background(), true); err != nil {
 				unlock, refused = func() {}, err
 			}

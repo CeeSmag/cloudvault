@@ -10,13 +10,25 @@ self-installer. VaultDrive is its desktop client.
 cloudvault
 ```
 
-- Started from outside your `PATH`, it offers to install itself (recommended: `~/.local/bin`, or
-  system-wide `/usr/local/bin` with the `cloudvault` systemd service).
-- On first launch, and after Reset All Settings, it asks for a master password (at least 8
-  characters) before it serves any file.
+- On a new computer it opens in the window **Set Up**: read what will happen, press Enter, choose the
+  master password (at least 8 characters) and the disk for the files. It then installs itself with its
+  service, starts, opens the firewall (ufw or firewalld) for the home network only, installs the video
+  tools with apt, dnf, zypper or pacman, and ends with the address and a code for the phone. Nothing is
+  changed before that Enter. It opens there again after Reset All Settings. Start it as yourself and
+  not with `sudo`: it asks for the password of the computer when it needs it.
+- For scripts, which are asked nothing: `cloudvault config set master_password -` reads the password from
+  standard input, then `cloudvault install`, `cloudvault service install` or `cloudvault serve`.
 - The service and the tray always run the installed copy, `~/.local/lib/cloudvault/cloudvault`.
   Opening the dashboard updates that copy when you launched a newer build, and repairs the service
   and the command links.
+
+Known limits:
+
+- The service does not start from a home folder with a space, `=`, `%` or an apostrophe in its path.
+- The ffmpeg of Fedora and openSUSE leaves out HEVC, which iPhones record. The full one comes from RPM
+  Fusion (Fedora) and Packman (openSUSE); CloudVault adds no foreign package sources by itself.
+- Where `sudo` remembers no password (`timestamp_timeout=0`) the dashboard cannot do what needs it. Use
+  `cloudvault start` and `cloudvault service boot on` in a terminal, which ask each time.
 
 ## The dashboard
 
@@ -27,10 +39,12 @@ cloudvault
    CloudVault (`r`), `[9]` Stop CloudVault (`x`).
 2. **Settings**:
    - `[1]` Master Password, `[2]` Files Folder, `[3]` Start CloudVault (`s`), `[4]` Start With the
-     PC, `[5]` At Home (who can connect, and the ufw firewall), `[6]` Away From Home (Tailscale, with
+     PC, `[5]` At Home (who can connect, and the firewall), `[6]` Away From Home (Tailscale, with
      a QR-code login; `t`).
    - `[10]` Storage Limits, `[11]` Keep Deleted Files, `[12]` Trash, `[13]` Video Playback, `[14]`
-     Hide Junk Files, `[15]` Browser Access, `[16]` Health and Logs (`d`), `[18]` Files at Once.
+     Hide Junk Files, `[15]` Browser Access, `[16]` Health and Logs (`d`), `[17]` Set Up or Check
+     (the window Set Up, which also shows whether all of it still works; `u`), `[18]` Files at Once,
+     `[25]` Video Tools, `[26]` Stay Awake.
    - `[97]` Stop CloudVault and Exit (`Ctrl+Q`), `[98]` Reset All Settings, `[99]` Uninstall
      CloudVault.
 3. **Monitor**: how hard the computer works, remote access, and graphs of the remote traffic and the
@@ -56,7 +70,7 @@ the terminal. When it fails, the dashboard says why, and `r` tries again.
   always named `cloudvault` or `cloudvault-<suffix>`, which is how VaultDrive finds it. HTTPS uses
   automatic Let's Encrypt certificates on your tailnet. Log Out also removes a saved auth key.
 - **Local network** (`[5]`): listen on `0.0.0.0:8080` (your network) or `127.0.0.1:8080` (this
-  computer only), and open or close the port in ufw.
+  computer only), and open or close the port in ufw or firewalld.
 
 ## Configuration
 
@@ -65,7 +79,7 @@ edits it; you rarely need to.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `master_password` | (asked on first run) | Argon2id hash of the master password |
+| `master_password` | (asked in the window Set Up) | Argon2id hash of the master password |
 | `listen_addr` | `0.0.0.0:8080` | where the server listens |
 | `storage_dir` | `~/VaultStorage` | where files are kept |
 | `storage_limit_mb` | `0` | cap on the storage folder; `0` = the free disk minus the reserve |

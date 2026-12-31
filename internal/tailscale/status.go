@@ -7,7 +7,6 @@ package tailscale
 
 import (
 	"context"
-	"errors"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
@@ -34,9 +33,6 @@ type Status struct {
 	// available (the service is not running, it refused the password...).
 	Service ServiceStatus
 	Err     string
-	// StalePassword: the server refused the dashboard's password, so it
-	// still uses an older master password.
-	StalePassword bool
 
 	Mesh Mesh
 
@@ -72,7 +68,6 @@ func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) S
 		st.Service, st.Enabled = svc, svc.Enabled || svc.Connected // whatever the file says by now
 	} else {
 		st.Err = err.Error()
-		st.StalePassword = errors.Is(err, localapi.ErrStalePassword)
 	}
 	st.LoggedIn = err == nil && st.Service.LoggedIn()
 	if st.LoggedIn {

@@ -1,7 +1,9 @@
 package system
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -70,6 +72,7 @@ func stubSystem(dir string) {
 	runPrivileged = func(args ...string) error { return errBlocked("sudo", args) }
 	runPrivilegedQuiet = func(args ...string) error { return errBlocked("sudo -n", args) }
 	runPrivilegedOutput = func(args ...string) (string, error) { return "", errBlocked("sudo -n", args) }
+	runPrivilegedTo = func(_ io.Writer, args ...string) (string, error) { return "", errBlocked("sudo -n", args) }
 	sudoReady = func() bool { return false }
 	systemctlQuery = func(string) bool { return false }
 	runUserSystemctl = func(args ...string) error { return errBlocked("systemctl --user", args) }
@@ -87,7 +90,9 @@ func stubSystem(dir string) {
 	}
 	otherFirewall = func() string { return "" }
 	firewallAllow = func(port string) ([]string, error) { return nil, errBlocked("ufw allow", port) }
-	firewallBlock = func(port string) ([]string, error) { return nil, errBlocked("ufw delete", port) }
+	firewallBlock = func(port string, _ func(...string) error) ([]string, error) {
+		return nil, errBlocked("ufw delete", port)
+	}
 	openURL = func(url string) error { return errBlocked("browser", url) }
 	hasGraphicalSession = func() bool { return false }
 	startTrayNow = func(string) {}
@@ -100,7 +105,11 @@ func stubSystem(dir string) {
 	startTiming.poll, startTiming.tries = time.Millisecond, 2
 	restartTiming.poll, restartTiming.stopWithin, restartTiming.upWithin = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
 	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
+	packagedUnitPath = filepath.Join(dir, "etc", "packaged.service")
 	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
+	awakePath = filepath.Join(dir, "etc", "sleep.conf.d", "60-cloudvault.conf")
+	mountsPath = filepath.Join(dir, "etc", "mounts")
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
 	UFWConfPath = filepath.Join(dir, "etc", "ufw", "ufw.conf")
 	UFWRulesPaths = []string{filepath.Join(dir, "etc", "ufw", "user.rules")}
 }

@@ -106,7 +106,7 @@ func TestReadFallsBackWhenTheServerRefuses(t *testing.T) {
 	fs.status = http.StatusUnauthorized
 	fs.mu.Unlock()
 	st := Read(t.Context(), cfg)
-	if !st.StalePassword || st.LoggedIn || st.Mesh.Connected || st.Mesh.ServeURL != "" {
+	if !strings.Contains(st.Err, "still uses the old password") || st.LoggedIn || st.Mesh.Connected || st.Mesh.ServeURL != "" {
 		t.Fatalf("a refused request says nothing about the node: %+v", st)
 	}
 }

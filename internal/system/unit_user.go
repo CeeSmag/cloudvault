@@ -65,11 +65,29 @@ func UserServiceUnitPath() string {
 func DetectServiceScope() ServiceScope {
 	userUnit := UserServiceUnitPath()
 	hasUser := userUnit != "" && fileExists(userUnit)
-	hasSystem := fileExists(serviceUnitPath)
-	if hasUser && (!hasSystem || queryUserSystemctl("is-active")) {
+	if hasUser && (!systemService() || queryUserSystemctl("is-active")) {
 		return ScopeUser
 	}
 	return ScopeSystem
+}
+
+// systemService reports whether there is a service of the whole computer, and it is ours.
+func systemService() bool { return fileExists(serviceUnitPath) && othersService() == nil }
+
+// othersService is why the service of the whole computer is left alone: its file names another
+// account. It is nil when there is none, or it is ours.
+func othersService() error {
+	unit, err := os.ReadFile(serviceUnitPath)
+	me, uerr := resolveTargetUser()
+	if err != nil || uerr != nil {
+		return nil // what cannot be read is repaired
+	}
+	for line := range strings.Lines(string(unit)) {
+		if owner, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok && owner != me.Username && owner != me.Uid {
+			return fmt.Errorf("the service on this computer is that of the account %s, and stays as it is. For one of your own: cloudvault service install --user", owner)
+		}
+	}
+	return nil
 }
 
 func fileExists(p string) bool {
@@ -102,6 +120,9 @@ func InstallUserService(cfg config.Config, out io.Writer) error {
 		return err
 	}
 	defer unlock()
+	if err := portProblem(cfg); err != nil {
+		return err
+	}
 	unitPath := UserServiceUnitPath()
 	if unitPath == "" {
 		return errors.New("could not determine user systemd config directory")
@@ -116,8 +137,8 @@ func InstallUserService(cfg config.Config, out io.Writer) error {
 	if err := config.SaveConfig(&cfg); err != nil {
 		return fmt.Errorf("could not save the config file: %w", err)
 	}
-	if err := InstallUserAssets(realExe); err != nil {
-		paintf(out, termstyle.Yellow, "Warning: could not install all user assets: %v", err)
+	if err := addCommand(out); err != nil {
+		paintf(out, termstyle.Yellow, "Warning: could not add the command cloudvault: %v", err)
 	}
 	currentUser, err := resolveTargetUser()
 	if err != nil {
@@ -165,21 +186,26 @@ func removeUserService() {
 // UninstallSystemService stops, disables, and removes the system-wide systemd
 // unit without deleting user data, configuration, or the installed binary.
 func UninstallSystemService(out io.Writer) error {
-	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
-		_ = run("systemctl", "stop", "cloudvault")
-		_ = run("systemctl", "disable", "cloudvault")
-		if err := run("rm", "-f", serviceUnitPath); err != nil {
-			return fmt.Errorf("removing %s: %w", serviceUnitPath, err)
-		}
-		_ = run("rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service")
-		_ = run("systemctl", "daemon-reload")
-		_ = run("systemctl", "reset-failed")
-		return nil
-	})
+	err := Service{Wait: true}.withRights(removeSystemService)
 	if err == nil && out != nil {
 		fmt.Fprintln(out, "CloudVault system service uninstalled.")
 	}
 	return err
+}
+
+// removeSystemService ends where the service runs on, or its file stays. What is gone already
+// makes its command fail, too, which changes nothing.
+func removeSystemService(run func(...string) error) error {
+	if err := ScopeSystem.systemctl(run, "stop"); err != nil && (serviceStatus().Active || othersService() != nil) {
+		return fmt.Errorf("stopping the service: %w", err)
+	}
+	_ = run("systemctl", "disable", "cloudvault")
+	if err := run("rm", "-f", serviceUnitPath, "/etc/systemd/system/multi-user.target.wants/cloudvault.service"); err != nil {
+		return fmt.Errorf("removing %s: %w", serviceUnitPath, err)
+	}
+	_ = run("systemctl", "daemon-reload")
+	_ = run("systemctl", "reset-failed")
+	return nil
 }
 
 // Reload live-reloads the running CloudVault server configuration via SIGHUP
@@ -222,6 +248,9 @@ func (scope ServiceScope) systemctl(run func(...string) error, verb string) erro
 	if scope == ScopeUser {
 		return runUserSystemctl(verb, "cloudvault")
 	}
+	if err := othersService(); err != nil {
+		return err
+	}
 	return run("systemctl", verb, "cloudvault")
 }
 
@@ -235,17 +264,17 @@ func (scope ServiceScope) is(verb string) bool {
 
 // StartWithScope starts the CloudVault service in the specified scope.
 func (s Service) StartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	return s.alone(ctx, func(context.Context) (string, error) { return startService(scope) })
+	return s.act(ctx, func(run func(...string) error) (string, error) { return startService(ctx, scope, run) })
 }
 
 // StopWithScope stops the CloudVault service in the specified scope.
 func (s Service) StopWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	return s.alone(ctx, func(context.Context) (string, error) { return stopService(scope) })
+	return s.act(ctx, func(run func(...string) error) (string, error) { return stopService(scope, run) })
 }
 
 // RestartWithScope restarts the CloudVault service in the specified scope.
 func (s Service) RestartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	return s.alone(ctx, func(context.Context) (string, error) { return restartService(scope) })
+	return s.act(ctx, func(run func(...string) error) (string, error) { return restartService(scope, run) })
 }
 
 // SetBootEnabled enables or disables CloudVault startup at boot for scope, for

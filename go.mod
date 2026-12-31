@@ -13,7 +13,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.2
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
+	golang.org/x/term v0.48.0 // indirect
 	modernc.org/sqlite v1.61.0
 	pgregory.net/rapid v1.3.0
 	tailscale.com v1.104.0

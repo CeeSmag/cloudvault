@@ -36,7 +36,7 @@ func TestMissingDiskIsExplained(t *testing.T) {
 
 	d.Type("2")
 	d.Press("enter")
-	d.RequireContains(append(explained, "choose a folder (here)")...)
+	d.RequireContains(append(explained, "choose a folder below")...)
 	d.Press("esc")
 	d.RequireContains("Files Folder")
 	d.RequireAbsent("not lost")
@@ -67,7 +67,15 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 		},
 		"firewalld": {
 			firewall: system.FirewallState{Other: "firewalld"}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
-			row: "[? Not checked]", window: []string{"[? Not checked]", "firewalld"},
+			row: "[? Not checked]", window: []string{"[? Not checked]", "firewalld"}, opens: true,
+		},
+		"nftables": {
+			firewall: system.FirewallState{Other: "nftables"}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
+			row: "[? Not checked]", window: []string{"[? Not checked]", "nftables"},
+		},
+		"firewalld, opened by CloudVault": {
+			firewall: system.FirewallState{Other: "firewalld", Noted: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}}}, step: system.Step{State: system.StepUnknown, Detail: "Opened, not checked"},
+			row: "[? Opened, not checked]", window: []string{"[? Opened, not checked]", "[Opened, not checked]", "port 8080 opened in firewalld for 192.0.2.0/24, not checked"},
 		},
 		"somebody else's rule": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}, foreign}},
@@ -87,6 +95,9 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 			d.Press("enter")
 			d.RequireContains(tc.window...)
 			d.Press("2", "enter")
+			if tc.firewall.Noted {
+				d.RequireContains("Open for your home [current]")
+			}
 			if tc.opens {
 				d.Press("1", "enter")
 				requireCalls(t, b, "allow_port")
@@ -94,6 +105,10 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 			}
 			d.Press("2", "enter")
 			switch {
+			case tc.firewall.Noted:
+				requireSaid(t, d, "Whether others open it is not known", "allow 8080/tcp from 192.0.2.0/24")
+				d.Press("enter")
+				requireCalls(t, b, "block_port")
 			case tc.firewall.Installed:
 				screen := oneLine(d.Screen())
 				goes, stays, _ := strings.Cut(screen, "These rules stay")
@@ -102,7 +117,7 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 				}
 			default:
 				requireCalls(t, b)
-				d.RequireContains("firewalld is on")
+				d.RequireContains("nftables is on")
 			}
 		})
 	}

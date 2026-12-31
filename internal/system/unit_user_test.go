@@ -31,6 +31,7 @@ func TestUserServiceUnitAndInstallLifecycle(t *testing.T) {
 	for _, want := range []string{
 		"Documentation=man:cloudvault(1)",
 		"Type=notify",
+		"ExecStart=/usr/bin/env /",
 		"ExecReload=/bin/kill -HUP $MAINPID",
 		"WatchdogSec=30s",
 		"MemoryDenyWriteExecute=true",
@@ -63,6 +64,7 @@ func TestUserServiceUnitAndInstallLifecycle(t *testing.T) {
 
 	var out bytes.Buffer
 	cfg := *config.DefaultConfig()
+	cfg.ListenAddr = "127.0.0.1:1"
 	if err := InstallUserService(cfg, &out); err != nil {
 		t.Fatalf("InstallUserService: %v", err)
 	}

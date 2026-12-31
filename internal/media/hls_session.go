@@ -185,6 +185,10 @@ func (s *hlsSession) handleSegmentFailure(seg int, devUsed Device) (bool, error)
 		return false, ErrCacheNoRoom
 	}
 	lastErr := s.lastErr
+	if err := ffmpegFailed(lastErr, nil); err != nil { // no other encoder can help
+		s.mu.Unlock()
+		return false, err
+	}
 	if nextDev, ok := s.advanceFallbackDeviceLocked(); ok {
 		s.mu.Unlock()
 		if lastErr != "" {

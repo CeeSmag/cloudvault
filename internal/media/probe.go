@@ -360,8 +360,9 @@ func ExtractSubtitles(ctx context.Context, fullPath string, trackIdx int) ([]byt
 	return out, nil
 }
 
-// BuildStreamArgs constructs FFmpeg CLI arguments for fragmented MP4 live streaming.
-func BuildStreamArgs(fullPath, ss, quality string, canDirectRemux bool) []string {
+// BuildStreamArgs constructs FFmpeg CLI arguments for fragmented MP4 live streaming. The encoder
+// "copy" keeps the picture of the original quality as it is.
+func BuildStreamArgs(fullPath, ss, quality, encoder string) []string {
 	args := []string{"-v", "warning", "-protocol_whitelist", "file"}
 	if ss != "" {
 		if sec, err := strconv.ParseFloat(ss, 64); err == nil && sec > 0 {
@@ -372,24 +373,20 @@ func BuildStreamArgs(fullPath, ss, quality string, canDirectRemux bool) []string
 
 	switch quality {
 	case "720p":
-		args = append(args,
-			"-vf", "scale=-2:min(720\\,ih)",
-			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23",
-			"-maxrate", "2500k", "-bufsize", "5000k",
-			"-c:a", "aac", "-b:a", "128k", "-ac", "2",
-		)
+		args = append(args, "-vf", "scale=-2:min(720\\,ih)")
+		args = append(args, cpuEncoderArgs(encoder, "2500k", "23", "60",
+			"-preset", "veryfast", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k")...)
+		args = append(args, "-c:a", "aac", "-b:a", "128k", "-ac", "2")
 	case "480p":
-		args = append(args,
-			"-vf", "scale=-2:min(480\\,ih)",
-			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "25",
-			"-maxrate", "1200k", "-bufsize", "2400k",
-			"-c:a", "aac", "-b:a", "96k", "-ac", "2",
-		)
+		args = append(args, "-vf", "scale=-2:min(480\\,ih)")
+		args = append(args, cpuEncoderArgs(encoder, "1200k", "25", "60",
+			"-preset", "veryfast", "-crf", "25", "-maxrate", "1200k", "-bufsize", "2400k")...)
+		args = append(args, "-c:a", "aac", "-b:a", "96k", "-ac", "2")
 	default:
-		if canDirectRemux {
+		if encoder == "copy" {
 			args = append(args, "-c:v", "copy")
 		} else {
-			args = append(args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "22")
+			args = append(args, cpuEncoderArgs(encoder, "6000k", "22", "60", "-preset", "ultrafast", "-crf", "22")...)
 		}
 		args = append(args, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 	}

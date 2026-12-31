@@ -203,6 +203,9 @@ func TestRescanMinutesDefaultsToFiveAndZeroSwitchesItOff(t *testing.T) {
 	}
 
 	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// a file written before the setting existed keeps the default
 	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -227,6 +230,9 @@ func TestSectionGapDefaultAndPersistence(t *testing.T) {
 	}
 
 	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1","section_gap":0}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +282,9 @@ func TestWebappEnabledDefaultAndPersistence(t *testing.T) {
 	}
 
 	path := filepath.Join(home, ".config", "couldvault-config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// An older config without webapp_enabled keeps the default true
 	if err := os.WriteFile(path, []byte(`{"listen_addr":"127.0.0.1:1"}`), 0o600); err != nil {
 		t.Fatal(err)

@@ -18,7 +18,9 @@ func bootOff(s *dashboard.Snapshot) {
 	s.Setup.Boot, s.Service.Unit.Enabled = system.Step{State: system.StepTodo, Detail: "Off"}, false
 }
 
-func portShut(s *dashboard.Snapshot) { s.Service.Firewall.Allowed = nil }
+func portShut(s *dashboard.Snapshot) {
+	s.Service.Firewall.Allowed, s.Setup.Network = nil, system.Step{State: system.StepWrong, Detail: "Firewall blocks 8080"}
+}
 
 func letters(word string) []string { return append(strings.Split(word, ""), "enter") }
 
@@ -114,7 +116,7 @@ func TestARefusedPasswordIsNoFailure(t *testing.T) {
 	d.Press("x", "enter")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b)
-	d.RequireContains("Nothing was changed: the password of this computer was not given.")
+	requireSaid(t, d, "Nothing was changed: the password of this computer was not given, or")
 	d.RequireAbsent("It failed", "failed]")
 }
 

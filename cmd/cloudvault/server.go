@@ -28,9 +28,14 @@ import (
 
 const httpShutdownTimeout = 10 * time.Second
 
-// shutdownLimit is what a shutdown may take, whatever hangs. After 15 seconds systemd kills the
-// service, and nobody ends one that stops by itself, to start again (a variable for tests).
-var shutdownLimit = 13 * time.Second
+// shutdownLimit is what a shutdown may take, whatever hangs. systemd kills a service that it
+// stops after 15 seconds, and waits for one that stops by itself, to start again.
+func shutdownLimit(restarting bool) time.Duration {
+	if restarting {
+		return time.Minute
+	}
+	return 13 * time.Second
+}
 
 // listenServer opens the server's port (a variable so that no test opens the
 // port of the real service).
@@ -97,7 +102,8 @@ func runServer(cfg *config.Config) int {
 	watchRestartRequests(runCtx, &wg, cancelRun, &restarting)
 	watchReloadRequests(runCtx, &wg, server)
 	startSDWatchdog(runCtx, &wg)
-	shutdownDone := watchServerShutdown(runCtx, httpServer, ctrlServer, func() {
+	limit := func() time.Duration { return shutdownLimit(restarting.Load()) }
+	shutdownDone := watchServerShutdown(runCtx, httpServer, ctrlServer, limit, func() {
 		store.WakeJournalWaiters()
 		go tsMgr.Stop() // it may take some seconds, and cleanupResources waits for it
 	}, func() {
@@ -106,7 +112,7 @@ func runServer(cfg *config.Config) int {
 		}
 		cleanupResources()
 	}, func() {
-		log.Printf("CloudVault did not stop within %s and is cut off", shutdownLimit)
+		log.Printf("CloudVault did not stop within %s and is cut off", limit())
 		os.Exit(map[bool]int{false: 1, true: restartExitCode}[restarting.Load()])
 	})
 
@@ -256,6 +262,11 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 	}); err != nil {
 		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
 	}
+	if _, err := os.Stat(config.ConfigFilePath()); errors.Is(err, os.ErrNotExist) { // the note below says that there are settings
+		if err := config.Update(func(*config.Config) {}); err != nil {
+			diag.LogWarn("SYSTEM", "The settings were not saved: %v", err)
+		}
+	}
 	if err := errors.Join(served.Remember(cfg.StorageDir), served.Remember(cfg.TrashDir)); err != nil { // after the index: it gives the folder its vault ID
 		diag.LogWarn("SYSTEM", "A missing disk will not be noticed at the next start: %v", err)
 	}
@@ -317,12 +328,12 @@ func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays 
 		config.FormatListenAddr(cfg.ListenAddr), cfg.StorageDir, diag.IsVerboseDebug())
 }
 
-func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Server, beforeDrain, cleanup, cutOff func()) <-chan struct{} {
+func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Server, limit func() time.Duration, beforeDrain, cleanup, cutOff func()) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-ctx.Done()
-		defer time.AfterFunc(shutdownLimit, cutOff).Stop()
+		defer time.AfterFunc(limit(), cutOff).Stop()
 		sdNotify(sdNotifyStopping)
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
 		if beforeDrain != nil {

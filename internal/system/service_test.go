@@ -1,6 +1,7 @@
 package system_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,7 +34,7 @@ func TestServiceUnit(t *testing.T) {
 		"Group=testgroup",
 		"WorkingDirectory=/home/testuser",
 		"Environment=HOME=/home/testuser",
-		"ExecStart=/home/testuser/.local/lib/cloudvault/cloudvault --server",
+		"ExecStart=/usr/bin/env /home/testuser/.local/lib/cloudvault/cloudvault --server",
 		"ExecReload=/bin/kill -HUP $MAINPID",
 		"WatchdogSec=30s",
 		"Restart=on-failure",
@@ -87,14 +88,20 @@ func TestServiceUnit(t *testing.T) {
 }
 
 func TestCloudVaultOnline(t *testing.T) {
-	// Any HTTP answer counts, even a refusal.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer srv.Close()
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if ok, url := system.CloudVaultOnline(addr); !ok || url != srv.URL+"/" {
-		t.Fatalf("running server: %v %q", ok, url)
+	// The first version said so already. Other programs answer as well, some to every address.
+	for says, online := range map[string]bool{
+		`{"app":"cloudvault","status":"ok","version":"1.0.0","features":["resumable_uploads"]}`: true,
+		`{"app":"another","status":"ok"}`: false, `<!DOCTYPE html><title>cloudvault</title>`: false, ``: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/ping" {
+				_, _ = io.WriteString(w, says)
+			}
+		}))
+		if ok, url := system.CloudVaultOnline(strings.TrimPrefix(srv.URL, "http://")); ok != online || url != srv.URL+"/" {
+			t.Errorf("%s: %v %q", says, ok, url)
+		}
+		srv.Close()
 	}
 	if ok, _ := system.CloudVaultOnline("127.0.0.1:1"); ok {
 		t.Fatal("nothing listens on 127.0.0.1:1")

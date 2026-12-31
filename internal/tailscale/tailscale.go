@@ -168,6 +168,10 @@ func (m *Manager) Stop() {
 // Update makes a change to the settings, which returns them as they are then, and has the
 // node follow them. reset throws its login away.
 func (m *Manager) Update(handler http.Handler, reset bool, change func() (*config.Config, error)) error {
+	if m == nil { // a server without remote access
+		_, err := change()
+		return err
+	}
 	m.op.Lock()
 	defer m.op.Unlock()
 	cfg, err := change()

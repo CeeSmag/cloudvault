@@ -7,20 +7,17 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
-	"cloudvault/internal/install"
 	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 )
@@ -67,7 +64,7 @@ type Deps struct {
 	RenderUnit       func(scope system.ServiceScope) (string, error)
 	RunDoctorOffline func(cfg *config.Config) diag.DoctorReport
 	RunJournalctl    func(ctx context.Context, scope system.ServiceScope, limit int, follow bool, out, errOut io.Writer) error
-	InstallBinary    func(scope system.ServiceScope, noPrompt bool, in io.Reader, out io.Writer) error
+	InstallBinary    func(scope system.ServiceScope, out io.Writer) error
 }
 
 // DefaultDeps returns production CLI dependencies wired to the local machine.
@@ -97,7 +94,7 @@ func DefaultDeps() Deps {
 		RenderUnit:       system.RenderUnitForScope,
 		RunDoctorOffline: func(cfg *config.Config) diag.DoctorReport { return diag.RunCloudVaultDoctor(cfg, storageFolder{cfg}) },
 		RunJournalctl:    defaultRunJournalctl,
-		InstallBinary:    defaultInstallBinary,
+		InstallBinary:    system.InstallCommand,
 	}
 }
 
@@ -134,38 +131,6 @@ func defaultRunJournalctl(ctx context.Context, scope system.ServiceScope, limit 
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	return cmd.Run()
-}
-
-func defaultInstallBinary(scope system.ServiceScope, noPrompt bool, in io.Reader, out io.Writer) error {
-	if !noPrompt && scope == "" {
-		install.CheckAndPrompt(install.Options{Force: true, In: in, Out: out})
-		return nil
-	}
-	exePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locating executable: %w", err)
-	}
-	exePath, err = filepath.Abs(exePath)
-	if err != nil {
-		return err
-	}
-	_, gitErr := os.Stat(filepath.Join(filepath.Dir(exePath), ".git"))
-	isGit := gitErr == nil
-
-	if scope == system.ScopeSystem {
-		if !install.ToSystemWide(exePath, "/usr/local/bin/cloudvault", isGit, out) {
-			return errors.New("system-wide installation failed")
-		}
-		fmt.Fprintln(out, "Installed CloudVault system-wide to /usr/local/bin/cloudvault.")
-		return nil
-	}
-	home := config.GetUserHome()
-	target := filepath.Join(home, ".local", "bin", "cloudvault")
-	if !install.ToUserLocal(exePath, target, isGit, out) {
-		return errors.New("user-local installation failed")
-	}
-	fmt.Fprintf(out, "Installed CloudVault to %s.\n", target)
-	return nil
 }
 
 type commandSpec struct {

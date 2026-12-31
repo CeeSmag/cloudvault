@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,60 +16,20 @@ import (
 	"cloudvault/internal/diag"
 )
 
-func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-
-	origTerm := stdinIsTerminal
-	stdinIsTerminal = func() bool { return false }
-	t.Cleanup(func() { stdinIsTerminal = origTerm })
-
-	// Already set -> immediate nil
-	cfgSet := config.DefaultConfig()
-	cfgSet.MasterPassword = "already-set"
-	var out bytes.Buffer
-	if err := ensureMasterPassword(cfgSet, bufio.NewReader(strings.NewReader("")), &out); err != nil {
-		t.Fatalf("already-set err = %v", err)
-	}
-
-	// Empty line, mismatch, then valid match -> saves hashed password
-	cfg := config.DefaultConfig()
-	input := "\nshort\npassword1\npassword2\nsecret123\nsecret123\n"
-	out.Reset()
-	if err := ensureMasterPassword(cfg, bufio.NewReader(strings.NewReader(input)), &out); err != nil {
-		t.Fatalf("ensureMasterPassword valid flow: %v", err)
-	}
-	if !config.VerifyPassword("secret123", cfg.MasterPassword) {
-		t.Fatal("saved password failed verification")
-	}
-
-	// EOF aborts
-	cfgEOF := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgEOF, bufio.NewReader(strings.NewReader("")), &out); err != errSetupAborted {
-		t.Fatalf("EOF err = %v, want errSetupAborted", err)
-	}
-
-	// EOF on second prompt aborts
-	cfgEOF2 := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgEOF2, bufio.NewReader(strings.NewReader("first-password\n")), &out); err != errSetupAborted {
-		t.Fatalf("second EOF err = %v, want errSetupAborted", err)
-	}
-
-	// 5 mismatches exhaust attempts
-	cfgFail := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgFail, bufio.NewReader(strings.NewReader(strings.Repeat("password1\npassword2\n", 5))), &out); err != errSetupAborted {
-		t.Fatalf("exhausted attempts err = %v, want errSetupAborted", err)
-	}
-
-	// Unwritable config dir surfaces save error and clears password
-	badHome := t.TempDir()
-	t.Setenv("HOME", badHome)
-	t.Setenv("XDG_CONFIG_HOME", "")
-	_ = os.WriteFile(filepath.Join(badHome, ".config"), []byte("blocker"), 0o600)
-	cfgSaveErr := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgSaveErr, bufio.NewReader(strings.NewReader("test-password\ntest-password\n")), &out); err == nil || cfgSaveErr.MasterPassword != "" {
-		t.Fatalf("save error = (%v, pw=%q)", err, cfgSaveErr.MasterPassword)
+func TestStartView(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts  cliOptions
+		fresh bool
+		want  []string
+	}{
+		"a new computer":           {fresh: true, want: []string{"setup"}},
+		"one that is set up":       {},
+		"the log, wherever it is":  {opts: cliOptions{forceLiveLogs: true}, fresh: true, want: []string{"diagnostics", "logs"}},
+		"debug, on one that is so": {opts: cliOptions{forceDebug: true}, want: []string{"diagnostics", "logs"}},
+	} {
+		if got := startView(tc.opts, tc.fresh); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
 
@@ -147,7 +104,7 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	httpSrv := &http.Server{Addr: "127.0.0.1:0", Handler: srv.Routes()}
 
 	cleaned := false
-	done := watchServerShutdown(runCtx, httpSrv, nil, nil, func() {
+	done := watchServerShutdown(runCtx, httpSrv, nil, func() time.Duration { return shutdownLimit(false) }, nil, func() {
 		close(stopCleaners)
 		store.WakeJournalWaiters()
 		srv.CloseMedia()
@@ -179,7 +136,7 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	// newDashboardDeps wires and reads cleanly against isolated temp HOME (service stopped)
 	cfg.ListenAddr = "127.0.0.1:1"
 	_ = config.SaveConfig(cfg)
-	deps := newDashboardDeps()
+	deps := newDashboardDeps(false)
 	if deps.Service == nil || deps.Tailscale == nil || deps.Diag == nil || deps.Settings == nil || deps.Read == nil {
 		t.Fatalf("newDashboardDeps incomplete: %+v", deps)
 	}
@@ -223,13 +180,14 @@ func TestCmd_StoredPasswordAndKeepAliveErrors(t *testing.T) {
 	}
 }
 
-// Whatever hangs, a shutdown comes to its end.
+// Whatever hangs, a shutdown comes to its end: before systemd kills a service that it stops,
+// and later when the server stops by itself, as requests alone may take httpShutdownTimeout.
 func TestAShutdownThatHangsIsCutOff(t *testing.T) {
-	prev := shutdownLimit
-	shutdownLimit = time.Millisecond
-	t.Cleanup(func() { shutdownLimit = prev })
+	if stopped, again := shutdownLimit(false), shutdownLimit(true); stopped <= httpShutdownTimeout || stopped >= 15*time.Second || again < 2*stopped {
+		t.Errorf("%s when it is stopped, %s when it starts again", stopped, again)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	hangs := make(chan struct{})
-	<-watchServerShutdown(ctx, &http.Server{}, nil, func() { <-hangs }, nil, func() { close(hangs) })
+	<-watchServerShutdown(ctx, &http.Server{}, nil, func() time.Duration { return time.Millisecond }, func() { <-hangs }, nil, func() { close(hangs) })
 }

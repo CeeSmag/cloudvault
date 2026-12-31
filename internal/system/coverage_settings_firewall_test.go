@@ -166,7 +166,7 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	}
 }
 
-func TestFirewall_ParsingRulesAllowBlockAndSummary(t *testing.T) {
+func TestFirewall_ParsingRulesAndPorts(t *testing.T) {
 	tmp := t.TempDir()
 	confPath := filepath.Join(tmp, "ufw.conf")
 	rulesPath := filepath.Join(tmp, "user.rules")
@@ -182,29 +182,18 @@ func TestFirewall_ParsingRulesAllowBlockAndSummary(t *testing.T) {
 	origConf, origRules, origBin, origRun := UFWConfPath, UFWRulesPaths, UFWBinary, runPrivilegedOutput
 	t.Cleanup(func() {
 		UFWConfPath, UFWRulesPaths, UFWBinary, runPrivilegedOutput = origConf, origRules, origBin, origRun
+		invalidateFirewallCache()
 	})
 	UFWConfPath = confPath
 	UFWRulesPaths = []string{rulesPath, filepath.Join(tmp, "missing.rules")}
 	UFWBinary = "nonexistent-ufw-binary"
 
+	invalidateFirewallCache()
 	st := ReadFirewall("8080")
 	if !st.Installed || !st.Enabled || len(st.Allowed) != 2 {
 		t.Fatalf("ReadFirewall = %+v", st)
 	}
-	if !strings.Contains(FirewallSummary(st, "8080"), "anywhere") {
-		t.Fatalf("FirewallSummary anywhere = %s", FirewallSummary(st, "8080"))
-	}
-	if !strings.Contains(FirewallSummary(FirewallState{}, "8080"), "no ufw") {
-		t.Fatal("uninstalled summary mismatch")
-	}
-	if !strings.Contains(FirewallSummary(FirewallState{Installed: true}, "8080"), "turned off") {
-		t.Fatal("disabled summary mismatch")
-	}
-	if !strings.Contains(FirewallSummary(FirewallState{Installed: true, Enabled: true}, "8080"), "BLOCKED") {
-		t.Fatal("blocked summary mismatch")
-	}
-
-	// PortListIncludes, ListenPort, ListensOnNetwork, ParseUFWNumbered, ToForPort
+	// PortListIncludes, ListenPort, ListensOnNetwork
 	if !PortListIncludes("any", "8080") || PortListIncludes("8080", "notnum") || !PortListIncludes("80,8080:8090", "8085") || PortListIncludes("80,443", "8080") {
 		t.Fatal("PortListIncludes mismatch")
 	}
@@ -214,28 +203,11 @@ func TestFirewall_ParsingRulesAllowBlockAndSummary(t *testing.T) {
 	if !ListensOnNetwork("0.0.0.0:8080") || !ListensOnNetwork(":::8080") && !ListensOnNetwork("[::]:8080") || ListensOnNetwork("127.0.0.1:8080") || ListensOnNetwork("localhost:8080") || ListensOnNetwork("bad") {
 		t.Fatal("ListensOnNetwork mismatch")
 	}
-	if !ToForPort("8080/tcp (v6)", "8080") || ToForPort("8080/udp", "8080") {
-		t.Fatal("ToForPort mismatch")
-	}
-
-	// FirewallBlockPort & FirewallAllowPort with stubbed privileged runner
-	var cmds [][]string
-	runPrivilegedOutput = func(args ...string) (string, error) {
-		cmds = append(cmds, args)
-		if len(args) >= 3 && args[1] == "status" {
-			return "[ 1] 8080/tcp                   ALLOW IN    192.0.2.0/24 # cloudvault\n[ 2] 22/tcp                     ALLOW IN    Anywhere\n", nil
-		}
-		return "", nil
-	}
-	removed, err := FirewallBlockPort("8080")
-	if err != nil || len(removed) != 1 {
-		t.Fatalf("FirewallBlockPort = (%v, %v)", removed, err)
-	}
-	// Error propagation from status & delete
+	// Without the rights to read the rules nothing is said to be blocked.
 	runPrivilegedOutput = func(args ...string) (string, error) {
 		return "", errors.New("sudo denied")
 	}
-	if _, err := FirewallBlockPort("8080"); err == nil {
+	if _, err := FirewallBlockPort("8080", runQuiet); err == nil {
 		t.Fatal("expected FirewallBlockPort error")
 	}
 }

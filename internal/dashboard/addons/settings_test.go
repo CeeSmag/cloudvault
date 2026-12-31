@@ -47,10 +47,7 @@ func waitsAfter(b *fakebackend.Backend, call string) {
 	b.During = func(name string) {
 		if name == call {
 			b.Update(func(s *dashboard.Snapshot) {
-				s.Service.Pending.Listen, s.Service.Pending.StorageDir = call == "set_listen", call == "set_storage_folder"
-				if call == "set_password" {
-					s.Setup.Password = system.Step{State: system.StepWrong, Detail: "Restart"}
-				}
+				s.Service.Pending.Listen, s.Service.Pending.StorageDir, s.Service.Pending.Password = call == "set_listen", call == "set_storage_folder", call == "set_password"
 			})
 		}
 	}
@@ -125,6 +122,7 @@ func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
 
 	b = fakebackend.New()
 	b.Fail["set_storage_folder"] = errors.New("it cannot be used")
+	b.Update(func(s *dashboard.Snapshot) { s.Service.Pending.Listen = true }) // this one does wait
 	d, _ = chooseFolder(t, b)
 	d.Press("enter")
 	d.RequireContains("it cannot be used")
@@ -238,14 +236,14 @@ func TestAuthKey(t *testing.T) {
 
 // At 80 columns a row has room for a few letters: the word that counts comes first.
 func TestEverySettingThatWaitsSaysSoAt80Columns(t *testing.T) {
-	waits := system.Pending{Junk: true, Webapp: true, Transcode: true, Workers: true, TrashDays: true, StorageDir: true}
+	waits := system.Pending{Junk: true, Webapp: true, Transcode: true, Workers: true, TrashDays: true}
 	b := fakebackend.New()
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Pending = waits })
 	d := start(t, b)
 	d.Resize(80, 40)
 	d.Press("tab")
 	screen := d.Screen()
-	for _, n := range []int{2, 11, 13, 14, 15, 18} {
+	for _, n := range []int{11, 13, 14, 15, 18} {
 		_, line, _ := strings.Cut(screen, "["+strconv.Itoa(n)+"] ")
 		line, _, _ = strings.Cut(line, "│")
 		if !strings.Contains(line, "[! Restart]") {

@@ -2,7 +2,9 @@ package diag_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cloudvault/internal/config"
@@ -98,6 +100,21 @@ func TestDoctorReport(t *testing.T) {
 	}
 	if len(report.Checks) == 0 {
 		t.Fatalf("Expected checks to be populated")
+	}
+
+	// An ffmpeg that is installed, and cannot convert.
+	bin := t.TempDir()
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n[ \"$2\" = -encoders ] || exit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	cfg.HardwareAccel = "cpu"
+	report = diag.RunCloudVaultDoctor(cfg, store)
+	last := report.Checks[len(report.Checks)-1]
+	if report.OverallStatus != "DEGRADED" || last.Status != "WARN" || !strings.Contains(last.Details, "no H.264 encoder") || !strings.Contains(last.Error, "libx264") {
+		t.Fatalf("without an encoder: %s, %+v", report.OverallStatus, last)
 	}
 }
 

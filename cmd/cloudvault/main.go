@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"embed"
 	"flag"
@@ -45,7 +44,6 @@ type cliOptions struct {
 	forceDebug        bool
 	forceLiveLogs     bool
 	forceInstall      bool
-	noInstall         bool
 	forceTray         bool
 	showVersion       bool
 	flagIgnoreOSJunk  bool
@@ -85,6 +83,9 @@ func main() {
 	}
 }
 
+// geteuid is a variable for tests.
+var geteuid = os.Geteuid
+
 // run does what opts ask for and returns the exit code. Nothing begins with a
 // settings file that cannot be used.
 func run(opts cliOptions, errOut io.Writer) int {
@@ -99,7 +100,10 @@ func run(opts cliOptions, errOut io.Writer) int {
 		return 0
 	}
 	if opts.forceInstall {
-		checkAndPromptSelfInstall(opts)
+		if err := system.InstallCommand(system.ScopeUser, os.Stdout); err != nil {
+			fmt.Fprintf(errOut, "Error: %v.\n", err)
+			return 1
+		}
 		return 0
 	}
 
@@ -110,6 +114,10 @@ func run(opts cliOptions, errOut io.Writer) int {
 	}
 
 	if opts.forceDashboard || (!opts.forceServer && !flagPasswordProvided) {
+		if geteuid() == 0 && os.Getenv("SUDO_USER") != "" { // its settings would be in the home of root
+			fmt.Fprintln(errOut, "Start CloudVault without sudo: it asks for the password of this computer itself when it needs it.")
+			return 1
+		}
 		runDashboardMode(opts, cfg)
 		return 0
 	}
@@ -162,8 +170,8 @@ func parseFlags() cliOptions {
 	flag.BoolVar(&forceLiveLogs, "live-debug", false, "Open interactive dashboard directly into live debug logs")
 	flag.BoolVar(&forceLiveLogs, "live-logs", false, "Open interactive dashboard directly into live debug logs")
 	flag.BoolVar(&forceLiveLogs, "logs", false, "Open interactive dashboard directly into live debug logs")
-	flag.BoolVar(&forceInstall, "install", false, "Install or update CloudVault to system PATH")
-	flag.BoolVar(&noInstall, "no-install", false, "Skip self-installation check")
+	flag.BoolVar(&forceInstall, "install", false, "Install or update the command cloudvault, as cloudvault install does")
+	flag.BoolVar(&noInstall, "no-install", false, "Kept for scripts: nothing is installed without a question any more")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
 	flag.BoolVar(&showVersion, "version", false, "Print version and commit and exit")
 	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", true, "Hide OS metadata junk files like Thumbs.db and .DS_Store and drop them on upload for this run (--ignore-os-junk=false turns it off); without the flag the saved setting is used, on by default")
@@ -198,7 +206,6 @@ func parseFlags() cliOptions {
 		forceDebug:        forceDebug,
 		forceLiveLogs:     forceLiveLogs,
 		forceInstall:      forceInstall,
-		noInstall:         noInstall,
 		forceTray:         forceTray,
 		showVersion:       showVersion,
 		flagIgnoreOSJunk:  flagIgnoreOSJunk,
@@ -308,32 +315,42 @@ func runTrayMode(cfg *config.Config) {
 	})
 }
 
-func runDashboardMode(opts cliOptions, cfg *config.Config) {
-	checkAndPromptSelfInstall(opts)
-	if err := ensureMasterPassword(cfg, bufio.NewReader(os.Stdin), os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "Setup was not completed: %v.\nCloudVault needs a master password before it serves any files.\n", err)
-		os.Exit(1)
+// startView is what the dashboard opens with: the live log when it was asked for, and on a
+// new computer the window that sets it up.
+func startView(opts cliOptions, fresh bool) []string {
+	switch {
+	case opts.forceDebug || opts.forceLiveLogs:
+		return []string{"diagnostics", "logs"}
+	case fresh:
+		return []string{"setup"}
 	}
-	system.LaunchChecks(*cfg, os.Stdout)
-	var startView []string
-	if opts.forceDebug || opts.forceLiveLogs {
-		startView = []string{"diagnostics", "logs"}
+	return nil
+}
+
+func runDashboardMode(opts cliOptions, cfg *config.Config) {
+	fresh := system.NotSetUp(*cfg)
+	if !fresh { // on a new computer nothing is changed before the user has said so
+		system.LaunchChecks(*cfg, os.Stdout)
 	}
 	restore := dashboard.Logs.Divert(log.Default())
 	// A closed terminal ends the dashboard as quitting does, and lets a job finish that must not be
 	// stopped halfway. What comes after the dashboard ends with the terminal, as before.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
-	info, err := dashboard.Run(ctx, dashstore.Store{}, newDashboardDeps(), addons.Map(), startView...)
+	info, err := dashboard.Run(ctx, dashstore.Store{}, newDashboardDeps(fresh), addons.Map(), startView(opts, fresh)...)
 	stop()
 	restore()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "The dashboard stopped with an error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "The dashboard stopped with an error: %v\nWithout a terminal: cloudvault config set master_password - reads the password from standard input, then cloudvault service install. More: cloudvault help.\n", err)
 		os.Exit(1)
 	}
 	if info.Reason == "uninstall" { // with the folder to delete, if there is one
 		extra := []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()}
 		system.Uninstall(*config.LoadConfig(), info.Message, extra, os.Stdout)
-	} else if info.Message != "" {
-		fmt.Println(info.Message)
+		return
+	}
+	for _, line := range []string{info.Message, system.CommandHint()} {
+		if line != "" {
+			fmt.Println(line)
+		}
 	}
 }

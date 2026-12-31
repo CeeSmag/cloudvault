@@ -28,5 +28,5 @@ var passwordOpt = stdaddons.Text[dashboard.State]{
 		return nil
 	},
 	Save:     dashboard.Setter(dashboard.Settings.SetPassword).Save,
-	OnChange: func(c *dashboard.Ctx, _ string) tea.Cmd { return c.State().RestartNow(c) },
+	OnChange: func(c *dashboard.Ctx, _ string) tea.Cmd { return c.State().RestartNow(c, "password") },
 }

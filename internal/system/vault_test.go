@@ -1,6 +1,8 @@
 package system
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,5 +170,37 @@ func TestFormatBytes(t *testing.T) {
 		if got := formatBytes(n); got != want {
 			t.Errorf("formatBytes(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// Measuring is looking: it makes neither the folder nor its trash.
+func TestMeasuringMakesNothing(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "vault")
+	cfg := config.Config{StorageDir: folder, TrashDir: filepath.Join(folder, ".trash")}
+	for range 2 { // without the folder, and then without its trash
+		if v, err := measureVault(cfg); err == nil || v.Ready || fileExists(cfg.TrashDir) {
+			t.Errorf("%+v %v, made the trash: %v", v, err, fileExists(cfg.TrashDir))
+		}
+		_ = os.Mkdir(folder, 0o755)
+	}
+	if err := os.Mkdir(cfg.TrashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := measureVault(cfg); err != nil || !v.Ready {
+		t.Errorf("both are there: %+v %v", v, err)
+	}
+}
+
+// A server that refuses the saved password still uses the one before.
+func TestAnOldPasswordWaitsForARestart(t *testing.T) {
+	cfg := savedConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	cfg.ListenAddr = strings.TrimPrefix(srv.URL, "http://")
+	prev := serviceStatus
+	t.Cleanup(func() { serviceStatus = prev })
+	serviceStatus = func() ServiceStatus { return ServiceStatus{Active: true} }
+	if st := ReadServiceState(t.Context(), cfg); !st.Online || st.Pending != (Pending{Password: true}) {
+		t.Errorf("online %v, waiting %+v", st.Online, st.Pending)
 	}
 }

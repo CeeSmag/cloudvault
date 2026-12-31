@@ -166,7 +166,7 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 	if !serviceOnline(cfg.ListenAddr) {
 		return saved + " It is in use from the next start.", nil
 	}
-	switch err := restartServer(cfg, DetectServiceScope()); {
+	switch err := restartServer(cfg, DetectServiceScope(), runPrivilegedQuiet); {
 	case errors.Is(err, errNotBack):
 		return "", fmt.Errorf("%s It is saved. %w", saved, err)
 	case err != nil:

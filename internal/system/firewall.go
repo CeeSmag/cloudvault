@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,7 +43,7 @@ var (
 	// so sudo must never ask (a variable so tests never run ufw).
 	runPrivilegedOutput = func(args ...string) (string, error) {
 		var stderr bytes.Buffer
-		cmd := detached(exec.Command("sudo", append([]string{"-n"}, args...)...))
+		cmd := detached(asRoot([]string{"-n"}, args))
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		return string(out), sudoError(err, stderr.Bytes())
@@ -70,6 +69,7 @@ type FirewallState struct {
 	Installed    bool // ufw
 	Enabled      bool
 	Allowed      []FirewallRule
+	Noted        bool   // these are not read, but what CloudVault has noted
 	OtherNetwork bool   // the rules are for networks this computer is not in now
 	Other        string // another firewall that is on, such as "firewalld"
 	ReadErr      error
@@ -82,8 +82,22 @@ func (st FirewallState) Blocked() bool {
 
 // Unknown reports whether only root can read what lets the port in or keeps it shut.
 func (st FirewallState) Unknown() bool {
-	return !st.Blocked() && (st.Other != "" || st.ReadErr != nil && len(st.Allowed) == 0)
+	return !st.Blocked() && (st.Other != "" || st.Noted || st.ReadErr != nil && len(st.Allowed) == 0)
 }
+
+// Ours is the firewall that CloudVault can change, "" when none is on or it is another one.
+func (st FirewallState) Ours() string {
+	switch {
+	case st.Enabled:
+		return "ufw"
+	case st.Other == "firewalld":
+		return st.Other
+	}
+	return ""
+}
+
+// Firewalld reports whether firewalld is the firewall to change, and not ufw.
+func (st FirewallState) Firewalld() bool { return st.Ours() == "firewalld" }
 
 // from is the network the rule is for.
 func (r FirewallRule) from() (netip.Prefix, error) {
@@ -129,125 +143,57 @@ func otherNetwork(rules []FirewallRule, subnets []string) bool {
 
 var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?:_(\S+))?(?: comment=(\S+))?$`)
 
-type firewallFileSig struct {
-	exists bool
-	size   int64
-	mtime  int64
-}
-
-func statFirewallFile(path string) firewallFileSig {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return firewallFileSig{}
-	}
-	return firewallFileSig{exists: true, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
-}
-
-var firewallCache struct {
-	mu      sync.Mutex
-	key     string
-	confSig firewallFileSig
-	ruleSig []firewallFileSig
-	state   FirewallState
-	at      time.Time
-}
-
+// firewallCacheTTL is how long a look at the firewall counts: the dashboard asks each second.
 const firewallCacheTTL = 5 * time.Second
 
+var firewallCache struct {
+	sync.Mutex
+	port  string
+	at    time.Time
+	state FirewallState
+}
+
 func invalidateFirewallCache() {
-	firewallCache.mu.Lock()
+	firewallCache.Lock()
+	defer firewallCache.Unlock()
 	firewallCache.at = time.Time{}
-	firewallCache.mu.Unlock()
 }
 
-func lookupCachedFirewall(cacheKey string, confSig firewallFileSig, ruleSigs []firewallFileSig) (FirewallState, bool) {
-	firewallCache.mu.Lock()
-	defer firewallCache.mu.Unlock()
-	if firewallCache.at.IsZero() || time.Since(firewallCache.at) >= firewallCacheTTL {
-		return FirewallState{}, false
-	}
-	if firewallCache.key != cacheKey || firewallCache.confSig != confSig || len(firewallCache.ruleSig) != len(ruleSigs) {
-		return FirewallState{}, false
-	}
-	for i := range ruleSigs {
-		if firewallCache.ruleSig[i] != ruleSigs[i] {
-			return FirewallState{}, false
-		}
-	}
-	st := firewallCache.state
-	if len(st.Allowed) > 0 {
-		st.Allowed = append([]FirewallRule(nil), st.Allowed...)
-	}
-	return st, true
-}
-
+// ReadFirewall reports what is known of port without asking for any rights.
 func ReadFirewall(port string) FirewallState {
-	cacheKey := port + "\x00" + UFWBinary + "\x00" + UFWConfPath + "\x00" + strings.Join(UFWRulesPaths, "\x00")
-	confSig := statFirewallFile(UFWConfPath)
-	ruleSigs := make([]firewallFileSig, len(UFWRulesPaths))
-	for i, p := range UFWRulesPaths {
-		ruleSigs[i] = statFirewallFile(p)
+	firewallCache.Lock()
+	defer firewallCache.Unlock()
+	if firewallCache.port != port || time.Since(firewallCache.at) >= firewallCacheTTL {
+		firewallCache.port, firewallCache.at, firewallCache.state = port, time.Now(), readFirewall(port)
 	}
-	if st, ok := lookupCachedFirewall(cacheKey, confSig, ruleSigs); ok {
-		return st
-	}
-
-	st := readFirewallFromDisk(port, confSig.exists)
-	firewallCache.mu.Lock()
-	firewallCache.key = cacheKey
-	firewallCache.confSig = confSig
-	firewallCache.ruleSig = ruleSigs
-	firewallCache.state = st
-	if len(st.Allowed) > 0 {
-		firewallCache.state.Allowed = append([]FirewallRule(nil), st.Allowed...)
-	}
-	firewallCache.at = time.Now()
-	firewallCache.mu.Unlock()
-	return st
+	return firewallCache.state
 }
 
-func readFirewallFromDisk(port string, confExists bool) FirewallState {
+var ufwEnabled = regexp.MustCompile(`(?mi)^\s*ENABLED=["']?yes\b`)
+
+func readFirewall(port string) FirewallState {
 	st := FirewallState{Other: otherFirewall()}
-	if _, err := exec.LookPath(UFWBinary); err != nil && !confExists {
-		return st
-	}
-	st.Installed = true
-	if data, err := os.ReadFile(UFWConfPath); err == nil {
-		st.Enabled = parseUFWEnabled(string(data))
-	} else {
-		st.ReadErr = err
+	conf, err := os.ReadFile(UFWConfPath)
+	if _, missing := exec.LookPath(UFWBinary); missing == nil || !errors.Is(err, os.ErrNotExist) {
+		st.Installed, st.Enabled, st.ReadErr = true, ufwEnabled.Match(conf), err
 	}
 	for _, p := range UFWRulesPaths {
-		rules, err := ParseUFWRules(p, port)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				st.ReadErr = err
-			}
-			continue
+		data, err := os.ReadFile(p)
+		if st.Enabled && err != nil && !errors.Is(err, os.ErrNotExist) { // those of one that is off keep nobody out
+			st.ReadErr = err
 		}
-		st.Allowed = append(st.Allowed, opening(rules, lanSubnets())...)
+		st.Allowed = append(st.Allowed, opening(parseUFWRules(string(data), port), lanSubnets())...)
 	}
-	st.OtherNetwork = st.Enabled && otherNetwork(st.Allowed, lanSubnets())
+	if st.Firewalld() || st.Enabled && st.ReadErr != nil && len(st.Allowed) == 0 {
+		st.Allowed = notedRules(port)
+		st.Noted = len(st.Allowed) > 0
+	}
+	st.OtherNetwork = st.Ours() != "" && otherNetwork(st.Allowed, lanSubnets())
 	return st
 }
 
-func parseUFWEnabled(conf string) bool {
-	enabled := false
-	for _, line := range strings.Split(conf, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ENABLED="); ok {
-			enabled = strings.EqualFold(strings.Trim(v, `"'`), "yes")
-		}
-	}
-	return enabled
-}
-
-// ParseUFWRules reads the rules for the TCP port, those that shut it as well, in the
+// parseUFWRules reads the rules for the TCP port, those that shut it as well, in the
 // order in which ufw goes by them.
-func ParseUFWRules(path, port string) ([]FirewallRule, error) {
-	data, err := os.ReadFile(path)
-	return parseUFWRules(string(data), port), err
-}
-
 func parseUFWRules(data, port string) (rules []FirewallRule) {
 	for line := range strings.Lines(data) {
 		m := ufwTuple.FindStringSubmatch(strings.TrimSpace(line))
@@ -323,48 +269,28 @@ func ListensOnNetwork(listenAddr string) bool {
 	return ip != nil && !ip.IsLoopback() || ip == nil && host != "localhost"
 }
 
-type UFWNumbered struct {
-	Num  int
-	To   string
-	From string
-	Line string
-}
-
-var ufwNumberedLine = regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s{2,}(?:ALLOW|LIMIT)(?: IN)?\s+(.+?)\s*(?:#.*)?$`)
-
-func ParseUFWNumbered(out string) []UFWNumbered {
-	var rules []UFWNumbered
-	for _, line := range strings.Split(out, "\n") {
-		m := ufwNumberedLine.FindStringSubmatch(strings.TrimRight(line, " "))
-		if m == nil || strings.HasPrefix(m[3], "OUT ") || strings.HasPrefix(m[3], "FWD ") {
-			continue
-		}
-		n, _ := strconv.Atoi(m[1])
-		rules = append(rules, UFWNumbered{Num: n, To: strings.TrimSpace(m[2]), From: strings.TrimSpace(m[3]), Line: strings.TrimSpace(line)})
-	}
-	return rules
-}
-
-// ToForPort reports whether the "To" column of a ufw rule includes the TCP port:
-// "8080/tcp", "8000:9000/tcp on eth0", or "Anywhere", which is every port.
-func ToForPort(to, port string) bool {
-	spec, _, _ := strings.Cut(to, " on ")
-	spec = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec), "(v6)"))
-	if f := strings.Fields(spec); len(f) > 0 {
-		spec = f[len(f)-1]
-	}
-	ports, proto, hasProto := strings.Cut(spec, "/")
-	if hasProto && proto != "tcp" {
-		return false
-	}
-	return ports == "Anywhere" || PortListIncludes(ports, port)
-}
-
 var ErrNoLAN = errors.New("this computer is in no home network (WiFi or cable)")
 
 func validPortNumber(port string) bool {
 	p, err := strconv.Atoi(port)
 	return err == nil && p >= 1 && p <= 65535
+}
+
+// firewallRules reads what the firewall says of port: ufw as root, as often nobody else
+// may, and of firewalld what is noted.
+func firewallRules(port string) ([]FirewallRule, error) {
+	if ReadFirewall(port).Firewalld() {
+		return notedRules(port), nil
+	}
+	paths := slices.DeleteFunc(slices.Clone(UFWRulesPaths), func(p string) bool { // cat fails for one that is missing
+		_, err := os.Stat(p)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	data, err := runPrivilegedOutput(append([]string{"cat"}, paths...)...)
+	if err != nil {
+		return nil, fmt.Errorf("reading the rules of ufw: %w", err)
+	}
+	return parseUFWRules(data, port), nil
 }
 
 // FirewallAllowPort opens the port for the networks at home, but for one that a rule before
@@ -377,97 +303,65 @@ func FirewallAllowPort(port string) (allowed []string, err error) {
 	if len(subnets) == 0 {
 		return nil, ErrNoLAN
 	}
-	data, _ := runPrivilegedOutput("cat", UFWRulesPaths[0]) // on many systems only root may read it
-	rules := parseUFWRules(data, port)
+	if fw := ReadFirewall(port); fw.Ours() == "" && fw.Other != "" {
+		return nil, fmt.Errorf("%s is on, and CloudVault cannot change it: if a phone at home cannot connect, open port %s there", fw.Other, port)
+	}
+	defer invalidateFirewallCache()
+	rules, err := firewallRules(port)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range subnets {
 		opens := func(r FirewallRule) bool { return r.Source == s }
 		if !slices.ContainsFunc(opening(append(rules, FirewallRule{Source: s}), subnets), opens) {
 			continue
 		}
-		if _, err := runPrivilegedOutput(UFWBinary, "allow", "from", s, "to", "any", "port", port, "proto", "tcp", "comment", FirewallRuleComment); err != nil {
-			return nil, fmt.Errorf("the firewall did not open for %s: %w", s, err)
+		if err := changeFirewall(port, s, true, runQuiet); err != nil {
+			return nil, err
 		}
 		allowed = append(allowed, s)
 	}
-	invalidateFirewallCache()
 	if len(allowed) == 0 {
 		return nil, fmt.Errorf("a rule that CloudVault did not make shuts port %s. Remove that first with sudo ufw", port)
 	}
 	return allowed, nil
 }
 
-// FirewallBlockPort removes CloudVault's own rules for the port. It fails when a rule
-// that somebody else made still opens it, and names that.
-func FirewallBlockPort(port string) ([]string, error) {
+// FirewallBlockPort takes back CloudVault's own rules for the port, and all that are noted,
+// also of a port from before, with run. It fails when a rule that somebody else made still
+// opens it, and names that.
+func FirewallBlockPort(port string, run func(...string) error) (removed []string, err error) {
 	if !validPortNumber(port) {
 		return nil, fmt.Errorf("invalid port number %q", port)
 	}
-	out, err := runPrivilegedOutput(UFWBinary, "status", "numbered")
-	if err != nil {
-		return nil, fmt.Errorf("the firewall did not say what is open: %w", err)
-	}
-	var match []UFWNumbered
-	var others []string
-	for _, r := range ParseUFWNumbered(out) {
-		// Only remove rules tagged with CloudVault's comment so unrelated admin/range rules stay untouched.
-		switch {
-		case !ToForPort(r.To, port):
-		case strings.Contains(r.Line, FirewallRuleComment):
-			match = append(match, r)
-		default:
-			_, rule, _ := strings.Cut(r.Line, "]") // the numbers change with every removal
-			others = append(others, strings.Join(strings.Fields(rule), " "))
+	defer invalidateFirewallCache()
+	for key := range readOpened() {
+		noted, subnet, _ := strings.Cut(key, " ")
+		if err := changeFirewall(noted, subnet, false, run); err != nil {
+			return removed, err
 		}
+		removed = append(removed, subnet)
 	}
-	sort.Slice(match, func(i, j int) bool { return match[i].Num > match[j].Num })
-	var removed []string
-	for _, r := range match {
-		if _, err := runPrivilegedOutput(UFWBinary, "--force", "delete", strconv.Itoa(r.Num)); err != nil {
-			invalidateFirewallCache()
-			return removed, fmt.Errorf("the firewall did not close: %w", err)
-		}
-		removed = append(removed, r.Line)
-	}
-	invalidateFirewallCache()
-	if len(others) > 0 {
-		return removed, fmt.Errorf("port %s is still open: CloudVault did not make this rule and leaves it: %s. Remove it yourself with sudo ufw", port, strings.Join(others, "; "))
-	}
-	return removed, nil
-}
-
-func FirewallSummary(st FirewallState, port string) string {
-	switch {
-	case !st.Installed:
-		return fmt.Sprintf("no ufw firewall on this PC: port %s is not blocked", port)
-	case !st.Enabled:
-		return fmt.Sprintf("ufw is installed but turned off: port %s is not blocked", port)
-	case len(st.Allowed) == 0:
-		return fmt.Sprintf("port %s BLOCKED: other devices cannot connect", port)
-	}
-	var from []string
-	anywhere := false
-	for _, r := range st.Allowed {
-		if r.Anywhere() {
-			anywhere = true
-		}
-		src := r.Source
-		if r.Anywhere() {
-			src = "anywhere"
-		}
-		found := false
-		for _, f := range from {
-			if f == src {
-				found = true
-				break
+	rules, err := firewallRules(port)
+	for _, r := range rules {
+		if r.Own() && !r.Deny {
+			if err := changeFirewall(port, r.Source, false, run); err != nil {
+				return removed, err
 			}
-		}
-		if !found {
-			from = append(from, src)
+			removed = append(removed, r.Source)
 		}
 	}
-	s := fmt.Sprintf("port %s ALLOWED from %s", port, strings.Join(from, ", "))
-	if anywhere {
-		s += "\n                   ⚠ \"anywhere\" includes any network this PC joins (e.g. public Wi-Fi)"
+	if err == nil {
+		rules, err = firewallRules(port) // what is there now
 	}
-	return s
+	var left []string
+	for _, r := range rules {
+		if !r.Deny {
+			left = append(left, strings.TrimSpace(r.Source+" "+r.Card+" "+r.Comment))
+		}
+	}
+	if err == nil && len(left) > 0 {
+		err = fmt.Errorf("port %s is still open for %s: CloudVault did not make these rules and leaves them. Remove them yourself with sudo ufw", port, strings.Join(left, "; "))
+	}
+	return removed, err
 }

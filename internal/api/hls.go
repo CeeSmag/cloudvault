@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"cloudvault/internal/auth"
 	"cloudvault/internal/diag"
@@ -43,7 +44,7 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 			writeVideoNoRoom(w, r, relPath)
 			return
 		}
-		ServerError(w, r, "Could not initialize video stream session", err)
+		ServerError(w, r, videoTrouble("Could not initialize video stream session", err), err)
 		return
 	}
 
@@ -79,7 +80,7 @@ func (s *Server) handleHLSSegment(w http.ResponseWriter, r *http.Request) {
 			writeVideoNoRoom(w, r, relPath)
 			return
 		}
-		ServerError(w, r, "Failed to generate video segment", err)
+		ServerError(w, r, videoTrouble("Failed to generate video segment", err), err)
 		return
 	}
 
@@ -147,6 +148,17 @@ func (s *Server) handleVideoSubtitles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(out) // best effort response write
+}
+
+// videoTrouble is msg, or what the user can understand and change.
+func videoTrouble(msg string, err error) string {
+	if errors.Is(err, media.ErrNoEncoder) {
+		return "This server cannot convert videos: its ffmpeg has no H.264 encoder"
+	}
+	if format, ok := errors.AsType[media.NoDecoder](err); ok {
+		return "This server's ffmpeg cannot read this kind of video: it needs an ffmpeg with " + strings.ToUpper(string(format))
+	}
+	return msg
 }
 
 func writeVideoNoRoom(w http.ResponseWriter, r *http.Request, relPath string) {

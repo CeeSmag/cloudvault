@@ -1,6 +1,7 @@
 package system
 
 import (
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/rows"
@@ -35,9 +37,20 @@ func noUnit(t *testing.T) {
 	t.Cleanup(remove)
 }
 
+// noCommand is a computer without the command cloudvault. It returns where that would be.
+func noCommand(t *testing.T) string {
+	t.Helper()
+	link := filepath.Join(testHome, ".local", "bin", "cloudvault")
+	remove := func() { _, _ = os.Remove(link), os.Remove(systemCommandLink) }
+	remove()
+	t.Cleanup(remove)
+	return link
+}
+
 func TestStartInstallsAMissingService(t *testing.T) {
 	savedConfig(t)
 	noUnit(t)
+	link, out := noCommand(t), taskOutput(t)
 	sys := installFakeSystem(t)
 	runningWhenStarted(t, sys)
 
@@ -52,11 +65,147 @@ func TestStartInstallsAMissingService(t *testing.T) {
 	if sys.ran("enable") {
 		t.Fatalf("nobody asked for the start at boot: %v", sys.cmds)
 	}
+	if to, err := os.Readlink(link); err != nil || to != InstalledBinaryPath() || !strings.Contains(out.String(), "Configuring systemd service") {
+		t.Fatalf("the command cloudvault leads to %q %v; the user has read %q", to, err, out)
+	}
+	if entry, err := os.ReadFile(filepath.Join(config.DesktopDir(false), "cloudvault.desktop")); err != nil || !strings.Contains(string(entry), link) {
+		t.Fatalf("the menu of the desktop: %s %v", entry, err)
+	}
 
 	sys.cmds = nil
 	msg, err = (Service{}).Start(t.Context())
 	if err != nil || strings.Contains(msg, rows.Boot) || sys.ran("install") {
 		t.Fatalf("the second start installs nothing: %q %v %v", msg, err, sys.cmds)
+	}
+}
+
+// Start at boot may come before the first start. Whoever installs the service adds the command
+// and the menu entry with it: the download may be deleted then.
+func TestStartAtBootAddsTheCommand(t *testing.T) {
+	savedConfig(t)
+	noUnit(t)
+	link := noCommand(t)
+	installFakeSystem(t)
+	if _, err := (Service{}).SetBoot(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(link); err != nil || to != InstalledBinaryPath() || !fileExists(filepath.Join(config.DesktopDir(false), "cloudvault.desktop")) {
+		t.Errorf("there is no way back in: the command leads to %q %v", to, err)
+	}
+}
+
+// The command that is there already stays, whatever it is.
+func TestStartLeavesACommandThatIsThere(t *testing.T) {
+	savedConfig(t)
+	noUnit(t)
+	link := noCommand(t)
+	writeExe(t, link, "made by hand", time.Now())
+	runningWhenStarted(t, installFakeSystem(t))
+	if msg, err := (Service{}).Start(t.Context()); err != nil || strings.Contains(msg, "Note: ") {
+		t.Fatalf("%q %v", msg, err)
+	}
+	if data, err := os.ReadFile(link); err != nil || string(data) != "made by hand" {
+		t.Fatalf("%s %v", data, err)
+	}
+}
+
+// Nothing is installed for a server that could not start.
+func TestStartWithoutAPasswordInstallsNothing(t *testing.T) {
+	savedConfig(t)
+	noUnit(t)
+	sys := installFakeSystem(t)
+	if err := config.Update(func(c *config.Config) { c.MasterPassword = "" }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Service{}).Start(t.Context()); err == nil || !strings.Contains(err.Error(), rows.Password) || len(sys.cmds) > 0 {
+		t.Fatalf("%v, commands %v", err, sys.cmds)
+	}
+}
+
+// Nothing is installed for a port that another program has. One that belongs to CloudVault is
+// no reason, also when its server takes its time to answer.
+func TestStartWithATakenPort(t *testing.T) {
+	savedConfig(t)
+	noUnit(t)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := config.Update(func(c *config.Config) { c.ListenAddr = other.Addr().String() }); err != nil {
+		t.Fatal(err)
+	}
+	sys := installFakeSystem(t)
+	runningWhenStarted(t, sys)
+	prevAddr := runningListenAddr
+	t.Cleanup(func() { runningListenAddr = prevAddr })
+	runningListenAddr = func() string { return "" } // it would wait for the answer
+	port := ListenPort(other.Addr().String())
+	if _, err := (Service{}).Start(t.Context()); err == nil || !strings.Contains(err.Error(), "another program has port "+port) || !strings.Contains(err.Error(), rows.Listen) || len(sys.cmds) > 0 || fileExists(serviceUnitPath) {
+		t.Fatalf("%v, commands %v", err, sys.cmds)
+	}
+	prevPIDs := serverPIDs
+	t.Cleanup(func() { serverPIDs = prevPIDs })
+	serverPIDs = func() []int { return []int{4242} }
+	if _, err := (Service{}).Start(t.Context()); err != nil {
+		t.Errorf("a server of our own that does not answer: %v", err)
+	}
+}
+
+// The same for the two other ways to a service.
+func TestNoWayInstallsForATakenPort(t *testing.T) {
+	for name, install := range map[string]func() error{
+		"service install":        func() error { return InstallService(loadConfig(), io.Discard) },
+		"service install --user": func() error { return InstallUserService(loadConfig(), io.Discard) },
+		"start with the PC":      func() error { _, err := (Service{}).SetBoot(t.Context(), true); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			savedConfig(t)
+			noUnit(t)
+			_ = os.Remove(UserServiceUnitPath())
+			other, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			if err := config.Update(func(c *config.Config) { c.ListenAddr = other.Addr().String() }); err != nil {
+				t.Fatal(err)
+			}
+			sys := installFakeSystem(t)
+			prevAddr := runningListenAddr
+			t.Cleanup(func() { runningListenAddr = prevAddr })
+			runningListenAddr = func() string { return "" } // it would wait for the answer
+			if err := install(); err == nil || !strings.Contains(err.Error(), "another program has port") || len(sys.cmds) > 0 || fileExists(UserServiceUnitPath()) {
+				t.Errorf("%v, commands %v", err, sys.cmds)
+			}
+		})
+	}
+}
+
+// The service file of an older version cannot be run where SELinux watches (Fedora). Start has
+// the rights to renew it; opening the dashboard asks for no password because of that.
+func TestStartRenewsAServiceFileWithoutEnv(t *testing.T) {
+	cfg := savedConfig(t)
+	noUnit(t)
+	sys := installFakeSystem(t)
+	runningWhenStarted(t, sys)
+	if _, err := (Service{}).Start(t.Context()); err != nil { // installs it
+		t.Fatal(err)
+	}
+	now, err := os.ReadFile(serviceUnitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(serviceUnitPath, []byte(strings.ReplaceAll(string(now), "ExecStart="+viaEnv, "ExecStart=")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sys.cmds = nil
+	if LaunchChecks(cfg, io.Discard); len(sys.cmds) > 0 {
+		t.Errorf("opening the dashboard ran %v", sys.cmds)
+	}
+	msg, err := (Service{}).Start(t.Context())
+	if data, rerr := os.ReadFile(serviceUnitPath); err != nil || rerr != nil || string(data) != string(now) || strings.Contains(msg, rows.Boot) {
+		t.Errorf("%q %v, and the file is\n%s", msg, err, data)
 	}
 }
 
@@ -93,7 +242,7 @@ func TestStartUsesTheUserService(t *testing.T) {
 
 func TestInstallServiceWaitsForThePassword(t *testing.T) {
 	cfg := freshConfig(t)
-	cfg.MasterPassword = ""
+	cfg.MasterPassword, cfg.ListenAddr = "", "127.0.0.1:1"
 	noUnit(t)
 	sys := installFakeSystem(t)
 	var out strings.Builder
@@ -144,19 +293,19 @@ func TestMissingDisk_DashboardAndStart(t *testing.T) {
 	noUnit(t)
 	sys := installFakeSystem(t)
 	st := ReadServiceState(t.Context(), cfg)
-	step := ReadSetup(cfg, st, RemoteStatus{}).Storage
+	step := ReadSetup(cfg, st, RemoteStatus{}, false).Storage
 	if !step.IsWrong() || step.Detail != "No folder" {
 		t.Fatalf("row [2] = %+v", step)
 	}
 	st.Unit.Active = true // systemd is trying
-	if server := ReadSetup(cfg, st, RemoteStatus{}).Server; !server.IsWrong() || server.Detail != "No folder" {
+	if server := ReadSetup(cfg, st, RemoteStatus{}, false).Server; !server.IsWrong() || server.Detail != "No folder" {
 		t.Fatalf("row [3] = %+v", server)
 	}
 	if st.NeedsSudo[ActStart] {
 		t.Fatal("no password for a start that cannot work")
 	}
 	_, err := (Service{}).Start(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "Connect its disk") || !strings.Contains(err.Error(), rows.Folder) || !strings.Contains(err.Error(), "not lost") {
+	if err == nil || !strings.Contains(err.Error(), "Connect its disk") || !strings.Contains(err.Error(), "restart this computer if it is connected") || !strings.Contains(err.Error(), rows.Folder) || !strings.Contains(err.Error(), "not lost") {
 		t.Fatalf("Start = %v", err)
 	}
 	if sys.ran("systemctl start") {
@@ -230,6 +379,7 @@ func TestFirewallSaysOnlyWhatIsKnown(t *testing.T) {
 		"a new router":               {conf: conf, rules: old, state: StepWrong, detail: "Other network"},
 		"a new router, both rules":   {conf: conf, rules: old + home, state: StepDone, detail: "Open"},
 		"no network today":           {conf: conf, rules: old, lan: []string{}, state: StepDone, detail: "Open"},
+		"off, rules nobody may read": {conf: "ENABLED=no\n", rules: home, unreadable: true, state: StepDone, detail: "Open"},
 		"rules nobody may read":      {conf: conf, rules: home, unreadable: true, state: StepUnknown, detail: "Not checked"},
 	}
 	for name, tc := range tests {
@@ -265,57 +415,76 @@ func TestFirewallSaysOnlyWhatIsKnown(t *testing.T) {
 			}
 			invalidateFirewallCache()
 			setup := ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080", LAN: []string{"http://192.0.2.10:8080"},
-				Unit: ServiceStatus{Active: true, Enabled: true}, Firewall: ReadFirewall("8080")}, RemoteStatus{})
+				Unit: ServiceStatus{Active: true, Enabled: true}, Firewall: ReadFirewall("8080")}, RemoteStatus{}, false)
 			if setup.Network.State != tc.state || setup.Network.Detail != tc.detail {
 				t.Fatalf("row [5] = %+v, want %v %q", setup.Network, tc.state, tc.detail)
-			}
-			want := map[StepState][2]int{StepDone: {6, 6}, StepWrong: {5, 6}, StepUnknown: {5, 5}}[tc.state]
-			if ok, total := setup.Ready(); ok != want[0] || total != want[1] {
-				t.Fatalf("%d/%d ready, want %d/%d", ok, total, want[0], want[1])
 			}
 		})
 	}
 }
 
+// rulesFile makes the file with the rules of ufw be there. What is in it, only root can say.
+func rulesFile(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // for the note of what was opened
+	folder := filepath.Dir(UFWRulesPaths[0])
+	t.Cleanup(func() { _ = os.RemoveAll(folder) })
+	if err := errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(UFWRulesPaths[0], nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ufwRules is a ufw that is on and has rules; root may read and change it. It returns what
+// was changed.
+func ufwRules(t *testing.T, rules ...string) (changes *[]string) {
+	t.Helper()
+	prev, prevBlock := runPrivilegedOutput, firewallBlock
+	t.Cleanup(func() { runPrivilegedOutput, firewallBlock = prev, prevBlock })
+	firewallBlock, changes = FirewallBlockPort, &[]string{}
+	rulesFile(t)
+	runPrivilegedOutput = func(args ...string) (string, error) {
+		switch {
+		case args[0] == "cat":
+			return "### tuple ### " + strings.Join(rules, "\n### tuple ### ") + "\n", nil
+		case args[1] == "delete":
+			rules = slices.DeleteFunc(rules, func(r string) bool {
+				return strings.HasPrefix(r, "allow tcp "+args[8]+" ") && strings.HasSuffix(r, " "+args[4]+" in comment="+ownComment)
+			})
+		}
+		*changes = append(*changes, strings.Join(args, " "))
+		return "", nil
+	}
+	return changes
+}
+
+var ownComment = hex.EncodeToString([]byte(FirewallRuleComment))
+
 func TestBlockPortSaysWhatStillOpensIt(t *testing.T) {
-	const own = "[ 1] 8080/tcp                   ALLOW IN    192.0.2.0/24               # cloudvault\n"
+	const own = "allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in comment=636c6f75647661756c74"
 	tests := map[string]struct {
-		others string
+		others []string
 		named  string // "" when the port is closed
 	}{
-		"only our rule":              {others: "[ 1] 22/tcp                     ALLOW IN    Anywhere\n[ 2] 8080/udp                   ALLOW IN    Anywhere\n"},
-		"a rule made by hand":        {others: "[ 1] 8080/tcp                   ALLOW IN    Anywhere                   # my rule\n", named: "my rule"},
-		"a range":                    {others: "[ 1] 8000:9000/tcp              ALLOW IN    192.0.2.7\n", named: "8000:9000/tcp"},
-		"a limit":                    {others: "[ 1] 8080/tcp                   LIMIT IN    Anywhere\n", named: "LIMIT IN"},
-		"every port for one address": {others: "[ 1] Anywhere                   ALLOW IN    192.0.2.7\n", named: "192.0.2.7"},
-		"on one network card":        {others: "[ 1] 8080/tcp on eth0           ALLOW IN    Anywhere\n", named: "on eth0"},
-		"outgoing":                   {others: "[ 1] 8080/tcp                   ALLOW OUT   Anywhere (out)\n"},
+		"only our rule":              {others: []string{"allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in", "allow udp 8080 0.0.0.0/0 any 0.0.0.0/0 in"}},
+		"a rule made by hand":        {others: []string{"allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in comment=" + hex.EncodeToString([]byte("my rule"))}, named: "my rule"},
+		"a range":                    {others: []string{"allow tcp 8000:9000 0.0.0.0/0 any 192.0.2.7 in"}, named: "192.0.2.7"},
+		"a limit":                    {others: []string{"limit tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in"}, named: "0.0.0.0/0"},
+		"every port for one address": {others: []string{"allow any any 0.0.0.0/0 any 192.0.2.7 in"}, named: "192.0.2.7"},
+		"on one network card":        {others: []string{"allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in_eth0"}, named: "eth0"},
+		"on a card, for IPv6":        {others: []string{"allow tcp 8080 ::/0 any ::/0 in_eth0"}, named: "::/0 eth0"},
+		"outgoing":                   {others: []string{"allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 out"}},
+		"a rule that shuts it":       {others: []string{"deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			savedConfig(t)
-			prev, prevBlock := runPrivilegedOutput, firewallBlock
-			t.Cleanup(func() { runPrivilegedOutput, firewallBlock = prev, prevBlock })
-			firewallBlock = FirewallBlockPort
-			deleted := 0
-			runPrivilegedOutput = func(args ...string) (string, error) {
-				if args[1] == "status" && deleted == 0 {
-					return own + strings.ReplaceAll(strings.ReplaceAll(tc.others, "[ 2]", "[ 3]"), "[ 1]", "[ 2]"), nil
-				}
-				if args[1] == "status" {
-					return tc.others, nil
-				}
-				if deleted++; args[len(args)-1] != "1" {
-					t.Errorf("somebody else's rule was removed: %v", args)
-				}
-				return "", nil
-			}
+			changes := ufwRules(t, append([]string{own}, tc.others...)...)
 			if err := config.Update(func(c *config.Config) { c.ListenAddr = "0.0.0.0:8080" }); err != nil {
 				t.Fatal(err)
 			}
 			msg, err := (Service{}).BlockPort(t.Context())
-			if deleted != 1 {
-				t.Fatalf("%d rules removed, want ours", deleted)
+			if want := []string{UFWBinary + " delete allow from 192.0.2.0/24 to any port 8080 proto tcp comment cloudvault"}; !slices.Equal(*changes, want) {
+				t.Fatalf("changed %q, want only our own rule gone", *changes)
 			}
 			if tc.named == "" {
 				if err != nil || !strings.Contains(msg, "is closed") {
@@ -406,7 +575,7 @@ func networkStepFor(t *testing.T, rules string) (Step, FirewallState) {
 	}
 	invalidateFirewallCache()
 	fw := ReadFirewall("8080")
-	return ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080", Firewall: fw}, RemoteStatus{}).Network, fw
+	return ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080", LAN: []string{"http://192.0.2.10:8080"}, Firewall: fw}, RemoteStatus{}, false).Network, fw
 }
 
 // `ufw allow in on tailscale0`, the rule that Tailscale's own guide gives: nobody
@@ -423,19 +592,6 @@ func TestFirewallDenyBeforeAllowIsShut(t *testing.T) {
 	step, _ := networkStepFor(t, "### tuple ### deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n")
 	if step.State == StepDone {
 		t.Errorf("row [5] says %q for a port that is shut", step.Detail)
-	}
-}
-
-// `ufw allow in on eth0 to any port 8080 proto tcp` makes two rules; the one for
-// IPv6 is left when the other was removed by hand.
-func TestBlockPortSeesTheIPv6RuleOfACard(t *testing.T) {
-	savedConfig(t)
-	prev := runPrivilegedOutput
-	t.Cleanup(func() { runPrivilegedOutput = prev })
-	line := "[ 1] 8080/tcp (v6) on eth0      ALLOW IN    Anywhere (v6)             \n"
-	runPrivilegedOutput = func(...string) (string, error) { return line, nil }
-	if _, err := FirewallBlockPort("8080"); err == nil {
-		t.Errorf("said to be blocked, with this rule in place: %s", line)
 	}
 }
 
@@ -562,6 +718,7 @@ func TestADenyShutsOnlyItsOwnNetwork(t *testing.T) {
 func TestAllowPortDoesNotAddARuleBehindADeny(t *testing.T) {
 	const denyWifi = "### tuple ### deny tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n"
 	const denyAll = "### tuple ### deny any any 0.0.0.0/0 any 0.0.0.0/0 in\n"
+	rulesFile(t)
 	prevLAN, prevRun := lanSubnets, runPrivilegedOutput
 	t.Cleanup(func() { lanSubnets, runPrivilegedOutput = prevLAN, prevRun })
 	for name, tt := range map[string]struct {

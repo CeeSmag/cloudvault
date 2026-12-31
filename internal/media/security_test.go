@@ -9,7 +9,7 @@ import (
 )
 
 func TestSecurity_FFmpegArgsRestrictProtocolWhitelist(t *testing.T) {
-	streamArgs := BuildStreamArgs("/tmp/v.mkv", "0", "720p", false)
+	streamArgs := BuildStreamArgs("/tmp/v.mkv", "0", "720p", "libx264")
 	if !hasProtocolWhitelistFile(streamArgs) {
 		t.Fatalf("BuildStreamArgs missing -protocol_whitelist file: %v", streamArgs)
 	}

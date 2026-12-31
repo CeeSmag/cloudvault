@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"io"
+
+	"github.com/CeeSmag/dashygotui/logs"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/auth"
@@ -12,8 +15,9 @@ import (
 	"cloudvault/internal/tailscale"
 )
 
-// newDashboardDeps wires the terminal dashboard to the live system adapters.
-func newDashboardDeps() dashboard.Deps {
+// newDashboardDeps wires the terminal dashboard to the live system adapters. fresh says that
+// CloudVault was not set up yet when the program was started.
+func newDashboardDeps(fresh bool) dashboard.Deps {
 	system.DebugLog = func(format string, args ...any) {
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("SYSTEM", format, args...)
@@ -24,6 +28,7 @@ func newDashboardDeps() dashboard.Deps {
 			diag.LogDebug("IPC", format, args...)
 		}
 	}))
+	system.TaskOutput = func(ctx context.Context) io.Writer { return logs.TaskOutput(ctx) }
 	var sampler system.Sampler
 	center := diag.Center{API: apiClient}
 	settings := system.Settings{
@@ -47,17 +52,16 @@ func newDashboardDeps() dashboard.Deps {
 			ts := tailscale.ReadWith(ctx, cfg, apiClient)
 			cfg.TailscaleEnabled = ts.Enabled
 			remote := system.RemoteStatus{
-				Err:           ts.Err,
-				StalePassword: ts.StalePassword,
-				LoginPending:  ts.Service.LoginActive || ts.Service.AuthURL != "",
-				Connected:     ts.LoggedIn || ts.Mesh.Connected,
-				ServeActive:   ts.Mesh.ServeActive,
+				Err:          ts.Err,
+				LoginPending: ts.Service.LoginActive || ts.Service.AuthURL != "",
+				Connected:    ts.LoggedIn || ts.Mesh.Connected,
+				ServeActive:  ts.Mesh.ServeActive,
 			}
 			return dashboard.Snapshot{
 				Host:      sampler.Sample(),
 				Service:   svc,
 				Settings:  settings.ReadSettings(cfg),
-				Setup:     system.ReadSetup(cfg, svc, remote),
+				Setup:     system.ReadSetup(cfg, svc, remote, fresh),
 				Tailscale: ts,
 				Diag:      center.Read(ctx, cfg),
 			}, nil

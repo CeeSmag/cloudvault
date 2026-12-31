@@ -35,6 +35,12 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	if s.mgr != nil && s.mgr.ctx != nil {
 		parentCtx = s.mgr.ctx
 	}
+	dev := s.hwDevice
+	if dev.Encoder == "cpu" {
+		if dev.Encoder, err = CPUEncoder(); err != nil {
+			return err
+		}
+	}
 	releaseSlot, err := AcquireTranscodeSlot(parentCtx)
 	if err != nil {
 		return err
@@ -43,7 +49,7 @@ func (s *hlsSession) startFFmpegLocked(startSeg int, clientIP string) error {
 	startTime := float64(startSeg) * hlsSegmentSeconds
 	batchDuration := float64(hlsBatchSegments) * hlsSegmentSeconds
 	ctx, cancel := context.WithCancel(parentCtx)
-	args := buildHLSFFmpegArgs(s.fullPath, s.cacheDir, s.quality, s.hwDevice, startSeg, startTime, batchDuration)
+	args := buildHLSFFmpegArgs(s.fullPath, s.cacheDir, s.quality, dev, startSeg, startTime, batchDuration)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	stderrBuf := NewCappedBuffer(16 << 10)
@@ -218,10 +224,7 @@ func hlsEncoderArgs(encoder, scaleExpr, maxRate, bufSize, crf string) []string {
 			"-maxrate", maxRate, "-bufsize", bufSize,
 		}
 	default:
-		return []string{
-			"-vf", scaleExpr,
-			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
-			"-crf", crf, "-maxrate", maxRate, "-bufsize", bufSize, "-sc_threshold", "0",
-		}
+		return append([]string{"-vf", scaleExpr}, cpuEncoderArgs(encoder, maxRate, crf, "250",
+			"-preset", "ultrafast", "-crf", crf, "-maxrate", maxRate, "-bufsize", bufSize, "-sc_threshold", "0")...)
 	}
 }

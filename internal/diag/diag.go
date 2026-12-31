@@ -263,6 +263,15 @@ func BuildVideoTranscodingCheck(hwAccel string) DoctorCheckItem {
 	available := media.DetectAvailableDevices()
 	res := media.ResolveDevice(hwAccel, available)
 
+	if _, err := media.CPUEncoder(); err != nil && res.Device.ID == "cpu" {
+		return DoctorCheckItem{
+			Name:    "Video Transcoding",
+			Status:  "WARN",
+			Details: "Unavailable (ffmpeg has no H.264 encoder)",
+			Error:   "Install OpenH264 or an ffmpeg with libx264 to convert the videos that browsers cannot play",
+		}
+	}
+
 	names := make([]string, 0, len(available))
 	for _, d := range available {
 		names = append(names, d.Name)

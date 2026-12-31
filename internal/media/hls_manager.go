@@ -181,8 +181,8 @@ func (m *HLSManager) PreparePlaylist(
 		startErr = sess.startFFmpegLocked(0, clientIP)
 	}
 	sess.mu.Unlock()
-	if errors.Is(startErr, ErrCacheNoRoom) {
-		return "", ErrCacheNoRoom
+	if errors.Is(startErr, ErrCacheNoRoom) || errors.Is(startErr, ErrNoEncoder) {
+		return "", startErr
 	}
 
 	return RenderHLSPlaylist(relPath, quality, meta.Duration), nil

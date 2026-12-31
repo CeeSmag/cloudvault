@@ -128,11 +128,12 @@ func TestClassifyDualAMD_APUAndDiscrete(t *testing.T) {
 
 func TestDeviceDetectorCachesResult(t *testing.T) {
 	t.Parallel()
-	probes := 0
+	probes, bin := 0, t.TempDir()
+	installFakeTool(t, bin, "ffmpeg", "echo libx264")
 	d := &DeviceDetector{
 		drmSysRoot: t.TempDir(),
 		driDevRoot: t.TempDir(),
-		lookPath:   func(string) (string, error) { return "/usr/bin/ffmpeg", nil },
+		lookPath:   func(string) (string, error) { return filepath.Join(bin, "ffmpeg"), nil },
 		probeFn: func(_, encoder, _ string) bool {
 			probes++
 			return encoder == "nvenc"
@@ -234,7 +235,7 @@ func TestMP4FastStartAndFFProbeParsing(t *testing.T) {
 		t.Fatalf("parsed meta = %+v", meta)
 	}
 
-	args := BuildStreamArgs("/tmp/v.mkv", "12.5", "720p", false)
+	args := BuildStreamArgs("/tmp/v.mkv", "12.5", "720p", "libx264")
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "-ss 12.50") || !strings.Contains(joined, "scale=-2:min(720\\,ih)") {
 		t.Fatalf("unexpected stream args: %s", joined)

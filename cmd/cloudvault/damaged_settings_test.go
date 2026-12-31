@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +45,7 @@ func TestDamagedSettings_TheProgramDoesNotBegin(t *testing.T) {
 func TestDamagedSettings_AreSaidEverywhere(t *testing.T) {
 	diskCloud(t)
 	damageSettings(t)
-	if _, err := newDashboardDeps().Read(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot be used") {
+	if _, err := newDashboardDeps(false).Read(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot be used") {
 		t.Errorf("the dashboard reads: %v", err)
 	}
 	if err := cli.DefaultDeps().CheckConfig(); err == nil || !strings.Contains(err.Error(), "cannot be used") {
@@ -63,7 +61,7 @@ func TestDamagedSettings_AreNoNewMachine(t *testing.T) {
 	addFile(t, filepath.Join(cfg.StorageDir, "photo.jpg"))
 	slip := damageSettings(t)
 
-	if err := ensureMasterPassword(config.DefaultConfig(), bufio.NewReader(strings.NewReader("test-password\ntest-password\n")), io.Discard); err == nil {
+	if _, err := (system.Settings{}).SetPassword(t.Context(), "test-password"); err == nil {
 		t.Error("the first setup saved its password")
 	}
 	if left, err := os.ReadFile(config.ConfigFilePath()); err != nil || string(left) != slip {
@@ -87,11 +85,10 @@ func TestMissingSettings_AreANewMachineOnlyAfterAReset(t *testing.T) {
 	if err := system.RemoveSettingsFiles(); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := config.Load()
-	if err != nil {
+	if fresh, err := config.Load(); err != nil || !system.NotSetUp(*fresh) {
 		t.Fatalf("nobody can begin anew: %v", err)
 	}
-	if err := ensureMasterPassword(fresh, bufio.NewReader(strings.NewReader("test-password\ntest-password\n")), io.Discard); err != nil {
+	if _, err := (system.Settings{}).SetPassword(t.Context(), "test-password"); err != nil {
 		t.Errorf("the first setup: %v", err)
 	}
 }

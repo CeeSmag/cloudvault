@@ -57,6 +57,8 @@ Inspect or control the embedded Tailscale (tsnet) mesh node.
 Inspect or modify CloudVault configuration. Sensitive fields (master password hash and
 Tailscale auth key) are always redacted by
 .BR show .
+.B set master_password \-
+reads the password from standard input, for scripts.
 .TP
 .B service install [\-\-user | \-\-system] | uninstall | boot <on|off> | unit [\-\-user | \-\-system]
 Install, inspect, enable/disable at boot, or remove the systemd service unit.
@@ -88,10 +90,10 @@ Run directly in headless HTTP server/daemon mode.
 Run the desktop system tray status icon.
 .TP
 .B \-\-install
-Run the interactive PATH and desktop-asset installer.
+The same as \fBcloudvault install\fR.
 .TP
 .B \-\-no-install
-Skip the first-run self-installation check.
+Kept for scripts: nothing is installed without a question any more.
 .TP
 .B \-\-password \fIPASSWORD\fR
 Override master password for this run.

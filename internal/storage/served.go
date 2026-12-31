@@ -35,13 +35,13 @@ func (s Served) Check(dir, trash string) error {
 	present := itemindex.VaultOf(dir)
 	switch {
 	case missing && !known && dir == s.Chosen:
-		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
+		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again, or restart this computer if it is connected. "+
 			"If it is new, make it, or choose a folder (%s): %s", rows.Folder, dir)
 	case known && files && !neverUsed && vault != "" && present != "" && present != vault:
-		return fmt.Errorf("another cloud is in the place of yours. If yours is on a disk, connect that and start again. "+
+		return fmt.Errorf("another cloud is in the place of yours. If yours is on a disk, connect that and start again, or restart this computer if it is connected. "+
 			"To use the one that is there, choose its folder (%s): %s", rows.Folder, dir)
 	case known && !files && (!marked || present != vault):
-		return fmt.Errorf("the folder with your files is not there. Connect its disk and start again, or choose a folder (%s). "+
+		return fmt.Errorf("the folder with your files is not there. Connect its disk and start again, or restart this computer if it is connected, or choose a folder (%s). "+
 			"The files are not lost, they are on that disk: %s", rows.Folder, dir)
 	}
 	return s.checkTrash(dir, filepath.Clean(trash))
@@ -50,7 +50,7 @@ func (s Served) Check(dir, trash string) error {
 func (s Served) checkTrash(dir, trash string) error {
 	_, known := s.read()[trash]
 	if _, err := os.Stat(trash); known && errors.Is(err, os.ErrNotExist) && !strings.HasPrefix(trash, dir+"/") {
-		return fmt.Errorf("the trash folder is not there. If it is on a disk, connect that and start again: what you deleted is still on it. "+
+		return fmt.Errorf("the trash folder is not there. If it is on a disk, connect that and start again, or restart this computer if it is connected: what you deleted is still on it. "+
 			"If it was removed, make it again, or choose another one with cloudvault config set trash_dir: %s", trash)
 	}
 	return nil // what else is wrong shows when it is opened

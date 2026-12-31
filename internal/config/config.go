@@ -506,7 +506,7 @@ func loadConfigLocked(first bool) (*Config, error) {
 	case found:
 		applyLoadedConfig(cfg)
 	case first:
-		initDefaultUserConfig(cfg, target)
+		applyDefaultHomeStorage(cfg)
 	default:
 		return nil, fmt.Errorf("the settings file %s has gone, and CloudVault has been used on this computer: put a copy of the file back. To set CloudVault up anew instead, delete %s; your files stay where they are", target, ServedFoldersPath())
 	}
@@ -543,13 +543,6 @@ func migrateLoadedHostname(cfg *Config) {
 		logWarn("Tailscale hostname %q changed to %q in memory (could not save: %v)", old, fixed, err)
 	} else {
 		logWarn("Tailscale hostname %q changed to %q: VaultDrive finds the server by the %q prefix", old, fixed, TailscaleHostnamePrefix)
-	}
-}
-
-func initDefaultUserConfig(cfg *Config, target string) {
-	applyDefaultHomeStorage(cfg)
-	if err := saveConfigLocked(cfg); err != nil {
-		logWarn("Could not create the config file %s: %v", target, err)
 	}
 }
 

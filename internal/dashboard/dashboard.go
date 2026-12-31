@@ -8,12 +8,13 @@
 package dashboard
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,6 +25,7 @@ import (
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/stdaddons"
+	"github.com/CeeSmag/dashygotui/steps"
 	"github.com/CeeSmag/dashygotui/text"
 
 	"cloudvault/internal/diag"
@@ -32,7 +34,7 @@ import (
 	"cloudvault/internal/tailscale"
 )
 
-// The library's types for this State, and the things in the tables of Diagnostics:
+// The library's types for this State, and what the lists of the features are made of:
 // short names for the feature files and the map.
 type (
 	Map          = dashygotui.Map[State]
@@ -43,12 +45,14 @@ type (
 	Ctx          = dashygotui.Context[State]
 	Option       = dashygotui.Option[State]
 	Job          = stdaddons.Job[State] // work that takes a while, or must not be stopped halfway
+	Steps        = steps.List[State]    // things to be done in order, in a window of their own
 	Widget       = dashygotui.Widget[State]
 	View         = dashygotui.View[State]
 	Modal        = dashygotui.Modal[State]
 	Shortcut     = dashygotui.Shortcut[State]
 	Table[R any] = dashygotui.Table[State, R]
 
+	Place    = system.Place // a folder that the files could be kept in
 	LogEntry = diag.LogEntry
 	Check    = diag.DoctorCheckItem
 	Stream   = diag.ActiveStreamInfo
@@ -93,6 +97,8 @@ type Service interface {
 	AllowPort(context.Context) (string, error)
 	BlockPort(context.Context) (string, error)
 	SetListen(context.Context, string) (string, error)
+	InstallTools(context.Context, system.Tools) (string, error)
+	KeepAwake(ctx context.Context, on bool) (string, error)
 	SudoReady() bool
 	SudoCommand() *exec.Cmd
 	JournalCommand() *exec.Cmd
@@ -122,6 +128,8 @@ type Diag interface {
 type Settings interface {
 	SetPassword(context.Context, string) (string, error)
 	SetStorageFolder(context.Context, string) (string, error)
+	MakeStorageFolder(context.Context, string) (string, error)
+	StoragePlaces() []system.Place
 	SetStorageLimit(context.Context, string) (string, error)
 	SetDiskReserve(context.Context, string) (string, error)
 	SetTranscode(context.Context, string) (string, error)
@@ -222,6 +230,9 @@ func header(version string) func(*Ctx) []panel.Segment {
 	}
 }
 
+// IsRoot reports whether root runs the dashboard, who has all rights (a variable for tests).
+var IsRoot = func() bool { return os.Geteuid() == 0 }
+
 // The rest is what the rows ask of the state.
 
 // Rights is nil when action (system.Act...) needs no password now. Otherwise it has
@@ -230,7 +241,7 @@ func (s State) Rights(action string) error {
 	if !s.Snap.Service.NeedsSudo[action] || s.Service.SudoReady() {
 		return nil
 	}
-	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Nothing was changed: the password of this computer was not given."}
+	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Nothing was changed: " + system.ErrNoRights.Error() + "."}
 }
 
 // Running says whether the cloud runs. Before the first look, and when the last
@@ -239,20 +250,31 @@ func (s State) Running(c *Ctx) dashygotui.Status {
 	if !c.Ready() || c.Err() != nil {
 		return dashygotui.Status{}
 	}
-	st := s.Step(s.Snap.Setup.Server) // the row is a switch, and has less room
-	st.Text = cmp.Or(map[string]string{"On": "Running", "Off": "Stopped"}[st.Text], st.Text)
-	return st
+	if s.Snap.Service.Online {
+		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Running"} // also when it waits for a restart
+	}
+	if s.Stopped() && s.Snap.Setup.Server.Detail == "Off" {
+		return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Stopped"} // the row is a switch, and has less room
+	}
+	return s.Step(s.Snap.Setup.Server)
 }
 
-// RestartNow asks for the restart that a setting waits for, now that it is saved. A server that
-// uses it already needs none, nor does a stopped one, and without its folder it would not start again.
-func (s State) RestartNow(c *Ctx) tea.Cmd {
+// RestartNow asks for the restart that a setting waits for, now that it is saved in row. A server
+// that uses it already needs none, nor does a stopped one, and without its folder it would not
+// start again. In the window Set Up, where no row has a number, a step of its own restarts it.
+//
+//dashygotui:gap GAPS.md#which-window-is-open
+func (s State) RestartNow(c *Ctx, row string) tea.Cmd {
+	if !strings.HasPrefix(c.RowRef(row), "[") {
+		return nil
+	}
 	var now Snapshot
 	return c.RunTask("restart.now", "", func(ctx context.Context) (_ string, err error) {
 		now, err = s.Read(ctx)
 		return "", err
 	}, func(c *Ctx, _ dashygotui.TaskResult) tea.Cmd {
-		if svc := now.Service; !svc.Online || svc.StorageProblem != "" || !svc.Pending.Listen && !svc.Pending.StorageDir && !now.Setup.Password.IsWrong() {
+		waits := now.Service.Pending
+		if svc := now.Service; !svc.Online || svc.StorageProblem != "" || !waits.Listen && !waits.StorageDir && !waits.Password && !waits.Locked {
 			return nil
 		}
 		return c.Ask(&modal.Confirm[State]{Title: "Restart Now?", Accept: "Restart now", Lines: []string{

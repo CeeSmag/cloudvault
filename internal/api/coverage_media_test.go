@@ -70,6 +70,7 @@ for arg in "$@"; do
 done
 case "$*" in
   *empty.mp3*) exit 1 ;;
+  *-encoders) echo libx264; exit ;;
 esac
 if [ -n "$segpat" ]; then
   dir=$(dirname "$segpat")
@@ -193,6 +194,43 @@ fi
 		zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
 		if err != nil || len(zr.File) < 2 {
 			t.Fatalf("archive zip = (%v, %v)", len(zr.File), err)
+		}
+	}
+}
+
+// A server that cannot convert a video says so in one sentence, and never answers 200 with nothing.
+func TestAPI_AVideoThatCannotBeConverted(t *testing.T) {
+	srv, handler, pass, root := setupTestServer(t)
+	defer srv.CloseMedia()
+	token := loginAndGetToken(t, handler, pass)
+	if err := os.WriteFile(filepath.Join(root, "film.avi"), []byte("film"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for ffmpeg, paths := range map[string]map[string]string{
+		`[ "$2" != -encoders ] || exit 0; echo 'Unknown encoder' >&2; exit 1`: { // no graphics card, no encoder
+			"stream":         "This server cannot convert videos: its ffmpeg has no H.264 encoder",
+			"hls/index.m3u8": "This server cannot convert videos: its ffmpeg has no H.264 encoder",
+			"hls/segment":    "This server cannot convert videos: its ffmpeg has no H.264 encoder",
+		},
+		// Fedora and openSUSE leave out HEVC, which iPhones record.
+		`case "$*" in *-encoders) echo libx264 ;; *film.avi*) echo '[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc' >&2; exit 1 ;; esac`: {
+			"stream":      "This server's ffmpeg cannot read this kind of video: it needs an ffmpeg with HEVC",
+			"hls/segment": "This server's ffmpeg cannot read this kind of video: it needs an ffmpeg with HEVC",
+		},
+		`case "$*" in *-encoders) echo libx264 ;; *film.avi*) echo 'no decoder found for: none' >&2; exit 1 ;; esac`: {"stream": "Failed to run video transcoder"}, // a broken file
+	} {
+		bin := t.TempDir()
+		writeFakeTool(t, bin, "ffprobe", "exit 1")
+		writeFakeTool(t, bin, "ffmpeg", ffmpeg)
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		for path, says := range paths {
+			r := httptest.NewRequest(http.MethodGet, "/api/fs/video/"+path+"?path=/film.avi&seg=0", nil)
+			r.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), says) || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+				t.Errorf("%s with %q: %d %s", path, ffmpeg, rec.Code, rec.Body)
+			}
 		}
 	}
 }

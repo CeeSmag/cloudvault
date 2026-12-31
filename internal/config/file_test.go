@@ -97,8 +97,8 @@ func TestASettingsFileThatIsUnderstood(t *testing.T) {
 	if cfg, err := Load(); err != nil || cfg.TrashTTLDays != DefaultTrashDays {
 		t.Fatalf("Load without a file = %+v, %v", cfg, err)
 	}
-	if _, err := os.Stat(ConfigFilePath()); err != nil {
-		t.Errorf("the first start makes the file: %v", err)
+	if _, err := os.Stat(ConfigFilePath()); err == nil {
+		t.Error("only looking has made the file")
 	}
 }
 

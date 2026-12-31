@@ -32,6 +32,10 @@ var networkStatusSubwidget = dashboard.Widget{
 			}
 		}
 		switch {
+		case fw.OtherNetwork:
+			add("Firewall", th.Amber.Render("port "+port+" open for "+strings.Join(from, ", ")+", not for the network of today"))
+		case fw.Noted:
+			add("Firewall", "port "+port+" opened in "+fw.Ours()+" for "+strings.Join(from, ", ")+", not checked")
 		case fw.Unknown():
 			add("Firewall", strings.TrimSpace("not checked: only the administrator can read the rules of the firewall "+fw.Other))
 		case !fw.Installed:
@@ -40,8 +44,6 @@ var networkStatusSubwidget = dashboard.Widget{
 			add("Firewall", th.Amber.Render("switched off, so it keeps nobody out"))
 		case fw.Blocked():
 			add("Firewall", th.Red.Render("closed: phones and computers at home cannot connect"))
-		case fw.OtherNetwork:
-			add("Firewall", th.Amber.Render("port "+port+" open for "+strings.Join(from, ", ")+", not for the network of today"))
 		default:
 			add("Firewall", th.Green.Render("port "+port+" open for "+strings.Join(from, ", ")))
 		}

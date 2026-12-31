@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,8 +109,16 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 		return ExitUsage
 	}
 	key, val := args[0], args[1]
-	if key == "master_password" || key == "tailscale_auth_key" {
-		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard.\n", key)
+	switch {
+	case key == "master_password" && val == "-":
+		line, _ := bufio.NewReader(io.LimitReader(d.Stdin, 4096)).ReadString('\n') // what is too short is refused below
+		if val = strings.TrimRight(line, "\r\n"); len(val) == 4096 {
+			fmt.Fprintln(d.Stderr, "Error: a master password has less than 4096 bytes, and ends with the line.")
+			return ExitUsage
+		}
+	case key == "master_password" || key == "tailscale_auth_key":
+		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard. "+
+			"A script can write the master password to: cloudvault config set master_password -\n", key)
 		return ExitUsage
 	}
 	old := d.LoadConfig().TrashDir
@@ -149,7 +159,7 @@ func tellServer(ctx context.Context, key string, d Deps) (string, error) {
 	}
 	var err error
 	switch key {
-	case "listen_addr", "storage_dir", "trash_dir", "rescan_minutes": // read only when it starts
+	case "master_password", "listen_addr", "storage_dir", "trash_dir", "rescan_minutes": // read only when it starts
 		return "The running server uses it after a restart: cloudvault restart", nil
 	case "tailscale_enabled", "tailscale_hostname", "tailscale_https": // a reload leaves the node alone
 		_, err = d.LocalAPI.UpdateTailscale(ctx, *cfg, localapi.TailscaleUpdate{
@@ -178,6 +188,8 @@ func buildConfigMutator(key, val string) (func(*config.Config), error) {
 
 func buildStringMutator(key, val string) (func(*config.Config), bool, error) {
 	switch key {
+	case "master_password":
+		return func(c *config.Config) { c.MasterPassword = val }, true, config.CheckNewPassword(val)
 	case "listen_addr":
 		return func(c *config.Config) { c.ListenAddr = val }, true, nil
 	case "storage_dir":

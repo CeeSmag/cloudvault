@@ -9,10 +9,11 @@ package system
 // first when ServiceState.NeedsSudo says so.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -24,9 +25,9 @@ import (
 // Service runs the dashboard's actions on the CloudVault service, the boot
 // setting, the listen address and the firewall. Its zero value is ready.
 type Service struct {
-	// Wait makes an action wait for the one under way instead of refusing. The
-	// command line waits, as a script goes on with its next line. The dashboard
-	// refuses: a stop that comes half a minute after the key is one that
+	// Wait makes an action wait for the one under way instead of refusing, and lets sudo
+	// ask in the terminal. The command line waits, as a script goes on with its next line.
+	// The dashboard refuses: a stop that comes half a minute after the key is one that
 	// nobody means any more.
 	Wait bool
 }
@@ -55,6 +56,10 @@ func (Service) StopForExit(ctx context.Context) (string, error) {
 // imports internal/diag).
 var DebugLog func(format string, args ...any)
 
+// TaskOutput is where an action writes what it does, for the user to follow (wired by
+// cmd/cloudvault, as DebugLog is).
+var TaskOutput = func(context.Context) io.Writer { return io.Discard }
+
 func debugf(format string, args ...any) {
 	if DebugLog != nil {
 		DebugLog(format, args...)
@@ -65,15 +70,15 @@ func debugf(format string, args ...any) {
 // hand in a config without a file).
 var loadConfig = func() config.Config { return *config.LoadConfig() }
 
-// startService repairs the installation, installs the service when there is none,
-// and starts it, and confirms it answers. It does not turn on the start at boot.
-func startService(scope ServiceScope) (string, error) {
+// startService repairs the installation, or makes one when there is none, starts the
+// service and confirms it answers. It does not turn on the start at boot.
+func startService(ctx context.Context, scope ServiceScope, run func(...string) error) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
 		return "Your cloud is on already. To restart it: " + rows.Restart + ".", nil
 	}
-	if err := CheckStorageFolder(cfg); err != nil {
+	if err := startProblem(cfg); err != nil {
 		return "", err
 	}
 	if scope == ScopeUser {
@@ -82,16 +87,18 @@ func startService(scope ServiceScope) (string, error) {
 		}
 		return "Your cloud is on.", nil
 	}
-	var log bytes.Buffer
-	problems := repairInstallation(cfg, runPrivilegedQuiet, &log)
+	out := TaskOutput(ctx)
+	problems := repairInstallation(cfg, run, out)
 	hint := ""
-	if !fileExists(serviceUnitPath) {
-		if err := installUnit(cfg, runPrivilegedQuiet, &log); err != nil {
+	if unit, err := os.ReadFile(serviceUnitPath); err != nil || !strings.Contains(string(unit), "ExecStart="+viaEnv) { // that of an older version is renewed
+		if err := installUnit(cfg, run, out); err != nil {
 			return "", fmt.Errorf("could not install the service: %w", err)
 		}
-		hint = " To have it start with the PC: " + rows.Boot + "."
+		if err != nil {
+			hint = " To have it start with the PC: " + rows.Boot + "."
+		}
 	}
-	if err := startVerified(cfg, scope, runPrivilegedQuiet); err != nil {
+	if err := startVerified(cfg, scope, run); err != nil {
 		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
@@ -104,9 +111,9 @@ func startService(scope ServiceScope) (string, error) {
 }
 
 // stopService stops the service; startup at boot is left as it is.
-func stopService(scope ServiceScope) (string, error) {
+func stopService(scope ServiceScope, run func(...string) error) (string, error) {
 	cfg := loadConfig()
-	stopped, err := stopAndCheck(cfg, scope, runPrivilegedQuiet)
+	stopped, err := stopAndCheck(cfg, scope, run)
 	switch {
 	case err != nil:
 		return "", err
@@ -135,9 +142,9 @@ func stopForExit(context.Context) (string, error) {
 }
 
 // restartService restarts the service with the saved settings.
-func restartService(scope ServiceScope) (string, error) {
+func restartService(scope ServiceScope, run func(...string) error) (string, error) {
 	started := time.Now()
-	if err := restartServer(loadConfig(), scope); err != nil {
+	if err := restartServer(loadConfig(), scope, run); err != nil {
 		debugf("Service restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
@@ -185,9 +192,12 @@ func allowPort(context.Context) (string, error) {
 // blockPort removes the ufw rules that allow the listen port.
 func blockPort(context.Context) (string, error) {
 	port := ListenPort(loadConfig().ListenAddr)
-	removed, err := firewallBlock(port)
+	removed, err := firewallBlock(port, runQuiet)
 	if err != nil {
 		return "", err
+	}
+	if ReadFirewall(port).Firewalld() {
+		return fmt.Sprintf("Port %s is no longer opened by CloudVault. Your zone of firewalld may open it by itself, as that of Fedora Workstation does.", port), nil
 	}
 	return fmt.Sprintf("The firewall is closed: port %s, %d rule(s) removed.", port, len(removed)), nil
 }

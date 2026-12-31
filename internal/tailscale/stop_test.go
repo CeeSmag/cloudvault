@@ -1,8 +1,10 @@
 package tailscale
 
 import (
+	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -156,7 +158,7 @@ func TestALoginThatIsApprovedJustThen(t *testing.T) {
 					saved, settings = true, &config.Config{TailscaleEnabled: true}
 					return nil
 				}
-				if err := m.Login(http.NotFoundHandler(), &config.Config{TailscaleEnabled: true}, false, save); err != nil {
+				if err := m.Login(http.NotFoundHandler(), func() *config.Config { return settings }, false, save); err != nil {
 					t.Fatal(err)
 				}
 				go func() { m.LoginEnded(); close(ended) }()
@@ -196,6 +198,43 @@ func TestALoginThatIsApprovedJustThen(t *testing.T) {
 			}
 			t.Logf("%d of 100 were approved before", approved)
 		})
+	}
+}
+
+// A login starts with the settings as they are when its turn comes, and without a saved key.
+func TestALoginUsesTheSettingsOfNow(t *testing.T) {
+	m := NewLonelyManager(t)
+	saved := &config.Config{TailscaleHostname: "cloudvault-home", TailscaleAuthKey: "tskey-auth-example"}
+	err := m.Login(http.NotFoundHandler(), func() *config.Config {
+		if m.op.TryLock() {
+			m.op.Unlock()
+			t.Error("somebody else may change them now")
+		}
+		return saved
+	}, false, func(string) error { return nil })
+	if err != nil || m.Status().MagicDNS != "cloudvault-home" || m.server.AuthKey != "" || saved.TailscaleAuthKey == "" || saved.TailscaleEnabled {
+		t.Errorf("%v, name %q, key %q, saved %+v", err, m.Status().MagicDNS, m.server.AuthKey, saved)
+	}
+}
+
+// Somebody approves the login, and it cannot be saved: the settings go on saying off.
+func TestAnApprovalThatCannotBeSavedStopsTheNode(t *testing.T) {
+	m := NewLonelyManager(t)
+	if err := m.Login(http.NotFoundHandler(), func() *config.Config { return &config.Config{} }, false, func(string) error { return errors.New("the disk is full") }); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { m.LoginEnded(); close(ended) }()
+	for waits := true; waits; {
+		select {
+		case <-ended:
+			waits = false
+		default:
+			m.SetBackendState(StateRunning)
+		}
+	}
+	if _, says := m.LoginProgress(); m.IsRunning() || !strings.Contains(says, "the disk is full") {
+		t.Errorf("a node runs: %v, and it says %q", m.IsRunning(), says)
 	}
 }
 

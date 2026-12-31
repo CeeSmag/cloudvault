@@ -5,17 +5,25 @@ package media
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-const hwProbeTimeout = 3 * time.Second
+// How long a look may take (variables for tests). The one for the processor has no other way
+// out: a small computer may need long after its start.
+var (
+	hwProbeTimeout = 3 * time.Second
+	encoderLimit   = 20 * time.Second
+)
 
 // Device describes an available video transcoding device on the host.
 type Device struct {
@@ -37,15 +45,103 @@ type Resolution struct {
 	FallbackReason string
 }
 
+// ErrNoEncoder reports that ffmpeg has no H.264 encoder for the processor.
+var ErrNoEncoder = errors.New("ffmpeg has no H.264 encoder: libx264 or libopenh264 is needed")
+
+// NoDecoder is a format that ffmpeg cannot read: that of Fedora and openSUSE leaves out HEVC.
+type NoDecoder string
+
+func (format NoDecoder) Error() string { return "ffmpeg has no decoder for " + string(format) }
+
+var noDecoder = regexp.MustCompile(`no decoder found for: (\w+)`)
+
+// ffmpegFailed is err, or the format that ffmpeg said it cannot read; "none" is a broken file.
+func ffmpegFailed(said string, err error) error {
+	if format := noDecoder.FindStringSubmatch(said); format != nil && format[1] != "none" {
+		return NoDecoder(format[1])
+	}
+	return err
+}
+
+const openH264 = "libopenh264"
+
+// cpuEncoder is what the last look has found, for all requests: the encoder of the ffmpeg bin,
+// "" for none, and until when that counts.
+var cpuEncoder struct {
+	sync.Mutex
+	bin, name string
+	until     time.Time
+}
+
+// CPUEncoder is the H.264 encoder that this ffmpeg has for the processor.
+func CPUEncoder() (string, error) {
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrFFmpegUnavailable, err)
+	}
+	if name, _ := cpuEncoderOf(bin); name != "" {
+		return name, nil
+	}
+	return "", ErrNoEncoder
+}
+
+func cpuEncoderOf(bin string) (name string, until time.Time) {
+	e := &cpuEncoder
+	e.Lock()
+	defer e.Unlock()
+	if e.bin != bin || time.Now().After(e.until) {
+		found, counts := lookForCPUEncoder(bin)
+		e.bin, e.name, e.until = bin, found, time.Now().Add(counts)
+	}
+	return e.name, e.until
+}
+
+// lookForCPUEncoder goes by the list of ffmpeg. Only libopenh264 has to encode a picture:
+// Fedora's ffmpeg lists it also where only a stand-in for that library is installed. Without a
+// list it is libx264, which nearly every ffmpeg has. That counts for good, for a minute where one
+// may be installed later, and not at all where ffmpeg does not run, as while it is installed.
+func lookForCPUEncoder(bin string) (name string, counts time.Duration) {
+	const forGood = 100 * 365 * 24 * time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), encoderLimit)
+	defer cancel()
+	list, err := exec.CommandContext(ctx, bin, "-hide_banner", "-encoders").Output()
+	switch listed := strings.Fields(string(list)); {
+	case ctx.Err() != nil:
+		return "libx264", time.Minute
+	case err != nil:
+		return "libx264", 0
+	case slices.Contains(listed, "libx264"):
+		return "libx264", forGood
+	case slices.Contains(listed, openH264) && probeHWEncoderOnNode(bin, openH264, ""):
+		return openH264, forGood
+	}
+	return "", time.Minute
+}
+
+// cpuEncoderArgs are the options of an encoder for the processor: those given are for libx264.
+// libopenh264 knows neither a preset nor crf. qmin saves what the eye does not see, as crf does,
+// and it makes a key frame only every keyEvery pictures: until the second one, a stream sends nothing.
+func cpuEncoderArgs(encoder, maxRate, crf, keyEvery string, x264 ...string) []string {
+	args := []string{"-c:v", encoder, "-pix_fmt", "yuv420p"}
+	if encoder == openH264 {
+		return append(args, "-b:v", maxRate, "-maxrate", maxRate, "-qmin", crf, "-qmax", "51", "-g", keyEvery)
+	}
+	return append(args, x264...)
+}
+
 // CPUDevice returns the universal software H.264 fallback device.
 func CPUDevice() Device {
+	detail := "The processor: cannot convert, no ffmpeg here writes H.264"
+	if encoder, err := CPUEncoder(); err == nil {
+		detail = "The processor: works everywhere, but slower (" + encoder + ")"
+	}
 	return Device{
 		ID:         "cpu",
 		Name:       "CPU",
 		Vendor:     "CPU",
 		Kind:       "CPU",
 		Encoder:    "cpu",
-		Detail:     "The processor: works everywhere, but slower (libx264)",
+		Detail:     detail,
 		IsDiscrete: false,
 	}
 }
@@ -59,8 +155,9 @@ type DeviceDetector struct {
 	lookPath   func(string) (string, error)
 	probeFn    func(ffmpegBin, encoder, renderNode string) bool
 
-	once    sync.Once
+	mu      sync.Mutex
 	devices []Device
+	until   time.Time // when to look again
 }
 
 // NewDeviceDetector constructs a detector configured for the Linux host.
@@ -73,10 +170,12 @@ func NewDeviceDetector() *DeviceDetector {
 	}
 }
 
-// Detect probes available FFmpeg H.264 encoders once per detector and returns a
-// defensive copy ordered dGPU -> iGPU -> CPU.
+// Detect probes available FFmpeg H.264 encoders once per detector, or as long as the look for the
+// one of the processor counts, and returns a defensive copy ordered dGPU -> iGPU -> CPU.
 func (d *DeviceDetector) Detect() []Device {
-	d.once.Do(func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if time.Now().After(d.until) {
 		drmRoot := d.drmSysRoot
 		if drmRoot == "" {
 			drmRoot = "/sys/class/drm"
@@ -95,8 +194,9 @@ func (d *DeviceDetector) Detect() []Device {
 		}
 		// Missing ffmpeg is handled cleanly by detectDevices returning CPU only.
 		bin, _ := look("ffmpeg")
+		_, d.until = cpuEncoderOf(bin)
 		d.devices = detectDevices(drmRoot, driRoot, bin, probe)
-	})
+	}
 	out := make([]Device, len(d.devices))
 	copy(out, d.devices)
 	return out
@@ -326,16 +426,23 @@ func isPCISlot(s string) bool {
 }
 
 func probeHWEncoderOnNode(ffmpegBin, mode, renderNode string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), hwProbeTimeout)
+	limit := hwProbeTimeout
+	if mode == openH264 {
+		limit = encoderLimit
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
 	var args []string
 	switch mode {
-	case "nvenc":
+	case "nvenc", openH264:
+		if mode == "nvenc" {
+			mode = "h264_nvenc"
+		}
 		args = []string{
 			"-nostdin", "-hide_banner", "-loglevel", "error",
 			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
-			"-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", "h264_nvenc", "-f", "null", "-",
+			"-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", mode, "-f", "null", "-",
 		}
 	case "vaapi":
 		if renderNode == "" {

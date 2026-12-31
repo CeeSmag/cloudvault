@@ -422,8 +422,8 @@ func TestResetAllWhileServiceDown(t *testing.T) {
 
 func TestSudoErrorIsOneLine(t *testing.T) {
 	t.Parallel()
-	err := sudoError(errors.New("exit status 1"), []byte("line one\nsudo: a password is required\n"))
-	if err == nil || err.Error() != "sudo: a password is required" {
+	err := sudoError(errors.New("exit status 1"), []byte("line one\nFailed to stop cloudvault.service\n"))
+	if err == nil || err.Error() != "Failed to stop cloudvault.service" {
 		t.Fatalf("%v", err)
 	}
 	if sudoError(nil, []byte("x")) != nil {

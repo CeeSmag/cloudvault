@@ -1,11 +1,15 @@
 package system
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,18 +55,32 @@ func LANWebURLs(listenAddr string) []string {
 	return urls
 }
 
-var ignoredIfacePrefixes = []string{"docker", "br-", "veth", "virbr", "tailscale", "lxc"}
+// Where the kernel lists the network cards, and what systemd makes in a container, which LXC
+// is as well (variables for tests).
+var (
+	sysClassNet   = "/sys/class/net"
+	containerPath = "/run/systemd/container"
+)
+
+// realCard reports whether name is a device, or a bridge, a bond or a VLAN over one. The
+// networks of a VPN, of containers and of virtual machines are none.
+func realCard(name string) bool {
+	lower, _ := filepath.Glob(filepath.Join(sysClassNet, name, "lower_*"))
+	return fileExists(filepath.Join(sysClassNet, name, "device")) || slices.ContainsFunc(lower, func(path string) bool {
+		return realCard(strings.TrimPrefix(filepath.Base(path), "lower_"))
+	})
+}
+
+// leadsOut reports whether name is the card of a container that leads out of it: its other
+// end is outside. That of a tunnel or a bridge in the container is the card itself.
+func leadsOut(name string) bool {
+	self, _ := os.ReadFile(filepath.Join(sysClassNet, name, "ifindex"))
+	other, _ := os.ReadFile(filepath.Join(sysClassNet, name, "iflink"))
+	return fileExists(containerPath) && !bytes.Equal(self, other)
+}
 
 func isActivePhysicalInterface(ifc net.Interface) bool {
-	if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
-		return false
-	}
-	for _, p := range ignoredIfacePrefixes {
-		if strings.HasPrefix(ifc.Name, p) {
-			return false
-		}
-	}
-	return true
+	return ifc.Flags&net.FlagUp != 0 && ifc.Flags&net.FlagLoopback == 0 && (realCard(ifc.Name) || leadsOut(ifc.Name))
 }
 
 // LANInterfaceAddrs are the IPv4 addresses of this PC's real network
@@ -121,6 +139,13 @@ var runningListenAddr = func() string {
 	return cmp.Or(running.ListenAddr, cfg.ListenAddr) // an older one does not say
 }
 
+func portHolder(addr string) string {
+	if anothersPort(ListenPort(addr)) && cloudVaultAnswers(addr) {
+		return "CloudVault of another account on this computer"
+	}
+	return "another program"
+}
+
 // CheckListenAddr reports why the server could not listen on addr (host:port).
 func CheckListenAddr(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
@@ -135,7 +160,7 @@ func CheckListenAddr(addr string) error {
 	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && ListenPort(runningListenAddr()) == port:
 		return nil // CloudVault itself has it
 	case errors.Is(err, syscall.EADDRINUSE):
-		return fmt.Errorf("another program has port %s. Choose another one, such as 8090: %s", port, rows.Listen)
+		return fmt.Errorf("%s has port %s. Choose another one, such as 8090: %s", portHolder(addr), port, rows.Listen)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
 		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for your whole home network", host, port)
 	case errors.Is(err, syscall.EACCES):

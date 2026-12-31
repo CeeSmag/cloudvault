@@ -67,7 +67,7 @@ func commands(t *testing.T) *recorder {
 	})
 	runPrivilegedQuiet, runPrivileged, runUserSystemctl = r.note, r.note, r.note
 	firewallAllow = func(port string) ([]string, error) { return nil, r.note("allow", port) }
-	firewallBlock = func(port string) ([]string, error) { return nil, r.note("block", port) }
+	firewallBlock = func(port string, _ func(...string) error) ([]string, error) { return nil, r.note("block", port) }
 	return r
 }
 
@@ -356,12 +356,34 @@ func TestARefusedPasswordIsNotAskedForAgain(t *testing.T) {
 	commands(t)
 	refused, asked := errors.New("3 incorrect password attempts"), 0
 	runPrivileged = func(...string) error { asked++; return refused }
-	if err := UninstallSystemService(io.Discard); !errors.Is(err, refused) || asked != 1 {
+	if err := UninstallSystemService(io.Discard); !errors.Is(err, ErrNoRights) || asked != 1 {
 		t.Fatalf("%v, asked %d times", err, asked)
 	}
 	_, err := (Service{}).Stop(t.Context())
 	if errors.Is(err, errBusy) {
 		t.Fatal("the lock was not given back")
+	}
+}
+
+// cloudvault start, stop and restart ask for the password in the terminal, as service boot does.
+func TestTheCommandLineAsksForThePassword(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	runPrivilegedQuiet = func(...string) error { return errors.New("sudo: a password is required") }
+	line := Service{Wait: true}
+	for verb, act := range map[string]func(context.Context, ServiceScope) (string, error){"start": line.StartWithScope, "stop": line.StopWithScope, "restart": line.RestartWithScope} {
+		_, err := act(t.Context(), ScopeSystem)
+		got := ran.take()
+		if slices.Index(got, "-v -p "+sudoPrompt) != 0 || !slices.Contains(got, "systemctl "+verb+" cloudvault") {
+			t.Errorf("%s: %v, ran %q", verb, err, got)
+		}
+		if _, _ = act(t.Context(), ScopeUser); slices.ContainsFunc(ran.take(), func(c string) bool { return strings.HasPrefix(c, "-v") }) {
+			t.Errorf("%s: the service of the own account asks for a password", verb)
+		}
+	}
+	runPrivileged = func(...string) error { return errors.New("exit status 1") }
+	if _, err := line.StopWithScope(t.Context(), ScopeSystem); err == nil || !strings.Contains(err.Error(), "was not given, or this account may not use sudo") {
+		t.Errorf("refused: %v", err)
 	}
 }
 

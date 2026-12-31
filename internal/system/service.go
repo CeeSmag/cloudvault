@@ -1,9 +1,12 @@
 package system
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +29,9 @@ func CloudVaultServiceStatus() ServiceStatus {
 	st := ServiceStatus{
 		UptimeStr: "Inactive",
 	}
-
+	if DetectServiceScope() == ScopeSystem && othersService() != nil {
+		return st
+	}
 	out, err := serviceCommand("systemctl", "show", "cloudvault",
 		"-p", "ActiveState",
 		"-p", "UnitFileState",
@@ -64,16 +69,7 @@ func CloudVaultServiceStatus() ServiceStatus {
 			t, err := time.Parse(layout, rawTimestamp)
 			if err == nil {
 				st.ActiveEnter = t
-				dur := time.Since(t)
-				if dur < time.Hour {
-					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dm", int(dur.Minutes()))
-				} else if dur < 24*time.Hour {
-					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dh %dm", int(dur.Hours()), int(dur.Minutes())%60)
-				} else {
-					days := int(dur.Hours()) / 24
-					hours := int(dur.Hours()) % 24
-					st.UptimeStr = fmt.Sprintf("Active (running) - Uptime: %dd %dh", days, hours)
-				}
+				st.UptimeStr = "Active (running) - Uptime: " + uptimeText(time.Since(t))
 				break
 			}
 		}
@@ -85,6 +81,17 @@ func CloudVaultServiceStatus() ServiceStatus {
 	return st
 }
 
+func uptimeText(d time.Duration) string {
+	hours, minutes := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case hours == 0:
+		return fmt.Sprintf("%dm", minutes)
+	case hours < 24:
+		return fmt.Sprintf("%dh %dm", hours, minutes)
+	}
+	return fmt.Sprintf("%dd %dh", hours/24, hours%24)
+}
+
 var onlineProbeClient = &http.Client{
 	Timeout: 1500 * time.Millisecond,
 	Transport: &http.Transport{
@@ -94,25 +101,51 @@ var onlineProbeClient = &http.Client{
 	},
 }
 
-// CloudVaultOnline checks if the CloudVault HTTP server answers on its listen
-// address. Any HTTP answer counts; the URL that was tried is returned too.
+// CloudVaultOnline reports whether the CloudVault of this account answers at its listen
+// address; the URL is returned too.
 func CloudVaultOnline(addr string) (bool, string) {
-	hostAddr := config.DialListenAddr(addr)
-	targetURL := "http://" + hostAddr + "/"
+	return cloudVaultAnswers(addr) && !anothersPort(ListenPort(addr)), "http://" + config.DialListenAddr(addr) + "/"
+}
 
-	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+// cloudVaultAnswers tells a CloudVault from another program. Every version with a ping names
+// itself there.
+func cloudVaultAnswers(addr string) bool {
+	resp, err := onlineProbeClient.Get("http://" + config.DialListenAddr(addr) + "/api/ping")
 	if err != nil {
-		return false, targetURL
+		return false
 	}
-
-	resp, err := onlineProbeClient.Do(req)
-	if err != nil {
-		return false, targetURL
+	defer resp.Body.Close()
+	var ping struct {
+		App string `json:"app"`
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
+	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ping)
+	return err == nil && ping.App == "cloudvault"
+}
 
-	return true, targetURL
+// procNet has the tables of who listens where (a variable for tests).
+var procNet = "/proc/net"
+
+// anothersPort reports whether another account than this one listens on port. Where nobody
+// can tell it is ours.
+func anothersPort(port string) (anothers bool) {
+	me, err := resolveTargetUser()
+	number, perr := strconv.Atoi(port)
+	if err != nil || perr != nil {
+		return false
+	}
+	for _, table := range []string{"tcp", "tcp6"} {
+		data, _ := os.ReadFile(filepath.Join(procNet, table))
+		for line := range strings.Lines(string(data)) {
+			f := strings.Fields(line) // [1] is the address, [3] is 0A for one who listens, and [7] the account
+			if len(f) > 7 && f[3] == "0A" && strings.HasSuffix(f[1], fmt.Sprintf(":%04X", number)) {
+				if f[7] == me.Uid {
+					return false
+				}
+				anothers = true
+			}
+		}
+	}
+	return anothers
 }
 
 // ServiceUnitParams are the values written into the cloudvault systemd unit.
@@ -135,6 +168,10 @@ func sanitizeUnitValue(s string) string {
 func escapeUnitSpecifiers(s string) string {
 	return strings.ReplaceAll(sanitizeUnitValue(s), "%", "%%")
 }
+
+// viaEnv stands before the program in ExecStart, and has to stay: SELinux (Fedora) forbids
+// systemd to run a program from a home folder, but not to run env, which then runs it.
+const viaEnv = "/usr/bin/env "
 
 func quoteUnitPath(p string) string {
 	clean := escapeUnitSpecifiers(p)
@@ -177,7 +214,7 @@ User=%s
 Group=%s
 WorkingDirectory=%s
 Environment=HOME=%s
-%sExecStart=%s --server
+%sExecStart=%s%s --server
 ExecReload=/bin/kill -HUP $MAINPID
 WatchdogSec=30s
 Restart=on-failure
@@ -210,7 +247,7 @@ SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
-`, sanitizeUnitValue(p.User), sanitizeUnitValue(p.Group), escapeUnitSpecifiers(p.WorkDir), escapeUnitSpecifiers(p.Home), envLines, quoteUnitPath(p.Executable))
+`, sanitizeUnitValue(p.User), sanitizeUnitValue(p.Group), escapeUnitSpecifiers(p.WorkDir), escapeUnitSpecifiers(p.Home), envLines, viaEnv, quoteUnitPath(p.Executable))
 }
 
 // UserServiceUnit is the text of ~/.config/systemd/user/cloudvault.service
@@ -228,7 +265,7 @@ StartLimitBurst=60
 [Service]
 Type=notify
 WorkingDirectory=%s
-%sExecStart=%s --server
+%sExecStart=%s%s --server
 ExecReload=/bin/kill -HUP $MAINPID
 WatchdogSec=30s
 Restart=on-failure
@@ -251,5 +288,5 @@ SystemCallArchitectures=native
 
 [Install]
 WantedBy=default.target
-`, escapeUnitSpecifiers(p.WorkDir), envLines, quoteUnitPath(p.Executable))
+`, escapeUnitSpecifiers(p.WorkDir), envLines, viaEnv, quoteUnitPath(p.Executable))
 }

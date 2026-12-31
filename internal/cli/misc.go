@@ -27,7 +27,7 @@ func cmdInstall(_ context.Context, args []string, d Deps) int {
 	fs := newFlagSet("install", d.Stderr)
 	useUser := fs.Bool("user", false, "install to ~/.local/bin and XDG user dirs")
 	useSystem := fs.Bool("system", false, "install to /usr/local/bin and system dirs")
-	noPrompt := fs.Bool("no-prompt", false, "run non-interactively")
+	fs.Bool("no-prompt", false, "kept for scripts: nothing is asked any more")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -42,7 +42,7 @@ func cmdInstall(_ context.Context, args []string, d Deps) int {
 	case *useSystem:
 		scope = system.ScopeSystem
 	}
-	if err := d.InstallBinary(scope, *noPrompt, d.Stdin, d.Stdout); err != nil {
+	if err := d.InstallBinary(scope, d.Stdout); err != nil {
 		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
 		return ExitError
 	}

@@ -210,7 +210,7 @@ func (s *Server) handleVideoStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		diag.LogError("VIDEO", err, "Failed to start video stream transcoder for %s", relPath)
-		ServerError(w, r, "Failed to run video transcoder", err)
+		ServerError(w, r, videoTrouble("Failed to run video transcoder", err), err)
 		return
 	}
 	if res.WaitErr != nil {

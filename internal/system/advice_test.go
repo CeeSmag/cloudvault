@@ -21,7 +21,7 @@ type machine struct {
 func healthy() machine {
 	return machine{
 		cfg: config.Config{MasterPassword: "x", TailscaleEnabled: true, StorageDir: "/home/user/CloudVault"},
-		svc: ServiceState{Port: "8080", Online: true, OnNetwork: true, LAN: []string{"http://192.0.2.10:8080"}, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
+		svc: ServiceState{Port: "8080", Online: true, OnNetwork: true, Installed: true, LAN: []string{"http://192.0.2.10:8080"}, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
 			Firewall: FirewallState{Installed: true, Enabled: true, Allowed: []FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24"}}}},
 		set:    SettingsState{RoomBytes: 99 * gb, Vault: Vault{Ready: true, VaultBytes: 50 * gb, TrashBytes: gb}},
 		remote: RemoteStatus{Connected: true, ServeActive: true},
@@ -79,11 +79,20 @@ func TestAdvice(t *testing.T) {
 		"firewall shut, and nobody is at home":          {change: func(m *machine) { m.svc.Firewall.Allowed, m.svc.LAN = nil, nil }},
 		"only for this computer":                        {change: func(m *machine) { m.svc.OnNetwork, m.svc.Firewall.Allowed = false, nil }},
 
-		"old password": {func(m *machine) { m.remote = RemoteStatus{StalePassword: true, Err: "refused"} }, "Old password still in use", "restart", false, "the old one opens it"},
+		"old password": {func(m *machine) {
+			m.svc.Pending, m.remote = Pending{Password: true, Junk: true}, RemoteStatus{Err: "refused"}
+		}, "Old password still in use", "restart", false, "the old one opens it"},
 		"settings wait": {func(m *machine) { m.svc.Pending = Pending{Junk: true, StorageDir: true} },
 			"Changes wait for a restart", "restart", false, ": files folder, junk files."},
 
+		"reset, and no password yet": {func(m *machine) { m.cfg.MasterPassword, m.svc.Pending.Locked = "", true }, "No master password", "password", true, "nobody in"},
+		"reset":                      {func(m *machine) { m.svc.Pending.Locked = true }, "Changes wait for a restart", "restart", false, "as it was reset"},
+		"settings wait, and the disk is gone": {func(m *machine) {
+			m.svc.Pending.Listen, m.svc.StorageGone, m.svc.StorageProblem = true, "gone", "no folder"
+		}, "Files folder not found", "folder", true, "gone"},
+
 		"remote access without a login":    {func(m *machine) { m.remote = RemoteStatus{} }, "Remote access: not logged in", "tailscale.login", false, "every few months"},
+		"the login has ended":              {func(m *machine) { m.cfg.TailscaleLoginMethod, m.remote = "interactive", RemoteStatus{} }, "Remote access: not logged in", "tailscale.login", false, "every few months"},
 		"a login waits":                    {func(m *machine) { m.remote = RemoteStatus{LoginPending: true} }, "Remote access: not logged in", "tailscale.login", false, "approve"},
 		"the server does not tell in time": {change: func(m *machine) { m.remote = RemoteStatus{Err: "did not answer in time"} }},
 		"an account without certificates":  {func(m *machine) { m.cfg.TailscaleHTTPS, m.remote.ServeActive = true, false }, "No address from outside", "tailscale", false, "Switch on HTTPS in the account"},
@@ -103,7 +112,7 @@ func TestAdvice(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := healthy()
 			tt.change(&m)
-			got := ReadAdvice(m.svc, m.set, ReadSetup(m.cfg, m.svc, m.remote))
+			got := ReadAdvice(m.svc, m.set, ReadSetup(m.cfg, m.svc, m.remote, false))
 			var what []string
 			rows := map[string]bool{}
 			for _, a := range got {
@@ -132,7 +141,7 @@ func TestAdvice(t *testing.T) {
 func TestAdviceOnAMissingFolderCanBeRead(t *testing.T) {
 	cfg := gone(t)
 	svc := ReadServiceState(t.Context(), cfg)
-	got := ReadAdvice(svc, SettingsState{RoomBytes: -1}, ReadSetup(cfg, svc, RemoteStatus{}))
+	got := ReadAdvice(svc, SettingsState{RoomBytes: -1}, ReadSetup(cfg, svc, RemoteStatus{}, false))
 	if len(got) == 0 || got[0].Row != "folder" || !strings.Contains(got[0].Why, "disk") || strings.Contains(got[0].Why, "{") {
 		t.Fatalf("%+v", got)
 	}
@@ -142,7 +151,7 @@ func TestAdviceOnAMissingFolderCanBeRead(t *testing.T) {
 func TestEverySettingThatWaitsHasAName(t *testing.T) {
 	fields := reflect.TypeFor[Pending]()
 	words := map[string]string{"StorageLimit": "limits", "DiskReserve": "limits", "Junk": "junk", "Webapp": "browser", "Transcode": "videos",
-		"Workers": "atonce", "TrashDays": "deleted", "StorageDir": "folder", "Listen": "connect"}
+		"Workers": "atonce", "Password": "password", "Locked": "reset", "TrashDays": "deleted", "StorageDir": "folder", "Listen": "connect"}
 	for i := range fields.NumField() {
 		var p Pending
 		reflect.ValueOf(&p).Elem().Field(i).SetBool(true)

@@ -86,8 +86,8 @@ func TestRemoteOpenLoginLink(t *testing.T) {
 }
 
 // A login that has failed takes its link along: approving that would log in a node that the
-// settings do not know of. One that was replaced leaves the node to the new one, and one
-// that is logged in, but not saved, goes on running.
+// settings do not know of, and one that is logged in, but not saved, is one already. One that
+// was replaced leaves the node to the new one.
 func TestALoginThatFailedTakesItsLinkAlong(t *testing.T) {
 	for name, tt := range map[string]struct {
 		gen       int
@@ -98,7 +98,7 @@ func TestALoginThatFailedTakesItsLinkAlong(t *testing.T) {
 	}{
 		"nobody approved it": {2, context.DeadlineExceeded, StateNeedsLogin, true, "approved the login within 15 minutes"},
 		"no link came":       {2, ErrNoLoginURL, StateNeedsLogin, true, ErrNoLoginURL.Error()},
-		"not saved":          {2, errors.New("the disk is full"), StateRunning, false, "the disk is full"},
+		"not saved":          {2, errors.New("the disk is full"), StateRunning, true, "the disk is full"},
 		"it worked":          {2, nil, StateRunning, false, ""},
 		"it was replaced":    {1, context.DeadlineExceeded, StateNeedsLogin, false, ""},
 		"it was cancelled":   {1, context.Canceled, StateNeedsLogin, false, ""},

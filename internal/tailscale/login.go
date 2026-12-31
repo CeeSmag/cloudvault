@@ -51,9 +51,9 @@ func (m *Manager) MarkLoginLinkOpened() {
 	m.login.mu.Unlock()
 }
 
-// Login starts the node for somebody to approve it; force throws its login away before that.
-// save is called once it is approved, unless the login was cancelled.
-func (m *Manager) Login(handler http.Handler, cfg *config.Config, force bool, save func(method string) error) error {
+// Login starts the node for somebody to approve it, without a saved key; force throws its
+// login away before that. save is called once it is approved, unless the login was cancelled.
+func (m *Manager) Login(handler http.Handler, getCfg func() *config.Config, force bool, save func(method string) error) error {
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.cancelLogin()
@@ -63,7 +63,9 @@ func (m *Manager) Login(handler http.Handler, cfg *config.Config, force bool, sa
 			return fmt.Errorf("deleting the old Tailscale identity: %w", err)
 		}
 	}
-	if err := m.start(handler, cfg, false); err != nil {
+	cfg := *getCfg()
+	cfg.TailscaleEnabled, cfg.TailscaleAuthKey = true, ""
+	if err := m.start(handler, &cfg, false); err != nil {
 		return err
 	}
 	m.beginLogin(save)
@@ -160,8 +162,8 @@ func (l currentLogin) RestartForceLogin() error {
 	})
 }
 
-// endLogin notes how a login has ended, and reports whether the node is to stop: its
-// link would still log in, to a node that the settings do not know of.
+// endLogin notes how a login has ended, and reports whether the node is to stop: it is
+// logged in, or its link still would, and the settings do not know of it.
 func (m *Manager) endLogin(err error) (stop bool) {
 	m.login.mu.Lock()
 	defer m.login.mu.Unlock()
@@ -177,5 +179,5 @@ func (m *Manager) endLogin(err error) (stop bool) {
 	if m.logWarn != nil {
 		m.logWarn("Tailscale login failed: %s", m.login.err)
 	}
-	return m.Status().BackendState != StateRunning
+	return true
 }

@@ -32,6 +32,10 @@ var ErrServiceDown = errors.New("your cloud is off. Start it first: " + rows.Sta
 // it still runs with an older master password.
 var ErrStalePassword = errors.New("your cloud still uses the old password. Restart it: " + rows.Restart)
 
+// ErrLocked means that all settings were reset while the service ran: it refuses everybody
+// until it starts again.
+var ErrLocked = errors.New("your cloud was reset and lets nobody in. Restart it: " + rows.Restart)
+
 // ErrNeedsRestart means the running service is an older one, which reads this
 // setting only when it starts.
 var ErrNeedsRestart = errors.New("your cloud reads this setting only when it starts")
@@ -310,6 +314,9 @@ func classifyHTTPError(statusCode int, statusText string, data []byte) error {
 // GetSettings queries GET /api/system/settings.
 func (c *Client) GetSettings(ctx context.Context, cfg config.Config) (SettingsSnapshot, error) {
 	data, status, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodGet, "/api/system/settings", nil)
+	if status == http.StatusServiceUnavailable {
+		return SettingsSnapshot{}, ErrLocked
+	}
 	if err != nil {
 		return SettingsSnapshot{}, err
 	}

@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"regexp"
 	"strings"
@@ -136,5 +137,46 @@ func TestConfigSetListenAddrIsChecked(t *testing.T) {
 	d.CheckListen = cli.DefaultDeps().CheckListen
 	if code := cli.Run(t.Context(), []string{"config", "set", "listen_addr", "8090"}, d); code != cli.ExitUsage || cfg.ListenAddr != saved || !strings.Contains(errOut.String(), "use an IP address and a port") {
 		t.Errorf("code %d, saved %q: %s", code, cfg.ListenAddr, errOut)
+	}
+}
+
+// A script gives the password on standard input, where no list of processes shows it.
+func TestConfigSetMasterPasswordFromStandardInput(t *testing.T) {
+	cfg := config.DefaultConfig()
+	d, out, errOut := testDeps(t, cfg, &fakeLocalClient{})
+	for typed, want := range map[string]int{"short\n": cli.ExitUsage, "": cli.ExitUsage, " three blue boats\r\n": cli.ExitOK} {
+		cfg.MasterPassword = ""
+		d.Stdin = strings.NewReader(typed)
+		if code := cli.Run(t.Context(), []string{"config", "set", "master_password", "-"}, d); code != want || code == cli.ExitOK && cfg.MasterPassword != " three blue boats" {
+			t.Errorf("%q: code %d, saved %q: %s", typed, code, cfg.MasterPassword, errOut)
+		}
+	}
+	if !strings.Contains(out.String(), "after a restart: cloudvault restart") || strings.Contains(out.String()+errOut.String(), "blue") {
+		t.Errorf("it says %q %q", out, errOut)
+	}
+	if code := cli.Run(t.Context(), []string{"config", "set", "master_password", "three blue boats"}, d); code != cli.ExitUsage || !strings.Contains(errOut.String(), "master_password -") {
+		t.Errorf("on the command line: %d %s", code, errOut)
+	}
+}
+
+// endless is a pipe without an end, and without an end of a line.
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.read += len(p); e.read > 64<<20 {
+		return 0, io.EOF // so that this test ends
+	}
+	copy(p, strings.Repeat("y", len(p)))
+	return len(p), nil
+}
+
+// It is not read into the memory, and no part of it becomes the password.
+func TestAPasswordFromAPipeWithoutAnEnd(t *testing.T) {
+	cfg, pipe := config.DefaultConfig(), &endless{}
+	d, _, errOut := testDeps(t, cfg, &fakeLocalClient{})
+	d.Stdin = pipe
+	code := cli.Run(t.Context(), []string{"config", "set", "master_password", "-"}, d)
+	if pipe.read > 1<<20 || code == cli.ExitOK || cfg.MasterPassword != "" {
+		t.Errorf("read %d MB, code %d, %s, a password is set: %v", pipe.read>>20, code, errOut.String(), cfg.MasterPassword != "")
 	}
 }

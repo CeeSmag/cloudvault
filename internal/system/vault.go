@@ -6,6 +6,7 @@ package system
 // emptied) and hands out the last result in between.
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,6 +141,11 @@ func openStorage(cfg config.Config) (*storage.Storage, error) {
 
 // measureVault walks the storage folder and the trash.
 func measureVault(cfg config.Config) (Vault, error) {
+	for _, dir := range []string{cfg.StorageDir, cmp.Or(cfg.TrashDir, cfg.StorageDir)} {
+		if _, err := os.Stat(config.ResolveStorageDir(dir)); err != nil {
+			return Vault{}, fmt.Errorf("measuring makes no folder: %w", err) // and opening it would
+		}
+	}
 	st, err := openStorage(cfg)
 	if err != nil {
 		return Vault{}, err

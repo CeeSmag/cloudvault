@@ -20,11 +20,16 @@ import (
 // state paths (such as session key and embedded Tailscale identity), plus the
 // storage folder that the user has agreed to delete, "" for none. Every step is
 // attempted even when an earlier one failed: a half-removed installation is worse
-// than a leftover file. Without the rights to remove what is root's, nothing is.
+// than a leftover file. But a service that cannot be removed keeps all of it.
 func Uninstall(cfg config.Config, deleteFolder string, extraPaths []string, out io.Writer) {
 	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
 		if err := run("true"); err != nil && (fileExists(serviceUnitPath) || fileExists(systemCommandLink)) {
 			return err
+		}
+		if systemService() { // it would run on, or try to, without its program and settings
+			if err := removeSystemService(run); err != nil {
+				return err
+			}
 		}
 		if deleteFolder != "" {
 			cfg.StorageDir = deleteFolder // whatever the settings say by now
@@ -58,14 +63,8 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out)
 
-	fmt.Fprintln(out, "[Step 1/3] Stopping and removing the CloudVault service...")
+	fmt.Fprintln(out, "[Step 1/3] Removing the CloudVault service and the tray...")
 	removeUserService()
-	sudo("systemctl", "stop", "cloudvault")
-	sudo("systemctl", "disable", "cloudvault")
-	sudo("rm", "-f", serviceUnitPath)
-	sudo("rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service")
-	sudo("systemctl", "daemon-reload")
-	sudo("systemctl", "reset-failed")
 	if home != "" {
 		removeTrayAutostart(home)
 	}
@@ -73,7 +72,13 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ cloudvault.service stopped, disabled and removed."))
 
 	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands, desktop/man assets and installed copy...")
-	sudo("rm", "-f", systemCommandLink)
+	sudo("rm", "-f", systemCommandLink, awakePath)
+	if _, err := firewallBlock(ListenPort(cfg.ListenAddr), run); err != nil {
+		fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The firewall may still be open: %v", err)))
+	}
+	if len(readOpened()) == 0 { // the note stays with the rules, also after a reset
+		_ = os.Remove(openedPath())
+	}
 	RemoveSystemAssets(run)
 	RemoveUserAssets()
 	if home != "" {
@@ -97,10 +102,8 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 			} else {
 				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The storage folder is a protected path (%s); not deleted.", abs)))
 			}
-		} else if err := os.RemoveAll(abs); err != nil {
-			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, fmt.Sprintf("Could not delete %s: %v", abs, err)))
 		} else {
-			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, "✓ Storage folder deleted: "+abs))
+			deleteStorageFolder(abs, run, out)
 		}
 	} else {
 		fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Storage folder kept at "+cfg.StorageDir))
@@ -110,8 +113,24 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintf(out, "       %s\n", paint(termstyle.Green, "✓ CloudVault was uninstalled"))
 	fmt.Fprintln(out, "==================================================================")
+	fmt.Fprintln(out, "Video tools such as ffmpeg stay installed: other programs may use them, too.")
 	fmt.Fprintln(out, "Thank you for using CloudVault!")
 	fmt.Fprintln(out)
+}
+
+// deleteStorageFolder deletes folder, and says what is so then. In a folder of root the user
+// can empty their own, and only root can remove it.
+func deleteStorageFolder(folder string, run func(...string) error, out io.Writer) {
+	err, said := os.RemoveAll(folder), "Could not delete %s: %v"
+	if left, lerr := os.ReadDir(folder); err != nil && lerr == nil && len(left) == 0 {
+		err, said = run("rmdir", folder), "Your files are deleted. The empty folder is still there: %s (%v)"
+	}
+	if err != nil {
+		said = fmt.Sprintf(said, folder, err)
+	} else {
+		said = "✓ Storage folder deleted: " + folder
+	}
+	fmt.Fprintf(out, "  %s\n", termstyle.Paint(out, termstyle.Red, said))
 }
 
 // RemoveSettingsFiles deletes CloudVault's config files, transient resume

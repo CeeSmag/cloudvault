@@ -4,6 +4,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,9 @@ const (
 	ActBoot        = "boot"
 	ActFirewall    = "firewall"
 	ActStopForExit = "stop_for_exit"
+	ActFolder      = "folder"
+	ActTools       = "tools"
+	ActAwake       = "awake"
 )
 
 // ServiceState is the service as the dashboard sees it.
@@ -49,6 +53,11 @@ type ServiceState struct {
 
 	// Desktop: a graphical session, so a browser can be opened.
 	Desktop bool
+
+	Installed bool // there is a service that runs CloudVault
+	AsRoot    bool // the server runs as root, or will: it is that of who installs it
+	Tools     Tools
+	Awake     bool // CloudVault keeps this computer from going to sleep
 }
 
 // Pending marks the restart-applied settings whose saved value differs from
@@ -63,6 +72,8 @@ type Pending struct {
 	TrashDays    bool
 	StorageDir   bool
 	Listen       bool
+	Password     bool
+	Locked       bool // all of them were reset, and the server lets nobody in
 }
 
 // Any reports whether any setting waits for a restart.
@@ -97,9 +108,13 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		StorageDir:     storageDir,
 		StorageProblem: storageProblem(cfg.StorageDir),
 		Desktop:        hasGraphicalSession(),
+		Installed:      systemService() || !sudo,
+		AsRoot:         geteuid() == 0 && os.Getenv("SUDO_USER") == "",
+		Tools:          readTools(),
+		Awake:          fileExists(awakePath),
 		NeedsSudo: map[string]bool{
 			ActStart: sudo, ActStop: sudo, ActBoot: sudo, ActFirewall: true, ActStopForExit: sudo,
-			ActRestart: sudo && !canSelfRestart(unit),
+			ActRestart: sudo && !canSelfRestart(unit), ActFolder: true, ActTools: true, ActAwake: true,
 		},
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
@@ -109,8 +124,13 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 	// After a new listen address was saved nothing answers there until the
 	// restart, but an active service still does over the control socket.
 	if st.Online || unit.Active {
-		if running, err := client.GetSettings(ctx, cfg); err == nil {
+		switch running, err := client.GetSettings(ctx, cfg); {
+		case err == nil:
 			st.Online, st.Pending = true, pendingSettings(cfg, running)
+		case errors.Is(err, localapi.ErrStalePassword):
+			st.Online, st.Pending.Password = true, true
+		case errors.Is(err, localapi.ErrLocked):
+			st.Online, st.Pending.Locked = true, true
 		}
 	}
 	st.Uptime = processUptime(unit.PID, st.Online || unit.Active, unit.ActiveEnter)

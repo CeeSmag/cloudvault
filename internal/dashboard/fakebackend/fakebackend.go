@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ type Backend struct {
 	During func(name string)
 	// SudoOK is what SudoReady answers.
 	SudoOK bool
+	// Places are what StoragePlaces answers.
+	Places []system.Place
 	// Wanted is whether a Diagnostics screen wants the probes.
 	Wanted bool
 	wants  int
@@ -133,6 +136,13 @@ func (b *Backend) SetListen(_ context.Context, v string) (string, error) {
 	return b.do("set_listen", v, "Listen address set to "+v+".")
 }
 
+func (b *Backend) InstallTools(_ context.Context, t system.Tools) (string, error) {
+	return b.do("install_tools", strings.Join(t.Packages, " "), "The video tools are installed.")
+}
+func (b *Backend) KeepAwake(_ context.Context, on bool) (string, error) {
+	return b.do("keep_awake", strconv.FormatBool(on), "Sleep is changed.")
+}
+
 // SudoReady answers SudoOK.
 func (b *Backend) SudoReady() bool {
 	b.mu.Lock()
@@ -200,6 +210,12 @@ func (b *Backend) SetPassword(_ context.Context, v string) (string, error) {
 func (b *Backend) SetStorageFolder(_ context.Context, v string) (string, error) {
 	return b.do("set_storage_folder", v, "Storage directory set.")
 }
+func (b *Backend) MakeStorageFolder(_ context.Context, v string) (string, error) {
+	return b.do("make_storage_folder", v, "Storage directory made and set.")
+}
+
+// StoragePlaces are Places.
+func (b *Backend) StoragePlaces() []system.Place { return b.Places }
 func (b *Backend) SetStorageLimit(_ context.Context, v string) (string, error) {
 	return b.do("set_storage_limit", v, "Storage limit set. The server restarted and uses it now.")
 }
@@ -245,7 +261,9 @@ func Typical() dashboard.Snapshot {
 		Server:   system.Step{State: system.StepDone, Detail: "On"},
 		Boot:     system.Step{State: system.StepDone, Detail: "On"},
 		Network:  system.Step{State: system.StepDone, Detail: "Open"},
+		Tools:    system.Step{State: system.StepDone, Detail: "Installed"},
 		Remote:   system.Step{State: system.StepOptional, Detail: "Off"},
+		Awake:    system.Step{State: system.StepOptional, Detail: "Sleeps"},
 	}
 	return dashboard.Snapshot{
 		Host: system.Host{
@@ -262,8 +280,9 @@ func Typical() dashboard.Snapshot {
 			LAN:        []string{"http://192.0.2.10:8080"},
 			Local:      "http://127.0.0.1:8080",
 			StorageDir: "/home/user/CloudVault",
+			Installed:  true,
 			NeedsSudo: map[string]bool{system.ActStart: true, system.ActStop: true, system.ActBoot: true,
-				system.ActFirewall: true, system.ActStopForExit: true},
+				system.ActFirewall: true, system.ActStopForExit: true, system.ActFolder: true, system.ActTools: true, system.ActAwake: true},
 		},
 		Settings: system.SettingsState{
 			ConfigFile: "~/.config/couldvault-config.json", PasswordSet: true, StorageDir: "/home/user/CloudVault",

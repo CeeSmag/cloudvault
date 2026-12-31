@@ -62,3 +62,17 @@ Template for an entry:
 - **Did instead:** `if !c.Ready() { return nil }` at the top of four `Fields`.
 - **Shortest API that would have avoided it:** `Widget.Fields` and `Badge` are not asked before the first poll, as an `Option.Status` is not.
 - **Would a second application use it?** Yes: every widget that says what is, and not only what was measured.
+
+## The rows of a list of steps
+
+- **Needed:** the window of a `steps.List` whose steps are rows with numbers and panels of their own, which people know.
+- **Did instead:** the map takes the addons of the list apart: the first two are its window, the others its rows (`setup_map.go`). It goes by their order, which the library does not promise; the tests of the row numbers notice a change.
+- **Shortest API that would have avoided it:** `List.Window() []Addon` and `List.Row(i int) Addon`.
+- **Would a second application use it?** Yes: a list of steps comes to a dashboard that has these rows already.
+
+## Which window is open
+
+- **Needed:** no question about a restart in the window Set Up, where the next step does it.
+- **Did instead:** `State.RestartNow` looks whether the row has a number for the user (`Context.RowRef`), which it has not from a window (`dashboard.go`).
+- **Shortest API that would have avoided it:** `Context.View() string`, as there is `Context.Page()`.
+- **Would a second application use it?** Yes: every row that is a step of a list and does something afterwards.

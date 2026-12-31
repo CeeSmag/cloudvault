@@ -5,6 +5,7 @@ package system
 // restart (SIGUSR1), and stopping stray server processes.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +29,7 @@ var (
 	serviceStatus = CloudVaultServiceStatus
 	serviceOnline = func(addr string) bool { online, _ := CloudVaultOnline(addr); return online }
 	signalProcess = func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
-	// serverPIDs lists standalone `cloudvault --server` processes owned by the current user.
+	// serverPIDs lists standalone `cloudvault --server` or `serve` processes of the current user.
 	serverPIDs = func() []int {
 		return listServerPIDs("/proc", os.Getpid(), uint32(os.Geteuid()))
 	}
@@ -60,7 +61,7 @@ func listServerPIDs(procRoot string, self int, wantUID uint32) []int {
 			continue
 		}
 		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-		if len(args) >= 2 && filepath.Base(args[0]) == "cloudvault" && slices.Contains(args[1:], "--server") {
+		if len(args) >= 2 && filepath.Base(args[0]) == "cloudvault" && (args[1] == "serve" || slices.Contains(args[1:], "--server")) {
 			pids = append(pids, pid)
 		}
 	}
@@ -69,7 +70,10 @@ func listServerPIDs(procRoot string, self int, wantUID uint32) []int {
 
 // installUnit writes the cloudvault unit (running the installed copy),
 // reloads systemd and adds the tray to the user's login.
-func installUnit(_ config.Config, run func(...string) error, out io.Writer) error {
+func installUnit(cfg config.Config, run func(...string) error, out io.Writer) error {
+	if err := cmp.Or(othersService(), portProblem(cfg)); err != nil {
+		return err
+	}
 	currentUser, err := resolveTargetUser()
 	if err != nil {
 		return err
@@ -95,7 +99,15 @@ func installUnit(_ config.Config, run func(...string) error, out io.Writer) erro
 	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
 		userHome = currentUser.HomeDir
 	}
-	return finalizeUnitInstall(tmpFile, userHome, realExe, currentUser, run, out)
+	if err := finalizeUnitInstall(tmpFile, userHome, realExe, currentUser, run, out); err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 || os.Getenv("SUDO_USER") == "" { // else it would be root's
+		if err := addCommand(out); err != nil {
+			paintf(out, termstyle.Yellow, "Warning: could not add the command cloudvault: %v", err)
+		}
+	}
+	return nil
 }
 
 func resolveTargetUser() (*user.User, error) {
@@ -263,12 +275,12 @@ func stopStrayServers() {
 // setBoot turns start-at-boot on or off, installing the unit first when needed.
 func setBoot(cfg config.Config, run func(...string) error, on bool) (string, error) {
 	if !on {
-		if err := run("systemctl", "disable", "cloudvault"); err != nil {
+		if err := ScopeSystem.systemctl(run, "disable"); err != nil {
 			return "", fmt.Errorf("could not disable the startup service: %w", err)
 		}
 		return "Off: somebody has to start your cloud by hand after a reboot.", nil
 	}
-	if _, err := os.Stat(serviceUnitPath); err != nil {
+	if !systemService() {
 		if err := installUnit(cfg, run, io.Discard); err != nil {
 			return "", fmt.Errorf("could not install the service: %w", err)
 		}
@@ -296,9 +308,9 @@ var errNotBack = errors.New("CloudVault stopped for the restart and has not come
 	rows.Diagnostics + " says why; " + rows.Start + " tries again")
 
 // restartServer has the server start again with the saved settings: it asks it
-// to, or uses systemctl when it cannot. A server that could not start again is
+// to, or uses systemctl through run when it cannot. A server that could not start again is
 // left running.
-func restartServer(cfg config.Config, scope ServiceScope) error {
+func restartServer(cfg config.Config, scope ServiceScope, run func(...string) error) error {
 	if err := startProblem(cfg); err != nil {
 		return fmt.Errorf("CloudVault was not stopped, because it could not start again: %w", err)
 	}
@@ -309,7 +321,7 @@ func restartServer(cfg config.Config, scope ServiceScope) error {
 	if !errors.Is(err, errNoSelfRestart) {
 		return err
 	}
-	err = scope.systemctl(runPrivilegedQuiet, "restart")
+	err = scope.systemctl(run, "restart")
 	switch {
 	case err == nil:
 		return nil
@@ -336,12 +348,19 @@ func startProblem(cfg config.Config) error {
 		return err
 	}
 	_ = st.Close()
+	return portProblem(cfg)
+}
+
+// portProblem says why the server could not have its port.
+func portProblem(cfg config.Config) error {
 	ln, err := listenProbe("tcp", cfg.ListenAddr)
 	switch {
 	case err == nil:
 		return ln.Close()
-	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && runningListenAddr() == "":
-		return nil // it may be the server's own, which nobody knows of
+	case errors.Is(err, syscall.EACCES) && runningListenAddr() == "":
+		return nil // the service may be allowed what this program is not
+	case errors.Is(err, syscall.EADDRINUSE) && (serviceStatus().Active || len(serverPIDs()) > 0) && runningListenAddr() == "":
+		return nil // it is the server's own, which has not said where it listens
 	}
 	return CheckListenAddr(cfg.ListenAddr)
 }

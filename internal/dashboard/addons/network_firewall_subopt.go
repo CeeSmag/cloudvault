@@ -22,6 +22,10 @@ var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 	},
 	Status: func(s dashboard.State) dashygotui.Status {
 		switch fw := s.Snap.Service.Firewall; {
+		case fw.OtherNetwork:
+			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Open for another network"}
+		case fw.Noted:
+			return dashygotui.Status{Text: "Opened, not checked"}
 		case fw.Unknown():
 			return dashygotui.Status{Text: "Not checked"}
 		case !fw.Installed:
@@ -30,8 +34,6 @@ var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Switched off"}
 		case fw.Blocked():
 			return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Closed"}
-		case fw.OtherNetwork:
-			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Open for another network"}
 		}
 		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Open for your home"}
 	},
@@ -39,24 +41,24 @@ var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 		switch fw := s.Snap.Service.Firewall; {
 		case fw.Blocked():
 			return "block"
-		case fw.Enabled && len(fw.Allowed) > 0 && !fw.OtherNetwork:
+		case fw.Ours() != "" && len(fw.Allowed) > 0 && !fw.OtherNetwork:
 			return "allow"
 		}
 		return "" // neither, or not known
 	},
 	Ask: func(c *dashboard.Ctx, choice string) dashboard.Modal {
-		if choice != "block" || !c.State().Snap.Service.Firewall.Installed {
+		if choice != "block" || !networkFirewallOurs(c.State()) {
 			return nil
 		}
 		return &modal.Confirm[dashboard.State]{Title: "Close Port " + c.State().Snap.Service.Port + "?", Lines: networkFirewallRules(c.State()), Accept: "Close it"}
 	},
 	Save: func(ctx context.Context, s dashboard.State, choice string) (string, error) {
-		switch fw, port := s.Snap.Service.Firewall, s.Snap.Service.Port; {
+		switch fw, port, ours := s.Snap.Service.Firewall, s.Snap.Service.Port, networkFirewallOurs(s); {
 		case port == "":
 			return "Nobody has looked at the firewall yet. Try again in a moment.", nil
-		case !fw.Installed && fw.Other != "":
+		case !ours && fw.Other != "":
 			return fmt.Sprintf("%s is on, and CloudVault cannot change it: if a phone at home cannot connect, open port %s there.", fw.Other, port), nil
-		case !fw.Installed:
+		case !ours:
 			return "No firewall found that CloudVault can open or close.", nil
 		case choice == "block":
 			return s.Privileged("firewall", s.Service.BlockPort)(ctx)
@@ -65,12 +67,21 @@ var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 	},
 }
 
+// networkFirewallOurs reports whether CloudVault can change the firewall: ufw, also while it
+// is off, or firewalld.
+func networkFirewallOurs(s dashboard.State) bool {
+	return s.Snap.Service.Firewall.Installed || s.Snap.Service.Firewall.Firewalld()
+}
+
 // networkFirewallRules says which rules go when the port is blocked, and which stay.
 func networkFirewallRules(s dashboard.State) []string {
 	port := s.Snap.Service.Port
 	lines := []string{
 		"This keeps phones and computers at home out of your cloud. CloudVault removes the rules that it made:",
 		"",
+	}
+	if s.Snap.Service.Firewall.Unknown() {
+		lines[0] = fmt.Sprintf("This removes the firewall rules that CloudVault made for port %s. Whether others open it is not known. CloudVault knows of its own:", port)
 	}
 	others := []string{"", "These rules stay, and so the port stays open: somebody else made them."}
 	for _, r := range s.Snap.Service.Firewall.Allowed {

@@ -151,6 +151,12 @@ func TestSystemEndpoints_HealthDebugLogsTailscaleSettingsAndReset(t *testing.T) 
 		t.Fatalf("tailscale POST update = %d %s", rec.Code, rec.Body.String())
 	}
 
+	srv.tailscale = nil // a server without remote access saves its settings all the same
+	if rec := doLocal(http.MethodPost, "/api/system/tailscale", `{"enabled":true,"hostname":"home"}`); rec.Code != http.StatusOK || cfg.TailscaleHostname != "cloudvault-home" {
+		t.Fatalf("tailscale POST without a node = %d %s, name %q", rec.Code, rec.Body.String(), cfg.TailscaleHostname)
+	}
+	srv.tailscale = tsMgr
+
 	// POST /api/system/tailscale/login (bad json, opened_link, cancel)
 	if rec := doLocal(http.MethodPost, "/api/system/tailscale/login", `{bad`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("ts login bad json = %d", rec.Code)

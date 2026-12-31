@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -25,7 +26,7 @@ type StreamResult struct {
 // StreamVideo transcodes or remuxes fullPath to fragmented MP4 and writes the
 // stream into dst. onStarted is invoked once FFmpeg has spawned successfully
 // and before any bytes are written, allowing HTTP handlers to set response
-// headers only on success.
+// headers only on success. A stream without a single byte is an error.
 func StreamVideo(
 	ctx context.Context,
 	dst io.Writer,
@@ -38,13 +39,18 @@ func StreamVideo(
 	}
 	defer releaseSlot()
 
-	canDirectRemux := false
+	encoder := ""
 	if quality != "720p" && quality != "480p" {
-		if meta, probeErr := ProbeVideoContext(ctx, fullPath); probeErr == nil {
-			canDirectRemux = meta.CanDirectRemux
+		if meta, probeErr := ProbeVideoContext(ctx, fullPath); probeErr == nil && meta.CanDirectRemux {
+			encoder = "copy"
 		}
 	}
-	args := BuildStreamArgs(fullPath, ss, quality, canDirectRemux)
+	if encoder == "" {
+		if encoder, err = CPUEncoder(); err != nil {
+			return StreamResult{}, err
+		}
+	}
+	args := BuildStreamArgs(fullPath, ss, quality, encoder)
 
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
@@ -63,15 +69,16 @@ func StreamVideo(
 	}
 
 	bufPtr := streamCopyBufPool.Get().(*[]byte)
-	_, _ = io.CopyBuffer(dst, stdout, *bufPtr) // client disconnect terminates stream
+	n, _ := io.CopyBuffer(dst, stdout, *bufPtr) // client disconnect terminates stream
 	streamCopyBufPool.Put(bufPtr)
 
 	waitErr := cmd.Wait()
+	said := strings.TrimSpace(stderrBuf.String())
+	if n == 0 && ctx.Err() == nil {
+		return StreamResult{}, ffmpegFailed(said, fmt.Errorf("ffmpeg made no video (%v): %s", waitErr, said))
+	}
 	if waitErr != nil && ctx.Err() == nil {
-		return StreamResult{
-			WaitErr: waitErr,
-			Stderr:  strings.TrimSpace(stderrBuf.String()),
-		}, nil
+		return StreamResult{WaitErr: waitErr, Stderr: said}, nil
 	}
 	return StreamResult{}, nil
 }

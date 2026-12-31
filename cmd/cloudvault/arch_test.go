@@ -46,7 +46,6 @@ var outerAdapterPrefixes = []string{
 	"internal/tray",
 	"internal/media",
 	"internal/idempotency",
-	"internal/install",
 }
 
 // forbiddenDirectDeps locks in adapter decoupling boundaries so removed

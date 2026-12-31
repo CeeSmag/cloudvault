@@ -23,7 +23,7 @@ func startWith(t *testing.T, change func(*config.Config, *dashboard.Snapshot, *s
 		change(&cfg, s, &remote)
 		cfg.TailscaleEnabled = cfg.TailscaleEnabled || remote.Connected // the server knows better
 		s.Tailscale.Enabled, s.Tailscale.Err, s.Tailscale.LoggedIn = cfg.TailscaleEnabled, remote.Err, remote.Connected
-		s.Setup = system.ReadSetup(cfg, s.Service, remote)
+		s.Setup = system.ReadSetup(cfg, s.Service, remote, false)
 	})
 	return start(t, b), b
 }
@@ -44,7 +44,7 @@ func TestTodoLeadsToItsRow(t *testing.T) {
 		"Files folder not found": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			stop(s, r)
 			s.Service.StorageGone, s.Service.StorageProblem = "gone", "no folder"
-		}, "", "Is the Disk Connected?"},
+		}, "", "Where Shall the Files Go?"},
 		"No master password": {func(c *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			stop(s, r)
 			c.MasterPassword = ""
@@ -60,8 +60,8 @@ func TestTodoLeadsToItsRow(t *testing.T) {
 		"Closed to your home network": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Service.Firewall.Allowed = nil
 		}, "", "Firewall ┌"},
-		"Old password still in use": {func(_ *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
-			r.Err, r.StalePassword = "refused", true
+		"Old password still in use": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+			r.Err, s.Service.Pending.Password = "refused", true
 		}, "restart", ""},
 		"Remote access: not logged in": {func(c *config.Config, _ *dashboard.Snapshot, _ *system.RemoteStatus) { c.TailscaleEnabled = true }, "ts_login", ""},
 		"No address from outside": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
@@ -113,17 +113,17 @@ func TestCloudAddresses(t *testing.T) {
 			[]string{"only this computer, as you chose", here}, []string{home}},
 		"in no network": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.LAN = nil }, []string{"in no home network"}, []string{home}},
 		"a new address waits": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Pending.Listen = true },
-			[]string{"after the restart", "Changes wait for a restart"}, []string{home, here}},
+			[]string{"[✓ Running]", "after the restart", "Changes wait for a restart"}, []string{home, here}},
 		"no web app": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Settings.Webapp = false },
 			[]string{home, "browsers are switched off"}, []string{here}},
 		"the host's own Tailscale": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = true, away
 		}, []string{"Away     off"}, []string{away}},
 		"the server refuses the password": {func(c *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
-			c.TailscaleEnabled, r.Err, r.StalePassword, s.Tailscale.Mesh.ServeURL = true, "refused", true, away
+			c.TailscaleEnabled, r.Err, s.Service.Pending.Password, s.Tailscale.Mesh.ServeURL = true, "refused", true, away
 		}, []string{"Away     not known"}, []string{away, "not logged in"}},
-		"the server refuses the password, and off is saved": {func(_ *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
-			r.Err, r.StalePassword = "refused", true
+		"the server refuses the password, and off is saved": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+			r.Err, s.Service.Pending.Password = "refused", true
 		}, []string{"Away     not known"}, nil},
 		"the server is on, and off is saved": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			r.Connected, s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = true, true, away
@@ -134,6 +134,9 @@ func TestCloudAddresses(t *testing.T) {
 		"nobody is at home, and the firewall is shut": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Service.Firewall.Allowed, s.Service.LAN = nil, nil
 		}, []string{"in no home network"}, []string{"to do", "closed"}},
+		"opened for another network, and nobody may read what else": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
+			s.Service.Firewall = system.FirewallState{Other: "firewalld", Noted: true, OtherNetwork: true}
+		}, []string{home + "  (firewall not checked)"}, []string{"to do", "closed"}},
 		"the disk is not there": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			stop(s, r)
 			s.Service.StorageGone, s.Service.StorageProblem = "gone", "no folder"

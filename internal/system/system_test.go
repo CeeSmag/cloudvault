@@ -124,9 +124,11 @@ func TestSyncInstalledBinary(t *testing.T) {
 }
 
 func TestUnitExecStart(t *testing.T) {
-	unit := "[Service]\nUser=x\nExecStart=/opt/cv/cloudvault --server\nRestart=on-failure\n"
-	if got := system.UnitExecStart(unit); got != "/opt/cv/cloudvault" {
-		t.Fatalf("got %q, want /opt/cv/cloudvault", got)
+	for _, start := range []string{"/opt/cv/cloudvault", "/usr/bin/env /opt/cv/cloudvault", `-/usr/bin/env "/opt/cv/cloudvault"`} {
+		unit := "[Service]\nUser=x\nExecStart=" + start + " --server\nRestart=on-failure\n"
+		if got := system.UnitExecStart(unit); got != "/opt/cv/cloudvault" {
+			t.Fatalf("%s: got %q, want /opt/cv/cloudvault", start, got)
+		}
 	}
 	if system.UnitExecStart("[Unit]\n") != "" {
 		t.Fatal("no ExecStart must give empty")

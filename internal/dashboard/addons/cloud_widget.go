@@ -37,7 +37,7 @@ var cloudWidget = dashboard.Widget{
 			return panel.Field{Label: label, Value: th.Cyan.Render(url)}
 		}
 		off := cmp.Or(when(!svc.Online, "-"), when(svc.Pending.Listen, "after the restart"))
-		home := strings.Join(svc.LAN, "  ") + when(s.Setup.Network.IsUnknown(), "  (firewall not checked)")
+		home := strings.Join(svc.LAN, "  ") + when(svc.Firewall.Unknown(), "  (firewall not checked)")
 
 		space, files := address("Room", "", "not known"), address("Files", "", "not known")
 		if vault.Ready && room >= 0 {
@@ -50,7 +50,7 @@ var cloudWidget = dashboard.Widget{
 			{Label: "State", Value: state, More: []string{when(len(c.State().Advice) > 0, th.Amber.Render(fmt.Sprint(len(c.State().Advice), " to do"))), when(svc.Online, "for "+svc.Uptime)}},
 			space,
 			address("At home", home, off, when(!svc.OnNetwork, "only this computer, as you chose"),
-				when(s.Setup.Network.IsWrong(), "closed by the firewall"), when(len(svc.LAN) == 0, "this computer is in no home network")),
+				when(s.Setup.Network.IsWrong() && !svc.Firewall.Unknown(), "closed by the firewall"), when(len(svc.LAN) == 0, "this computer is in no home network")),
 			address("Away", ts.Mesh.ServeURL, when(svc.Online && ts.Err != "", "not known"), when(!ts.Enabled, "off"), when(!svc.Online, "-"),
 				when(!ts.LoggedIn, "not logged in"), when(ts.Mesh.ServeURL == "", "no address yet")),
 			address("This PC", svc.Local, off, when(!s.Settings.Webapp, "browsers are switched off, VaultDrive works")),

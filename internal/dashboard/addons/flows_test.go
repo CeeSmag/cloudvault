@@ -59,7 +59,7 @@ func TestPrivilegedAsksForSudoFirst(t *testing.T) {
 	d.Press("s")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b, "start")
-	d.RequireContains("the password of this computer was not given")
+	requireSaid(t, d, "Nothing was changed: the password of this computer was not given, or this account may not use sudo")
 
 	// Credentials cached: no prompt.
 	b.SudoOK = true
@@ -126,6 +126,8 @@ func chooseFolder(t *testing.T, b *fakebackend.Backend) (d *dashtest.Driver, old
 	d = start(t, b)
 	d.Type("2")
 	d.Press("enter")
+	d.RequireContains("Where Shall the Files Go?")
+	d.Press("enter") // Another folder..., as no disk is the one of now
 	d.RequireContains("uploads")
 	d.Press("ctrl+enter")
 	return d, old
@@ -282,7 +284,6 @@ func TestSettingsThatWaitForARestart(t *testing.T) {
 		row     string
 	}{
 		"trash days":     {system.Pending{TrashDays: true}, nil, `Keep Deleted Files\s+\[! Restart\]`},
-		"storage folder": {system.Pending{StorageDir: true}, nil, `Files Folder\s+\[! Restart\]`},
 		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Who Can Connect\s+\[! Restart\]`},
 	}
 	for name, tt := range tests {

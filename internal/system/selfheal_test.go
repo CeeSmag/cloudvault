@@ -1,7 +1,9 @@
 package system
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +26,7 @@ func freshConfig(t *testing.T) config.Config {
 	}
 	cfg := *config.DefaultConfig()
 	cfg.MasterPassword = "test-password"
-	cfg.StorageDir = filepath.Join(testHome, "storage")
+	cfg.StorageDir, cfg.ListenAddr = filepath.Join(testHome, "storage"), "127.0.0.1:1"
 	if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil { // as when it was chosen
 		t.Fatal(err)
 	}
@@ -199,6 +201,95 @@ func TestRepairInstallationAfterFolderMoved(t *testing.T) {
 	}
 }
 
+// `cloudvault install`: the program at the place where the service runs it, and the command
+// that leads there. The copy that versions before this one made of it does not stay behind.
+func TestInstallCommandForTheUser(t *testing.T) {
+	noCommand(t)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(InstalledBinaryPath())) })
+	writeExe(t, InstalledBinaryPath(), "a newer build", time.Now().Add(time.Hour)) // whoever installs by name means this one
+	writeExe(t, userCommandLink(), "an old copy", time.Now().Add(-time.Hour))
+	var out strings.Builder
+	if err := InstallCommand("", &out); err != nil || !strings.Contains(out.String(), "Installed CloudVault to "+userCommandLink()) {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+	if same, err := SameFileContent(CurrentExecutable(), userCommandLink()); err != nil || !same {
+		t.Errorf("the command is another program: %v", err)
+	}
+	if to, err := os.Readlink(userCommandLink()); err != nil || to != InstalledBinaryPath() {
+		t.Errorf("it leads to %q %v", to, err)
+	}
+	if !fileExists(filepath.Join(config.ManDir(false), "cloudvault.1")) {
+		t.Error("the manual is missing")
+	}
+	const unfound = "does not find the command cloudvault. Log in again, or type "
+	if !strings.Contains(out.String(), unfound) {
+		t.Errorf("no terminal finds it, and nothing says so: %q", out.String())
+	}
+	prevLook := lookPath
+	t.Cleanup(func() { lookPath = prevLook })
+	lookPath = func(string) (string, error) { return userCommandLink(), nil }
+	out.Reset()
+	if err := InstallCommand(ScopeUser, &out); err != nil || strings.Contains(out.String(), unfound) {
+		t.Errorf("it is found, and it says %q %v", out.String(), err)
+	}
+
+	// In a git workspace it leads to the program that is built there.
+	workspace := filepath.Join(filepath.Dir(CurrentExecutable()), ".git")
+	if err := os.Mkdir(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(workspace) })
+	if err := InstallCommand(ScopeUser, &out); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(userCommandLink()); err != nil || to != CurrentExecutable() {
+		t.Errorf("in a workspace it leads to %q %v", to, err)
+	}
+}
+
+func TestInstallCommandForEverybody(t *testing.T) {
+	link := noCommand(t)
+	ran := commands(t)
+	if err := InstallCommand(ScopeSystem, io.Discard); err != nil || fileExists(link) {
+		t.Fatalf("%v, and for the user: %v", err, fileExists(link))
+	}
+	got := ran.take()
+	if want := "install -D -m 0755 " + CurrentExecutable() + " " + systemCommandLink; len(got) < 2 || got[0] != want || !strings.Contains(strings.Join(got, "\n"), "cloudvault.1") {
+		t.Fatalf("as root %q, want %q and the manual", got, want)
+	}
+	runPrivileged = func(...string) error { return errors.New("not allowed") }
+	if err := InstallCommand(ScopeSystem, io.Discard); err == nil {
+		t.Error("said to be installed")
+	}
+}
+
+// Without the menu that asked for it, an update has to reach the command by itself.
+func TestAnUpdateReachesTheCommand(t *testing.T) {
+	link := noCommand(t)
+	installFakeSystem(t)
+	var out strings.Builder
+	writeExe(t, link, strings.Repeat("an old version ", 100_000), time.Now().Add(-time.Hour))
+	if problems := repairInstallation(freshConfig(t), runPrivilegedQuiet, &out); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	if to, err := os.Readlink(link); err != nil || to != InstalledBinaryPath() {
+		t.Errorf("the command leads to %q %v", to, err)
+	}
+	// It may be the newer one: nobody can tell for sure, so it is kept.
+	t.Cleanup(func() { _ = os.Remove(link + ".old") })
+	if kept, err := os.ReadFile(link + ".old"); err != nil || !strings.HasPrefix(string(kept), "an old version") || !strings.Contains(out.String(), "kept as cloudvault.old") {
+		t.Errorf("what was there is gone (%v), and it says %q", err, out.String())
+	}
+	_ = os.Remove(link)
+	writeExe(t, link, "#!/bin/sh\n", time.Now()) // somebody's own
+	if problems := repairInstallation(freshConfig(t), runPrivilegedQuiet, &out); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	if data, err := os.ReadFile(link); err != nil || string(data) != "#!/bin/sh\n" {
+		t.Errorf("a script was replaced: %.20s %v", data, err)
+	}
+}
+
 func TestStopNeverDisablesStartup(t *testing.T) {
 	sys := installFakeSystem(t)
 	cfg := freshConfig(t)
@@ -243,7 +334,7 @@ func TestStopForExitRemembersToResume(t *testing.T) {
 func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 	cfg := freshConfig(t)
 	sys := installFakeSystem(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"app":"cloudvault"}`) }))
 	defer srv.Close()
 	cfg.ListenAddr = strings.TrimPrefix(srv.URL, "http://")
 	prevOnline := serviceOnline
@@ -296,6 +387,7 @@ func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 // A newer build launched from another home must not restart a service that
 // runs a different copy.
 func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // a note of another test says that settings were there
 	cfg := freshConfig(t)
 	cfg.ListenAddr = "127.0.0.1:1" // looked at before the restart
 	sys := installFakeSystem(t)
@@ -354,6 +446,25 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	repairInstallation(cfg, runPrivilegedQuiet, &out)
 	if !slices.Contains(*user, "try-restart cloudvault") {
 		t.Fatalf("the user's service still runs the old version: %v", *user)
+	}
+}
+
+// An update of a server that runs needs no administrator: it restarts itself. A service file
+// of an older version, without env, is as good.
+func TestAnUpdateRestartsWithoutThePassword(t *testing.T) {
+	cfg := savedConfig(t)
+	noUnit(t)
+	sys := installFakeSystem(t)
+	sys.state["is-active"] = true
+	for _, env := range []string{"", "/usr/bin/env "} {
+		signals := fakeService(t, 4242, false, true, nil)
+		writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(serviceUnitPath), 0o755), os.WriteFile(serviceUnitPath, []byte("[Service]\nExecStart="+env+InstalledBinaryPath()+" --server\n"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if problems := repairInstallation(cfg, runPrivilegedQuiet, io.Discard); len(problems) > 0 || signals.Load() != 1 || len(sys.cmds) > 0 {
+			t.Fatalf("%q: %v, %d signals, as root %v", env, problems, signals.Load(), sys.cmds)
+		}
 	}
 }
 
@@ -417,10 +528,11 @@ func TestListServerPIDsFiltersByUIDAndFlag(t *testing.T) {
 	mk("30", "/opt/cloudvault\x00--tray\x00")
 	mk("40", "/usr/bin/vim\x00cloudvault --server\x00")
 	mk("50", "/usr/bin/cloudvault\x00--server\x00") // self
+	mk("60", "/usr/bin/cloudvault\x00serve\x00--addr\x00127.0.0.1:1\x00")
 
 	got := listServerPIDs(fakeProc, 50, uint32(os.Geteuid()))
-	if len(got) != 2 || !((got[0] == 10 && got[1] == 20) || (got[0] == 20 && got[1] == 10)) {
-		t.Fatalf("listServerPIDs = %v, want [10 20]", got)
+	if slices.Sort(got); !slices.Equal(got, []int{10, 20, 60}) {
+		t.Fatalf("listServerPIDs = %v, want [10 20 60]", got)
 	}
 	// Wrong UID filters everything out.
 	if empty := listServerPIDs(fakeProc, 50, uint32(os.Geteuid()+1)); len(empty) != 0 {

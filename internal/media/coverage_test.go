@@ -273,6 +273,7 @@ func TestMedia_HLSLifecycleFallbackAndWatchRoom(t *testing.T) {
 	// Fake ffmpeg that writes seg_00000.ts into the cache directory extracted from -hls_segment_filename
 	binDir := t.TempDir()
 	installFakeTool(t, binDir, "ffmpeg", `
+[ "$2" != -encoders ] || echo libx264
 prev=""
 segpat=""
 for arg in "$@"; do
@@ -346,9 +347,13 @@ exit 0
 		cacheDir:      t.TempDir(),
 		hwDevice:      Device{ID: "nvidia-dgpu", Name: "Nvidia", Encoder: "nvenc"},
 		fallbackChain: []Device{{ID: "nvidia-dgpu", Name: "Nvidia", Encoder: "nvenc"}, CPUDevice()},
-		lastErr:       "nvenc init failed",
 		lastAccess:    time.Now().Add(-10 * time.Minute),
 	}
+	sess.lastErr = "[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc\nError opening output file"
+	if _, err := sess.handleSegmentFailure(0, sess.hwDevice); !errors.Is(err, NoDecoder("hevc")) || sess.hwDevice.ID != "nvidia-dgpu" {
+		t.Fatalf("no encoder can help a video that ffmpeg does not read: %v, %+v", err, sess.hwDevice)
+	}
+	sess.lastErr = "nvenc init failed"
 	if retry, err := sess.handleSegmentFailure(0, sess.hwDevice); err != nil || !retry || sess.hwDevice.ID != "cpu" {
 		t.Fatalf("first fallback = (%v, %v, %+v)", retry, err, sess.hwDevice)
 	}
