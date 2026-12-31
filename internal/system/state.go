@@ -83,6 +83,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 	unit := serviceStatus()
 	port := ListenPort(cfg.ListenAddr)
 	storageDir := config.ResolveStorageDir(cfg.StorageDir)
+	sudo := DetectServiceScope() != ScopeUser
 	st := ServiceState{
 		Online:         serviceOnline(cfg.ListenAddr),
 		Unit:           unit,
@@ -95,13 +96,13 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		StorageProblem: storageProblem(cfg.StorageDir),
 		Desktop:        hasGraphicalSession(),
 		NeedsSudo: map[string]bool{
-			ActStart: true, ActStop: true, ActBoot: true, ActFirewall: true, ActStopForExit: true,
-			ActRestart: !canSelfRestart(unit),
+			ActStart: sudo, ActStop: sudo, ActBoot: sudo, ActFirewall: true, ActStopForExit: sudo,
+			ActRestart: sudo && !canSelfRestart(unit),
 		},
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
 		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "disk missing?"
-		st.NeedsSudo[ActStart] = false // it is refused: no password for that
+		st.NeedsSudo[ActStart], st.NeedsSudo[ActRestart] = false, false // refused: no password for that
 	}
 	// After a new listen address was saved nothing answers there until the
 	// restart, but an active service still does over the control socket.

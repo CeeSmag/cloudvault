@@ -21,10 +21,20 @@ import (
 // stored files when deleteStorage is set. Every step is attempted even when an
 // earlier one failed: a half-removed installation is worse than a leftover file.
 func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out io.Writer) {
+	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
+		uninstall(cfg, deleteStorage, extraPaths, run, out)
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintln(out, termstyle.Paint(out, termstyle.Red, fmt.Sprintf("Nothing was removed: %v", err)))
+	}
+}
+
+func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run func(...string) error, out io.Writer) {
 	home := config.GetUserHome()
 	// sudo is best effort here: a unit or link that is already gone makes its
 	// removal fail, which changes nothing.
-	sudo := func(args ...string) { _ = runPrivileged(args...) }
+	sudo := func(args ...string) { _ = run(args...) }
 	paint := func(code, text string) string { return termstyle.Paint(out, code, text) }
 
 	if deleteStorage && CheckStorageFolder(cfg) != nil {
@@ -42,7 +52,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 	fmt.Fprintln(out)
 
 	fmt.Fprintln(out, "[Step 1/3] Stopping and removing the CloudVault service...")
-	UninstallUserService()
+	removeUserService()
 	sudo("systemctl", "stop", "cloudvault")
 	sudo("systemctl", "disable", "cloudvault")
 	sudo("rm", "-f", serviceUnitPath)
@@ -57,7 +67,7 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 
 	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands, desktop/man assets and installed copy...")
 	sudo("rm", "-f", systemCommandLink)
-	RemoveSystemAssets(runPrivileged)
+	RemoveSystemAssets(run)
 	RemoveUserAssets()
 	if home != "" {
 		// Already gone is fine; anything else is reported by the next launch.

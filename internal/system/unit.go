@@ -5,6 +5,7 @@ package system
 // restart (SIGUSR1), and stopping stray server processes.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -211,7 +212,11 @@ func finalizeUnitInstall(tmpFile, userHome, realExe string, currentUser *user.Us
 // sudo password on the terminal. It is the installer's last step. Without a master
 // password the server cannot run: the next launch, which asks for one, starts it.
 func InstallService(cfg config.Config, out io.Writer) error {
-	if err := installUnit(cfg, runPrivileged, out); err != nil {
+	return Service{Wait: true}.withRights(func(run func(...string) error) error { return installService(cfg, run, out) })
+}
+
+func installService(cfg config.Config, run func(...string) error, out io.Writer) error {
+	if err := installUnit(cfg, run, out); err != nil {
 		return fmt.Errorf("installing the systemd unit: %w", err)
 	}
 	enable := []string{"systemctl", "enable", "--now", "cloudvault"}
@@ -222,7 +227,7 @@ func InstallService(cfg config.Config, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "CloudVault starts as soon as you have chosen its password in the dashboard.")
 	}
-	if err := runPrivileged(enable...); err != nil {
+	if err := run(enable...); err != nil {
 		return fmt.Errorf("enabling the service: %w", err)
 	}
 	return nil
@@ -230,8 +235,8 @@ func InstallService(cfg config.Config, out io.Writer) error {
 
 // stopAndCheck stops the service (never disabling startup at boot) and
 // reports whether CloudVault stopped answering.
-func stopAndCheck(cfg config.Config, run func(...string) error) (bool, error) {
-	if err := run("systemctl", "stop", "cloudvault"); err != nil {
+func stopAndCheck(cfg config.Config, scope ServiceScope, run func(...string) error) (bool, error) {
+	if err := scope.systemctl(run, "stop"); err != nil {
 		return false, fmt.Errorf("systemctl stop failed: %w", err)
 	}
 	stopStrayServers()
@@ -286,6 +291,76 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 // sudo restart is the way left.
 var errNoSelfRestart = errors.New("the server cannot restart itself")
 
+// errNotBack means that a restart has ended without a server.
+var errNotBack = errors.New("CloudVault stopped for the restart and has not come back: nobody can reach it now. " +
+	"[16] Diagnostics says why; [3] Start the Server tries again")
+
+// restartServer has the server start again with the saved settings: it asks it
+// to, or uses systemctl when it cannot. A server that could not start again is
+// left running.
+func restartServer(cfg config.Config, scope ServiceScope) error {
+	if err := startProblem(cfg); err != nil {
+		return fmt.Errorf("CloudVault was not stopped, because it could not start again: %w", err)
+	}
+	ran, err := serviceOnline(cfg.ListenAddr), errNoSelfRestart
+	if scope == DetectServiceScope() { // the one that serviceStatus speaks of
+		err = selfRestart(cfg)
+	}
+	if !errors.Is(err, errNoSelfRestart) {
+		return err
+	}
+	err = scope.systemctl(runPrivilegedQuiet, "restart")
+	switch {
+	case err == nil:
+		return nil
+	case ran && !serviceOnline(cfg.ListenAddr):
+		return fmt.Errorf("%w (%w)", errNotBack, err)
+	}
+	return fmt.Errorf("restart failed: %w", err)
+}
+
+// startProblem says why a server would refuse to start with the saved settings,
+// and is nil when nothing is known to speak against it.
+func startProblem(cfg config.Config) error {
+	path := config.ConfigFilePath()
+	data, err := os.ReadFile(path)
+	switch {
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("the settings file cannot be read: %w", err)
+	case err == nil && !json.Valid(data):
+		return fmt.Errorf("the settings file is damaged; put it right first: %s", path)
+	case cfg.MasterPassword == "":
+		return errors.New("there is no master password; set one with [1] Set Master Password first")
+	}
+	if err := CheckStorageFolder(cfg); err != nil {
+		return err
+	}
+	if what := storageProblem(cfg.StorageDir); what == "not a folder" || what == "cannot be read" {
+		return fmt.Errorf("the storage folder is no use (%s); choose another one with [2] Choose Storage Folder: %s", what, cfg.StorageDir)
+	}
+	return listenProblem(cfg)
+}
+
+// listenProblem says why the server could not listen on the saved address. A
+// port that the running server has already is its own, whatever the probe says.
+func listenProblem(cfg config.Config) error {
+	ln, err := listenProbe("tcp", cfg.ListenAddr)
+	if err == nil {
+		return ln.Close()
+	}
+	taken := errors.Is(err, syscall.EADDRINUSE)
+	if port := ListenPort(cfg.ListenAddr); taken || errors.Is(err, syscall.EACCES) {
+		now := ListenPort(runningListenAddr())
+		if now == "" || now == port {
+			return nil
+		}
+		if taken {
+			return fmt.Errorf("port %s is in use by another program; choose another one in [5] Local Network Access, [1]", port)
+		}
+	}
+	return CheckListenAddr(cfg.ListenAddr)
+}
+
 // restartTiming bounds the self-restart (a variable so tests do not wait).
 var restartTiming = struct {
 	poll time.Duration
@@ -315,7 +390,7 @@ func selfRestart(cfg config.Config) error {
 		return fmt.Errorf("%w: it did not stop within %s", errNoSelfRestart, restartTiming.stopWithin)
 	}
 	if !waitFor(restartTiming.upWithin, func() bool { return serviceOnline(cfg.ListenAddr) }) {
-		return fmt.Errorf("the server stopped but did not answer again within %s; see [16] Diagnostics", restartTiming.upWithin)
+		return errNotBack
 	}
 	return nil
 }

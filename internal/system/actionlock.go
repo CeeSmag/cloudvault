@@ -1,9 +1,10 @@
 package system
 
 // One action on the service at a time. Starting, stopping and restarting it,
-// start at boot, the firewall, and a setting that restarts the server all hold
-// one lock while they run. Two of them at once undo each other halfway: a stop
-// in the middle of a start leaves nobody knowing which of the two won.
+// start at boot, the firewall, a setting that restarts the server, installing,
+// uninstalling, and the repairs of a launch all hold one lock while they run.
+// Two of them at once undo each other halfway: a stop in the middle of a start
+// leaves nobody knowing which of the two won.
 
 import (
 	"context"
@@ -33,6 +34,35 @@ func (s Service) alone(ctx context.Context, action func(context.Context) (string
 	}
 	defer unlock()
 	return action(ctx)
+}
+
+// withRights is alone for a program that owns the terminal. work runs its
+// commands for the whole computer with run. When sudo has to ask for the
+// password, the lock is given back for as long as the question stands: nobody
+// who wants to stop the service may have to wait for an answer that is perhaps
+// never given.
+func (s Service) withRights(work func(run func(...string) error) error) error {
+	unlock, err := lockActions(context.Background(), s.Wait)
+	if err != nil {
+		return err
+	}
+	defer func() { unlock() }()
+	asked := false
+	var refused error
+	return work(func(args ...string) error {
+		if !asked && !sudoReady() {
+			unlock()
+			refused = runPrivileged("-v", "-p", sudoPrompt)
+			if unlock, err = lockActions(context.Background(), true); err != nil {
+				unlock, refused = func() {}, err
+			}
+		}
+		asked = true
+		if refused != nil {
+			return refused
+		}
+		return runPrivileged(args...)
+	})
 }
 
 // lockActions takes the lock and returns the function that gives it back.

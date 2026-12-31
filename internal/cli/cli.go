@@ -105,7 +105,9 @@ func defaultInstallService(scope system.ServiceScope, cfg config.Config, out io.
 
 func defaultUninstallService(scope system.ServiceScope, out io.Writer) error {
 	if scope == system.ScopeUser {
-		system.UninstallUserService()
+		if err := system.UninstallUserService(); err != nil {
+			return err
+		}
 		fmt.Fprintln(out, "CloudVault user service uninstalled.")
 		return nil
 	}

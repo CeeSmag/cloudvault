@@ -32,9 +32,15 @@ type Service struct {
 
 // The actions, one at a time (see alone).
 
-func (s Service) Start(ctx context.Context) (string, error)      { return s.alone(ctx, startService) }
-func (s Service) Stop(ctx context.Context) (string, error)       { return s.alone(ctx, stopService) }
-func (s Service) Restart(ctx context.Context) (string, error)    { return s.alone(ctx, restartService) }
+func (s Service) Start(ctx context.Context) (string, error) {
+	return s.StartWithScope(ctx, DetectServiceScope())
+}
+func (s Service) Stop(ctx context.Context) (string, error) {
+	return s.StopWithScope(ctx, DetectServiceScope())
+}
+func (s Service) Restart(ctx context.Context) (string, error) {
+	return s.RestartWithScope(ctx, DetectServiceScope())
+}
 func (s Service) ToggleBoot(ctx context.Context) (string, error) { return s.alone(ctx, toggleBoot) }
 func (s Service) AllowPort(ctx context.Context) (string, error)  { return s.alone(ctx, allowPort) }
 func (s Service) BlockPort(ctx context.Context) (string, error)  { return s.alone(ctx, blockPort) }
@@ -61,7 +67,7 @@ var loadConfig = func() config.Config { return *config.LoadConfig() }
 
 // startService repairs the installation, installs the service when there is none,
 // and starts it, and confirms it answers. It does not turn on the start at boot.
-func startService(ctx context.Context) (string, error) {
+func startService(scope ServiceScope) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
@@ -70,8 +76,11 @@ func startService(ctx context.Context) (string, error) {
 	if err := CheckStorageFolder(cfg); err != nil {
 		return "", err
 	}
-	if DetectServiceScope() == ScopeUser {
-		return userAction("start", "started")(ctx)
+	if scope == ScopeUser {
+		if err := runUserSystemctl("start", "cloudvault"); err != nil {
+			return "", err
+		}
+		return "CloudVault user service started.", nil
 	}
 	var log bytes.Buffer
 	problems := repairInstallation(cfg, runPrivilegedQuiet, &log)
@@ -82,7 +91,7 @@ func startService(ctx context.Context) (string, error) {
 		}
 		hint = " Turn on [4] to have it start with this computer."
 	}
-	if err := startVerified(cfg, runPrivilegedQuiet); err != nil {
+	if err := startVerified(cfg, scope, runPrivilegedQuiet); err != nil {
 		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
@@ -95,9 +104,9 @@ func startService(ctx context.Context) (string, error) {
 }
 
 // stopService stops the service; startup at boot is left as it is.
-func stopService(context.Context) (string, error) {
+func stopService(scope ServiceScope) (string, error) {
 	cfg := loadConfig()
-	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
+	stopped, err := stopAndCheck(cfg, scope, runPrivilegedQuiet)
 	switch {
 	case err != nil:
 		return "", err
@@ -115,7 +124,7 @@ func stopForExit(context.Context) (string, error) {
 		return "", err
 	}
 	stopTray()
-	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
+	stopped, err := stopAndCheck(cfg, DetectServiceScope(), runPrivilegedQuiet)
 	switch {
 	case err != nil:
 		return "", err
@@ -125,32 +134,24 @@ func stopForExit(context.Context) (string, error) {
 	return "CloudVault is stopped.", nil
 }
 
-// restartService restarts the service: by asking it to restart itself (no
-// sudo), or with sudo systemctl restart when it cannot.
-func restartService(context.Context) (string, error) {
+// restartService restarts the service with the saved settings.
+func restartService(scope ServiceScope) (string, error) {
 	started := time.Now()
-	cfg := loadConfig()
-	err := selfRestart(cfg)
-	switch {
-	case err == nil:
-		debugf("Service restarted via SIGUSR1 (no sudo) in %s", time.Since(started).Round(time.Millisecond))
-		return "CloudVault restarted.", nil
-	case !errors.Is(err, errNoSelfRestart):
-		debugf("Service SIGUSR1 restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
-		return "", fmt.Errorf("restart failed: %w", err)
+	if err := restartServer(loadConfig(), scope); err != nil {
+		debugf("Service restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
+		return "", err
 	}
-	debugf("Falling back to sudo systemctl restart cloudvault")
-	if err := runPrivilegedQuiet("systemctl", "restart", "cloudvault"); err != nil {
-		debugf("sudo systemctl restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
-		return "", fmt.Errorf("restart failed: %w", err)
-	}
-	debugf("Service restarted via systemctl in %s", time.Since(started).Round(time.Millisecond))
+	debugf("Service restarted in %s", time.Since(started).Round(time.Millisecond))
 	return "CloudVault restarted.", nil
 }
 
 // toggleBoot turns start-at-boot on when it is off, and off when it is on.
 func toggleBoot(context.Context) (string, error) {
-	return setBoot(loadConfig(), runPrivilegedQuiet, !serviceStatus().Enabled)
+	on := !serviceStatus().Enabled
+	if DetectServiceScope() == ScopeUser {
+		return setUserBoot(on)
+	}
+	return setBoot(loadConfig(), runPrivilegedQuiet, on)
 }
 
 // OpenWeb opens the web app in the desktop's browser.
@@ -214,7 +215,7 @@ func (Service) SudoCommand() *exec.Cmd { return SudoCommand() }
 
 // JournalCommand follows the service's journal in the terminal.
 func (Service) JournalCommand() *exec.Cmd {
-	return exec.Command("journalctl", "-u", "cloudvault", "-f")
+	return serviceCommand("journalctl", "-u", "cloudvault", "-f")
 }
 
 // Firewall changes (variables so tests never run ufw).

@@ -96,6 +96,11 @@ func RenderUnitForScope(scope ServiceScope) (string, error) {
 // InstallUserService installs, enables, and starts CloudVault as a rootless
 // systemd --user service (zero sudo required).
 func InstallUserService(cfg config.Config, out io.Writer) error {
+	unlock, err := lockActions(context.Background(), true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	unitPath := UserServiceUnitPath()
 	if unitPath == "" {
 		return errors.New("could not determine user systemd config directory")
@@ -134,7 +139,17 @@ func InstallUserService(cfg config.Config, out io.Writer) error {
 }
 
 // UninstallUserService stops, disables, and removes the rootless user unit.
-func UninstallUserService() {
+func UninstallUserService() error {
+	unlock, err := lockActions(context.Background(), true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	removeUserService()
+	return nil
+}
+
+func removeUserService() {
 	unitPath := UserServiceUnitPath()
 	if unitPath == "" || !fileExists(unitPath) {
 		return
@@ -149,18 +164,21 @@ func UninstallUserService() {
 // UninstallSystemService stops, disables, and removes the system-wide systemd
 // unit without deleting user data, configuration, or the installed binary.
 func UninstallSystemService(out io.Writer) error {
-	_ = runPrivileged("systemctl", "stop", "cloudvault")
-	_ = runPrivileged("systemctl", "disable", "cloudvault")
-	if err := runPrivileged("rm", "-f", serviceUnitPath); err != nil {
-		return fmt.Errorf("removing %s: %w", serviceUnitPath, err)
-	}
-	_ = runPrivileged("rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service")
-	_ = runPrivileged("systemctl", "daemon-reload")
-	_ = runPrivileged("systemctl", "reset-failed")
-	if out != nil {
+	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
+		_ = run("systemctl", "stop", "cloudvault")
+		_ = run("systemctl", "disable", "cloudvault")
+		if err := run("rm", "-f", serviceUnitPath); err != nil {
+			return fmt.Errorf("removing %s: %w", serviceUnitPath, err)
+		}
+		_ = run("rm", "-f", "/etc/systemd/system/multi-user.target.wants/cloudvault.service")
+		_ = run("systemctl", "daemon-reload")
+		_ = run("systemctl", "reset-failed")
+		return nil
+	})
+	if err == nil && out != nil {
 		fmt.Fprintln(out, "CloudVault system service uninstalled.")
 	}
-	return nil
+	return err
 }
 
 // Reload live-reloads the running CloudVault server configuration via SIGHUP
@@ -188,71 +206,79 @@ func (Service) Reload(ctx context.Context) (string, error) {
 	return "Configuration reloaded via SIGHUP.", nil
 }
 
-// userAction runs one systemctl --user verb on the service.
-func userAction(verb, done string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) {
-		if err := runUserSystemctl(verb, "cloudvault"); err != nil {
-			return "", err
-		}
-		return "CloudVault user service " + done + ".", nil
+// serviceCommand is a systemctl or journalctl that only reads, for the service
+// CloudVault runs as.
+func serviceCommand(name string, args ...string) *exec.Cmd {
+	if DetectServiceScope() == ScopeUser {
+		args = append([]string{"--user"}, args...)
 	}
+	return exec.Command(name, args...)
+}
+
+// systemctl runs verb on the service of scope: that of the user's own account
+// needs no rights, that of the whole computer goes through run.
+func (scope ServiceScope) systemctl(run func(...string) error, verb string) error {
+	if scope == ScopeUser {
+		return runUserSystemctl(verb, "cloudvault")
+	}
+	return run("systemctl", verb, "cloudvault")
+}
+
+// is asks systemd about the service of scope: is-active, is-failed, is-enabled.
+func (scope ServiceScope) is(verb string) bool {
+	if scope == ScopeUser {
+		return queryUserSystemctl(verb)
+	}
+	return systemctlQuery(verb)
 }
 
 // StartWithScope starts the CloudVault service in the specified scope.
 func (s Service) StartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	if scope == ScopeUser {
-		return s.alone(ctx, func(ctx context.Context) (string, error) {
-			if err := CheckStorageFolder(loadConfig()); err != nil {
-				return "", err
-			}
-			return userAction("start", "started")(ctx)
-		})
-	}
-	return s.Start(ctx)
+	return s.alone(ctx, func(context.Context) (string, error) { return startService(scope) })
 }
 
 // StopWithScope stops the CloudVault service in the specified scope.
 func (s Service) StopWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	if scope == ScopeUser {
-		return s.alone(ctx, userAction("stop", "stopped"))
-	}
-	return s.Stop(ctx)
+	return s.alone(ctx, func(context.Context) (string, error) { return stopService(scope) })
 }
 
 // RestartWithScope restarts the CloudVault service in the specified scope.
 func (s Service) RestartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	if scope == ScopeUser {
-		return s.alone(ctx, userAction("restart", "restarted"))
-	}
-	return s.Restart(ctx)
+	return s.alone(ctx, func(context.Context) (string, error) { return restartService(scope) })
 }
 
 // SetBootEnabled enables or disables CloudVault startup at boot for scope, for
-// the command line: it waits for an action under way.
+// the command line: it waits for an action under way, and asks for the sudo
+// password on the terminal.
 func SetBootEnabled(scope ServiceScope, enabled bool) (string, error) {
-	return Service{Wait: true}.alone(context.Background(), func(context.Context) (string, error) {
-		return setBootEnabled(scope, enabled)
-	})
-}
-
-func setBootEnabled(scope ServiceScope, enabled bool) (string, error) {
-	verb := "disable"
-	if enabled {
-		verb = "enable"
-	}
+	line := Service{Wait: true}
 	if scope == ScopeUser {
-		if err := runUserSystemctl(verb, "cloudvault"); err != nil {
-			return "", err
-		}
-		if enabled {
-			_ = enableUserLinger() // best effort for boot-time user services
-		}
-		return fmt.Sprintf("CloudVault user service boot %sd.", verb), nil
+		return line.alone(context.Background(), func(context.Context) (string, error) { return setUserBoot(enabled) })
 	}
-	if err := runPrivileged("systemctl", verb, "cloudvault"); err != nil {
+	verb := bootVerb(enabled)
+	if err := line.withRights(func(run func(...string) error) error { return scope.systemctl(run, verb) }); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("CloudVault system service boot %sd.", verb), nil
+}
+
+// setUserBoot is setBoot for the service of the user's own account.
+func setUserBoot(on bool) (string, error) {
+	verb := bootVerb(on)
+	if err := runUserSystemctl(verb, "cloudvault"); err != nil {
+		return "", err
+	}
+	if on {
+		_ = enableUserLinger() // best effort for boot-time user services
+	}
+	return fmt.Sprintf("CloudVault user service boot %sd.", verb), nil
+}
+
+func bootVerb(on bool) string {
+	if on {
+		return "enable"
+	}
+	return "disable"
 }
 
 // UserServiceActive reports whether the rootless user systemd unit is active.

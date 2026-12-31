@@ -2,7 +2,9 @@ package system
 
 import (
 	"errors"
+	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -183,8 +185,8 @@ func TestSettingsWebappWhileStopped(t *testing.T) {
 	}
 }
 
-// A saved restart setting restarts a running server and says so; a failed
-// restart says the value is saved but not in effect.
+// A saved restart setting restarts a running server and says so; when the
+// server does not come back, it says that none runs any more.
 func TestApplyByRestart(t *testing.T) {
 	cfg := savedConfig(t)
 	installFakeSystem(t)
@@ -205,10 +207,117 @@ func TestApplyByRestart(t *testing.T) {
 	signalProcess = func(int, syscall.Signal) error { signalled.Store(true); return nil }
 	serviceOnline = func(string) bool { return !signalled.Load() }
 	_, err := applyByRestart(cfg, "Saved.")
-	for _, want := range []string{"It is saved", "did not restart", "still uses the old value", "[8] Restart Server"} {
+	for _, want := range []string{"It is saved", "has not come back", "[16] Diagnostics", "[3] Start the Server"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("failed restart: %v does not say %q", err, want)
 		}
+	}
+	if strings.Contains(err.Error(), "still uses the old value") {
+		t.Errorf("no server uses any value now: %v", err)
+	}
+}
+
+// A running server is not stopped for a restart that is known to end with no
+// server: its folder is gone, and the next start refuses.
+func TestRestartLeavesAServerThatCouldNotStartAgain(t *testing.T) {
+	gone(t)
+	if err := CheckStorageFolder(loadConfig()); err == nil {
+		t.Fatal("the folder is not gone")
+	}
+	installFakeSystem(t)
+	signals := fakeService(t, 4242, false, false, nil) // it stops, and does not come back
+	_, err := (Service{}).Restart(t.Context())
+	if n := signals.Load(); n != 0 {
+		t.Errorf("the running server was stopped (%d signal), though the start is known to be refused", n)
+	}
+	if err == nil || !strings.Contains(err.Error(), "disk") {
+		t.Errorf("the message does not say why: %v", err)
+	}
+}
+
+// A setting that is saved while the folder is gone does not stop the server for
+// its restart, nor does it say of a stopped one that it uses the old value.
+func TestASettingLeavesAServerThatCouldNotStartAgain(t *testing.T) {
+	cfg := gone(t)
+	installFakeSystem(t)
+	signals := fakeService(t, 4242, false, false, nil)
+	prev := serviceOnline
+	serviceOnline = func(string) bool { return signals.Load() == 0 } // it runs until it is asked to restart
+	t.Cleanup(func() { serviceOnline = prev })
+	_, err := applyByRestart(cfg, "Upload workers set to 4.")
+	if err == nil {
+		t.Fatal("it cannot have worked")
+	}
+	if signals.Load() > 0 && strings.Contains(err.Error(), "still uses the old value") {
+		t.Errorf("no server runs any more, but: %v", err)
+	}
+}
+
+// Whatever keeps a server from starting is found before the running one is stopped.
+func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	save := func(t *testing.T, change func(*config.Config)) {
+		if err := config.Update(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listen := func(addr string) func(*testing.T) {
+		return func(t *testing.T) { save(t, func(c *config.Config) { c.ListenAddr = addr }) }
+	}
+	tests := map[string]struct {
+		prepare func(*testing.T)
+		runsOn  string // what the running server says it listens on
+		why     string // "" when nothing keeps it from starting
+	}{
+		"nothing": {func(*testing.T) {}, "127.0.0.1:1", ""},
+		"settings damaged": {func(t *testing.T) {
+			if err := os.WriteFile(config.ConfigFilePath(), []byte(`{"listen_addr": `), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "settings file is damaged"},
+		"settings unreadable": {func(t *testing.T) {
+			if err := errors.Join(os.Remove(config.ConfigFilePath()), os.Mkdir(config.ConfigFilePath(), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Remove(config.ConfigFilePath()) })
+		}, "", "settings file cannot be read"},
+		"no password": {func(t *testing.T) { save(t, func(c *config.Config) { c.MasterPassword = "" }) }, "", "no master password"},
+		"a file for a folder": {func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			save(t, func(c *config.Config) { c.StorageDir = file })
+		}, "", "not a folder"},
+		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "in use by another program"},
+		"its own port":            {listen(other.Addr().String()), other.Addr().String(), ""},
+		"a port nobody speaks of": {listen(other.Addr().String()), "", ""},
+		"no address of this PC":   {listen("192.0.2.1:9"), "192.0.2.1:9", "not an address of this computer"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			savedConfig(t)
+			tt.prepare(t)
+			installFakeSystem(t)
+			signals := fakeService(t, 4242, false, true, nil)
+			prev := runningListenAddr
+			runningListenAddr = func() string { return tt.runsOn }
+			t.Cleanup(func() { runningListenAddr = prev })
+			_, err := (Service{}).Restart(t.Context())
+			if tt.why == "" {
+				if err != nil || signals.Load() != 1 {
+					t.Fatalf("restart: %v, %d signals", err, signals.Load())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.why) || !strings.Contains(err.Error(), "was not stopped") || signals.Load() != 0 {
+				t.Fatalf("restart: %v, %d signals", err, signals.Load())
+			}
+		})
 	}
 }
 

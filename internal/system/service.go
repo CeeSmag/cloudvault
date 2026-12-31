@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -21,14 +20,14 @@ type ServiceStatus struct {
 	ActiveEnter time.Time
 }
 
-// CloudVaultServiceStatus reads the cloudvault unit's state with
-// `systemctl show` (no sudo needed).
+// CloudVaultServiceStatus reads the state of the cloudvault unit, that of the
+// user's own account when CloudVault runs as one, with `systemctl show` (no sudo needed).
 func CloudVaultServiceStatus() ServiceStatus {
 	st := ServiceStatus{
 		UptimeStr: "Inactive",
 	}
 
-	out, err := exec.Command("systemctl", "show", "cloudvault",
+	out, err := serviceCommand("systemctl", "show", "cloudvault",
 		"-p", "ActiveState",
 		"-p", "UnitFileState",
 		"-p", "MainPID",

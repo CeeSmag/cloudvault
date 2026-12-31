@@ -1,10 +1,12 @@
 package system
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,7 +202,7 @@ func TestRepairInstallationAfterFolderMoved(t *testing.T) {
 func TestStopNeverDisablesStartup(t *testing.T) {
 	sys := installFakeSystem(t)
 	cfg := freshConfig(t)
-	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
+	stopped, err := stopAndCheck(cfg, ScopeSystem, runPrivilegedQuiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +297,7 @@ func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 // runs a different copy.
 func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	cfg := freshConfig(t)
+	cfg.ListenAddr = "127.0.0.1:1" // looked at before the restart
 	sys := installFakeSystem(t)
 	sys.state["is-active"] = true
 	if err := os.MkdirAll(filepath.Dir(serviceUnitPath), 0o755); err != nil {
@@ -328,6 +331,29 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	repairInstallation(cfg, runPrivilegedQuiet, &out)
 	if !sys.ran("systemctl restart cloudvault") {
 		t.Fatalf("own service not restarted after an update: %v", sys.cmds)
+	}
+
+	// The old version runs, and the new one could not: it is left running.
+	sys.cmds, cfg.MasterPassword = nil, ""
+	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
+	problems := repairInstallation(cfg, runPrivilegedQuiet, &out)
+	if sys.ran("systemctl restart") || !strings.Contains(fmt.Sprint(problems), "old version goes on running") {
+		t.Fatalf("a server that could not start again was stopped: %v, %v", problems, sys.cmds)
+	}
+	cfg.MasterPassword = "test-password"
+
+	// Who runs it as a service of their own account gets the new version, too.
+	user := userUnit(t)
+	if err := os.WriteFile(UserServiceUnitPath(), []byte("[Service]\nExecStart="+InstalledBinaryPath()+" --server\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev := queryUserSystemctl
+	t.Cleanup(func() { queryUserSystemctl = prev })
+	queryUserSystemctl = func(string) bool { return true }
+	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
+	repairInstallation(cfg, runPrivilegedQuiet, &out)
+	if !slices.Contains(*user, "restart cloudvault") {
+		t.Fatalf("the user's service still runs the old version: %v", *user)
 	}
 }
 

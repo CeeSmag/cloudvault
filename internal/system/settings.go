@@ -258,14 +258,10 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 	if !serviceOnline(cfg.ListenAddr) {
 		return saved + " It applies when the server starts.", nil
 	}
-	err = selfRestart(cfg)
-	if errors.Is(err, errNoSelfRestart) {
-		if runPrivilegedQuiet("systemctl", "restart", "cloudvault") != nil {
-			return saved + " Restart the server ([8]) so it uses it.", nil
-		}
-		err = nil
-	}
-	if err != nil {
+	switch err := restartServer(cfg, DetectServiceScope()); {
+	case errors.Is(err, errNotBack):
+		return "", fmt.Errorf("%s It is saved. %w", saved, err)
+	case err != nil:
 		return "", notApplied(err)
 	}
 	return saved + " The server restarted and uses it now.", nil

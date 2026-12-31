@@ -279,3 +279,88 @@ func TestNoLockIsNoReasonNotToAct(t *testing.T) {
 		t.Fatalf("stop without a state folder: %v, commands %q", err, got)
 	}
 }
+
+// A question for the sudo password that nobody answers keeps nobody else from
+// stopping the service, and the command follows once it is answered.
+func TestAPasswordPromptHoldsNoLock(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	asked, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	runPrivileged = func(args ...string) error {
+		once.Do(func() { close(asked); <-answer })
+		return ran.note(args...)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = SetBootEnabled(ScopeSystem, true) }()
+	<-asked
+	_, err := (Service{}).Stop(t.Context())
+	close(answer)
+	<-done
+	if errors.Is(err, errBusy) {
+		t.Errorf("`cloudvault service boot on` waits at its password prompt, and Stop Server says: %v", err)
+	}
+	if got := ran.take(); !slices.Contains(got, "systemctl enable cloudvault") {
+		t.Errorf("commands %q: the answer came, and nothing followed", got)
+	}
+}
+
+// Opening the dashboard repairs and starts nothing while another action is under
+// way, says so, and does it at the next launch.
+func TestLaunchLeavesAnActionUnderWayAlone(t *testing.T) {
+	cfg := savedConfig(t)
+	sys := installFakeSystem(t)
+	runningWhenStarted(t, sys)
+	if err := markResume(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(clearResumeMarker)
+	done := busy(t)
+	var out strings.Builder
+	LaunchChecks(cfg, &out)
+	done()
+	if sys.ran("systemctl start cloudvault") {
+		t.Errorf("started while another action was under way: %v", sys.cmds)
+	}
+	if !strings.Contains(out.String(), "busy") || !hasResumeMarker() {
+		t.Errorf("it is not said, or forgotten: %s", out.String())
+	}
+	LaunchChecks(cfg, &out)
+	if !sys.ran("systemctl start cloudvault") || hasResumeMarker() {
+		t.Errorf("the next launch does not make up for it: %v", sys.cmds)
+	}
+}
+
+// Installing and uninstalling wait for their turn like everything else, and do
+// not wait for themselves.
+func TestInstallingWaits(t *testing.T) {
+	cfg := savedConfig(t)
+	ran := commands(t)
+	for name, act := range map[string]func(){
+		"install":        func() { _ = InstallService(cfg, io.Discard) },
+		"install user":   func() { _ = InstallUserService(cfg, io.Discard) },
+		"uninstall":      func() { _ = UninstallSystemService(io.Discard) },
+		"uninstall user": func() { _ = UninstallUserService() },
+		"uninstall all":  func() { Uninstall(cfg, false, nil, io.Discard) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeUserUnit(t)
+			waits(t, ran, func(context.Context) (string, error) { act(); return "", nil })
+		})
+	}
+}
+
+// A password that is refused is asked for once, not before every command.
+func TestARefusedPasswordIsNotAskedForAgain(t *testing.T) {
+	savedConfig(t)
+	commands(t)
+	refused, asked := errors.New("3 incorrect password attempts"), 0
+	runPrivileged = func(...string) error { asked++; return refused }
+	if err := UninstallSystemService(io.Discard); !errors.Is(err, refused) || asked != 1 {
+		t.Fatalf("%v, asked %d times", err, asked)
+	}
+	_, err := (Service{}).Stop(t.Context())
+	if errors.Is(err, errBusy) {
+		t.Fatal("the lock was not given back")
+	}
+}

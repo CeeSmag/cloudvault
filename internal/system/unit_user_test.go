@@ -3,8 +3,10 @@ package system
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -112,5 +114,103 @@ func TestServiceReloadSendsSIGHUP(t *testing.T) {
 	}
 	if gotPID != 4242 || gotSig != syscall.SIGHUP || !strings.Contains(msg, "SIGHUP") {
 		t.Fatalf("got pid=%d sig=%v msg=%q", gotPID, gotSig, msg)
+	}
+}
+
+// writeUserUnit gives this account a service of its own, and the computer none.
+func writeUserUnit(t *testing.T) {
+	t.Helper()
+	noUnit(t)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(UserServiceUnitPath()), 0o755), os.WriteFile(UserServiceUnitPath(), []byte("[Service]\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(UserServiceUnitPath()) }) // gone when it was uninstalled
+}
+
+// userUnit is writeUserUnit, and records what systemctl --user is told.
+func userUnit(t *testing.T) (ran *[]string) {
+	t.Helper()
+	writeUserUnit(t)
+	prev := runUserSystemctl
+	ran = &[]string{}
+	runUserSystemctl = func(args ...string) error { *ran = append(*ran, strings.Join(args, " ")); return nil }
+	t.Cleanup(func() { runUserSystemctl = prev })
+	return ran
+}
+
+// Who runs CloudVault as a service of their own account starts, stops and
+// restarts that one, not the one of the computer, which is not there.
+func TestEveryActionKnowsTheUserService(t *testing.T) {
+	savedConfig(t)
+	sys := installFakeSystem(t)
+	user := userUnit(t)
+	if _, err := (Service{}).Start(t.Context()); err != nil || !slices.Contains(*user, "start cloudvault") {
+		t.Fatalf("Start = %v %v", err, *user)
+	}
+	msg, err := (Service{}).Stop(t.Context())
+	if !slices.Contains(*user, "stop cloudvault") {
+		t.Errorf("Stop left the service of the user running; it says %q %v, and ran %v", msg, err, sys.cmds)
+	}
+	_, _ = (Service{}).Restart(t.Context())
+	if !slices.Contains(*user, "restart cloudvault") {
+		t.Errorf("Restart did not reach it either: %v", sys.cmds)
+	}
+}
+
+// Who has no administrator rights has a service of their own, and is not asked
+// for a password that they do not have.
+func TestTheUserServiceNeedsNoSudo(t *testing.T) {
+	cfg := savedConfig(t)
+	installFakeSystem(t)
+	userUnit(t)
+	need := ReadServiceState(t.Context(), cfg).NeedsSudo
+	for _, act := range []string{ActStart, ActStop, ActRestart, ActBoot, ActStopForExit} {
+		if need[act] {
+			t.Errorf("%s: systemctl --user needs no administrator", act)
+		}
+	}
+	if !need[ActFirewall] {
+		t.Error("the firewall is the computer's, whoever runs the service")
+	}
+}
+
+func TestBootOfTheUserService(t *testing.T) {
+	savedConfig(t)
+	sys := installFakeSystem(t)
+	user := userUnit(t)
+	if _, err := (Service{}).ToggleBoot(t.Context()); err != nil || !slices.Contains(*user, "enable cloudvault") || len(sys.cmds) != 0 {
+		t.Fatalf("boot on: %v, user %v, system %v", err, *user, sys.cmds)
+	}
+	if args := (Service{}).JournalCommand().Args; !slices.Contains(args, "--user") {
+		t.Fatalf("the log of another service: %v", args)
+	}
+}
+
+// What Ctrl+Q stopped is started again where it was stopped.
+func TestStopAndExitOfTheUserService(t *testing.T) {
+	cfg := savedConfig(t)
+	sys := installFakeSystem(t)
+	user := userUnit(t)
+	if _, err := (Service{}).StopForExit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(clearResumeMarker)
+	LaunchChecks(cfg, &bytes.Buffer{})
+	if !slices.Equal(*user, []string{"stop cloudvault", "start cloudvault"}) || len(sys.cmds) != 0 {
+		t.Fatalf("user %v, system %v", *user, sys.cmds)
+	}
+}
+
+// --system means the computer's service, also for who has one of their own.
+func TestTheScopeThatIsAskedForIsUsed(t *testing.T) {
+	savedConfig(t)
+	sys := installFakeSystem(t)
+	user := userUnit(t)
+	if _, err := (Service{}).StopWithScope(t.Context(), ScopeSystem); err != nil || !sys.ran("systemctl stop cloudvault") || len(*user) != 0 {
+		t.Fatalf("stop --system: %v, user %v, system %v", err, *user, sys.cmds)
+	}
+	signals := fakeService(t, 4242, false, true, nil) // the process of the user's service
+	if _, err := (Service{}).RestartWithScope(t.Context(), ScopeSystem); err != nil || signals.Load() != 0 || !sys.ran("systemctl restart cloudvault") {
+		t.Fatalf("restart --system: %v, %d signals, system %v", err, signals.Load(), sys.cmds)
 	}
 }

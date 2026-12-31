@@ -238,9 +238,13 @@ func relink(run func(...string) error, link, target string) error {
 	return nil
 }
 
-// serviceRunsBinary reports whether the installed service unit starts path.
-func serviceRunsBinary(path string) bool {
-	data, err := os.ReadFile(serviceUnitPath)
+// serviceRunsBinary reports whether the installed service unit of scope starts path.
+func serviceRunsBinary(scope ServiceScope, path string) bool {
+	unit := serviceUnitPath
+	if scope == ScopeUser {
+		unit = UserServiceUnitPath()
+	}
+	data, err := os.ReadFile(unit)
 	return err == nil && UnitExecStart(string(data)) == path
 }
 
@@ -304,9 +308,11 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 	problems = append(problems, repairBrokenCommandLinks(home, installed, run, out)...)
 	problems = append(problems, repairTrayAutostart(home, installed, out)...)
 
-	if updated && serviceRunsBinary(installed) && systemctlQuery("is-active") {
+	if scope := DetectServiceScope(); updated && serviceRunsBinary(scope, installed) && scope.is("is-active") {
 		fmt.Fprintln(out, "Restarting the service to run the new version...")
-		if err := run("systemctl", "restart", "cloudvault"); err != nil {
+		if err := startProblem(cfg); err != nil {
+			problems = append(problems, fmt.Errorf("the old version goes on running, because the new one could not start: %w", err))
+		} else if err := scope.systemctl(run, "restart"); err != nil {
 			problems = append(problems, fmt.Errorf("could not restart the service: %w", err))
 		}
 	}
@@ -393,24 +399,16 @@ func repairTrayAutostart(home, installed string, out io.Writer) []error {
 
 // LaunchChecks runs before the dashboard opens: repair the installation,
 // restore what Ctrl+Q stopped, and make sure the tray is running. It writes to
-// out and asks for the sudo password on the terminal when it needs it.
+// out and asks for the sudo password on the terminal when it needs it. While
+// another action is under way it leaves all of that to the next launch.
 func LaunchChecks(cfg config.Config, out io.Writer) {
-	problems := repairInstallation(cfg, runPrivileged, out)
-
-	if hasResumeMarker() {
-		if systemctlQuery("is-active") {
-			clearResumeMarker()
-		} else {
-			fmt.Fprintln(out, "Starting the CloudVault service...")
-			if err := startVerified(cfg, runPrivileged); err != nil {
-				problems = append(problems, err)
-			} else {
-				paintf(out, termstyle.Green, "✓ CloudVault is running again")
-				clearResumeMarker()
-			}
-		}
+	var problems []error
+	if err := (Service{}).withRights(func(run func(...string) error) error {
+		problems = repairAndResume(cfg, run, out)
+		return nil
+	}); err != nil {
+		problems = append(problems, err)
 	}
-
 	if hasGraphicalSession() {
 		startTrayNow(installedOrCurrent()) // exits at once if a tray is already running
 	}
@@ -422,6 +420,24 @@ func LaunchChecks(cfg config.Config, out io.Writer) {
 		fmt.Fprintln(out, "The dashboard opens anyway; check the items above.")
 		launchPause(3 * time.Second)
 	}
+}
+
+func repairAndResume(cfg config.Config, run func(...string) error, out io.Writer) []error {
+	problems := repairInstallation(cfg, run, out)
+	if scope := DetectServiceScope(); hasResumeMarker() {
+		if scope.is("is-active") {
+			clearResumeMarker()
+		} else {
+			fmt.Fprintln(out, "Starting the CloudVault service...")
+			if err := startVerified(cfg, scope, run); err != nil {
+				problems = append(problems, err)
+			} else {
+				paintf(out, termstyle.Green, "✓ CloudVault is running again")
+				clearResumeMarker()
+			}
+		}
+	}
+	return problems
 }
 
 // launchPause gives the user time to read the launch problems (a variable so
@@ -440,18 +456,18 @@ var startTiming = struct {
 
 // startVerified starts the service and confirms it is running and answering,
 // instead of assuming success. With Type=notify, the first check succeeds immediately.
-func startVerified(cfg config.Config, run func(...string) error) error {
+func startVerified(cfg config.Config, scope ServiceScope, run func(...string) error) error {
 	if err := CheckStorageFolder(cfg); err != nil {
 		return err
 	}
-	if err := run("systemctl", "start", "cloudvault"); err != nil {
+	if err := scope.systemctl(run, "start"); err != nil {
 		return fmt.Errorf("systemctl start failed: %w", err)
 	}
 	for i := range startTiming.tries {
 		if serviceOnline(cfg.ListenAddr) {
 			return nil
 		}
-		if systemctlQuery("is-failed") {
+		if scope.is("is-failed") {
 			break
 		}
 		if i+1 < startTiming.tries {
