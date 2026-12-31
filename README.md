@@ -128,7 +128,7 @@ a text editor. The full API, for VaultDrive and other clients, is in
 
 Go (version in `go.mod`) and Node.js 20+. `scripts/build.sh` builds the web app and the binary into
 `./cloudvault`. The commands, tests and project map are in [`CLAUDE.md`](CLAUDE.md), and the rules
-every change follows in [`RULES.md`](RULES.md).
+every change follows in [`RULES.md`](RULES.md). What comes later is in [`ROADMAP.md`](ROADMAP.md).
 
 ## License
 
