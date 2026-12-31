@@ -440,12 +440,44 @@ func ConfigFilePath() string {
 	return filepath.Join(os.TempDir(), fmt.Sprintf("couldvault-config-%d.json", os.Getuid()))
 }
 
-// LoadConfig reads ~/.config/couldvault-config.json or returns defaults.
+// Load reads the settings file, or creates one with the default settings when
+// there is none. A file that is there and cannot be read or understood is an
+// error that says where and what to do: going on with default settings would
+// serve an empty folder, and delete from the trash what was to stay. So is a
+// file that has gone from a computer where a server has run.
+func Load() (*Config, error) {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+	return loadConfigLocked(neverServed())
+}
+
+// Reload is Load for a server that runs. It has settings, so a missing file is
+// never a first start.
+func Reload() (*Config, error) {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+	return loadConfigLocked(false)
+}
+
+// LoadConfig is Load for a program that has begun, and has nobody to give an
+// error to: with a file that can no longer be used it goes on with the settings
+// it has read last. So every program begins with Load. Update and SaveConfig
+// return the error, and leave such a file alone.
 func LoadConfig() *Config {
 	configMutex.Lock()
 	defer configMutex.Unlock()
-	return loadConfigLocked()
+	if cfg, err := loadConfigLocked(neverServed()); err == nil {
+		return cfg
+	}
+	if last, ok := lastRead[ConfigFilePath()]; ok {
+		return &last
+	}
+	return DefaultConfig()
 }
+
+// lastRead is what each settings file held when it was last understood, guarded
+// by configMutex.
+var lastRead = map[string]Config{}
 
 // Update changes some settings in the file and keeps every other one as the
 // file has it: it reads the file, applies mut and saves, all under the
@@ -454,37 +486,36 @@ func LoadConfig() *Config {
 func Update(mut func(*Config)) error {
 	configMutex.Lock()
 	defer configMutex.Unlock()
-	cfg := loadConfigLocked()
+	cfg, err := loadConfigLocked(neverServed())
+	if err != nil {
+		return err
+	}
 	mut(cfg)
 	return saveConfigLocked(cfg)
 }
 
-// loadConfigLocked is LoadConfig for a caller holding configMutex.
-func loadConfigLocked() *Config {
-	cfg := DefaultConfig()
-	target := ConfigFilePath()
-	data, err := os.ReadFile(target)
-	if err == nil {
-		applyLoadedConfigJSON(cfg, target, data)
-	} else if os.IsNotExist(err) {
+// loadConfigLocked is Load for a caller holding configMutex. first says that a
+// missing file is a first start.
+func loadConfigLocked(first bool) (*Config, error) {
+	cfg, target := DefaultConfig(), ConfigFilePath()
+	found, err := readConfigFile(target, cfg)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case found:
+		applyLoadedConfig(cfg)
+	case first:
 		initDefaultUserConfig(cfg, target)
+	default:
+		return nil, fmt.Errorf("the settings file %s has gone, and CloudVault has been used on this computer: put a copy of the file back. To set CloudVault up anew instead, delete %s; your files stay where they are", target, ServedFoldersPath())
 	}
 	normalizeLoadedConfig(cfg)
-	return cfg
+	lastRead[target] = *cfg
+	return cfg, nil
 }
 
-func applyLoadedConfigJSON(cfg *Config, target string, data []byte) {
-	if uErr := json.Unmarshal(data, cfg); uErr != nil {
-		// UnmarshalTypeError is expected when storage_limit_mb / disk_reserve_mb
-		// use human strings like "2GB" (parsed below by decodeStorageSizes).
-		var syntaxErr *json.SyntaxError
-		if errors.As(uErr, &syntaxErr) {
-			logWarn("Could not parse config file %s (using defaults): %v", target, uErr)
-		}
-	}
-	for _, w := range decodeStorageSizes(data, cfg) {
-		logWarn("%s", w)
-	}
+func applyLoadedConfig(cfg *Config) {
 	if cfg.StorageDir == "" || cfg.StorageDir == "./storage" || cfg.StorageDir == "storage" {
 		applyDefaultHomeStorage(cfg)
 	}
@@ -603,6 +634,9 @@ func MigrateHostname(stored string) (string, bool) {
 func SaveConfig(cfg *Config) error {
 	configMutex.Lock()
 	defer configMutex.Unlock()
+	if _, err := readConfigFile(ConfigFilePath(), &Config{}); err != nil {
+		return err
+	}
 	return saveConfigLocked(cfg)
 }
 

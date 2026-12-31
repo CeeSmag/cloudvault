@@ -413,17 +413,26 @@ func watchReloadRequests(ctx context.Context, wg *sync.WaitGroup, server *api.Se
 				return
 			case <-reloads:
 				sdNotify(sdNotifyReloading)
-				fresh := config.LoadConfig()
-				restartNeeded := server.ReloadConfig(fresh)
-				if len(restartNeeded) > 0 {
-					diag.LogWarn("SYSTEM", "Config reloaded via SIGHUP (restart required for: %v)", restartNeeded)
-				} else {
-					diag.LogInfo("SYSTEM", "Configuration reloaded via SIGHUP")
-				}
-				sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(fresh.ListenAddr)))
+				reloadSettings(server)
+				sdNotify(sdNotifyReady)
 			}
 		}
 	}()
+}
+
+// reloadSettings has the server take the saved settings. With a file that cannot
+// be used it goes on with those it has.
+func reloadSettings(server *api.Server) {
+	fresh, err := config.Reload()
+	if err != nil {
+		diag.LogError("SYSTEM", err, "Settings not reloaded; the server goes on with those it has")
+		return
+	}
+	if restartNeeded := server.ReloadConfig(fresh); len(restartNeeded) > 0 {
+		diag.LogWarn("SYSTEM", "Config reloaded via SIGHUP (restart required for: %v)", restartNeeded)
+	} else {
+		diag.LogInfo("SYSTEM", "Configuration reloaded via SIGHUP")
+	}
 }
 
 func listenTCPWithKeepAlive(addr string, keepAlive time.Duration) (net.Listener, error) {

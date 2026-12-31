@@ -217,6 +217,20 @@ func TestSettingsThatWaitForARestart(t *testing.T) {
 	}
 }
 
+// When the settings file is damaged while the dashboard is open, it says so and
+// goes on showing what it knows.
+func TestSettingsFileDamagedWhileOpen(t *testing.T) {
+	b := fakebackend.New()
+	d := start(t, b)
+	d.Press("tab")
+	b.Fail["read"] = errors.New("the settings file cannot be used: line 3")
+	d.Tick()
+	d.RequireContains("the settings file cannot be used: line 3", "STALE", "[30 days]")
+	delete(b.Fail, "read")
+	d.Tick()
+	d.RequireAbsent("STALE")
+}
+
 func TestKeepDeletedFiles(t *testing.T) {
 	b := fakebackend.New()
 	d := start(t, b)

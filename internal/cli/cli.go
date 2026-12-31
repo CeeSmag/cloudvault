@@ -47,6 +47,7 @@ type Deps struct {
 	Stdout           io.Writer
 	Stderr           io.Writer
 	LoadConfig       func() *config.Config
+	CheckConfig      func() error // the settings file cannot be used
 	UpdateConfig     func(func(*config.Config)) error
 	ConfigPath       func() string
 	LocalAPI         LocalClient
@@ -75,6 +76,7 @@ func DefaultDeps() Deps {
 		Stdout:           os.Stdout,
 		Stderr:           os.Stderr,
 		LoadConfig:       config.LoadConfig,
+		CheckConfig:      func() error { _, err := config.Load(); return err },
 		UpdateConfig:     config.Update,
 		ConfigPath:       config.ConfigFilePath,
 		LocalAPI:         localapi.NewClient(),
@@ -212,15 +214,37 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	}
 	name := args[0]
 	for _, c := range commandSpecs() {
-		if c.name == name {
-			return c.run(ctx, args[1:], d)
+		if c.name != name {
+			continue
 		}
+		if needsSettings(args) {
+			if err := d.CheckConfig(); err != nil {
+				fmt.Fprintf(d.Stderr, "Error: %v.\n", err)
+				return ExitError
+			}
+		}
+		return c.run(ctx, args[1:], d)
 	}
 	fmt.Fprintf(d.Stderr, "Unknown command %q. Run 'cloudvault help' for usage.\n", name)
 	return ExitUsage
 }
 
+// needsSettings reports whether a command goes by the saved settings. The others
+// work with a damaged file as well: a server can be stopped and removed.
+func needsSettings(args []string) bool {
+	switch args[0] {
+	case "stop", "completion", "version", "help":
+		return false
+	case "config", "service":
+		return len(args) > 1 && args[1] != "path" && args[1] != "uninstall"
+	}
+	return true
+}
+
 func fillDefaults(d Deps) Deps {
+	if d.CheckConfig == nil {
+		d.CheckConfig = func() error { return nil }
+	}
 	if d.Stdin == nil {
 		d.Stdin = os.Stdin
 	}

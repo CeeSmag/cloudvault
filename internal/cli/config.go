@@ -7,11 +7,12 @@ import (
 	"strconv"
 	"strings"
 
+	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/system"
 )
 
-func cmdConfig(_ context.Context, args []string, d Deps) int {
+func cmdConfig(ctx context.Context, args []string, d Deps) int {
 	if len(args) == 0 {
 		fmt.Fprintln(d.Stderr, "Usage: cloudvault config <path|show|get|set> [...]")
 		return ExitUsage
@@ -26,7 +27,7 @@ func cmdConfig(_ context.Context, args []string, d Deps) int {
 	case "get":
 		return cmdConfigGet(rest, d)
 	case "set":
-		return cmdConfigSet(rest, d)
+		return cmdConfigSet(ctx, rest, d)
 	default:
 		fmt.Fprintf(d.Stderr, "Unknown config subcommand %q (expected path, show, get, or set).\n", sub)
 		return ExitUsage
@@ -99,7 +100,7 @@ func cmdConfigGet(args []string, d Deps) int {
 	return ExitOK
 }
 
-func cmdConfigSet(args []string, d Deps) int {
+func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 	if len(args) != 2 {
 		fmt.Fprintln(d.Stderr, "Usage: cloudvault config set <key> <value>")
 		return ExitUsage
@@ -127,8 +128,33 @@ func cmdConfigSet(args []string, d Deps) int {
 		fmt.Fprintf(d.Stderr, "Error saving config: %v\n", err)
 		return ExitError
 	}
-	fmt.Fprintf(d.Stdout, "Updated %s.\n", key)
+	next, err := tellServer(ctx, key, d)
+	if err != nil {
+		fmt.Fprintf(d.Stderr, "Saved %s, but the running server still uses the old value (%v). Run: cloudvault restart\n", key, err)
+		return ExitError
+	}
+	fmt.Fprintf(d.Stdout, "Updated %s. %s\n", key, next)
 	return ExitOK
+}
+
+// tellServer has a running server use the setting that was just saved under key,
+// and returns what became of it, as a sentence.
+func tellServer(ctx context.Context, key string, d Deps) (string, error) {
+	cfg := d.LoadConfig()
+	if online, _ := d.ServiceOnline(cfg.ListenAddr); !online && !d.ServiceStatus().Active {
+		return "It applies when the server starts.", nil
+	}
+	var err error
+	switch key {
+	case "listen_addr", "storage_dir", "trash_dir", "rescan_minutes": // read only when it starts
+		return "The running server uses it after a restart: cloudvault restart", nil
+	case "tailscale_enabled", "tailscale_hostname", "tailscale_https": // a reload leaves the node alone
+		_, err = d.LocalAPI.UpdateTailscale(ctx, *cfg, localapi.TailscaleUpdate{
+			Enabled: &cfg.TailscaleEnabled, Hostname: &cfg.TailscaleHostname, HTTPS: &cfg.TailscaleHTTPS})
+	default:
+		_, err = d.ReloadService(ctx)
+	}
+	return "The running server uses it now.", err
 }
 
 func buildConfigMutator(key, val string) (func(*config.Config), error) {
@@ -140,6 +166,9 @@ func buildConfigMutator(key, val string) (func(*config.Config), error) {
 	}
 	if mut, ok, err := buildNumericMutator(key, val); ok {
 		return mut, err
+	}
+	if key == "debug_mode" { // what the manual called it
+		return nil, fmt.Errorf("%s is called debug: cloudvault config set debug %s", key, val)
 	}
 	return nil, fmt.Errorf("unknown config key %q", key)
 }

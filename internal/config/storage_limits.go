@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -28,8 +29,8 @@ const MinStorageMB = 500
 const DefaultDiskReserveMB = 1024
 
 // NormalizeStorage brings the two storage settings into range and says what
-// it changed. It never fails: a bad value is replaced, not refused, so a
-// hand-edited file cannot keep the server from starting.
+// it changed. It never fails: a value out of its range is replaced, not refused,
+// so it does not keep the server from starting.
 func (c *Config) NormalizeStorage() []string {
 	var warnings []string
 	switch {
@@ -54,9 +55,9 @@ func (c *Config) NormalizeStorage() []string {
 
 // decodeStorageSizes re-reads the two storage settings from the raw file so
 // a size written by hand as text ("20GB") is understood instead of being
-// dropped by the JSON decoder. A value that is neither a number nor a size
-// keeps the default, with a warning.
-func decodeStorageSizes(data []byte, c *Config) []string {
+// dropped by the JSON decoder. A value that is neither a number nor a size is an
+// error.
+func decodeStorageSizes(data []byte, c *Config) error {
 	var raw struct {
 		StorageLimitMB json.RawMessage `json:"storage_limit_mb"`
 		DiskReserveMB  json.RawMessage `json:"disk_reserve_mb"`
@@ -64,31 +65,31 @@ func decodeStorageSizes(data []byte, c *Config) []string {
 	if json.Unmarshal(data, &raw) != nil {
 		return nil
 	}
-	var warnings []string
-	read := func(key string, msg json.RawMessage, into *int64, fallback int64, fallbackName string) {
+	read := func(key string, msg json.RawMessage, into *int64) error {
 		if len(msg) == 0 || string(msg) == "null" {
-			return
+			return nil
 		}
 		var n float64
 		if json.Unmarshal(msg, &n) == nil {
 			// Clamped before converting: a float outside int64 does not
 			// convert to anything useful. NormalizeStorage handles the rest.
 			*into = int64(min(max(n, -float64(MaxSizeMB)), float64(MaxSizeMB)))
-			return
+			return nil
 		}
 		var text string
 		if json.Unmarshal(msg, &text) == nil {
 			if mb, err := ParseSizeMB(text); err == nil {
 				*into = mb
-				return
+				return nil
 			}
 		}
-		warnings = append(warnings, fmt.Sprintf("%s %s is not a size; using %s", key, string(msg), fallbackName))
-		*into = fallback
+		line := lineAt(data, int64(bytes.Index(data, []byte(`"`+key+`"`)))+1)
+		return fmt.Errorf("line %d: %s has %s, which is not a size, such as 2048 or \"2GB\"", line, key, msg)
 	}
-	read("storage_limit_mb", raw.StorageLimitMB, &c.StorageLimitMB, 0, "Max Storage (0)")
-	read("disk_reserve_mb", raw.DiskReserveMB, &c.DiskReserveMB, DefaultDiskReserveMB, FormatMB(DefaultDiskReserveMB))
-	return warnings
+	if err := read("storage_limit_mb", raw.StorageLimitMB, &c.StorageLimitMB); err != nil {
+		return err
+	}
+	return read("disk_reserve_mb", raw.DiskReserveMB, &c.DiskReserveMB)
 }
 
 // SpaceFacts is what the storage checks need to know about the disk the

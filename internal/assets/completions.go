@@ -42,7 +42,7 @@ _cloudvault_completions() {
             elif [[ "${COMP_WORDS[2]}" == "show" ]]; then
                 COMPREPLY=( $(compgen -W "--json" -- "${cur}") )
             elif [[ "${COMP_WORDS[2]}" == "get" || "${COMP_WORDS[2]}" == "set" ]] && [[ ${COMP_CWORD} -eq 3 ]]; then
-                COMPREPLY=( $(compgen -W "listen_addr storage_dir trash_dir trash_ttl_days storage_limit_mb disk_reserve_mb debug_mode ignore_os_junk webapp_enabled hardware_accel upload_workers upload_workers_mode rescan_minutes tailscale_enabled tailscale_https tailscale_hostname" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "listen_addr storage_dir trash_dir trash_ttl_days storage_limit_mb disk_reserve_mb debug ignore_os_junk webapp_enabled hardware_accel upload_workers upload_workers_mode rescan_minutes tailscale_enabled tailscale_https tailscale_hostname" -- "${cur}") )
             fi
             ;;
         service)

@@ -382,8 +382,8 @@ func (Settings) SetJunk(_ context.Context, value string) (string, error) {
 	return applyByRestart(cfg, msg)
 }
 
-// SetWebapp turns the browser web app "on" or "off". A running server is told
-// at once and saves it itself; otherwise the config is saved.
+// SetWebapp turns the browser web app "on" or "off", and tells a running server,
+// also one that still answers on an older address.
 func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	on, err := parseOnOff(value)
 	if err != nil {
@@ -393,12 +393,14 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	if on == cfg.WebappEnabled {
 		return "The web app is already " + onOff(on) + ".", nil
 	}
-	if serviceOnline(cfg.ListenAddr) {
-		if err := s.apiClient().SetWebapp(ctx, cfg, on); err != nil {
-			return "", fmt.Errorf("could not update the web app setting: %w", err)
-		}
-	} else if err := updateSettings(func(c *config.Config) { c.WebappEnabled = on }); err != nil {
+	if err := updateSettings(func(c *config.Config) { c.WebappEnabled = on }); err != nil {
 		return "", err
+	}
+	switch err := s.apiClient().SetWebapp(ctx, cfg, on); {
+	case errors.Is(err, localapi.ErrServiceDown) && serviceStatus().Active, errors.Is(err, localapi.ErrStalePassword):
+		return "Web app set to " + onOff(on) + ". Restart the server ([8]) so it uses it.", nil
+	case err != nil && !errors.Is(err, localapi.ErrServiceDown):
+		return "", fmt.Errorf("the web app is saved as %s, but the server was not told; [8] Restart Server helps: %w", onOff(on), err)
 	}
 	if on {
 		return "Web app is ON: the web application is available in the browser.", nil
@@ -424,9 +426,9 @@ func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error
 	switch {
 	case err == nil:
 		return saved + " The server uses it now.", nil
-	case errors.Is(err, localapi.ErrServiceDown):
+	case errors.Is(err, localapi.ErrServiceDown) && !serviceStatus().Active:
 		return saved + " It applies when the server starts.", nil
-	case errors.Is(err, localapi.ErrNeedsRestart), errors.Is(err, localapi.ErrStalePassword):
+	case errors.Is(err, localapi.ErrServiceDown), errors.Is(err, localapi.ErrNeedsRestart), errors.Is(err, localapi.ErrStalePassword):
 		return saved + " Restart the server ([8]) so it uses it.", nil
 	}
 	return "", fmt.Errorf("saved, but not in use yet: Enter tries again, or [8] Restart Server. Reason: %w", err)

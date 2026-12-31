@@ -185,7 +185,7 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = deps.Read(ctx)
+	_, _ = deps.Read(ctx)
 }
 
 func TestCmd_RunServerBindFailureCleansUp(t *testing.T) {

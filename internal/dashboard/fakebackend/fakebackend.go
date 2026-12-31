@@ -53,10 +53,10 @@ func (b *Backend) Deps() dashboard.Deps {
 }
 
 // Read returns the snapshot.
-func (b *Backend) Read(context.Context) dashboard.Snapshot {
+func (b *Backend) Read(context.Context) (dashboard.Snapshot, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.snap
+	return b.snap, b.Fail["read"]
 }
 
 // Update changes the snapshot the next poll returns.

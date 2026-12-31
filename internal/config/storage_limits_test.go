@@ -78,7 +78,7 @@ func TestNormalizeStorage(t *testing.T) {
 	}
 }
 
-// A hand-edited file is read as well as it can be and never stops a start.
+// A size may be written by hand as a text, and one out of its range is brought into it.
 func TestLoadConfigStorageSizes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -96,7 +96,6 @@ func TestLoadConfigStorageSizes(t *testing.T) {
 		{`{}`, 0, DefaultDiskReserveMB},
 		{`{"storage_limit_mb":20480,"disk_reserve_mb":10240}`, 20480, 10240},
 		{`{"storage_limit_mb":"20GB","disk_reserve_mb":"600 MB"}`, 20480, 600},
-		{`{"storage_limit_mb":"lots","disk_reserve_mb":true}`, 0, DefaultDiskReserveMB},
 		{`{"storage_limit_mb":-7,"disk_reserve_mb":0}`, 0, MinStorageMB},
 		{`{"storage_limit_mb":12,"disk_reserve_mb":1e300}`, MinStorageMB, MaxSizeMB},
 		{`{"storage_limit_mb":-1e300}`, 0, DefaultDiskReserveMB},

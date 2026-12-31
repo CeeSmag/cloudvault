@@ -109,7 +109,7 @@ func TestConfig_LoadSaveMigrationAndAltPath(t *testing.T) {
 
 	// Alternate filename cloudvault-config.json is picked up when primary doesn't exist.
 	alt := filepath.Join(cfgDir, "cloudvault-config.json")
-	raw := `{"storage_dir":"./storage","tailscale_hostname":"myserver","storage_limit_mb":"2GB","disk_reserve_mb":"bad"}`
+	raw := `{"storage_dir":"./storage","tailscale_hostname":"myserver","storage_limit_mb":"2GB"}`
 	if err := os.WriteFile(alt, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

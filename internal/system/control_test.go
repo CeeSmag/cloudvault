@@ -278,13 +278,13 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 			if err := os.WriteFile(config.ConfigFilePath(), []byte(`{"listen_addr": `), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "", "settings file is damaged"},
+		}, "", "cannot be used: line 1"},
 		"settings unreadable": {func(t *testing.T) {
 			if err := errors.Join(os.Remove(config.ConfigFilePath()), os.Mkdir(config.ConfigFilePath(), 0o700)); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Remove(config.ConfigFilePath()) })
-		}, "", "settings file cannot be read"},
+		}, "", "cannot be used"},
 		"no password": {func(t *testing.T) { save(t, func(c *config.Config) { c.MasterPassword = "" }) }, "", "no master password"},
 		"a file for a folder": {func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "file")

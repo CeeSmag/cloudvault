@@ -6,6 +6,7 @@ import (
 	"embed"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -77,35 +78,47 @@ func main() {
 		return
 	}
 
-	cfg := config.LoadConfig()
+	if code := run(opts, os.Stderr); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// run does what opts ask for and returns the exit code. Nothing begins with a
+// settings file that cannot be used.
+func run(opts cliOptions, errOut io.Writer) int {
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v.\n", err)
+		return 1
+	}
 
 	if opts.forceTray {
 		runTrayMode(cfg)
-		return
+		return 0
 	}
 	if opts.forceInstall {
 		checkAndPromptSelfInstall(opts)
-		return
+		return 0
 	}
 
 	flagPasswordProvided, err := applyFlagOverrides(cfg, opts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(errOut, "%v\n", err)
+		return 2
 	}
 
 	if opts.forceDashboard || (!opts.forceServer && !flagPasswordProvided) {
 		runDashboardMode(opts, cfg)
-		return
+		return 0
 	}
 
 	if cfg.MasterPassword == "" {
-		fmt.Fprintln(os.Stderr, "Error: Master password is required.")
-		fmt.Fprintln(os.Stderr, "Run './cloudvault' in an interactive terminal to configure it, or pass --password <PASSWORD>.")
-		os.Exit(1)
+		fmt.Fprintln(errOut, "Error: Master password is required.")
+		fmt.Fprintln(errOut, "Run './cloudvault' in an interactive terminal to configure it, or pass --password <PASSWORD>.")
+		return 1
 	}
 
-	os.Exit(runServer(cfg))
+	return runServer(cfg)
 }
 
 func parseFlags() cliOptions {

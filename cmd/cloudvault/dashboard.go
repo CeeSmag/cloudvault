@@ -37,8 +37,12 @@ func newDashboardDeps() dashboard.Deps {
 		Tailscale: tailscale.Remote{API: apiClient, OpenURL: system.OpenBrowser},
 		Diag:      &center,
 		Settings:  settings,
-		Read: func(ctx context.Context) dashboard.Snapshot {
-			cfg := *config.LoadConfig()
+		Read: func(ctx context.Context) (dashboard.Snapshot, error) {
+			saved, err := config.Load()
+			if err != nil {
+				return dashboard.Snapshot{}, err
+			}
+			cfg := *saved
 			svc := system.ReadServiceStateWith(ctx, cfg, apiClient)
 			ts := tailscale.ReadWith(ctx, cfg, apiClient)
 			remote := system.RemoteStatus{
@@ -55,7 +59,7 @@ func newDashboardDeps() dashboard.Deps {
 				Setup:     system.ReadSetup(cfg, svc, remote),
 				Tailscale: ts,
 				Diag:      center.Read(ctx, cfg),
-			}
+			}, nil
 		},
 	}
 }

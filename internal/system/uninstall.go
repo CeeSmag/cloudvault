@@ -142,7 +142,7 @@ func settingsFiles(extra ...string) []string {
 	add(config.ConfigFilePath())
 	add(resumeMarkerPath())
 	add(legacyResumeMarkerPath())
-	add(servedFoldersPath())
+	add(config.ServedFoldersPath())
 	for _, p := range extra {
 		add(p)
 	}

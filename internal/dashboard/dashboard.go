@@ -144,7 +144,7 @@ type Deps struct {
 	Tailscale Tailscale
 	Diag      Diag
 	Settings  Settings
-	Read      func(context.Context) Snapshot
+	Read      func(context.Context) (Snapshot, error)
 }
 
 // Config is the dashboard's configuration: st keeps the user's dashboard
@@ -184,8 +184,12 @@ func Run(ctx context.Context, st dashygotui.Store, deps Deps, mp Map, startView 
 // poll reads the snapshot through deps and hands the services along.
 func poll(deps Deps) func(context.Context) (State, error) {
 	return func(ctx context.Context) (State, error) {
+		snap, err := deps.Read(ctx)
+		if err != nil {
+			return State{}, err // the dashboard keeps what it shows, and says why
+		}
 		return State{
-			Snap:      deps.Read(ctx),
+			Snap:      snap,
 			Service:   deps.Service,
 			Tailscale: deps.Tailscale,
 			Diag:      deps.Diag,

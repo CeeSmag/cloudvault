@@ -52,11 +52,11 @@ func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
 	depsCached := Deps{
 		Version: "2026.11.26.1",
 		Service: stubService{sudoReady: true, sudoCmd: exec.Command("true")},
-		Read: func(context.Context) Snapshot {
+		Read: func(context.Context) (Snapshot, error) {
 			return Snapshot{
 				Host:    system.Host{Hostname: "cloudvault-host", OSName: "Linux", Cores: 4, Load1: 0.42},
 				Service: system.ServiceState{NeedsSudo: map[string]bool{"tag.x": true}},
-			}
+			}, nil
 		},
 	}
 	d := dashtest.New(t, Config(nil, depsCached, makeMap()), 120, 40)

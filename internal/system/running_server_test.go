@@ -151,6 +151,15 @@ func TestSetTrashDays(t *testing.T) {
 		})
 	}
 
+	t.Run("it runs and cannot be told", func(t *testing.T) {
+		savedConfig(t)
+		installFakeSystem(t)
+		fakeService(t, 4242, true, false, nil)
+		if msg, err := (Settings{}).SetTrashDays(t.Context(), "365"); err != nil || !strings.Contains(msg, "Restart the server ([8])") {
+			t.Errorf("SetTrashDays = %q, %v", msg, err)
+		}
+	})
+
 	savedConfig(t)
 	for _, bad := range []string{"", "x", "0", "-1", "3651", "1.5"} {
 		if msg, err := (Settings{}).SetTrashDays(t.Context(), bad); err == nil {
@@ -159,5 +168,52 @@ func TestSetTrashDays(t *testing.T) {
 	}
 	if got := config.LoadConfig().TrashTTLDays; got != config.DefaultTrashDays {
 		t.Errorf("a refused number was saved: %d", got)
+	}
+}
+
+// The web app is turned off in the server that runs, also while a new address
+// waits for its restart. When it cannot be told, the message does not say that
+// the web app is off.
+func TestSetWebappTellsTheRunningServer(t *testing.T) {
+	for name, tt := range map[string]struct {
+		active  bool
+		status  int // what the server answers with, 0: nothing answers
+		says    string
+		wantErr bool
+	}{
+		"it runs on its old address": {true, http.StatusOK, "Web app is OFF", false},
+		"it is stopped":              {false, 0, "Web app is OFF", false},
+		"it runs and cannot be told": {true, 0, "Restart the server ([8]) so it uses it.", false},
+		"it has the old password":    {true, http.StatusUnauthorized, "Restart the server ([8]) so it uses it.", false},
+		"it fails":                   {true, http.StatusInternalServerError, "the server was not told", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved := savedConfig(t)
+			installFakeSystem(t)
+			fakeService(t, 4242, true, false, nil) // nothing answers on the new address
+			if !tt.active {
+				serviceStatus = func() ServiceStatus { return ServiceStatus{} }
+			}
+			told := false
+			s := Settings{} // 127.0.0.1:1, where nothing answers
+			if tt.status != 0 {
+				s.API = runningServer(t, func(w http.ResponseWriter, r *http.Request) {
+					var u localapi.SettingsUpdate
+					told = json.NewDecoder(r.Body).Decode(&u) == nil && u.WebappEnabled != nil && !*u.WebappEnabled
+					w.WriteHeader(tt.status)
+					answerSettings(saved, func(a map[string]any) { a["listen_addr"] = "127.0.0.1:2" })(w, r)
+				})
+			}
+			msg, err := s.SetWebapp(t.Context(), "off")
+			if err != nil {
+				msg = err.Error()
+			}
+			if (err != nil) != tt.wantErr || !strings.Contains(msg, tt.says) || told != (tt.status != 0) {
+				t.Errorf("SetWebapp = %q, %v, told %v; want %q", msg, err, told, tt.says)
+			}
+			if config.LoadConfig().WebappEnabled {
+				t.Error("it is not saved")
+			}
+		})
 	}
 }

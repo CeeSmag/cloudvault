@@ -198,8 +198,10 @@ cloudvault status \-\-json
 # Run health diagnostics
 cloudvault doctor
 
-# Live-reload settings after editing config
-cloudvault config set debug_mode true
+# Change a setting; a running server is told at once
+cloudvault config set debug true
+
+# Have a running server read a settings file that was edited by hand
 cloudvault reload
 
 # Install rootless user systemd service (no sudo required)

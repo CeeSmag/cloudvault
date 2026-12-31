@@ -79,13 +79,10 @@ func (m *VaultMeter) walk(cfg config.Config) {
 	}
 }
 
-// servedFoldersPath is where the note of the served folders is kept.
-func servedFoldersPath() string { return filepath.Join(config.StateDir(), "served-folders.json") }
-
 // ServedFolders is the note of the folders the server has served. Of the folders in
 // the saved settings only the standard one is made by the server itself.
 func ServedFolders(saved config.Config) storage.Served {
-	served := storage.Served{Path: servedFoldersPath()}
+	served := storage.Served{Path: config.ServedFoldersPath()}
 	if dir := config.ResolveStorageDir(saved.StorageDir); dir != config.DefaultStorageDir(config.GetUserHome()) {
 		served.Chosen = dir
 	}
@@ -96,7 +93,7 @@ func ServedFolders(saved config.Config) storage.Served {
 // gone, and nil when it is not. The dashboard, the server and the command line all say it.
 func CheckStorageFolder(cfg config.Config) error {
 	dir := config.ResolveStorageDir(cfg.StorageDir)
-	if err := ServedFolders(cfg).Check(dir); err != nil && (storage.Served{Path: servedFoldersPath()}).Check(dir) == nil {
+	if err := ServedFolders(cfg).Check(dir); err != nil && (storage.Served{Path: config.ServedFoldersPath()}).Check(dir) == nil {
 		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
 			"If it is new, make it, or choose a folder with [2] in the dashboard: %s", dir)
 	} else if err != nil {
@@ -121,7 +118,7 @@ func UseStorageFolder(value string, update func(func(*config.Config)) error) (di
 		return "", "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	// The user has seen this folder: it is the right one from now on, whatever is in it.
-	if err := (storage.Served{Path: servedFoldersPath()}).Remember(dir); err != nil {
+	if err := (storage.Served{Path: config.ServedFoldersPath()}).Remember(dir); err != nil {
 		return "", "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
 	}
 	return dir, left, nil

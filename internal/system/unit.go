@@ -5,7 +5,6 @@ package system
 // restart (SIGUSR1), and stopping stray server processes.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -322,14 +321,10 @@ func restartServer(cfg config.Config, scope ServiceScope) error {
 // startProblem says why a server would refuse to start with the saved settings,
 // and is nil when nothing is known to speak against it.
 func startProblem(cfg config.Config) error {
-	path := config.ConfigFilePath()
-	data, err := os.ReadFile(path)
-	switch {
-	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("the settings file cannot be read: %w", err)
-	case err == nil && !json.Valid(data):
-		return fmt.Errorf("the settings file is damaged; put it right first: %s", path)
-	case cfg.MasterPassword == "":
+	if _, err := config.Load(); err != nil {
+		return err
+	}
+	if cfg.MasterPassword == "" {
 		return errors.New("there is no master password; set one with [1] Set Master Password first")
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
