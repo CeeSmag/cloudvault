@@ -200,12 +200,6 @@ fi
 
 // A server that cannot convert a video says so in one sentence, and never answers 200 with nothing.
 func TestAPI_AVideoThatCannotBeConverted(t *testing.T) {
-	srv, handler, pass, root := setupTestServer(t)
-	defer srv.CloseMedia()
-	token := loginAndGetToken(t, handler, pass)
-	if err := os.WriteFile(filepath.Join(root, "film.avi"), []byte("film"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	for ffmpeg, paths := range map[string]map[string]string{
 		`[ "$2" != -encoders ] || exit 0; echo 'Unknown encoder' >&2; exit 1`: { // no graphics card, no encoder
 			"stream":         "This server cannot convert videos: its ffmpeg has no H.264 encoder",
@@ -219,9 +213,15 @@ func TestAPI_AVideoThatCannotBeConverted(t *testing.T) {
 		},
 		`case "$*" in *-encoders) echo libx264 ;; *film.avi*) echo 'no decoder found for: none' >&2; exit 1 ;; esac`: {"stream": "Failed to run video transcoder"}, // a broken file
 	} {
+		srv, handler, pass, root := setupTestServer(t) // a server remembers what its ffmpeg can do
+		defer srv.CloseMedia()
+		token := loginAndGetToken(t, handler, pass)
 		bin := t.TempDir()
 		writeFakeTool(t, bin, "ffprobe", "exit 1")
 		writeFakeTool(t, bin, "ffmpeg", ffmpeg)
+		if err := os.WriteFile(filepath.Join(root, "film.avi"), []byte("film"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 		for path, says := range paths {
 			r := httptest.NewRequest(http.MethodGet, "/api/fs/video/"+path+"?path=/film.avi&seg=0", nil)
