@@ -8,10 +8,9 @@ require (
 	charm.land/bubbletea/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.0.6
 	fyne.io/systray v1.12.2
-	github.com/CeeSmag/dashygotui v0.6.7
+	github.com/CeeSmag/dashygotui v0.7.1
 	github.com/cucumber/godog v0.16.0
 	github.com/godbus/dbus/v5 v5.2.2
-	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0

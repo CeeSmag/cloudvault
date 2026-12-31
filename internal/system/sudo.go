@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // Privileged commands. Two ways to run one with sudo:
@@ -27,7 +28,7 @@ var (
 	}
 
 	runPrivilegedQuiet = func(args ...string) error {
-		out, err := exec.Command("sudo", append([]string{"-n"}, args...)...).CombinedOutput()
+		out, err := detached(exec.Command("sudo", append([]string{"-n"}, args...)...)).CombinedOutput()
 		return sudoError(err, out)
 	}
 
@@ -44,6 +45,14 @@ var (
 		return exec.Command("systemctl", verb, "--quiet", "cloudvault").Run() == nil
 	}
 )
+
+// detached has cmd run in a process group of its own. A closed terminal ends what
+// runs in the group of the dashboard, and a change of the system that is stopped
+// halfway may leave a server that nobody can start.
+func detached(cmd *exec.Cmd) *exec.Cmd {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
 
 // sudoPrompt is what sudo asks with when the dashboard needs the password.
 const sudoPrompt = "CloudVault needs administrator rights (sudo) for this action.\nPassword for %u: "

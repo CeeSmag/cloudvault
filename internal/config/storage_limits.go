@@ -99,33 +99,16 @@ type SpaceFacts struct {
 	UsedBytes int64 // what the storage folder holds (files and trash); -1 while unknown
 }
 
-// RangeError says a typed value is outside what is allowed right now, and
-// what is. Max < Min means no value fits at the moment.
-type RangeError struct {
-	What   string // "storage limit" or "reserve"
-	Value  int64  // MB, as typed
-	Min    int64  // MB
-	Max    int64  // MB
-	Reason string // why Max is what it is
-}
-
-func (e *RangeError) Error() string {
-	if e.Max < e.Min {
-		return fmt.Sprintf("no %s fits right now: %s", e.What, e.Reason)
+// rangeError says that value (MB) is outside what is allowed right now: at most hi, for the
+// reason why. When hi is below the minimum nothing fits.
+func rangeError(what string, value, hi int64, why string) error {
+	switch {
+	case hi < MinStorageMB:
+		return fmt.Errorf("no %s fits right now: %s", what, why)
+	case value < MinStorageMB:
+		return fmt.Errorf("the %s cannot be lower than %s", what, FormatMB(MinStorageMB))
 	}
-	if e.Value < e.Min {
-		return fmt.Sprintf("the %s cannot be lower than %s", e.What, FormatMB(e.Min))
-	}
-	return fmt.Sprintf("the %s cannot be more than %s (%s)", e.What, FormatMB(e.Max), e.Reason)
-}
-
-// Fits reports whether some value is allowed at all.
-func (e *RangeError) Fits() bool { return e.Max >= e.Min }
-
-// Nearest is the allowed value closest to what was typed. Only meaningful
-// when Fits.
-func (e *RangeError) Nearest() int64 {
-	return min(max(e.Value, e.Min), e.Max)
+	return fmt.Errorf("the %s cannot be more than %s (%s)", what, FormatMB(hi), why)
 }
 
 // StorageLimitMax is the largest storage limit the disk can hold now: what
@@ -151,7 +134,7 @@ func CheckStorageLimit(limitMB, reserveMB int64, f SpaceFacts) error {
 		reason += fmt.Sprintf(" + %s already stored", FormatMB(f.UsedBytes/bytesPerMB))
 	}
 	reason += fmt.Sprintf(" − %s reserve", FormatMB(reserveMB))
-	return &RangeError{What: "storage limit", Value: limitMB, Min: MinStorageMB, Max: hi, Reason: reason}
+	return rangeError("storage limit", limitMB, hi, reason)
 }
 
 // LimitBelowUsed reports whether a storage limit is already used up by what
@@ -167,6 +150,5 @@ func CheckReserve(reserveMB int64, f SpaceFacts) error {
 	if reserveMB >= MinStorageMB && reserveMB <= hi {
 		return nil
 	}
-	return &RangeError{What: "reserve", Value: reserveMB, Min: MinStorageMB, Max: hi,
-		Reason: fmt.Sprintf("%s free on the disk", FormatMB(hi))}
+	return rangeError("reserve", reserveMB, hi, FormatMB(hi)+" free on the disk")
 }

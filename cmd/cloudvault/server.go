@@ -20,6 +20,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/media"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/storage"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
@@ -37,7 +38,7 @@ var listenServer = listenTCPWithKeepAlive
 func runServer(cfg *config.Config) int {
 	store, ttlDays, err := initServerStorage(cfg)
 	if err != nil {
-		log.Printf("CloudVault did not start: %v", err)
+		log.Printf("CloudVault did not start: %s", rows.Plain(err.Error()))
 		return 1
 	}
 

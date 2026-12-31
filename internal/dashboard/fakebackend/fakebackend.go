@@ -7,7 +7,6 @@ package fakebackend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"sync"
@@ -29,10 +28,10 @@ type Backend struct {
 
 	// Fail makes the named calls fail with this error ("restart", ...).
 	Fail map[string]error
+	// During runs while a call is under way, with its name. Optional.
+	During func(name string)
 	// SudoOK is what SudoReady answers.
 	SudoOK bool
-	// Check is what CheckStorageLimit and CheckReserve answer.
-	Check system.SpaceCheck
 	// Wanted is whether a Diagnostics screen wants the probes.
 	Wanted bool
 	wants  int
@@ -85,6 +84,9 @@ func (b *Backend) Called(prefix string) bool {
 
 // do records a call and answers it.
 func (b *Backend) do(name, arg, msg string) (string, error) {
+	if b.During != nil {
+		b.During(name)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	call := name
@@ -111,8 +113,11 @@ func (b *Backend) StopForExit(context.Context) (string, error) {
 func (b *Backend) Restart(context.Context) (string, error) {
 	return b.do("restart", "", "CloudVault restarted.")
 }
-func (b *Backend) ToggleBoot(context.Context) (string, error) {
-	return b.do("boot", "", "Startup service ON.")
+func (b *Backend) SetBoot(_ context.Context, on bool) (string, error) {
+	if on {
+		return b.do("boot_on", "", "Startup service ON.")
+	}
+	return b.do("boot_off", "", "Startup service OFF.")
 }
 func (b *Backend) OpenWeb(context.Context) (string, error) { return b.do("open_web", "", "Opened.") }
 func (b *Backend) OpenLoginLink(context.Context) (string, error) {
@@ -154,9 +159,6 @@ func (b *Backend) ToggleHTTPS(context.Context) (string, error) {
 func (b *Backend) Login(context.Context) (string, error) { return b.do("ts_login", "", "Waiting.") }
 func (b *Backend) LoginAgain(context.Context) (string, error) {
 	return b.do("ts_login_again", "", "Waiting.")
-}
-func (b *Backend) CancelLogin(context.Context) (string, error) {
-	return b.do("ts_cancel", "", "Login cancelled.")
 }
 func (b *Backend) Forget(context.Context) (string, error) { return b.do("ts_forget", "", "Forgotten.") }
 func (b *Backend) SetAuthKey(_ context.Context, v string) (string, error) {
@@ -226,50 +228,6 @@ func (b *Backend) ResetAll(context.Context) (string, error) {
 	return b.do("reset_all", "", "All settings were reset.")
 }
 
-// CheckStorageLimit answers Check, with MB parsed from a plain number.
-func (b *Backend) CheckStorageLimit(v string) (system.SpaceCheck, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.check(v)
-}
-
-// CheckReserve answers Check, with MB parsed from a plain number.
-func (b *Backend) CheckReserve(v string) (system.SpaceCheck, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.check(v)
-}
-
-func (b *Backend) check(v string) (system.SpaceCheck, error) {
-	var mb int64
-	if _, err := fmt.Sscan(strings.TrimSuffix(strings.ToUpper(v), "MB"), &mb); err != nil {
-		return system.SpaceCheck{}, fmt.Errorf("reading the size: %q is not a size", v)
-	}
-	c := b.Check
-	c.MB = mb
-	return c, nil
-}
-
-// Limits reports a disk with 100 GB free and 1 GB stored.
-func (b *Backend) Limits() (system.StorageLimits, error) {
-	return system.StorageLimits{FreeBytes: 100 << 30, UsedBytes: 1 << 30, MinMB: 500, LimitMaxMB: 100 << 10, ReserveMax: 100 << 10}, nil
-}
-
-// CheckWorkers allows 1 to 16.
-func (b *Backend) CheckWorkers(v string) error {
-	var n int
-	if _, err := fmt.Sscan(v, &n); err != nil || n < 1 || n > 16 {
-		return errors.New("enter 1 to 16")
-	}
-	return nil
-}
-
-// Evaluate reports a typical machine.
-func (b *Backend) Evaluate() system.Profile {
-	return system.Profile{CPUThreads: 8, OptimalWorkers: 4, CeilingWorkers: 16,
-		DriveDescription: "NVMe SSD", NetworkDesc: "Gigabit Ethernet", Reason: "fast drive and network"}
-}
-
 // TranscodeChoices are an integrated GPU and the CPU.
 func (b *Backend) TranscodeChoices() []system.TranscodeChoice {
 	return []system.TranscodeChoice{
@@ -295,7 +253,7 @@ func Typical() dashboard.Snapshot {
 			CPUPct: 12.5, MemTotalGB: 16, MemUsedGB: 6, MemPct: 37.5,
 			RatesReady: true, RxRate: 20_000, TxRate: 5_000,
 			DiskReady: true, DiskReadRate: 4096, DiskWriteRate: 8192, DiskDevices: []string{"nvme0n1"},
-			Uptime: "02h 05m 10s", CloudPID: 4242, CloudThreads: 12, Goroutines: 30,
+			Uptime: "02h 05m 10s",
 		},
 		Service: system.ServiceState{
 			Online: true, Unit: system.ServiceStatus{Active: true, Enabled: true, PID: 4242},
@@ -311,6 +269,7 @@ func Typical() dashboard.Snapshot {
 			DiskReserveMB: 1024, TrashDays: 30, Junk: true, Webapp: true,
 			TranscodeAuto: true, TranscodeName: "AMD iGPU", TranscodeID: "auto",
 			WorkersAuto: true, Workers: 4, Threads: 8,
+			Machine:   system.Profile{CPUThreads: 8, OptimalWorkers: 4, CeilingWorkers: 16, DriveDescription: "NVMe SSD", NetworkDesc: "Gigabit Ethernet"},
 			Vault:     system.Vault{Ready: true, VaultBytes: 1 << 30, FileCount: 120, DirCount: 8, TrashBytes: 1 << 20, TrashCount: 2},
 			Disk:      system.Disk{Path: "/home/user/CloudVault", Readable: true, TotalGB: 500, UsedGB: 400, FreeGB: 100, Pct: 80, UsedBytes: 400 << 30, FreeBytes: 100 << 30},
 			RoomBytes: 99 << 30,
@@ -318,7 +277,7 @@ func Typical() dashboard.Snapshot {
 		Setup: setup,
 		Tailscale: tailscale.Status{
 			Hostname: "cloudvault",
-			Mesh:     tailscale.Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up with [6] Remote Access"},
+			Mesh:     tailscale.Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up in Remote Access"},
 			Service: tailscale.ServiceStatus{
 				RatesReady: true, RxRate: 20_000, TxRate: 5_000,
 			},

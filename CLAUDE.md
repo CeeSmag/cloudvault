@@ -50,8 +50,11 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
   pinned in `go.mod`):
   - `dashboard.go` is the frame, with no app logic: the type names, `State` (the `Snapshot` that
     `Poll` fills, plus the `Service`, `Tailscale`, `Diag` and `Settings` interfaces), `Config`
-    (services passed in `Config.Initial`), `Run`, the header, and `Privileged`/`privilegedHook`
-    (`sudo -v` through `Context.Exec` when `NeedsSudo` says so, then the action).
+    (services passed in `Config.Initial`), `Run`, the header, how a row stands (`Step`, `Applied`,
+    `OnOff`), and `Rights` (`sudo -v` in the terminal first, when `NeedsSudo` says so).
+  - What must not be stopped halfway is a `Job` with `MustFinish`; its commands run `detached`.
+  - A message from below the dashboard names a row with a constant of `internal/rows`, never by its
+    number; the dashboard fills it in, and the command line prints it through `rows.Plain`.
   - `addons/` holds one file per feature, `<name>_<kind>.go` (a window is `<name>_subpage.go` plus
     `<name>_<element>_sub<kind>.go`), and the map (`addons.go`, `*_map.go`), the only place rows
     are placed, numbered or given keys. Run `go tool dashygotui rules` before changing it.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 	"cloudvault/internal/termstyle"
 )
@@ -158,7 +159,7 @@ func Prompt(exePath, userBinTarget, systemBinTarget string, opts Options) {
 			fmt.Fprintf(out, "%s\n", paint(out, termstyle.Bold+termstyle.Cyan, "[Step 2/2] Configuring systemd service for automatic startup on reboot..."))
 			fmt.Fprintf(out, "\n%s\n", paint(out, termstyle.BrightCyan, "[8] Enable CloudVault Run on Startup (systemd)"))
 			if err := system.InstallService(*config.LoadConfig(), out); err != nil {
-				fmt.Fprintf(out, "Error installing the systemd service: %v\n", err)
+				fmt.Fprintf(out, "Error installing the systemd service: %s\n", rows.Plain(err.Error()))
 			} else {
 				fmt.Fprintf(out, "%s\n", paint(out, termstyle.BrightGreen, "CloudVault service configured and enabled on startup!"))
 			}

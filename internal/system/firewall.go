@@ -44,7 +44,7 @@ var (
 	// so sudo must never ask (a variable so tests never run ufw).
 	runPrivilegedOutput = func(args ...string) (string, error) {
 		var stderr bytes.Buffer
-		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...)
+		cmd := detached(exec.Command("sudo", append([]string{"-n"}, args...)...))
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		return string(out), sudoError(err, stderr.Bytes())

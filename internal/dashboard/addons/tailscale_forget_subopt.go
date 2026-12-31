@@ -1,30 +1,28 @@
 package addons
 
 import (
-	tea "charm.land/bubbletea/v2"
+	"context"
 
 	"github.com/CeeSmag/dashygotui/modal"
 
 	"cloudvault/internal/dashboard"
 )
 
-// Forget This Device: deletes the node's Tailscale identity, so it logs in
-// fresh.
-var tailscaleForgetSubopt = dashboard.Option{
-	Label: "Forget This Device (log in fresh)",
-	Modal: func(*dashboard.Ctx) dashboard.Modal {
+// Forget This Device.
+var tailscaleForgetSubopt = dashboard.Job{
+	ID: "tailscale.forget", Label: "Forget This Device (log in fresh)",
+	Ask: func(*dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
 			Title: "Forget This Device?",
 			Lines: []string{
-				"This deletes the Tailscale identity this server logged in with, so it",
-				"has to log in again and may appear under a new name in your tailnet.",
+				"This deletes the Tailscale identity this server logged in with, so it has to log in again and may appear under a new name in your tailnet.",
 				"",
 				"VaultDrive clients lose remote access until the new login is done.",
 			},
 			Accept: "Forget it",
-			OnAccept: func(c *dashboard.Ctx) tea.Cmd {
-				return c.RunTask("ts_forget", "Resetting the node...", c.State().Tailscale.Forget)
-			},
 		}
 	},
+	Pending:    "Resetting the node...",
+	Work:       func(ctx context.Context, s dashboard.State) (string, error) { return s.Tailscale.Forget(ctx) },
+	MustFinish: true, // half an identity logs in nowhere
 }

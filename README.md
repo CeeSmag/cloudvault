@@ -12,8 +12,8 @@ cloudvault
 
 - Started from outside your `PATH`, it offers to install itself (recommended: `~/.local/bin`, or
   system-wide `/usr/local/bin` with the `cloudvault` systemd service).
-- On first launch, and after Reset All Settings, it asks for a master password before it serves
-  any file.
+- On first launch, and after Reset All Settings, it asks for a master password (at least 8
+  characters) before it serves any file.
 - The service and the tray always run the installed copy, `~/.local/lib/cloudvault/cloudvault`.
   Opening the dashboard updates that copy when you launched a newer build, and repairs the service
   and the command links.
@@ -29,8 +29,9 @@ cloudvault
      QR-code login; `t`).
    - `[7]` Open Web App (`o`), `[8]` Restart Server (`r`), `[9]` Stop Server (`x`).
    - `[10]` Storage Limits, `[11]` Keep Deleted Files, `[12]` Trash, `[13]` Video Transcoding,
-     `[14]` Junk File Filter, `[15]` Web App, `[16]` Diagnostics & Logs (`d`), `[17]` Reset All
-     Settings, `[18]` Upload Workers, `[99]` Uninstall.
+     `[14]` Junk File Filter, `[15]` Web App, `[16]` Diagnostics & Logs (`d`), `[18]` Upload
+     Workers.
+   - `[97]` Stop CloudVault and Exit (`Ctrl+Q`), `[98]` Reset All Settings, `[99]` Uninstall.
 3. **Theme**: `[19]` spacing, `[20]` colour theme, `[21]` refresh rate, `[22]` display mode
    (Unicode, or plain symbols for the Linux console), `[23]` background, `[24]` transparent
    background.
@@ -40,7 +41,9 @@ anywhere, `l` follows the service's journal, `+`/`-` change the refresh rate, `q
 dashboard (the service keeps running), `Ctrl+Q` stops the service and the tray and leaves.
 
 Rows that need administrator rights ask for the sudo password first. Settings the server reads when
-it starts restart a running server when saved; a row marked `[not applied]` waits for a restart.
+it starts restart a running server when saved; a row marked `not applied` waits for a restart. What
+must not be stopped halfway, such as a start or a restart, goes on to its end when you leave or close
+the terminal. When it fails, the dashboard says why, and `r` tries again.
 
 ## Remote access and the local network
 

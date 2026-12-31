@@ -18,15 +18,18 @@ import (
 
 // Uninstall removes CloudVault, its service, links, settings and any extra
 // state paths (such as session key and embedded Tailscale identity), plus the
-// stored files when deleteStorage is set. Every step is attempted even when an
-// earlier one failed: a half-removed installation is worse than a leftover file.
-// Without the rights to remove what is root's, nothing is.
-func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out io.Writer) {
+// storage folder that the user has agreed to delete, "" for none. Every step is
+// attempted even when an earlier one failed: a half-removed installation is worse
+// than a leftover file. Without the rights to remove what is root's, nothing is.
+func Uninstall(cfg config.Config, deleteFolder string, extraPaths []string, out io.Writer) {
 	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
 		if err := run("true"); err != nil && (fileExists(serviceUnitPath) || fileExists(systemCommandLink)) {
 			return err
 		}
-		uninstall(cfg, deleteStorage, extraPaths, run, out)
+		if deleteFolder != "" {
+			cfg.StorageDir = deleteFolder // whatever the settings say by now
+		}
+		uninstall(cfg, deleteFolder != "", extraPaths, run, out)
 		return nil
 	})
 	if err != nil {

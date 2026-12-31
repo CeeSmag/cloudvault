@@ -1,86 +1,32 @@
 package addons
 
 import (
-	"context"
-	"strings"
-
-	tea "charm.land/bubbletea/v2"
-
+	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/modal"
+	"github.com/CeeSmag/dashygotui/stdaddons"
 
 	"cloudvault/internal/dashboard"
 )
 
-// [13] Video Transcoding: which encoder turns videos browsers cannot play
-// (.mkv, .avi, HEVC) into ones they can: chosen automatically, or one picked
-// from the encoders this machine has. Saving restarts a running server.
-var transcodeOpt = dashboard.Option{
-	Label: "Video Transcoding",
-	Badge: func(c *dashboard.Ctx) string {
-		th, s := c.Theme(), c.State().Snap
-		mode := "Manual - "
-		if s.Settings.TranscodeAuto {
-			mode = "Auto - "
-		}
-		badge := th.White.Render("["+mode) + th.Green.Render(s.Settings.TranscodeName) + th.White.Render("]")
-		if s.Service.Pending.Transcode {
-			badge += " " + th.Amber.Render("[not applied]")
-		}
-		return badge
-	},
-	Modal: func(c *dashboard.Ctx) dashboard.Modal {
-		set := c.State().Snap.Settings
-		var names []string
+// [13] Video Transcoding: the encoder, chosen automatically or picked.
+var transcodeOpt = stdaddons.Pick[dashboard.State]{
+	ID: "transcode", Label: "Video Transcoding",
+	Help: "How CloudVault transcodes videos that browsers cannot play (.mkv, .avi, HEVC), for on-the-fly playback. " +
+		"Only what this machine has is listed. Saving restarts the server.",
+	Rows: func(c *dashboard.Ctx) []modal.Item {
+		items := []modal.Item{{Label: "Automatic (Recommended)", Value: "auto", Detail: "Prefers a discrete GPU, then an integrated GPU, then the CPU"}}
 		for _, d := range c.State().Settings.TranscodeChoices() {
-			names = append(names, d.Name)
+			items = append(items, modal.Item{Label: d.Name, Value: d.ID, Detail: d.Detail})
 		}
-		autoBadge, manualBadge, cursor := "[current]", "[Select...]", 0
-		if !set.TranscodeAuto {
-			autoBadge, manualBadge, cursor = "", "[current: "+set.TranscodeName+"]", 1
-		}
-		return &modal.Choice[dashboard.State]{
-			Title: "Video Transcoding Mode",
-			Help:  "Choose how CloudVault transcodes non-native videos (.mkv, .avi, HEVC) for on-the-fly browser playback:",
-			Items: []modal.Item{
-				{Label: "Automatic (Recommended)", Badge: autoBadge, Detail: "Prefers a discrete GPU, then an integrated GPU, then the CPU"},
-				{Label: "Manual Encoder", Badge: manualBadge, Detail: "Available on this system: " + strings.Join(names, ", ")},
-			},
-			Cursor: cursor,
-			OnSelect: func(c *dashboard.Ctx, i int) tea.Cmd {
-				if i == 0 {
-					return transcodeSave(c, "auto")
-				}
-				transcodeManual(c)
-				return nil
-			},
-		}
+		return items
 	},
-}
-
-// transcodeManual lists the encoders this machine has.
-func transcodeManual(c *dashboard.Ctx) {
-	set, choices := c.State().Snap.Settings, c.State().Settings.TranscodeChoices()
-	items := make([]modal.Item, 0, len(choices))
-	cursor := 0
-	for i, d := range choices {
-		badge := ""
-		if !set.TranscodeAuto && (strings.EqualFold(set.TranscodeID, d.ID) || strings.EqualFold(set.TranscodeName, d.Name)) {
-			badge, cursor = "[active]", i
+	Status: func(s dashboard.State) dashygotui.Status {
+		name := s.Snap.Settings.TranscodeName
+		if s.Snap.Settings.TranscodeAuto {
+			name = "Auto - " + name
 		}
-		items = append(items, modal.Item{Label: d.Name, Badge: badge, Detail: d.Detail})
-	}
-	c.OpenModal(&modal.Choice[dashboard.State]{
-		Title:        "Manual Video Encoder",
-		Help:         "Select an available encoder for on-the-fly HLS video streaming (only hardware available on this machine is shown):",
-		Items:        items,
-		Cursor:       cursor,
-		FooterSelect: "Save",
-		OnSelect:     func(c *dashboard.Ctx, i int) tea.Cmd { return transcodeSave(c, choices[i].ID) },
-	})
-}
-
-// transcodeSave saves the encoder mode.
-func transcodeSave(c *dashboard.Ctx, mode string) tea.Cmd {
-	save := c.State().Settings.SetTranscode
-	return c.RunTask("transcode", "Saving the video encoder...", func(ctx context.Context) (string, error) { return save(ctx, mode) })
+		return s.Applied(name, s.Snap.Service.Pending.Transcode)
+	},
+	Get:  func(s dashboard.State) string { return s.Snap.Settings.TranscodeID },
+	Save: dashboard.Setter(dashboard.Settings.SetTranscode).Save,
 }

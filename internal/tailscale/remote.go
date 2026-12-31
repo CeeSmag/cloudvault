@@ -14,6 +14,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // Remote runs the dashboard's remote-access actions. Its zero value is ready.
@@ -103,26 +104,6 @@ func (r Remote) Login(ctx context.Context) (string, error) { return r.login(ctx,
 // LoginAgain starts an interactive login that replaces the current one.
 func (r Remote) LoginAgain(ctx context.Context) (string, error) { return r.login(ctx, true) }
 
-// CancelLogin stops a login that is waiting for approval.
-func (r Remote) CancelLogin(ctx context.Context) (string, error) {
-	err := r.client().TailscaleLogin(ctx, 10*time.Second, loadConfig(), localapi.TailscaleLoginRequest{Cancel: true})
-	if err != nil {
-		return "", err
-	}
-	return "Login cancelled. The saved settings were not changed.", nil
-}
-
-// OpenedLink tells the server the login link was opened from the dashboard,
-// so it records the login method.
-func OpenedLink(ctx context.Context) error {
-	return (Remote{}).OpenedLink(ctx)
-}
-
-// OpenedLink tells the server the login link was opened from the dashboard.
-func (r Remote) OpenedLink(ctx context.Context) error {
-	return r.client().TailscaleLogin(ctx, 5*time.Second, loadConfig(), localapi.TailscaleLoginRequest{OpenedLink: true})
-}
-
 // OpenLoginLink opens the active Tailscale login link in the browser and tells
 // the server so it records how the login was performed.
 func (r Remote) OpenLoginLink(ctx context.Context) (string, error) {
@@ -141,7 +122,7 @@ func (r Remote) OpenLoginLink(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("could not open a browser (%w); open the link on any device", err)
 	}
 	// Best effort: only the recorded login method depends on it.
-	_ = r.OpenedLink(ctx)
+	_ = r.client().TailscaleLogin(ctx, 5*time.Second, loadConfig(), localapi.TailscaleLoginRequest{OpenedLink: true})
 	return "Opened the login link in the browser.", nil
 }
 
@@ -157,7 +138,7 @@ func (r Remote) Forget(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "This device was forgotten. Log in again with [2].", nil
+	return "This device was forgotten. Log in again: " + rows.Login + ".", nil
 }
 
 // setKey saves an auth key ("clear" removes it); replace also deletes the

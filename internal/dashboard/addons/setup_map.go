@@ -29,10 +29,13 @@ func setupPage() dashboard.Page {
 			junkOpt,          // [14]
 			webappOpt,        // [15]
 			dashboard.Hotkey{Key: "d", Hint: "Diagnostics", Item: diagnosticsPage()}, // [16]
-			resetOpt,   // [17]
+		}},
+		{Title: "Speed", Number: 18, Items: []dashboard.Addon{
 			workersOpt, // [18]
 		}},
-		{Title: "Danger Zone", Number: 99, Items: []dashboard.Addon{
+		{Title: "Danger Zone", Number: 97, Items: []dashboard.Addon{
+			stopexitOpt,  // [97]
+			resetOpt,     // [98]
 			uninstallOpt, // [99]
 		}},
 	}}

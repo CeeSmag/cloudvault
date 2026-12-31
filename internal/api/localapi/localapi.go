@@ -21,15 +21,16 @@ import (
 
 	"cloudvault/internal/auth"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // ErrServiceDown means nothing answers on the listen address: the service is
 // not running.
-var ErrServiceDown = errors.New("CloudVault service is not running; start it on the dashboard with [3] Start the Server first")
+var ErrServiceDown = errors.New("CloudVault service is not running; start it first: " + rows.Start)
 
 // ErrStalePassword means the running service refused the dashboard's password:
 // it still runs with an older master password.
-var ErrStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it with [r]")
+var ErrStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it: " + rows.Restart)
 
 // ErrNeedsRestart means the running service is an older one, which reads this
 // setting only when it starts.

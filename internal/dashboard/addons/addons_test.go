@@ -91,7 +91,7 @@ func TestNumbersAndTabs(t *testing.T) {
 		1: "Set Master Password", 2: "Choose Storage Folder", 3: "Start the Server", 4: "Start Automatically at Boot",
 		5: "Local Network Access", 6: "Remote Access (Tailscale)", 7: "Open Web App", 8: "Restart Server", 9: "Stop Server",
 		10: "Storage Limits", 11: "Keep Deleted Files", 12: "Trash", 13: "Video Transcoding", 14: "Junk File Filter",
-		15: "Web App", 16: "Diagnostics & Logs", 17: "Reset All Settings", 18: "Upload Workers", 99: "Uninstall CloudVault",
+		15: "Web App", 16: "Diagnostics & Logs", 18: "Upload Workers", 97: "Stop CloudVault and Exit", 98: "Reset All Settings", 99: "Uninstall CloudVault",
 	} {
 		requireRow(t, d, n, label)
 	}

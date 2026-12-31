@@ -32,6 +32,7 @@ var innerDomainPrefixes = []string{
 	"internal/fsatomic",
 	"internal/assets",
 	"internal/termstyle",
+	"internal/rows",
 }
 
 // outerAdapterPrefixes are outer adapter packages per RULES.md §1.

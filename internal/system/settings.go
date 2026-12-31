@@ -16,6 +16,7 @@ import (
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/media"
+	"cloudvault/internal/rows"
 )
 
 // Settings runs the dashboard's settings actions. Vault is the meter whose
@@ -51,11 +52,12 @@ type SettingsState struct {
 
 	TranscodeAuto bool   // the encoder is chosen automatically
 	TranscodeName string // the encoder in use, such as "AMD iGPU"
-	TranscodeID   string // the configured mode
+	TranscodeID   string // "auto", or the ID of the encoder in use
 
 	WorkersAuto bool
 	Workers     int // the upload workers in use
 	Threads     int // this machine's hardware threads
+	Machine     Profile
 
 	Vault Vault
 	Disk  Disk
@@ -88,10 +90,11 @@ func (s Settings) ReadSettings(cfg config.Config) SettingsState {
 		Debug:          cfg.Debug,
 		TranscodeAuto:  mode == "auto",
 		TranscodeName:  transcodeName(mode),
-		TranscodeID:    mode,
+		TranscodeID:    transcodeID(mode),
 		WorkersAuto:    config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto,
 		Workers:        config.NormalizeUploadWorkers(cfg.UploadWorkers),
 		Threads:        max(runtime.NumCPU(), 1),
+		Machine:        Evaluate(cfg.StorageDir),
 		Vault:          vault,
 		Disk:           disk,
 		RoomBytes:      -1,
@@ -119,118 +122,23 @@ func (s Settings) space(cfg config.Config) (config.SpaceFacts, error) {
 	return f, nil
 }
 
-// SpaceCheck is the verdict on a typed storage limit or reserve.
-type SpaceCheck struct {
-	MB        int64 // the value, in MB
-	Unchanged bool  // it is the value already saved
-
-	FreeBytes int64 // free disk space
-	UsedBytes int64 // what the folder holds, -1 while unknown
-
-	// OutOfRange: the value is outside Min..Max. Fits is false when no value
-	// fits at all; Nearest is the allowed value closest to the typed one.
-	OutOfRange bool
-	Fits       bool
-	MinMB      int64
-	MaxMB      int64
-	NearestMB  int64
-	Reason     string // why MaxMB is what it is
-
-	// BelowUsed: a storage limit the folder already exceeds.
-	BelowUsed bool
-	// LimitSqueezed: with this reserve the disk cannot give the folder its
-	// current storage limit (LimitMB); at most LimitMaxMB.
-	LimitSqueezed bool
-	LimitMB       int64
-	LimitMaxMB    int64
-}
-
-// CheckStorageLimit parses and checks a typed storage limit against the disk
-// as it is now. The error is for a value that cannot be read or checked.
-func (s Settings) CheckStorageLimit(value string) (SpaceCheck, error) {
-	cfg := loadConfig()
+// LimitWarning says what it would mean to save value as the storage limit, or as the
+// reserve, where the user should hear it first. "" is no reason to ask: a value that
+// cannot be saved is refused anyway.
+func (st SettingsState) LimitWarning(reserve bool, value string) string {
 	mb, err := config.ParseSizeMB(value)
-	if err != nil {
-		return SpaceCheck{}, fmt.Errorf("reading the size: %w", err)
+	f := config.SpaceFacts{FreeBytes: st.Disk.FreeBytes, UsedBytes: st.Vault.UsedBytes()}
+	limit, most := st.StorageLimitMB, config.StorageLimitMax(mb, f)
+	switch {
+	case err != nil:
+	case !reserve && config.CheckStorageLimit(mb, st.DiskReserveMB, f) == nil && config.LimitBelowUsed(mb, f):
+		return fmt.Sprintf("The folder already holds %s, more than %s. Nothing is deleted, but no new file is accepted until you delete files or empty the trash below the limit.",
+			formatBytes(f.UsedBytes), config.FormatMB(mb))
+	case reserve && config.CheckReserve(mb, f) == nil && limit > most:
+		return fmt.Sprintf("With a %s reserve the disk can give the storage folder at most %s, less than its %s limit. The limit is kept, but uploads stop when the disk is down to the reserve.",
+			config.FormatMB(mb), config.FormatMB(max(most, 0)), config.FormatMB(limit))
 	}
-	f, err := s.space(cfg)
-	if err != nil {
-		return SpaceCheck{}, fmt.Errorf("the limit cannot be checked: %w", err)
-	}
-	c := SpaceCheck{MB: mb, Unchanged: mb == cfg.StorageLimitMB, FreeBytes: f.FreeBytes, UsedBytes: f.UsedBytes}
-	if mb == 0 || c.Unchanged {
-		return c, nil
-	}
-	var re *config.RangeError
-	if err := config.CheckStorageLimit(mb, cfg.DiskReserveMB, f); errors.As(err, &re) {
-		c.setRange(re)
-	} else if err != nil {
-		return SpaceCheck{}, fmt.Errorf("checking the limit: %w", err)
-	}
-	c.BelowUsed = config.LimitBelowUsed(mb, f)
-	return c, nil
-}
-
-// CheckReserve parses and checks a typed reserve against the disk as it is now.
-func (s Settings) CheckReserve(value string) (SpaceCheck, error) {
-	cfg := loadConfig()
-	mb, err := config.ParseSizeMB(value)
-	if err != nil {
-		return SpaceCheck{}, fmt.Errorf("reading the size: %w", err)
-	}
-	f, err := s.space(cfg)
-	if err != nil {
-		return SpaceCheck{}, fmt.Errorf("the reserve cannot be checked: %w", err)
-	}
-	c := SpaceCheck{MB: mb, Unchanged: mb == cfg.DiskReserveMB, FreeBytes: f.FreeBytes, UsedBytes: f.UsedBytes}
-	if c.Unchanged {
-		return c, nil
-	}
-	var re *config.RangeError
-	if err := config.CheckReserve(mb, f); errors.As(err, &re) {
-		c.setRange(re)
-	} else if err != nil {
-		return SpaceCheck{}, fmt.Errorf("checking the reserve: %w", err)
-	}
-	if limit := cfg.StorageLimitMB; limit > 0 {
-		if hi := config.StorageLimitMax(mb, f); limit > hi {
-			c.LimitSqueezed, c.LimitMB, c.LimitMaxMB = true, limit, max(hi, 0)
-		}
-	}
-	return c, nil
-}
-
-func (c *SpaceCheck) setRange(re *config.RangeError) {
-	c.OutOfRange, c.Fits = true, re.Fits()
-	c.MinMB, c.MaxMB, c.Reason = re.Min, re.Max, re.Reason
-	if c.Fits {
-		c.NearestMB = re.Nearest()
-	}
-}
-
-// StorageLimits are the bounds the storage pop-up explains.
-type StorageLimits struct {
-	FreeBytes  int64
-	UsedBytes  int64 // -1 while unknown
-	MinMB      int64
-	LimitMaxMB int64 // the largest storage limit the disk allows now
-	ReserveMax int64 // the largest reserve, in MB
-}
-
-// Limits reports the bounds of the storage settings on the disk as it is now.
-func (s Settings) Limits() (StorageLimits, error) {
-	cfg := loadConfig()
-	f, err := s.space(cfg)
-	if err != nil {
-		return StorageLimits{}, err
-	}
-	return StorageLimits{
-		FreeBytes:  f.FreeBytes,
-		UsedBytes:  f.UsedBytes,
-		MinMB:      config.MinStorageMB,
-		LimitMaxMB: config.StorageLimitMax(cfg.DiskReserveMB, f),
-		ReserveMax: max(f.FreeBytes, 0) >> 20,
-	}, nil
+	return ""
 }
 
 // updateSettings atomically applies mut to the config file; the error is
@@ -246,7 +154,7 @@ func updateSettings(mut func(*config.Config)) error {
 // restarts the server (without sudo when it can), and says what happened.
 func applyByRestart(cfg config.Config, saved string) (string, error) {
 	notApplied := func(err error) error {
-		return fmt.Errorf("%s It is saved, but the server did not restart (%w), so it still uses the old value; [8] Restart Server tries again", saved, err)
+		return fmt.Errorf("%s It is saved, but the server did not restart (%w), so it still uses the old value; %s tries again", saved, err, rows.Restart)
 	}
 	// The value is saved, so its restart waits for an action under way. Only
 	// then is the server looked for: that action may be starting it.
@@ -269,13 +177,13 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 
 // SetPassword saves a new master password.
 func (Settings) SetPassword(_ context.Context, value string) (string, error) {
-	if value == "" {
-		return "", errors.New("the password cannot be empty")
+	if err := config.CheckNewPassword(value); err != nil {
+		return "", err
 	}
 	if err := updateSettings(func(c *config.Config) { c.MasterPassword = value }); err != nil {
 		return "", err
 	}
-	return "Master password saved. Restart the service (r) so it uses the new one.", nil
+	return "Master password saved. The server uses it after a restart: " + rows.Restart + ".", nil
 }
 
 // SetStorageFolder saves the storage folder, creating it and its trash.
@@ -289,7 +197,7 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	return "Storage directory set to " + dir + ". Restart the service (r) to use it." + LeftInTrash(old, loadConfig().TrashDir), nil
+	return "Storage directory set to " + dir + ". The server uses it after a restart: " + rows.Restart + "." + LeftInTrash(old, loadConfig().TrashDir), nil
 }
 
 // SetStorageLimit saves a storage limit ("0" is Max Storage) that is in
@@ -300,6 +208,9 @@ func (s Settings) SetStorageLimit(_ context.Context, value string) (string, erro
 	mb, err := config.ParseSizeMB(value)
 	if err != nil {
 		return "", fmt.Errorf("reading the size: %w", err)
+	}
+	if mb == cfg.StorageLimitMB {
+		return "The storage limit is unchanged.", nil
 	}
 	if mb > 0 {
 		f, err := s.space(cfg)
@@ -328,6 +239,9 @@ func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error
 	mb, err := config.ParseSizeMB(value)
 	if err != nil {
 		return "", fmt.Errorf("reading the size: %w", err)
+	}
+	if mb == cfg.DiskReserveMB {
+		return "The reserve is unchanged.", nil
 	}
 	f, err := s.space(cfg)
 	if err != nil {
@@ -399,9 +313,9 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	}
 	switch err := s.apiClient().SetWebapp(ctx, cfg, on); {
 	case errors.Is(err, localapi.ErrServiceDown) && serviceStatus().Active, errors.Is(err, localapi.ErrStalePassword):
-		return "Web app set to " + onOff(on) + ". Restart the server ([8]) so it uses it.", nil
+		return "Web app set to " + onOff(on) + ". Restart the server so it uses it: " + rows.Restart + ".", nil
 	case err != nil && !errors.Is(err, localapi.ErrServiceDown):
-		return "", fmt.Errorf("the web app is saved as %s, but the server was not told; [8] Restart Server helps: %w", onOff(on), err)
+		return "", fmt.Errorf("the web app is saved as %s, but the server was not told; %s helps: %w", onOff(on), rows.Restart, err)
 	}
 	if on {
 		return "Web app is ON: the web application is available in the browser.", nil
@@ -430,9 +344,9 @@ func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error
 	case errors.Is(err, localapi.ErrServiceDown) && !serviceStatus().Active:
 		return saved + " It applies when the server starts.", nil
 	case errors.Is(err, localapi.ErrServiceDown), errors.Is(err, localapi.ErrNeedsRestart), errors.Is(err, localapi.ErrStalePassword):
-		return saved + " Restart the server ([8]) so it uses it.", nil
+		return saved + " Restart the server so it uses it: " + rows.Restart + ".", nil
 	}
-	return "", fmt.Errorf("saved, but not in use yet: Enter tries again, or [8] Restart Server. Reason: %w", err)
+	return "", fmt.Errorf("saved, but not in use yet: Enter tries again, or %s. Reason: %w", rows.Restart, err)
 }
 
 // SetWorkers saves the upload workers: "auto", or a number up to what this
@@ -469,28 +383,6 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	cfg.UploadWorkersMode = config.UploadWorkersModeManual
 	cfg.UploadWorkers = val
 	return applyByRestart(cfg, fmt.Sprintf("Upload workers set to %d.", val))
-}
-
-// CheckWorkers reports whether a typed worker count is allowed on this
-// machine, for the editor to show before saving.
-func (Settings) CheckWorkers(value string) error {
-	n, err := strconv.Atoi(strings.TrimSpace(value))
-	switch {
-	case err != nil:
-		return errors.New("please enter a valid whole number")
-	case n < 1:
-		return errors.New("must be at least 1 worker")
-	}
-	if ceiling := Evaluate(loadConfig().StorageDir).CeilingWorkers; n > ceiling {
-		return fmt.Errorf("cannot exceed the evaluator limit of %d on this system", ceiling)
-	}
-	return nil
-}
-
-// Evaluate inspects the CPU, the storage drive and the network for the
-// upload worker tuning.
-func (Settings) Evaluate() Profile {
-	return Evaluate(loadConfig().StorageDir)
 }
 
 // EmptyTrash deletes everything in the trash for good. A running server does
@@ -569,6 +461,15 @@ func manualDevices() []media.Device {
 		out = append(out, media.CPUDevice())
 	}
 	return out
+}
+
+// transcodeID is the ID that TranscodeChoices has for the encoder a mode uses: an
+// older name such as "vaapi" becomes that of the device.
+func transcodeID(mode string) string {
+	if res := media.ResolveDevice(mode, manualDevices()); mode != "auto" && !res.Fallback {
+		return res.Device.ID
+	}
+	return mode
 }
 
 // transcodeName is the short name of the encoder a mode uses.

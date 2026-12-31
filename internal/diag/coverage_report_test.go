@@ -2,7 +2,6 @@ package diag
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,14 +81,7 @@ func TestDiag_CenterReportJournalToggleAndExport(t *testing.T) {
 		return []byte("Nov 26 host cloudvault[42]: [ERROR] fail\t\x1b[31mred\nNov 26 host cloudvault[42]: [WARN] care\n\nplain line\n"), nil
 	}
 
-	// Prepare trash dir with 2 manifests
-	trashDir := filepath.Join(home, "vault", ".trash")
-	_ = os.MkdirAll(trashDir, 0755)
-	_ = os.WriteFile(filepath.Join(trashDir, "a.meta.json"), []byte("{}"), 0644)
-	_ = os.WriteFile(filepath.Join(trashDir, "b.meta.json"), []byte("{}"), 0644)
-	_ = os.WriteFile(filepath.Join(trashDir, "other.txt"), []byte("x"), 0644)
-
-	cfg := config.Config{ListenAddr: "127.0.0.1:1", StorageDir: filepath.Join(home, "vault"), TrashDir: trashDir}
+	cfg := config.Config{ListenAddr: "127.0.0.1:1", StorageDir: filepath.Join(home, "vault")}
 	var center Center
 	// Not wanted -> empty snapshot
 	if snap := center.Read(context.Background(), cfg); snap.Ready {
@@ -97,7 +89,7 @@ func TestDiag_CenterReportJournalToggleAndExport(t *testing.T) {
 	}
 	center.Want(true)
 	snap := center.Read(context.Background(), cfg)
-	if !snap.Ready || snap.Trashed != 2 || len(snap.Journal) != 3 || !snap.Journal[0].IsError() || snap.Errors == 0 || snap.Warns == 0 {
+	if !snap.Ready || len(snap.Journal) != 3 || !snap.Journal[0].IsError() || snap.Errors == 0 || snap.Warns == 0 {
 		t.Fatalf("Center.Read snapshot = %+v", snap)
 	}
 	center.Want(false)

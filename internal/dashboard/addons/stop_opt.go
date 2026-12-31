@@ -1,28 +1,26 @@
 package addons
 
 import (
-	tea "charm.land/bubbletea/v2"
+	"context"
 
+	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/modal"
 
 	"cloudvault/internal/dashboard"
 )
 
-// [9] Stop Server: stops the service, after asking, and leaves the dashboard
-// open; start at boot is unchanged. Before the first look nobody knows whether
-// it runs, so then it asks too.
-var stopOpt = dashboard.Option{
-	Label: "Stop Server",
-	Badge: func(c *dashboard.Ctx) string {
-		if c.Ready() && !c.State().Snap.Service.Online {
-			return c.Theme().Muted.Render("[already stopped]")
+// [9] Stop Server.
+var stopOpt = dashboard.Job{
+	ID: "stop", Label: "Stop Server",
+	Status: func(s dashboard.State) dashygotui.Status {
+		if s.Stopped() {
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "already stopped"}
 		}
-		return ""
+		return dashygotui.Status{}
 	},
-	Modal: func(c *dashboard.Ctx) dashboard.Modal {
-		if svc := c.State().Snap.Service; c.Ready() && !svc.Online && !svc.Unit.Active {
-			c.Flash("CloudVault is stopped already. Start it with [3] Start the Server.")
-			return nil // nothing to ask
+	Ask: func(c *dashboard.Ctx) dashboard.Modal {
+		if c.State().Stopped() {
+			return nil // nothing to ask: Work says so
 		}
 		return &modal.Confirm[dashboard.State]{
 			Title: "Stop CloudVault?",
@@ -33,14 +31,23 @@ var stopOpt = dashboard.Option{
 				"- VaultDrive disconnects and uploads in progress fail.",
 				"- Remote access over Tailscale stops.",
 				"",
-				"The dashboard stays open, and start at boot stays as it is set. To start CloudVault again, use [3] Start the Server.",
+				"The dashboard stays open, and start at boot stays as it is set. To start CloudVault again, use " + c.RowRef("start") + ".",
 			},
 			Accept: "Stop",
-			OnAccept: func(c *dashboard.Ctx) tea.Cmd {
-				s := c.State()
-				return s.Privileged(c, "stop", "Stopping CloudVault...", s.Service.Stop)
-			},
-			OnCancel: func(c *dashboard.Ctx) tea.Cmd { c.Flash("Cancelled. CloudVault keeps running."); return nil },
 		}
 	},
+	Rights: func(_ context.Context, s dashboard.State) error {
+		if s.Stopped() {
+			return nil
+		}
+		return s.Rights("stop")
+	},
+	Pending: "Stopping CloudVault...",
+	Work: func(ctx context.Context, s dashboard.State) (string, error) {
+		if s.Stopped() {
+			return "CloudVault is stopped already. Start it with {row:start}.", nil
+		}
+		return s.Service.Stop(ctx)
+	},
+	MustFinish: true,
 }

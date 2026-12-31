@@ -16,3 +16,8 @@ func networkPage() dashboard.Page {
 		}},
 	}}
 }
+
+// networkBadge is on the window what its row says.
+func networkBadge(c *dashboard.Ctx) string {
+	return c.StatusBadge(c.State().Step(c.State().Snap.Setup.Network))
+}

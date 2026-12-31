@@ -3,6 +3,7 @@ package system
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ func TestUninstallRemovesEmbeddedTailscaleOnly(t *testing.T) {
 	t.Cleanup(func() { runPrivileged = prev })
 
 	var out bytes.Buffer
-	Uninstall(config.Config{StorageDir: storageDir}, false, []string{tsDir}, &out)
+	Uninstall(config.Config{StorageDir: storageDir}, "", []string{tsDir}, &out)
 
 	for _, args := range cmds {
 		joined := strings.Join(args, " ")
@@ -113,7 +114,7 @@ func TestUninstallWithARefusedPasswordRemovesNothing(t *testing.T) {
 	}
 	runPrivileged = func(...string) error { return errors.New("3 incorrect password attempts") }
 	var out strings.Builder
-	Uninstall(cfg, true, nil, &out)
+	Uninstall(cfg, cfg.StorageDir, nil, &out)
 	if said := strings.TrimSpace(out.String()); said != "Nothing was removed: 3 incorrect password attempts" {
 		t.Errorf("it says: %s", said)
 	}
@@ -121,5 +122,25 @@ func TestUninstallWithARefusedPasswordRemovesNothing(t *testing.T) {
 		if !fileExists(path) {
 			t.Errorf("removed: %s", path)
 		}
+	}
+}
+
+// The folder that was named in the question goes, and not the one that the settings have by
+// the time the dashboard has closed.
+func TestUninstallDeletesTheFolderThatWasAgreedTo(t *testing.T) {
+	savedConfig(t)
+	prev := runPrivileged
+	runPrivileged = func(...string) error { return nil }
+	t.Cleanup(func() { runPrivileged = prev })
+	agreed, other := filepath.Join(t.TempDir(), "agreed"), filepath.Join(t.TempDir(), "other")
+	if err := errors.Join(os.Mkdir(agreed, 0o755), os.Mkdir(other, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	Uninstall(config.Config{StorageDir: other}, agreed, nil, io.Discard)
+	if _, err := os.Stat(agreed); !os.IsNotExist(err) {
+		t.Errorf("the folder that was agreed to is still there: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("a folder that nobody spoke of is gone: %v", err)
 	}
 }

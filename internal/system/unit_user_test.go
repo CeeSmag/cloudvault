@@ -178,11 +178,23 @@ func TestBootOfTheUserService(t *testing.T) {
 	savedConfig(t)
 	sys := installFakeSystem(t)
 	user := userUnit(t)
-	if _, err := (Service{}).ToggleBoot(t.Context()); err != nil || !slices.Contains(*user, "enable cloudvault") || len(sys.cmds) != 0 {
+	if _, err := (Service{}).SetBoot(t.Context(), true); err != nil || !slices.Contains(*user, "enable cloudvault") || len(sys.cmds) != 0 {
 		t.Fatalf("boot on: %v, user %v, system %v", err, *user, sys.cmds)
 	}
 	if args := (Service{}).JournalCommand().Args; !slices.Contains(args, "--user") {
 		t.Fatalf("the log of another service: %v", args)
+	}
+}
+
+func TestBootOfTheSystemService(t *testing.T) {
+	savedConfig(t)
+	noUnit(t)
+	sys := installFakeSystem(t)
+	for verb, on := range map[string]bool{"systemctl disable cloudvault": false, "systemctl enable cloudvault": true} {
+		sys.cmds = nil
+		if _, err := (Service{}).SetBoot(t.Context(), on); err != nil || !sys.ran(verb) {
+			t.Errorf("SetBoot(%v): %v, ran %v", on, err, sys.cmds)
+		}
 	}
 }
 

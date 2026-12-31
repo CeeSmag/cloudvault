@@ -44,18 +44,15 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	s := Settings{Vault: &VaultMeter{}}
 	ctx := context.Background()
 
-	// ReadSettings, Limits, TranscodeChoices, Evaluate
+	// ReadSettings, TranscodeChoices, Evaluate
 	st := s.ReadSettings(*cfg)
 	if !st.TranscodeAuto || st.TranscodeName == "" {
 		t.Fatalf("ReadSettings = %+v", st)
 	}
-	if lim, err := s.Limits(); err != nil || lim.MinMB != config.MinStorageMB {
-		t.Fatalf("Limits = (%+v, %v)", lim, err)
-	}
 	if choices := s.TranscodeChoices(); len(choices) < 2 {
 		t.Fatalf("TranscodeChoices = %+v, want intel + cpu", choices)
 	}
-	if prof := s.Evaluate(); prof.CPUThreads < 1 {
+	if prof := st.Machine; prof.CPUThreads < 1 {
 		t.Fatalf("Evaluate = %+v", prof)
 	}
 
@@ -66,31 +63,24 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 		}
 	}
 
-	// CheckStorageLimit & CheckReserve
-	if _, err := s.CheckStorageLimit("not-a-size"); err == nil {
+	// LimitWarning leaves what cannot be read to the saving
+	for _, reserve := range []bool{false, true} {
+		if w := st.LimitWarning(reserve, "not-a-size"); w != "" {
+			t.Fatalf("LimitWarning = %q", w)
+		}
+	}
+	if _, err := s.SetStorageLimit(ctx, "not-a-size"); err == nil {
 		t.Fatal("expected parse error")
 	}
-	if chk, err := s.CheckStorageLimit("0"); err != nil || !chk.Unchanged {
-		t.Fatalf("CheckStorageLimit(0) = (%+v, %v)", chk, err)
-	}
-	if chk, err := s.CheckStorageLimit("100MB"); err != nil || !chk.OutOfRange {
-		t.Fatalf("CheckStorageLimit(100MB) = (%+v, %v)", chk, err)
-	}
-	if _, err := s.CheckReserve("bad"); err == nil {
+	if _, err := s.SetDiskReserve(ctx, "bad"); err == nil {
 		t.Fatal("expected reserve parse error")
-	}
-	if chk, err := s.CheckReserve("1024MB"); err != nil || !chk.Unchanged {
-		t.Fatalf("CheckReserve(unchanged) = (%+v, %v)", chk, err)
-	}
-	if chk, err := s.CheckReserve("100MB"); err != nil || !chk.OutOfRange {
-		t.Fatalf("CheckReserve(100MB) = (%+v, %v)", chk, err)
 	}
 
 	// SetPassword & SetStorageFolder
 	if _, err := s.SetPassword(ctx, ""); err == nil {
 		t.Fatal("expected empty password error")
 	}
-	if msg, err := s.SetPassword(ctx, "new-pw"); err != nil || !strings.Contains(msg, "saved") {
+	if msg, err := s.SetPassword(ctx, "test-password"); err != nil || !strings.Contains(msg, "saved") {
 		t.Fatalf("SetPassword = (%q, %v)", msg, err)
 	}
 	if _, err := s.SetStorageFolder(ctx, "   "); err == nil {
@@ -105,7 +95,7 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if _, err := s.SetStorageLimit(ctx, "bad"); err == nil {
 		t.Fatal("expected bad limit error")
 	}
-	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "Max Storage") {
+	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "unchanged") {
 		t.Fatalf("SetStorageLimit(0) = (%q, %v)", msg, err)
 	}
 	if _, err := s.SetDiskReserve(ctx, "100MB"); err == nil {
@@ -152,18 +142,11 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 		t.Fatalf("SetWebapp(on again) = (%q, %v)", msg, err)
 	}
 
-	// SetWorkers & CheckWorkers
-	if err := s.CheckWorkers("abc"); err == nil {
-		t.Fatal("expected non-number CheckWorkers error")
-	}
-	if err := s.CheckWorkers("0"); err == nil {
-		t.Fatal("expected <1 CheckWorkers error")
-	}
-	if err := s.CheckWorkers("99999"); err == nil {
-		t.Fatal("expected >ceiling CheckWorkers error")
-	}
-	if err := s.CheckWorkers("1"); err != nil {
-		t.Fatalf("CheckWorkers(1): %v", err)
+	// SetWorkers
+	for _, bad := range []string{"abc", "0", "99999"} {
+		if msg, err := s.SetWorkers(ctx, bad); err == nil {
+			t.Fatalf("SetWorkers(%q) = %q, want an error", bad, msg)
+		}
 	}
 	if _, err := s.SetWorkers(ctx, "abc"); err == nil {
 		t.Fatal("expected non-number SetWorkers error")

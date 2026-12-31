@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/termstyle"
 )
 
@@ -292,7 +293,7 @@ var errNoSelfRestart = errors.New("the server cannot restart itself")
 
 // errNotBack means that a restart has ended without a server.
 var errNotBack = errors.New("CloudVault stopped for the restart and has not come back: nobody can reach it now. " +
-	"[16] Diagnostics says why; [3] Start the Server tries again")
+	rows.Diagnostics + " says why; " + rows.Start + " tries again")
 
 // restartServer has the server start again with the saved settings: it asks it
 // to, or uses systemctl when it cannot. A server that could not start again is
@@ -325,10 +326,10 @@ func startProblem(cfg config.Config) error {
 		return err
 	}
 	if cfg.MasterPassword == "" {
-		return errors.New("there is no master password; set one with [1] Set Master Password first")
+		return errors.New("there is no master password; set one first: " + rows.Password)
 	}
 	if what := storageProblem(cfg.StorageDir); what == "not a folder" || what == "cannot be read" {
-		return fmt.Errorf("the storage folder is no use (%s); choose another one with [2] Choose Storage Folder: %s", what, cfg.StorageDir)
+		return fmt.Errorf("the storage folder is no use (%s); choose another one (%s): %s", what, rows.Folder, cfg.StorageDir)
 	}
 	st, err := openStorage(cfg) // as the server will
 	if err != nil {

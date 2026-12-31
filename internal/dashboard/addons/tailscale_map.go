@@ -20,3 +20,8 @@ func tailscalePage() dashboard.Page {
 		}},
 	}}
 }
+
+// tailscaleBadge is on the window and the panel what the row says.
+func tailscaleBadge(c *dashboard.Ctx) string {
+	return c.StatusBadge(c.State().Step(c.State().Snap.Setup.Remote))
+}

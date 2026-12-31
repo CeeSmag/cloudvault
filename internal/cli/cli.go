@@ -21,6 +21,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/install"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 )
 
@@ -229,6 +230,17 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	}
 	fmt.Fprintf(d.Stderr, "Unknown command %q. Run 'cloudvault help' for usage.\n", name)
 	return ExitUsage
+}
+
+// report prints how an action ended, for somebody who is not in the dashboard, and
+// returns the exit code.
+func report(d Deps, message string, err error) int {
+	if err != nil {
+		fmt.Fprintf(d.Stderr, "Error: %s\n", rows.Plain(err.Error()))
+		return ExitError
+	}
+	fmt.Fprintln(d.Stdout, rows.Plain(message))
+	return ExitOK
 }
 
 // needsSettings reports whether a command goes by the saved settings. The others

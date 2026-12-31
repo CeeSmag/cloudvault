@@ -29,7 +29,7 @@ func everyAction(s Service) map[string]action {
 		return func(ctx context.Context) (string, error) { return f(ctx, ScopeUser) }
 	}
 	return map[string]action{
-		"start": s.Start, "stop": s.Stop, "restart": s.Restart, "boot": s.ToggleBoot,
+		"start": s.Start, "stop": s.Stop, "restart": s.Restart, "boot": func(ctx context.Context) (string, error) { return s.SetBoot(ctx, true) },
 		"allow port": s.AllowPort, "block port": s.BlockPort,
 		"user start": user(s.StartWithScope), "user stop": user(s.StopWithScope), "user restart": user(s.RestartWithScope),
 	}
@@ -341,7 +341,7 @@ func TestInstallingWaits(t *testing.T) {
 		"install user":   func() { _ = InstallUserService(cfg, io.Discard) },
 		"uninstall":      func() { _ = UninstallSystemService(io.Discard) },
 		"uninstall user": func() { _ = UninstallUserService() },
-		"uninstall all":  func() { Uninstall(cfg, false, nil, io.Discard) },
+		"uninstall all":  func() { Uninstall(cfg, "", nil, io.Discard) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			writeUserUnit(t)

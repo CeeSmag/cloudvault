@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/termstyle"
 	"cloudvault/internal/tray"
 )
@@ -415,7 +416,7 @@ func LaunchChecks(cfg config.Config, out io.Writer) {
 
 	if len(problems) > 0 {
 		for _, p := range problems {
-			paintf(out, termstyle.Red, "✗ %v", p)
+			paintf(out, termstyle.Red, "✗ %s", rows.Plain(p.Error()))
 		}
 		fmt.Fprintln(out, "The dashboard opens anyway; check the items above.")
 		launchPause(3 * time.Second)

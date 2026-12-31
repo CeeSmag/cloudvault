@@ -50,7 +50,7 @@ func TestSamplerRates(t *testing.T) {
 	}
 	fakeProc(t, files)
 	var s Sampler
-	first := s.Sample(0)
+	first := s.Sample()
 	if first.RatesReady {
 		t.Fatal("the first sample cannot know a rate")
 	}
@@ -78,7 +78,7 @@ func TestSamplerRates(t *testing.T) {
 	files["diskstats"] = fmt.Sprintf(diskStats, 20, 300, 40, 600)
 	fakeProc(t, files)
 
-	second := s.Sample(0)
+	second := s.Sample()
 	if !second.RatesReady {
 		t.Fatal("the second sample has rates")
 	}
@@ -97,7 +97,7 @@ func TestSamplerRates(t *testing.T) {
 	s.at = s.at.Add(-time.Second)
 	s.diskAt = s.diskAt.Add(-11 * time.Second) // >= 10s window keeps previous disk rate
 	s.mu.Unlock()
-	third := s.Sample(0)
+	third := s.Sample()
 	if third.RxRate != 0 || third.TxRate != 0 {
 		t.Fatalf("zero delta network rates: rx=%.1f tx=%.1f, want 0", third.RxRate, third.TxRate)
 	}
@@ -118,20 +118,16 @@ func TestRateAndProcessAndCPUCounters(t *testing.T) {
 	}
 
 	fakeProc(t, map[string]string{
-		"stat":        "cpu 10 2 3 40 5 6 7 8\n",
-		"loadavg":     "1.25 0.75 0.50\n",
-		"meminfo":     "MemTotal: 0 kB\nMemAvailable: 0 kB\n",
-		"4242/status": "Name:\tcloudvault\nVmRSS:\t2048 kB\nThreads:\t7\n",
+		"stat":    "cpu 10 2 3 40 5 6 7 8\n",
+		"loadavg": "1.25 0.75 0.50\n",
+		"meminfo": "MemTotal: 0 kB\nMemAvailable: 0 kB\n",
 	})
 
 	idle, total, ok := readCPUCounters()
 	if !ok || idle != 45 || total != 81 {
 		t.Fatalf("readCPUCounters() = (%d, %d, %v), want (45, 81, true)", idle, total, ok)
 	}
-	h := readHost(4242)
-	if h.CloudPID != 4242 || h.CloudRSSMB != 2 || h.CloudThreads != 7 {
-		t.Fatalf("readHost(4242) process = pid:%d rss:%.1f threads:%d", h.CloudPID, h.CloudRSSMB, h.CloudThreads)
-	}
+	h := readHost()
 	if h.Load1 != 1.25 || h.Load5 != 0.75 || h.Load15 != 0.50 {
 		t.Fatalf("loadavg = (%.2f, %.2f, %.2f), want (1.25, 0.75, 0.50)", h.Load1, h.Load5, h.Load15)
 	}
@@ -149,7 +145,7 @@ func TestRateAndProcessAndCPUCounters(t *testing.T) {
 func TestSamplerWithoutProc(t *testing.T) {
 	fakeProc(t, map[string]string{})
 	var s Sampler
-	h := s.Sample(0)
+	h := s.Sample()
 	if h.DiskReady || h.RatesReady || h.Cores < 1 || h.Uptime != "00m 00s" {
 		t.Fatalf("empty /proc: %+v", h)
 	}

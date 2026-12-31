@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // runningWhenStarted makes the service answer once systemd has started it.
@@ -41,7 +42,7 @@ func TestStartInstallsAMissingService(t *testing.T) {
 	runningWhenStarted(t, sys)
 
 	msg, err := (Service{}).Start(t.Context())
-	if err != nil || !strings.Contains(msg, "is running") || !strings.Contains(msg, "[4]") {
+	if err != nil || !strings.Contains(msg, "is running") || !strings.Contains(msg, rows.Boot) {
 		t.Fatalf("Start on a new machine: %q %v", msg, err)
 	}
 	unit, err := os.ReadFile(serviceUnitPath)
@@ -54,7 +55,7 @@ func TestStartInstallsAMissingService(t *testing.T) {
 
 	sys.cmds = nil
 	msg, err = (Service{}).Start(t.Context())
-	if err != nil || strings.Contains(msg, "[4]") || sys.ran("install") {
+	if err != nil || strings.Contains(msg, rows.Boot) || sys.ran("install") {
 		t.Fatalf("the second start installs nothing: %q %v %v", msg, err, sys.cmds)
 	}
 }
@@ -155,11 +156,20 @@ func TestMissingDisk_DashboardAndStart(t *testing.T) {
 		t.Fatal("no password for a start that cannot work")
 	}
 	_, err := (Service{}).Start(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "Connect its disk") || !strings.Contains(err.Error(), "[2]") || !strings.Contains(err.Error(), "not lost") {
+	if err == nil || !strings.Contains(err.Error(), "Connect its disk") || !strings.Contains(err.Error(), rows.Folder) || !strings.Contains(err.Error(), "not lost") {
 		t.Fatalf("Start = %v", err)
 	}
 	if sys.ran("systemctl start") {
 		t.Fatalf("started without the disk: %v", sys.cmds)
+	}
+	// Before the dashboard opens there is no row to name.
+	if err := markResume(); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	LaunchChecks(cfg, &out)
+	if !strings.Contains(out.String(), rows.Plain("choose a folder ("+rows.Folder+")")) {
+		t.Errorf("a launch says %q", out.String())
 	}
 	if _, err := measureVault(cfg); err == nil {
 		t.Fatal("there is nothing to measure")
@@ -436,7 +446,7 @@ func TestUninstallDeletesNothingOnAMissingDisk(t *testing.T) {
 	runPrivileged = func(...string) error { return nil }
 	t.Cleanup(func() { runPrivileged = prev })
 	var out strings.Builder
-	Uninstall(cfg, true, nil, &out)
+	Uninstall(cfg, cfg.StorageDir, nil, &out)
 	if strings.Contains(out.String(), "Storage folder deleted") {
 		t.Errorf("the files are still on the disk, and it says: %s", regexp.MustCompile(`.*Storage folder deleted.*`).FindString(out.String()))
 	}

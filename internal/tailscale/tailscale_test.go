@@ -2,30 +2,12 @@ package tailscale_test
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"cloudvault/internal/tailscale"
 )
-
-func TestRenderQR(t *testing.T) {
-	url := "https://login.tailscale.com/a/0123456789abcdef"
-	lines, err := tailscale.RenderQR(url)
-	if err != nil {
-		t.Fatalf("RenderQR failed: %v", err)
-	}
-	if len(lines) == 0 {
-		t.Fatalf("Expected non-empty QR lines")
-	}
-	// Check that lines reset ANSI colors
-	for i, l := range lines {
-		if !strings.HasSuffix(l, "\x1b[0m") {
-			t.Fatalf("Line %d does not reset ANSI color: %q", i, l)
-		}
-	}
-}
 
 type fakeLoginNode struct {
 	mu         sync.Mutex
@@ -141,5 +123,26 @@ func TestRunLoginFlow_ForcedRestart(t *testing.T) {
 	}
 	if node.forced != 1 {
 		t.Fatalf("Expected 1 forced restart, got %d", node.forced)
+	}
+}
+
+// Approved after the last look, and before the time was up: that is a login.
+func TestRunLoginFlow_ApprovedInTheLastSecond(t *testing.T) {
+	approved := map[int]func(*fakeLoginNode){2: func(n *fakeLoginNode) { n.state = tailscale.StateRunning }}
+	timings := tailscale.LoginTimings{CallTimeout: time.Second, URLWait: time.Hour, ForcedWait: time.Hour, Poll: time.Hour}
+	run := func(ctx context.Context) (saved bool, err error) {
+		node := &fakeLoginNode{state: tailscale.StateNeedsLogin, url: "https://login.tailscale.com/a/test", afterPolls: approved}
+		err = tailscale.RunLoginFlow(ctx, node, timings, func() error { saved = true; return nil })
+		return saved, err
+	}
+	late, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if saved, err := run(late); !saved || err != nil {
+		t.Errorf("saved %v, %v", saved, err)
+	}
+	replaced, stop := context.WithCancel(t.Context())
+	stop()
+	if saved, err := run(replaced); saved || err == nil {
+		t.Errorf("a login that was replaced: saved %v, %v", saved, err)
 	}
 }

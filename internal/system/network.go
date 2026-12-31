@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cloudvault/internal/api/localapi"
+	"cloudvault/internal/rows"
 )
 
 var (
@@ -134,7 +135,7 @@ func CheckListenAddr(addr string) error {
 	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && ListenPort(runningListenAddr()) == port:
 		return nil // CloudVault itself has it
 	case errors.Is(err, syscall.EADDRINUSE):
-		return fmt.Errorf("port %s is in use by another program; choose another one in [5] Local Network Access, [1], such as 8090", port)
+		return fmt.Errorf("port %s is in use by another program; choose another one, such as 8090: %s", port, rows.Listen)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
 		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for the whole local network", host, port)
 	case errors.Is(err, syscall.EACCES):

@@ -9,6 +9,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 )
 
@@ -116,7 +117,7 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 		err = d.CheckListen(val)
 	}
 	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(d.Stderr, "Error: %s\n", rows.Plain(err.Error()))
 		return ExitUsage
 	}
 	updated := key
@@ -132,7 +133,7 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 	}
 	next, err := tellServer(ctx, key, d)
 	if err != nil {
-		fmt.Fprintf(d.Stderr, "Saved %s, but the running server still uses the old value (%v). Run: cloudvault restart\n", key, err)
+		fmt.Fprintf(d.Stderr, "Saved %s, but the running server still uses the old value (%s). Run: cloudvault restart\n", key, rows.Plain(err.Error()))
 		return ExitError
 	}
 	fmt.Fprintf(d.Stdout, "Updated %s. %s%s\n", updated, next, system.LeftInTrash(old, d.LoadConfig().TrashDir))

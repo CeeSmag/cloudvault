@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"cloudvault/internal/fsatomic"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/storage/itemindex"
 )
 
@@ -35,13 +36,13 @@ func (s Served) Check(dir, trash string) error {
 	switch {
 	case missing && !known && dir == s.Chosen:
 		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
-			"If it is new, make it, or choose a folder with [2] in the dashboard: %s", dir)
+			"If it is new, make it, or choose a folder (%s): %s", rows.Folder, dir)
 	case known && files && !neverUsed && vault != "" && present != "" && present != vault:
 		return fmt.Errorf("another cloud is in the place of yours. If yours is on a disk, connect that and start again. "+
-			"To use the one that is there, choose its folder with [2] in the dashboard: %s", dir)
+			"To use the one that is there, choose its folder (%s): %s", rows.Folder, dir)
 	case known && !files && (!marked || present != vault):
-		return fmt.Errorf("the folder with your files is not there. Connect its disk and start again, or choose a folder with [2] in the dashboard. "+
-			"The files are not lost, they are on that disk: %s", dir)
+		return fmt.Errorf("the folder with your files is not there. Connect its disk and start again, or choose a folder (%s). "+
+			"The files are not lost, they are on that disk: %s", rows.Folder, dir)
 	}
 	return s.checkTrash(dir, filepath.Clean(trash))
 }

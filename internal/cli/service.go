@@ -35,12 +35,7 @@ func cmdStart(ctx context.Context, args []string, d Deps) int {
 		return code
 	}
 	msg, err := d.StartService(ctx, scope)
-	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintln(d.Stdout, msg)
-	return ExitOK
+	return report(d, msg, err)
 }
 
 func cmdStop(ctx context.Context, args []string, d Deps) int {
@@ -49,12 +44,7 @@ func cmdStop(ctx context.Context, args []string, d Deps) int {
 		return code
 	}
 	msg, err := d.StopService(ctx, scope)
-	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintln(d.Stdout, msg)
-	return ExitOK
+	return report(d, msg, err)
 }
 
 func cmdRestart(ctx context.Context, args []string, d Deps) int {
@@ -63,12 +53,7 @@ func cmdRestart(ctx context.Context, args []string, d Deps) int {
 		return code
 	}
 	msg, err := d.RestartService(ctx, scope)
-	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintln(d.Stdout, msg)
-	return ExitOK
+	return report(d, msg, err)
 }
 
 func cmdReload(ctx context.Context, args []string, d Deps) int {
@@ -77,12 +62,7 @@ func cmdReload(ctx context.Context, args []string, d Deps) int {
 		return ExitUsage
 	}
 	msg, err := d.ReloadService(ctx)
-	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintln(d.Stdout, msg)
-	return ExitOK
+	return report(d, msg, err)
 }
 
 func cmdService(_ context.Context, args []string, d Deps) int {
@@ -113,8 +93,7 @@ func cmdServiceInstall(args []string, d Deps) int {
 	}
 	cfg := d.LoadConfig()
 	if err := d.InstallService(scope, *cfg, d.Stdout); err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
+		return report(d, "", err)
 	}
 	return ExitOK
 }
@@ -125,8 +104,7 @@ func cmdServiceUninstall(args []string, d Deps) int {
 		return code
 	}
 	if err := d.UninstallService(scope, d.Stdout); err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
+		return report(d, "", err)
 	}
 	return ExitOK
 }
@@ -152,12 +130,7 @@ func cmdServiceBoot(args []string, d Deps) int {
 		return ExitUsage
 	}
 	msg, err := d.SetBootEnabled(scope, rest[0] == "on")
-	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintln(d.Stdout, msg)
-	return ExitOK
+	return report(d, msg, err)
 }
 
 func cmdServiceUnit(args []string, d Deps) int {
@@ -167,8 +140,7 @@ func cmdServiceUnit(args []string, d Deps) int {
 	}
 	unit, err := d.RenderUnit(scope)
 	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
+		return report(d, "", err)
 	}
 	fmt.Fprint(d.Stdout, unit)
 	return ExitOK

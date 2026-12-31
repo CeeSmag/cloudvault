@@ -94,7 +94,7 @@ func passwordStep(cfg config.Config, remote RemoteStatus) Step {
 	case cfg.MasterPassword == "":
 		return Step{StepTodo, "Not set"}
 	case remote.StalePassword:
-		return Step{StepWrong, "Server uses old one - [8]"}
+		return Step{StepWrong, "Restart to use it"}
 	}
 	return Step{StepDone, "Set"}
 }

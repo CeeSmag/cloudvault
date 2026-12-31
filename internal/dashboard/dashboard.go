@@ -1,6 +1,6 @@
 // Package dashboard is the frame of CloudVault's terminal dashboard: the state
-// it shows, the poll that fills it, the header, the one way privileged actions
-// run, and the short type names the feature files use. What the dashboard
+// it shows, the poll that fills it, the header, how a row stands and what rights
+// an action needs, and the short type names the feature files use. What the dashboard
 // contains, and where, is the map in addons/addons.go; main passes it in.
 // This package never imports addons, and it holds no application logic: what
 // CloudVault knows and does lives in the domain packages, reached through the
@@ -9,49 +9,45 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/chart"
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/panel"
+	"github.com/CeeSmag/dashygotui/stdaddons"
+	"github.com/CeeSmag/dashygotui/text"
 
 	"cloudvault/internal/diag"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
 )
 
-// Short names for the generic types, so the feature files and the map stay terse.
+// The library's types for this State, and the things in the tables of Diagnostics:
+// short names for the feature files and the map.
 type (
-	// Map is what the dashboard contains and where: addons/addons.go.
-	Map = dashygotui.Map[State]
-	// Page is a tab, or a window when it is a row of a panel.
-	Page = dashygotui.Page[State]
-	// Panel is one panel of a page: a widget, or a list of rows.
-	Panel = dashygotui.Panel[State]
-	// Hotkey gives a row of the map a key that runs it.
-	Hotkey = dashygotui.Hotkey[State]
-	// Addon is anything a panel's rows take.
-	Addon = dashygotui.Addon[State]
-	// Ctx is the handle every feature callback receives.
-	Ctx = dashygotui.Context[State]
-	// Option is a numbered row.
-	Option = dashygotui.Option[State]
-	// Widget is a read-only panel.
-	Widget = dashygotui.Widget[State]
-	// View is a full-screen view.
-	View = dashygotui.View[State]
-	// Modal is a pop-up.
-	Modal = dashygotui.Modal[State]
-	// Shortcut is a key that works on every page, or everywhere.
-	Shortcut = dashygotui.Shortcut[State]
-	// Hook reacts to ticks, messages and task results.
-	Hook = dashygotui.Hook[State]
-	// SpaceCheck is the verdict on a typed storage limit or reserve.
-	SpaceCheck = system.SpaceCheck
+	Map          = dashygotui.Map[State]
+	Page         = dashygotui.Page[State] // a tab, or a window when it is a row of a panel
+	Panel        = dashygotui.Panel[State]
+	Hotkey       = dashygotui.Hotkey[State]
+	Addon        = dashygotui.Addon[State]
+	Ctx          = dashygotui.Context[State]
+	Option       = dashygotui.Option[State]
+	Job          = stdaddons.Job[State] // work that takes a while, or must not be stopped halfway
+	Widget       = dashygotui.Widget[State]
+	View         = dashygotui.View[State]
+	Modal        = dashygotui.Modal[State]
+	Shortcut     = dashygotui.Shortcut[State]
+	Table[R any] = dashygotui.Table[State, R]
+
+	LogEntry = diag.LogEntry
+	Check    = diag.DoctorCheckItem
+	Stream   = diag.ActiveStreamInfo
 )
 
 // Logs collects this program's log output while the dashboard owns the
@@ -85,7 +81,7 @@ type Service interface {
 	Stop(context.Context) (string, error)
 	StopForExit(context.Context) (string, error)
 	Restart(context.Context) (string, error)
-	ToggleBoot(context.Context) (string, error)
+	SetBoot(ctx context.Context, on bool) (string, error)
 	OpenWeb(context.Context) (string, error)
 	AllowPort(context.Context) (string, error)
 	BlockPort(context.Context) (string, error)
@@ -101,7 +97,6 @@ type Tailscale interface {
 	ToggleHTTPS(context.Context) (string, error)
 	Login(context.Context) (string, error)
 	LoginAgain(context.Context) (string, error)
-	CancelLogin(context.Context) (string, error)
 	OpenLoginLink(context.Context) (string, error)
 	Forget(context.Context) (string, error)
 	SetAuthKey(context.Context, string) (string, error)
@@ -129,12 +124,16 @@ type Settings interface {
 	SetTrashDays(context.Context, string) (string, error)
 	EmptyTrash(context.Context) (string, error)
 	ResetAll(context.Context) (string, error)
-	CheckStorageLimit(string) (system.SpaceCheck, error)
-	CheckReserve(string) (system.SpaceCheck, error)
-	Limits() (system.StorageLimits, error)
-	CheckWorkers(string) error
-	Evaluate() system.Profile
 	TranscodeChoices() []system.TranscodeChoice
+}
+
+// Setter is a method of Settings that saves a value, such as Settings.SetJunk. Its
+// Save is what the row of a setting takes.
+type Setter func(Settings, context.Context, string) (string, error)
+
+// Save saves value with set.
+func (set Setter) Save(ctx context.Context, s State, value string) (string, error) {
+	return set(s.Settings, ctx, value)
 }
 
 // Deps are the services, and Read, which fills the snapshot on every poll.
@@ -151,7 +150,6 @@ type Deps struct {
 // settings, deps are the services, mp is what the dashboard contains
 // (addons.Map() in the application) and startView the views to open at start.
 func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygotui.Config[State] {
-	mp.Hooks = append([]Hook{privilegedHook}, mp.Hooks...)
 	return dashygotui.Config[State]{
 		Title:     "CloudVault",
 		Map:       mp,
@@ -162,9 +160,6 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Header:    header(deps.Version),
 		StartView: startView,
 		AltScroll: true,
-		OnUnboundKey: func(_ *Ctx, key string) string {
-			return fmt.Sprintf("Nothing on [%s]. Use [Tab] to switch pages, [1-6] for setup, [7-18] for actions, [19-24] for theme, [99], or [q].", key)
-		},
 	}
 }
 
@@ -215,62 +210,104 @@ func header(version string) func(*Ctx) []panel.Segment {
 	}
 }
 
-// StepBadge is how a setup step stands, for its row. Before the first look
-// nothing is known, and a step that is not known must not look done.
-func (State) StepBadge(c *Ctx, st system.Step) string {
-	th := c.Theme()
+// The rest is what the rows ask of the state.
+
+// Rights is nil when action (system.Act...) needs no password now. Otherwise it has
+// sudo ask for one in the terminal, and the action comes after that.
+func (s State) Rights(action string) error {
+	if !s.Snap.Service.NeedsSudo[action] || s.Service.SudoReady() {
+		return nil
+	}
+	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Administrator rights (sudo) were not granted; nothing was changed."}
+}
+
+// Privileged is do after the Rights for action, for what is not the Work of a Job.
+func (s State) Privileged(action string, do func(context.Context) (string, error)) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		err := s.Rights(action)
+		if first, ok := errors.AsType[*dashygotui.RunFirst](err); ok {
+			first.Then = do // and not Rights again: sudo may not remember the password
+		}
+		if err != nil {
+			return "", err
+		}
+		return do(ctx)
+	}
+}
+
+// Stopped reports whether the service is known to be stopped: one that runs and does
+// not answer is not, and before the first look nobody knows.
+func (s State) Stopped() bool {
+	svc := s.Snap.Service
+	return svc.NeedsSudo != nil && !svc.Online && !svc.Unit.Active
+}
+
+// Step is how a step of the setup stands. Before the first look a step has no words,
+// and must not look done; one that nobody can tell about is only said.
+func (State) Step(st system.Step) dashygotui.Status {
+	switch {
+	case st.Detail == "":
+		return dashygotui.Status{}
+	case st.IsUnknown():
+		return dashygotui.Status{Text: "? " + st.Detail}
+	}
+	tones := map[system.StepState]dashygotui.Tone{system.StepDone: dashygotui.ToneGood, system.StepTodo: dashygotui.ToneDanger,
+		system.StepWrong: dashygotui.ToneWarn, system.StepOptional: dashygotui.ToneMuted}
+	return dashygotui.Status{Tone: tones[st.State], Text: st.Detail}
+}
+
+// Applied is how a setting with this value stands; waits says that the running server
+// does not use it yet. That comes first: at 80 columns a row has room for a word.
+func (State) Applied(value string, waits bool) dashygotui.Status {
+	if waits {
+		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "not applied: " + value}
+	}
+	return dashygotui.Status{Text: value}
+}
+
+// OnOff is Applied for a switch.
+func (s State) OnOff(on, waits bool) dashygotui.Status {
+	st := s.Applied(strings.ToUpper(s.Word(on)), waits)
+	if on && !waits {
+		st.Tone = dashygotui.ToneGood
+	}
+	return st
+}
+
+// Word is "on" or "off", which is how a switch is saved.
+func (State) Word(on bool) string { return map[bool]string{true: "on", false: "off"}[on] }
+
+// Verdict is how the health report, or one test of it, has ended.
+func (State) Verdict(word string) dashygotui.Status {
+	tones := map[string]dashygotui.Tone{"HEALTHY": dashygotui.ToneGood, "PASS": dashygotui.ToneGood, "DEGRADED": dashygotui.ToneWarn,
+		"WARN": dashygotui.ToneWarn, "CRITICAL": dashygotui.ToneDanger, "FAIL": dashygotui.ToneDanger}
+	return dashygotui.Status{Tone: tones[word], Text: word}
+}
+
+// Named is message with the rows in it as the user sees them, where the library does
+// not see to that: in a widget or a pop-up.
+func (State) Named(c *Ctx, message string) string { return rows.Named(message, c.RowRef) }
+
+// Probe turns the diagnostics on until the function it returns is called.
+func (s State) Probe() func() {
+	s.Diag.Want(true)
+	return func() { s.Diag.Want(false) }
+}
+
+// Busy is the badge of a widget that shows a traffic of so many bytes per second.
+func (State) Busy(c *Ctx, rate float64) string {
 	switch {
 	case !c.Ready():
-		return th.Muted.Render("[...]")
-	case st.IsDone():
-		return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
-	case st.IsWrong():
-		return th.Amber.Render("[! " + st.Detail + "]")
-	case st.IsOptional():
-		return th.Muted.Render("[- " + st.Detail + "]")
-	case st.IsUnknown():
-		return th.Muted.Render("[? " + st.Detail + "]")
+		return ""
+	case rate > 1024:
+		return c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneGood, Text: "ACTIVE"})
 	}
-	return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
+	return c.StatusBadge(dashygotui.Status{Text: "IDLE"})
 }
 
-// sudoTag tags the `sudo -v` run, so privilegedHook knows its result.
-const sudoTag = "dashboard.sudo"
-
-// privilegedJob is the action waiting for sudo's password.
-type privilegedJob struct {
-	tag, pending string
-	action       func(context.Context) (string, error)
-}
-
-// Privileged runs action as a task tagged tag. When the action needs
-// administrator rights (Snap.Service.NeedsSudo) and sudo's credentials are not
-// cached, it first hands the terminal to `sudo -v` for the password;
-// privilegedHook then runs the action, or reports that sudo was refused.
-func (s State) Privileged(c *Ctx, tag, pending string, action func(context.Context) (string, error)) tea.Cmd {
-	if !s.Snap.Service.NeedsSudo[tag] || s.Service.SudoReady() {
-		return c.RunTask(tag, pending, action)
-	}
-	*dashygotui.Local[privilegedJob](c, sudoTag) = privilegedJob{tag: tag, pending: pending, action: action}
-	return c.Exec(s.Service.SudoCommand(), sudoTag)
-}
-
-// privilegedHook continues the action Privileged left waiting for sudo.
-var privilegedHook = Hook{
-	Result: func(c *Ctx, r dashygotui.TaskResult) (bool, tea.Cmd) {
-		if r.Tag != sudoTag {
-			return false, nil
-		}
-		job := dashygotui.Local[privilegedJob](c, sudoTag)
-		next := *job
-		*job = privilegedJob{}
-		switch {
-		case next.action == nil:
-			return true, nil
-		case r.Err != nil:
-			c.FlashError("Administrator rights (sudo) were not granted; nothing was changed.")
-			return true, nil
-		}
-		return true, c.RunTask(next.tag, next.pending, next.action)
-	},
+// Graph is the history of two rates, with up above the axis and down below it.
+func (State) Graph(c *Ctx, up, down string) *chart.DualStream {
+	return dashygotui.LocalWith(c, "graph."+up, func() *chart.DualStream {
+		return chart.NewDualStream(up, down, chart.StreamOpts{Capacity: 240, Format: text.RateShort})
+	})
 }

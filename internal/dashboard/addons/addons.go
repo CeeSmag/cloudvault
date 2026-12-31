@@ -14,10 +14,8 @@ import (
 func Map() dashboard.Map {
 	return dashboard.Map{
 		Shortcuts: []dashboard.Shortcut{journalShortcut, quitShortcut},
-		Hooks:     []dashboard.Hook{journalHook, quitHook, resetHook},
 		Pages: []dashboard.Page{
 			{Title: "Monitor", Layout: dashygotui.LayoutGrid2x2,
-				Fallback: monitorFallback, FallbackBelow: dashygotui.Size{Cols: 60, Rows: 16},
 				Panels: []dashboard.Panel{
 					{Widget: systemWidget},
 					{Widget: tailscaleWidget},

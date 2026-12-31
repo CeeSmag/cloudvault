@@ -7,6 +7,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 func cmdTailscale(ctx context.Context, args []string, d Deps) int {
@@ -44,8 +45,7 @@ func cmdTailscaleStatus(ctx context.Context, args []string, d Deps) int {
 	}
 	st, err := d.LocalAPI.GetTailscale(ctx, *cfg)
 	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
+		return report(d, "", err)
 	}
 	if *asJSON {
 		return writeJSON(d.Stdout, st)
@@ -80,8 +80,7 @@ func cmdTailscaleURL(ctx context.Context, args []string, d Deps) int {
 	}
 	st, err := d.LocalAPI.GetTailscale(ctx, *cfg)
 	if err != nil {
-		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-		return ExitError
+		return report(d, "", err)
 	}
 	if st.ServeURL != "" {
 		fmt.Fprintln(d.Stdout, st.ServeURL)
@@ -110,7 +109,7 @@ func cmdTailscaleToggle(ctx context.Context, enabled bool, d Deps) int {
 	if d.LocalAPI != nil {
 		_, err := d.LocalAPI.UpdateTailscale(ctx, *cfg, localapi.TailscaleUpdate{Enabled: &enabled})
 		if err != nil && !errors.Is(err, localapi.ErrServiceDown) {
-			fmt.Fprintf(d.Stderr, "Saved config, but live update failed: %v\n", err)
+			fmt.Fprintf(d.Stderr, "Saved config, but live update failed: %s\n", rows.Plain(err.Error()))
 			return ExitError
 		}
 		fmt.Fprintln(d.Stdout, localapi.FormatApplyStatus(err))
@@ -136,7 +135,7 @@ func cmdTailscaleHTTPS(ctx context.Context, args []string, d Deps) int {
 	if d.LocalAPI != nil {
 		_, err := d.LocalAPI.UpdateTailscale(ctx, *cfg, localapi.TailscaleUpdate{HTTPS: &httpsOn})
 		if err != nil && !errors.Is(err, localapi.ErrServiceDown) {
-			fmt.Fprintf(d.Stderr, "Saved config, but live update failed: %v\n", err)
+			fmt.Fprintf(d.Stderr, "Saved config, but live update failed: %s\n", rows.Plain(err.Error()))
 			return ExitError
 		}
 		fmt.Fprintln(d.Stdout, localapi.FormatApplyStatus(err))

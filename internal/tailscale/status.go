@@ -52,15 +52,13 @@ type Status struct {
 	Mesh Mesh
 
 	// The saved settings.
-	Enabled   bool
-	HTTPS     bool
-	Hostname  string
-	KeySaved  bool
-	KeyMasked string // the saved auth key with its middle hidden
+	Enabled  bool
+	HTTPS    bool
+	Hostname string
+	KeySaved bool
 
 	LoggedIn    bool
-	LoginMethod string   // how the server logged in, in words
-	QR          []string // the login link as a QR code, nil when there is none
+	LoginMethod string // how the server logged in, in words
 }
 
 // statusCache keeps the fallback probe (the host's tailscale command) from
@@ -69,32 +67,6 @@ var statusCache struct {
 	sync.Mutex
 	mesh Mesh
 	at   time.Time
-}
-
-var qrCache struct {
-	sync.Mutex
-	url   string
-	lines []string
-}
-
-func cachedRenderQR(url string) ([]string, error) {
-	qrCache.Lock()
-	if qrCache.url == url && len(qrCache.lines) > 0 {
-		out := append([]string(nil), qrCache.lines...)
-		qrCache.Unlock()
-		return out, nil
-	}
-	qrCache.Unlock()
-
-	lines, err := RenderQR(url)
-	if err != nil {
-		return nil, err
-	}
-	qrCache.Lock()
-	qrCache.url = url
-	qrCache.lines = append([]string(nil), lines...)
-	qrCache.Unlock()
-	return lines, nil
 }
 
 // Invalidate makes the next Read ask the host's tailscale command again.
@@ -116,11 +88,10 @@ func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) S
 		client = localapi.NewClient()
 	}
 	st := Status{
-		Enabled:   cfg.TailscaleEnabled,
-		HTTPS:     cfg.TailscaleHTTPS,
-		Hostname:  cfg.TailscaleHostname,
-		KeySaved:  cfg.TailscaleAuthKey != "",
-		KeyMasked: maskKey(cfg.TailscaleAuthKey),
+		Enabled:  cfg.TailscaleEnabled,
+		HTTPS:    cfg.TailscaleHTTPS,
+		Hostname: cfg.TailscaleHostname,
+		KeySaved: cfg.TailscaleAuthKey != "",
 	}
 	svc, err := client.GetTailscale(ctx, cfg)
 	if err == nil {
@@ -132,11 +103,6 @@ func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) S
 	st.LoggedIn = err == nil && st.Service.LoggedIn()
 	if st.LoggedIn {
 		st.LoginMethod = loginMethodText(st.Service.LoginMethod, st.Service.HasAuthKey)
-	}
-	if err == nil && st.Service.AuthURL != "" {
-		if qr, qerr := cachedRenderQR(st.Service.AuthURL); qerr == nil {
-			st.QR = qr
-		}
 	}
 	st.Mesh = mesh(ctx, cfg, st.Service, err == nil)
 	return st
@@ -302,15 +268,4 @@ func loginMethodText(method string, hasKey bool) string {
 		return "Not recorded (logged in before CloudVault recorded this; an auth key is saved)"
 	}
 	return "Not recorded (logged in before CloudVault recorded this)"
-}
-
-// maskKey hides the middle of an auth key: "tskey-au******abcd".
-func maskKey(key string) string {
-	switch {
-	case key == "":
-		return ""
-	case len(key) <= 12:
-		return strings.Repeat("*", len(key))
-	}
-	return key[:8] + strings.Repeat("*", 6) + key[len(key)-4:]
 }

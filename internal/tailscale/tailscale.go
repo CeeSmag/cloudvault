@@ -681,7 +681,10 @@ func RunLoginFlow(ctx context.Context, node LoginNode, t LoginTimings, onRunning
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			// It may have been approved since the last look.
+			if state, _ = node.LoginStatus(); state != StateRunning || errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err()
+			}
 		case <-ticker.C:
 		}
 	}

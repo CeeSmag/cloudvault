@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -19,7 +20,17 @@ const (
 	argon2KeyLen     = 32
 	argon2SaltLen    = 16
 	maxPasswordBytes = 4096
+	minPasswordChars = 8
 )
+
+// CheckNewPassword says what is wrong with a master password that somebody sets now.
+// One that is in use already stays valid, whatever its length.
+func CheckNewPassword(password string) error {
+	if utf8.RuneCountInString(password) < minPasswordChars {
+		return fmt.Errorf("the password needs at least %d characters", minPasswordChars)
+	}
+	return nil
+}
 
 // argon2Slots caps how many Argon2id computations run at once. Each one
 // allocates argon2Memory KiB (64 MiB), and logins and Basic-auth requests

@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 
 	"cloudvault/internal/system"
@@ -23,16 +20,12 @@ type stubService struct {
 func (s stubService) SudoReady() bool        { return s.sudoReady }
 func (s stubService) SudoCommand() *exec.Cmd { return s.sudoCmd }
 
-func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
+func TestDashboard_ConfigPollHeaderAndRights(t *testing.T) {
 	ran := 0
-	actionOpt := Option{
-		Label: "DoThing",
-		Run: func(c *Ctx) tea.Cmd {
-			return c.State().Privileged(c, "tag.x", "Working...", func(context.Context) (string, error) {
-				ran++
-				return "done", nil
-			})
-		},
+	actionOpt := Job{
+		Label:  "DoThing",
+		Rights: func(_ context.Context, s State) error { return s.Rights("tag.x") },
+		Work:   func(context.Context, State) (string, error) { ran++; return "done", nil },
 	}
 
 	makeMap := func() Map {
@@ -48,7 +41,7 @@ func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
 		}
 	}
 
-	// 1. Explicit version + cached sudo -> Privileged runs task directly without Exec
+	// 1. Explicit version + cached sudo -> the work runs without Exec
 	depsCached := Deps{
 		Version: "2026.11.26.1",
 		Service: stubService{sudoReady: true, sudoCmd: exec.Command("true")},
@@ -68,9 +61,9 @@ func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
 	}
 	// Unbound key message
 	d.Press("z")
-	d.RequireContains("Nothing on [z]")
+	d.RequireContains("[z] does nothing here")
 
-	// 2. Uncached sudo + default "dev" version -> Privileged triggers Exec, then hook runs action on success
+	// 2. Uncached sudo + default "dev" version -> Exec first, then the work
 	depsUncached := depsCached
 	depsUncached.Version = ""
 	depsUncached.Service = stubService{sudoReady: false, sudoCmd: exec.Command("sudo", "-v")}
@@ -86,7 +79,7 @@ func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
 		t.Fatalf("after sudo ok ran=%d, want 2", ran)
 	}
 
-	// 3. Uncached sudo denied -> privilegedHook flashes error without running action
+	// 3. Uncached sudo denied -> an error, and no work
 	d3 := dashtest.New(t, Config(nil, depsUncached, makeMap()), 120, 40)
 	d3.Tick()
 	d3.Press("x")
@@ -95,10 +88,4 @@ func TestDashboard_ConfigPollHeaderAndPrivileged(t *testing.T) {
 		t.Fatalf("denied sudo should not run action, ran=%d", ran)
 	}
 	d3.RequireContains("sudo")
-
-	// 4. Direct unit check on privilegedHook unrelated tag
-	if handled, _ := privilegedHook.Result(nil, dashygotui.TaskResult{Tag: "other"}); handled {
-		t.Fatal("privilegedHook should ignore unrelated tags")
-	}
-	_ = strings.Contains
 }

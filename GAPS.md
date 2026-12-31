@@ -13,3 +13,52 @@ Template for an entry:
 - **Did instead:** the workaround, and where it is (file).
 - **Shortest API that would have avoided it:** ...
 - **Would a second application use it?** ...
+
+## Validate without the state
+
+- **Needed:** refuse a master password that is too short before it is typed a second time, by the rule in `internal/config`.
+- **Did instead:** the 8 characters stand in the row as well (`password_opt.go`); a test compares the two.
+- **Shortest API that would have avoided it:** `Text.Validate func(s S, value string) error`, and the same in `Pick`.
+- **Would a second application use it?** Yes: every rule that depends on what the state says.
+
+## How things stand after a job has failed
+
+- **Needed:** a row of a `Job` that says how things are, also after it has failed: that the server is stopped, what is in the trash.
+- **Did instead:** nothing. "failed" stays in the row until its next run and hides the `Status`, unless that is `ToneGood`.
+- **Shortest API that would have avoided it:** the row shows its `Status` again once the reason was read, or as soon as the `Status` has changed.
+- **Would a second application use it?** Yes: every job whose `Status` has more to say than done or not done.
+
+## A choice that must not be stopped halfway
+
+- **Needed:** to open or block a port, one rule for each network, so that leaving the dashboard waits for the last one.
+- **Did instead:** a `Pick` (`network_firewall_subopt.go`), whose `Save` can be left. A `Job` has `MustFinish`, but its `Work` goes by the state after the answer and not by what was chosen: in another network by then, a yes to "Block port?" would open it there.
+- **Shortest API that would have avoided it:** `Pick.MustFinish`, or a `Job` whose `Work` gets what its `Ask` has seen.
+- **Would a second application use it?** Yes: every setting that takes more than one step.
+
+## The name of a row in a window
+
+- **Needed:** `{row:restart}` in an error that a widget or a pop-up shows, not a task.
+- **Did instead:** `State.Named` replaces it with `Context.RowRef` (`dashboard.go`).
+- **Shortest API that would have avoided it:** `Context.Named(text string) string`, or the same treatment for `Fields`, `Lines` and the columns of a `Table`, which have no `Context` at all.
+- **Would a second application use it?** Yes: whatever shows an error that the poll brought.
+
+## Warn on a narrow panel
+
+- **Needed:** "not applied" beside a value, also at 80 columns.
+- **Did instead:** a `Status` with the word before the value (`State.Applied`); `Warn` only where a row is wide.
+- **Shortest API that would have avoided it:** a `Warn` that stays when there is no room, and the value that goes.
+- **Would a second application use it?** Yes: a warning that is left out first is not one.
+
+## A table does not know that the last look failed
+
+- **Needed:** say "not known" in an empty table, before the first probe and when it failed.
+- **Did instead:** an `Empty` that is true in both cases: "No errors or warnings are known." (`diagnostics_errors_subview.go`).
+- **Shortest API that would have avoided it:** `Table.Empty func(ctx *Context[S]) string`.
+- **Would a second application use it?** Yes: "nothing" and "nobody knows" are not the same.
+
+## A widget before the first look
+
+- **Needed:** claim nothing before somebody has looked: no "stopped", no "0 B/s".
+- **Did instead:** `if !c.Ready() { return nil }` at the top of four `Fields`.
+- **Shortest API that would have avoided it:** `Widget.Fields` and `Badge` are not asked before the first poll, as an `Option.Status` is not.
+- **Would a second application use it?** Yes: every widget that says what is, and not only what was measured.

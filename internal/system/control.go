@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // Service runs the dashboard's actions on the CloudVault service, the boot
@@ -41,9 +42,8 @@ func (s Service) Stop(ctx context.Context) (string, error) {
 func (s Service) Restart(ctx context.Context) (string, error) {
 	return s.RestartWithScope(ctx, DetectServiceScope())
 }
-func (s Service) ToggleBoot(ctx context.Context) (string, error) { return s.alone(ctx, toggleBoot) }
-func (s Service) AllowPort(ctx context.Context) (string, error)  { return s.alone(ctx, allowPort) }
-func (s Service) BlockPort(ctx context.Context) (string, error)  { return s.alone(ctx, blockPort) }
+func (s Service) AllowPort(ctx context.Context) (string, error) { return s.alone(ctx, allowPort) }
+func (s Service) BlockPort(ctx context.Context) (string, error) { return s.alone(ctx, blockPort) }
 
 // StopForExit always waits: who stops and exits has left, and cannot try again.
 func (Service) StopForExit(ctx context.Context) (string, error) {
@@ -71,7 +71,7 @@ func startService(scope ServiceScope) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
-		return "CloudVault is already running. Use [8] Restart Server to restart it.", nil
+		return "CloudVault is already running. To restart it: " + rows.Restart + ".", nil
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
 		return "", err
@@ -89,7 +89,7 @@ func startService(scope ServiceScope) (string, error) {
 		if err := installUnit(cfg, runPrivilegedQuiet, &log); err != nil {
 			return "", fmt.Errorf("could not install the service: %w", err)
 		}
-		hint = " Turn on [4] to have it start with this computer."
+		hint = " To have it start with this computer: " + rows.Boot + "."
 	}
 	if err := startVerified(cfg, scope, runPrivilegedQuiet); err != nil {
 		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
@@ -145,23 +145,25 @@ func restartService(scope ServiceScope) (string, error) {
 	return "CloudVault restarted.", nil
 }
 
-// toggleBoot turns start-at-boot on when it is off, and off when it is on.
-func toggleBoot(context.Context) (string, error) {
-	on := !serviceStatus().Enabled
-	if DetectServiceScope() == ScopeUser {
-		return setUserBoot(on)
-	}
-	return setBoot(loadConfig(), runPrivilegedQuiet, on)
+// SetBoot turns the start at boot on or off. The command line has SetBootEnabled, which can
+// ask for the password itself and does not install a service.
+func (s Service) SetBoot(ctx context.Context, on bool) (string, error) {
+	return s.alone(ctx, func(context.Context) (string, error) {
+		if DetectServiceScope() == ScopeUser {
+			return setUserBoot(on)
+		}
+		return setBoot(loadConfig(), runPrivilegedQuiet, on)
+	})
 }
 
 // OpenWeb opens the web app in the desktop's browser.
 func (Service) OpenWeb(context.Context) (string, error) {
 	cfg := loadConfig()
 	if !cfg.WebappEnabled {
-		return "", errors.New("the web app is disabled; enable it in Settings ([15]) first")
+		return "", errors.New("the web app is disabled; turn it on first: " + rows.Webapp)
 	}
 	if !serviceOnline(cfg.ListenAddr) {
-		return "", errors.New("CloudVault is not running; start it with [3] Start the Server first")
+		return "", errors.New("CloudVault is not running; start it first: " + rows.Start)
 	}
 	u := config.LocalWebURL(cfg.ListenAddr)
 	if err := openURL(u); err != nil {
@@ -200,9 +202,9 @@ func (Service) SetListen(_ context.Context, value string) (string, error) {
 	if err := config.Update(func(c *config.Config) { c.ListenAddr = value }); err != nil {
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
-	msg := "Listen address set to " + value + ". Restart the service (r) to use it."
+	msg := "Listen address set to " + value + ". The server uses it after a restart: " + rows.Restart + "."
 	if op, np := ListenPort(old), ListenPort(value); op != np && op != "" {
-		msg += fmt.Sprintf(" The port changed (%s to %s): allow the new port in [5] Local Network Access, [2].", op, np)
+		msg += fmt.Sprintf(" The port changed (%s to %s), so allow the new one: %s.", op, np, rows.Firewall)
 	}
 	return msg, nil
 }

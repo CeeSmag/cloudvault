@@ -9,8 +9,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"cloudvault/internal/auth"
 	"cloudvault/internal/cli"
@@ -318,18 +320,20 @@ func runDashboardMode(opts cliOptions, cfg *config.Config) {
 		startView = []string{"diagnostics", "logs"}
 	}
 	restore := dashboard.Logs.Divert(log.Default())
-	info, err := dashboard.Run(context.Background(), dashstore.Store{}, newDashboardDeps(), addons.Map(), startView...)
+	// A closed terminal ends the dashboard as quitting does, and lets a job finish that must not be
+	// stopped halfway. What comes after the dashboard ends with the terminal, as before.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+	info, err := dashboard.Run(ctx, dashstore.Store{}, newDashboardDeps(), addons.Map(), startView...)
+	stop()
 	restore()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "The dashboard stopped with an error: %v\n", err)
 		os.Exit(1)
 	}
-	if info.Message != "" {
-		fmt.Println(info.Message)
-	}
-	switch info.Reason {
-	case "uninstall", "uninstall-delete-storage":
+	if info.Reason == "uninstall" { // with the folder to delete, if there is one
 		extra := []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()}
-		system.Uninstall(*config.LoadConfig(), info.Reason == "uninstall-delete-storage", extra, os.Stdout)
+		system.Uninstall(*config.LoadConfig(), info.Message, extra, os.Stdout)
+	} else if info.Message != "" {
+		fmt.Println(info.Message)
 	}
 }

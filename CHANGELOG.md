@@ -29,9 +29,9 @@ All notable changes to this project are documented here. The format follows
 - A new storage folder or listen address shows that it waits for a restart.
 - Nothing shows as ready before the first look has ended.
 - Who Can Connect refuses addresses the server cannot listen on and ports that another program uses, and public addresses are not shown as at home.
-- Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away.
+- Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away. A login that nobody approved in time leaves no link behind that would still work.
 - Turning the web app off also reaches a server that still listens on its old address.
-- Uninstalling no longer says that files were deleted when their disk is not connected, and removes nothing when the password is refused.
+- Uninstalling no longer says that files were deleted when their disk is not connected, and removes nothing when the password is refused. With the files it deletes the folder that was named in the question, whatever the settings say by then.
 - `cloudvault doctor` works while the server is stopped, the arrows of the traffic graph match the figures, and the manual and the bash completions name the setting `debug`.
 
 ### Security
@@ -50,6 +50,15 @@ All notable changes to this project are documented here. The format follows
   - Switched `rawItems`/`trashStore.items`/CSV rows to `shallowRef`, pre-compiled `Intl.Collator`, atomic `Set` selection updates, O(1) upload queue claiming & O(N) `UploadHUD` bucketing, `matchMedia` layout detection, zero-dep virtual scrolling (`useVirtualWindow`) for large folders/trash/CSV tables, RFC 4180 CSV parsing, and complete PDF.js/HLS.js lifecycle teardown.
 
 ### Changed
+- **The dashboard runs on dashygotui v0.7.1**, and its rows and windows work alike, with about a thousand lines less:
+  - A start, a restart, a stop, emptying the trash and Reset All Settings go on to their end when you leave the dashboard or close the terminal. When one fails, a pop-up says why and `r` tries again.
+  - New row `[97]` Stop CloudVault and Exit, which is also `Ctrl+Q`. Reset All Settings is now `[98]`, and Upload Workers `[18]`.
+  - The master password is typed twice and has at least 8 characters; existing ones keep working. After Reset All Settings the pop-up says that the server is locked until there is a new one.
+  - The firewall row is a list with "Allow the port" and "Block the port": what was chosen is done, also when it is tried again. Video Transcoding and Upload Workers are one list each.
+  - Closing the Tailscale login no longer cancels it; the row shows the link again. The QR code needs less room, and `y` copies the link.
+  - A storage limit that does not fit is refused where it is typed.
+  - Recent errors, health checks and active streams are lists; Enter shows all of one. The monitor scrolls on a small terminal, and nothing is claimed before the first look.
+  - At the command line, messages name the command to use in place of a row number.
 - **Choose Storage Folder asks before it saves (`internal/dashboard/addons/storagefolder_opt.go`)**: selecting a folder shows its full path, says that it is used from the next restart and that files in the current folder are not moved, and saves only after "Use it".
 - **Architecture Decomposition, Unambiguous Naming & Tightened QA Gates**:
   - Extracted `internal/fsatomic`, split `internal/media/hls.go` into cohesive session/ffmpeg/playlist/manager files, isolated upload registries per `storage.Storage` instance, and decomposed all 40+ Go complexity hotspots to pass strict `gocyclo <= 15` / `gocognit <= 25` in `.golangci.yml`.

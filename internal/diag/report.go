@@ -41,11 +41,7 @@ func (l JournalLine) IsInfo() bool { return l.Level == LevelInfo }
 type Snapshot struct {
 	Ready   bool // a probe ran since the window opened
 	Report  DoctorReport
-	Trashed int           // items in the trash
 	Journal []JournalLine // the service's last journal lines, oldest first; nil when unreadable
-	// Own is this program's own log, newest first, shown when the journal
-	// cannot be read.
-	Own []LogEntry
 	// Recent are the latest errors and warnings: the server's, or this
 	// program's own when the server did not answer.
 	Recent        []LogEntry
@@ -102,9 +98,7 @@ func (c *Center) Read(ctx context.Context, cfg config.Config) Snapshot {
 	s := Snapshot{
 		Ready:   true,
 		Report:  rep,
-		Trashed: countTrash(cfg),
 		Journal: journal(ctx, 200),
-		Own:     GetLogEntries(300, LevelDebug, "", "all"),
 		Recent:  rep.RecentErrors,
 		Debug:   debugOn,
 	}
@@ -166,27 +160,6 @@ func reportWith(ctx context.Context, cfg config.Config, client *localapi.Client)
 		Metrics:       map[string]any{"video_transcoding": vt.Details},
 		RecentErrors:  GlobalLogBuffer.Issues(25),
 	}
-}
-
-// countTrash counts the trash's manifest files (0 when unreadable).
-func countTrash(cfg config.Config) int {
-	dir := strings.TrimSpace(cfg.TrashDir)
-	if dir != "" {
-		dir = config.ResolveStorageDir(dir)
-	} else {
-		dir = filepath.Join(config.ResolveStorageDir(cfg.StorageDir), ".trash")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	n := 0
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".meta.json") {
-			n++
-		}
-	}
-	return n
 }
 
 // readJournal runs journalctl for the service's last n lines (a variable so

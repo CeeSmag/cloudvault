@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 	"cloudvault/internal/termstyle"
 )
@@ -59,7 +60,7 @@ func cmdStatus(ctx context.Context, args []string, d Deps) int {
 		Tailscale:      tailscaleSummary(ctx, cfg, online, d.LocalAPI),
 	}
 	if err := d.CheckStorage(*cfg); err != nil {
-		rep.StorageProblem = err.Error()
+		rep.StorageProblem = rows.Plain(err.Error())
 	}
 	if online && d.LocalAPI != nil {
 		if ts, err := d.LocalAPI.GetTailscale(ctx, *cfg); err == nil && ts.ServeURL != "" {

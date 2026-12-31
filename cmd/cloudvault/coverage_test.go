@@ -38,7 +38,7 @@ func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
 
 	// Empty line, mismatch, then valid match -> saves hashed password
 	cfg := config.DefaultConfig()
-	input := "\npass1\npass2\nsecret123\nsecret123\n"
+	input := "\nshort\npassword1\npassword2\nsecret123\nsecret123\n"
 	out.Reset()
 	if err := ensureMasterPassword(cfg, bufio.NewReader(strings.NewReader(input)), &out); err != nil {
 		t.Fatalf("ensureMasterPassword valid flow: %v", err)
@@ -55,13 +55,13 @@ func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
 
 	// EOF on second prompt aborts
 	cfgEOF2 := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgEOF2, bufio.NewReader(strings.NewReader("first\n")), &out); err != errSetupAborted {
+	if err := ensureMasterPassword(cfgEOF2, bufio.NewReader(strings.NewReader("first-password\n")), &out); err != errSetupAborted {
 		t.Fatalf("second EOF err = %v, want errSetupAborted", err)
 	}
 
 	// 5 mismatches exhaust attempts
 	cfgFail := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgFail, bufio.NewReader(strings.NewReader("a\nb\na\nb\na\nb\na\nb\na\nb\n")), &out); err != errSetupAborted {
+	if err := ensureMasterPassword(cfgFail, bufio.NewReader(strings.NewReader(strings.Repeat("password1\npassword2\n", 5))), &out); err != errSetupAborted {
 		t.Fatalf("exhausted attempts err = %v, want errSetupAborted", err)
 	}
 
@@ -71,7 +71,7 @@ func TestCmd_EnsureMasterPasswordFlows(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	_ = os.WriteFile(filepath.Join(badHome, ".config"), []byte("blocker"), 0o600)
 	cfgSaveErr := config.DefaultConfig()
-	if err := ensureMasterPassword(cfgSaveErr, bufio.NewReader(strings.NewReader("ok\nok\n")), &out); err == nil || cfgSaveErr.MasterPassword != "" {
+	if err := ensureMasterPassword(cfgSaveErr, bufio.NewReader(strings.NewReader("test-password\ntest-password\n")), &out); err == nil || cfgSaveErr.MasterPassword != "" {
 		t.Fatalf("save error = (%v, pw=%q)", err, cfgSaveErr.MasterPassword)
 	}
 }

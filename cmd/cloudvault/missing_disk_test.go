@@ -129,7 +129,7 @@ func TestMissingDisk_ServerDoesNotStart(t *testing.T) {
 				t.Fatalf("exit code %d, want 1", code)
 			}
 			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-			for _, want := range []string{"files is not there", "Connect its disk", "choose a folder", "not lost", cfg.StorageDir} {
+			for _, want := range []string{"files is not there", "Connect its disk", "choose a folder (Choose Storage Folder in the dashboard)", "not lost", cfg.StorageDir} {
 				if !strings.Contains(lines[len(lines)-1], want) {
 					t.Errorf("the last line of the log does not say %q:\n%s", want, out.String())
 				}
@@ -436,7 +436,7 @@ func TestMissingDisk_ChoosingTheFolderInItsPlace(t *testing.T) {
 			if err == nil {
 				t.Fatal("another cloud is in the place of the one that was served")
 			}
-			if !strings.Contains(err.Error(), "another cloud is in the place of yours") || !strings.Contains(err.Error(), "choose its folder with [2]") {
+			if !strings.Contains(err.Error(), "another cloud is in the place of yours") || !strings.Contains(err.Error(), "choose its folder ({row:folder})") {
 				t.Errorf("both hold files, and it says: %v", err)
 			}
 			if err := choose(t, cfg.StorageDir); err != nil {

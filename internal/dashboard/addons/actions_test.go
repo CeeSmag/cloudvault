@@ -38,7 +38,7 @@ func TestStopAsksFirst(t *testing.T) {
 
 			d.Press("esc")
 			requireCalls(t, b)
-			d.RequireContains("Cancelled. CloudVault keeps running.")
+			d.RequireAbsent("Stop CloudVault?")
 
 			d.Press("x", "enter")
 			requireCalls(t, b, "stop")
@@ -94,15 +94,28 @@ func TestStopAsksBeforeTheFirstLook(t *testing.T) {
 	d.RequireContains("Stop CloudVault?")
 }
 
+// A step that nobody has looked at yet is not done: the key starts the server.
+func TestStartBeforeTheFirstLook(t *testing.T) {
+	b := fakebackend.New()
+	d := startUnknown(t, b)
+	d.Press("s")
+	requireCalls(t, b, "start")
+	d.RequireAbsent("already running")
+}
+
 // Until the first look has ended nothing is known, so nothing is claimed.
 func TestNothingIsClaimedBeforeTheFirstLook(t *testing.T) {
 	d := startUnknown(t, fakebackend.New())
-	d.RequireAbsent("ONLINE", "OFFLINE", "CONNECTED")
+	d.RequireAbsent("Running", "Stopped", "stopped", "Connected", "disconnected", "Off - optional", "not readable", "None", "Inactive", "0.0%", "B/s", "IDLE")
 	d.Press("tab")
-	d.RequireAbsent("ready", "✓", "already stopped")
+	d.RequireAbsent("ready", "✓", "already stopped", "server stopped", "disabled")
 	requireRow(t, d, 1, "Set Master Password")
 	d.Press("t")
-	d.RequireAbsent("CONNECTED")
+	d.RequireAbsent("Connected", "Off - optional", "[✓ logged in]", "Not logged in")
+	d.Press("esc", "5", "enter")
+	d.RequireAbsent("ufw", "no local network address")
+	d.Press("2", "enter", "1", "enter")
+	d.RequireContains("Nobody has looked at the firewall yet.")
 	d.Press("esc", "d")
 	d.RequireAbsent("All clear")
 	d.Press("3", "enter")
@@ -110,8 +123,8 @@ func TestNothingIsClaimedBeforeTheFirstLook(t *testing.T) {
 
 	d = startUnknown(t, fakebackend.New())
 	d.Resize(40, 12)
-	d.RequireContains("Service")
-	d.RequireAbsent("ONLINE", "OFFLINE")
+	d.RequireContains("CloudVault S", "more") // the other panels are further down
+	d.RequireAbsent("Running", "Stopped")
 }
 
 // The arrows of the graph mean what they mean in the line above it, and each

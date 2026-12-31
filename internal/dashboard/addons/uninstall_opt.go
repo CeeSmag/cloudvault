@@ -8,9 +8,7 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [99] Uninstall CloudVault: after typing the word uninstall, and choosing
-// whether to keep the stored files, the dashboard closes and the uninstaller
-// runs in the normal terminal.
+// [99] Uninstall CloudVault: the dashboard closes, and the uninstaller runs in the normal terminal.
 var uninstallOpt = dashboard.Option{
 	Label: "Uninstall CloudVault",
 	Badge: func(c *dashboard.Ctx) string { return c.Theme().Red.Render("[Danger]") },
@@ -27,20 +25,14 @@ var uninstallOpt = dashboard.Option{
 				"",
 				"Your files in " + set.StorageDir + " are dealt with next.",
 			},
-			Word:   "uninstall",
-			Prompt: "Type uninstall and press Enter to confirm:",
+			Word: "uninstall", Prompt: "Type uninstall and press Enter to confirm:",
 			OnConfirm: func(c *dashboard.Ctx) tea.Cmd {
-				c.OpenModal(&modal.Typed[dashboard.State]{
+				folder := c.State().Snap.Settings.StorageDir
+				c.PushModal(&modal.Typed[dashboard.State]{
 					Title: "Keep your files?",
-					Lines: []string{
-						"The storage folder is " + c.State().Snap.Settings.StorageDir + ".",
-						"",
-						"Press Enter to keep every file in it.",
-						"Type delete-storage to delete the folder and everything in it.",
-					},
-					Word:      "delete-storage",
-					Prompt:    "Enter keeps the files; delete-storage deletes them:",
-					OnConfirm: func(c *dashboard.Ctx) tea.Cmd { return c.Quit("uninstall-delete-storage", "") },
+					Lines: []string{"The storage folder is " + folder + ".", "", "Press Enter to keep every file in it.", "Type delete-storage to delete the folder and everything in it."},
+					Word:  "delete-storage", Prompt: "Enter keeps the files; delete-storage deletes them:",
+					OnConfirm: func(c *dashboard.Ctx) tea.Cmd { return c.Quit("uninstall", folder) },
 					OnEmpty:   func(c *dashboard.Ctx) tea.Cmd { return c.Quit("uninstall", "") },
 				})
 				return nil

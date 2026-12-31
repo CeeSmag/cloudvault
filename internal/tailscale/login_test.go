@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
@@ -82,5 +83,49 @@ func TestRemoteOpenLoginLink(t *testing.T) {
 	}
 	if _, err := rFail.OpenLoginLink(context.Background()); err == nil || !strings.Contains(err.Error(), "no display") {
 		t.Fatalf("expected browser error, got %v", err)
+	}
+}
+
+// A login that has failed takes its link along: approving that would log in a node that the
+// settings do not know of. One that was replaced leaves the node to the new one, and one
+// that is logged in, but not saved, goes on running.
+func TestALoginThatFailedTakesItsLinkAlong(t *testing.T) {
+	for name, tt := range map[string]struct {
+		gen       int
+		err       error
+		state     string
+		stop      bool
+		wantError string
+	}{
+		"nobody approved it": {2, context.DeadlineExceeded, StateNeedsLogin, true, "not completed within 15 minutes"},
+		"no link came":       {2, ErrNoLoginURL, StateNeedsLogin, true, ErrNoLoginURL.Error()},
+		"not saved":          {2, errors.New("the disk is full"), StateRunning, false, "the disk is full"},
+		"it worked":          {2, nil, StateRunning, false, ""},
+		"it was replaced":    {1, context.DeadlineExceeded, StateNeedsLogin, false, ""},
+		"it was cancelled":   {2, context.Canceled, StateNeedsLogin, false, ""},
+	} {
+		m := NewManager(ManagerOptions{})
+		m.login.gen, m.status.BackendState = 2, tt.state
+		stop := m.endLogin(tt.gen, tt.err)
+		if _, says := m.LoginProgress(); stop != tt.stop || !strings.Contains(says, tt.wantError) || (says == "") != (tt.wantError == "") {
+			t.Errorf("%s: stop %v, %q", name, stop, says)
+		}
+	}
+}
+
+func TestTheLinkOfALoginEndsWithItsTime(t *testing.T) {
+	prev := interactiveLoginTimeout
+	interactiveLoginTimeout = time.Millisecond
+	t.Cleanup(func() { interactiveLoginTimeout = prev })
+	const link = "https://login.tailscale.com/a/123"
+	m := NewManager(ManagerOptions{})
+	m.status.BackendState, m.status.AuthURL, m.authURL = StateNeedsLogin, link, link
+	m.BeginLogin(false, nil)
+	m.login.wg.Wait()
+	if _, left := m.LoginStatus(); left != "" || m.Status().AuthURL != "" {
+		t.Errorf("it still offers %q", left)
+	}
+	if active, says := m.LoginProgress(); active || !strings.Contains(says, "not completed") {
+		t.Errorf("active %v, %q", active, says)
 	}
 }

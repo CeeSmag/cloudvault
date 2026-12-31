@@ -53,7 +53,7 @@ func newDashboardDeps() dashboard.Deps {
 				ServeActive:   ts.Mesh.ServeActive,
 			}
 			return dashboard.Snapshot{
-				Host:      sampler.Sample(svc.Unit.PID),
+				Host:      sampler.Sample(),
 				Service:   svc,
 				Settings:  settings.ReadSettings(cfg),
 				Setup:     system.ReadSetup(cfg, svc, remote),

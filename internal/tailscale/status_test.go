@@ -163,12 +163,3 @@ func TestLoginMethodAndLegacyStatus(t *testing.T) {
 		}
 	}
 }
-
-func TestMaskKey(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]string{"": "", "short": "*****", "tskey-auth-abcdefgh1234": "tskey-au******1234"} {
-		if got := maskKey(in); got != want {
-			t.Errorf("maskKey(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

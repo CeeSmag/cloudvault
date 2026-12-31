@@ -41,11 +41,6 @@ type Host struct {
 	DiskDevices   []string // the physical whole disks counted, such as nvme0n1
 
 	Uptime string // the machine's uptime, such as "02h 05m 10s"
-
-	CloudPID     int     // the service's process, or this program's when the service has none
-	CloudRSSMB   float64 // its resident memory
-	CloudThreads int
-	Goroutines   int // this program's goroutines
 }
 
 // Sampler reads Host, remembering the counters it needs for the next rate.
@@ -67,10 +62,9 @@ type Sampler struct {
 // procRoot is where /proc is read from (a variable so tests can use files).
 var procRoot = "/proc"
 
-// Sample reads the machine now. servicePID is the CloudVault service's main
-// process (0 when it is not running); its memory and threads are reported.
-func (s *Sampler) Sample(servicePID int) Host {
-	h := readHost(servicePID)
+// Sample reads the machine now.
+func (s *Sampler) Sample() Host {
+	h := readHost()
 	now := time.Now()
 
 	s.mu.Lock()
@@ -159,13 +153,12 @@ func hostName() string {
 }
 
 // readHost reads everything that needs no previous sample.
-func readHost(servicePID int) Host {
+func readHost() Host {
 	h := Host{
-		Hostname:   hostName(),
-		OSName:     osPrettyName(),
-		Cores:      runtime.NumCPU(),
-		Uptime:     "00m 00s",
-		Goroutines: runtime.NumGoroutine(),
+		Hostname: hostName(),
+		OSName:   osPrettyName(),
+		Cores:    runtime.NumCPU(),
+		Uptime:   "00m 00s",
 	}
 	if sec, ok := readUptimeSeconds(); ok {
 		h.Uptime = FormatUptime(time.Duration(sec * float64(time.Second)))
@@ -178,13 +171,6 @@ func readHost(servicePID int) Host {
 		}
 	}
 	readMemory(&h)
-
-	pid := servicePID
-	if pid <= 0 {
-		pid = os.Getpid()
-	}
-	h.CloudPID = pid
-	readProcess(&h, pid)
 	return h
 }
 
@@ -236,37 +222,6 @@ func readMemory(h *Host) {
 		h.MemTotalGB = totalKB / (1024 * 1024)
 		h.MemUsedGB = used / (1024 * 1024)
 		h.MemPct = used / totalKB * 100
-	}
-}
-
-func readProcess(h *Host, pid int) {
-	f, err := os.Open(fmt.Sprintf("%s/%d/status", procRoot, pid))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	var gotRSS, gotThreads bool
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		l := sc.Text()
-		if !gotRSS && strings.HasPrefix(l, "VmRSS:") {
-			if flds := strings.Fields(l[len("VmRSS:"):]); len(flds) > 0 {
-				if kb, err := strconv.ParseFloat(flds[0], 64); err == nil {
-					h.CloudRSSMB = kb / 1024
-					gotRSS = true
-				}
-			}
-		} else if !gotThreads && strings.HasPrefix(l, "Threads:") {
-			if flds := strings.Fields(l[len("Threads:"):]); len(flds) > 0 {
-				if n, err := strconv.Atoi(flds[0]); err == nil {
-					h.CloudThreads = n
-					gotThreads = true
-				}
-			}
-		}
-		if gotRSS && gotThreads {
-			break
-		}
 	}
 }
 

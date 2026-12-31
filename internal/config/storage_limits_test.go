@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,11 +138,10 @@ func TestCheckStorageLimit(t *testing.T) {
 			t.Errorf("%d MB refused: %v", mb, err)
 		}
 	}
-	var re *RangeError
-	if err := CheckStorageLimit(499, 1024, disk); !errors.As(err, &re) || re.Nearest() != 500 || !strings.Contains(err.Error(), "lower than 500 MB") {
+	if err := CheckStorageLimit(499, 1024, disk); err == nil || !strings.Contains(err.Error(), "lower than 500 MB") {
 		t.Errorf("499 MB: %v", err)
 	}
-	if err := CheckStorageLimit(150*1024, 1024, disk); !errors.As(err, &re) || re.Nearest() != 149*1024 || !strings.Contains(err.Error(), "more than 149 GB") {
+	if err := CheckStorageLimit(150*1024, 1024, disk); err == nil || !strings.Contains(err.Error(), "more than 149 GB") {
 		t.Errorf("150 GB: %v", err)
 	}
 
@@ -155,7 +153,7 @@ func TestCheckStorageLimit(t *testing.T) {
 	// A nearly full disk has room for no limit at all.
 	tiny := SpaceFacts{FreeBytes: 1 * gb, UsedBytes: 0}
 	err := CheckStorageLimit(500, 1024, tiny)
-	if !errors.As(err, &re) || re.Fits() || !strings.Contains(err.Error(), "no storage limit fits") {
+	if err == nil || !strings.Contains(err.Error(), "no storage limit fits") {
 		t.Errorf("tiny disk: %v", err)
 	}
 
@@ -174,14 +172,13 @@ func TestCheckReserve(t *testing.T) {
 			t.Errorf("%d MB refused: %v", mb, err)
 		}
 	}
-	var re *RangeError
-	if err := CheckReserve(100, disk); !errors.As(err, &re) || re.Nearest() != 500 {
+	if err := CheckReserve(100, disk); err == nil || !strings.Contains(err.Error(), "lower than 500 MB") {
 		t.Errorf("100 MB: %v", err)
 	}
-	if err := CheckReserve(11*1024, disk); !errors.As(err, &re) || re.Nearest() != 10*1024 || !strings.Contains(err.Error(), "more than 10 GB") {
+	if err := CheckReserve(11*1024, disk); err == nil || !strings.Contains(err.Error(), "more than 10 GB") {
 		t.Errorf("11 GB: %v", err)
 	}
-	if err := CheckReserve(500, SpaceFacts{FreeBytes: 300 << 20}); !errors.As(err, &re) || re.Fits() {
+	if err := CheckReserve(500, SpaceFacts{FreeBytes: 300 << 20}); err == nil || !strings.Contains(err.Error(), "no reserve fits") {
 		t.Errorf("300 MB free: %v", err)
 	}
 }

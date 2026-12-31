@@ -20,14 +20,11 @@ func TestTailscale_StatusHostMeshAndRemoteActions(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
-	// Pure helpers: loginMethodText & maskKey
+	// Pure helpers: loginMethodText
 	for _, m := range []string{"auth_key", "interactive", "web_link", ""} {
 		if loginMethodText(m, true) == "" || loginMethodText(m, false) == "" {
 			t.Fatalf("empty loginMethodText for %q", m)
 		}
-	}
-	if maskKey("") != "" || maskKey("short") != "*****" || !strings.HasPrefix(maskKey("tskey-auth-abcdefgh1234"), "tskey-au") {
-		t.Fatal("maskKey mismatch")
 	}
 
 	// Stub hostTailscale for hostMesh tests
@@ -94,7 +91,7 @@ func TestTailscale_StatusHostMeshAndRemoteActions(t *testing.T) {
 	client := localapi.NewClient(localapi.WithHTTPClient(srv.Client()))
 	authURL = "https://login.tailscale.com/a/example"
 	st := ReadWith(context.Background(), *cfg, client)
-	if !st.LoggedIn || len(st.QR) == 0 || !st.Mesh.Connected {
+	if !st.LoggedIn || !st.Mesh.Connected {
 		t.Fatalf("ReadWith = %+v", st)
 	}
 
@@ -116,9 +113,6 @@ func TestTailscale_StatusHostMeshAndRemoteActions(t *testing.T) {
 	}
 	if msg, err := rem.LoginAgain(ctx); err != nil || !strings.Contains(msg, "Waiting") {
 		t.Fatalf("LoginAgain = (%q, %v)", msg, err)
-	}
-	if msg, err := rem.CancelLogin(ctx); err != nil || !strings.Contains(msg, "cancelled") {
-		t.Fatalf("CancelLogin = (%q, %v)", msg, err)
 	}
 	if msg, err := rem.OpenLoginLink(ctx); err != nil || opened != authURL || !strings.Contains(msg, "Opened") {
 		t.Fatalf("OpenLoginLink = (%q, %v, opened=%q)", msg, err, opened)

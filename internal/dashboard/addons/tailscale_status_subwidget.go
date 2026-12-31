@@ -1,66 +1,37 @@
 package addons
 
 import (
-	"github.com/CeeSmag/dashygotui"
+	"cmp"
+
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
 
 	"cloudvault/internal/dashboard"
 )
 
-// The Remote Access window's status: the login, how it was done, the
-// address, and the saved settings.
+// The Remote Access window's status: the login, how it was done, and the address.
+// The rows below say the rest.
 var tailscaleStatusSubwidget = dashboard.Widget{
-	Title:     "Status",
-	Subtitle:  "reach CloudVault from anywhere",
-	MinHeight: 7,
-	Render: func(c *dashboard.Ctx, _ dashygotui.Size) []string {
+	Title: "Status", Subtitle: "reach CloudVault from anywhere", MinHeight: 5,
+	Fields: func(c *dashboard.Ctx) []panel.Field {
+		if !c.Ready() {
+			return nil
+		}
 		th, ts := c.Theme(), c.State().Snap.Tailscale
-		svc := ts.Service
-
-		login := th.Red.Render("Not logged in")
+		svc, login := ts.Service, panel.Field{Label: "Login", Value: th.Red.Render("Not logged in")}
 		switch {
 		case ts.Err != "":
-			login = th.Amber.Render(text.OneLine(ts.Err))
+			login.Value = th.Amber.Render(text.OneLine(c.State().Named(c, ts.Err)))
 		case ts.LoggedIn:
-			who := svc.LoginName
-			if who == "" {
-				who = "this tailnet"
-			}
-			login = th.Green.Render("Logged in as " + who)
-			if svc.Tailnet != "" {
-				login += " " + th.Muted.Render("("+svc.Tailnet+")")
-			}
-			if svc.IP != "" {
-				login += " " + th.Muted.Render("IP "+svc.IP)
-			}
+			login.Value, login.More = th.Green.Render("Logged in as "+cmp.Or(svc.LoginName, "this tailnet")), []string{svc.Tailnet, svc.IP}
+			return []panel.Field{login, {Label: "Method", Value: ts.LoginMethod}, {Label: "URL", Value: th.Cyan.Render(ts.Mesh.ServeURL)}}
 		case svc.BackendState == "NeedsMachineAuth":
-			login = th.Orange.Render("Logged in; waiting for an admin to approve this device")
+			login.Value = th.Orange.Render("Logged in; waiting for an admin to approve this device")
 		case svc.LoginActive || svc.AuthURL != "":
-			login = th.Orange.Render("Waiting for login approval")
+			login.Value = th.Orange.Render("Waiting for login approval")
 		case svc.LoginError != "":
-			login = th.Red.Render(text.OneLine(svc.LoginError))
+			login.Value = th.Red.Render(text.OneLine(svc.LoginError))
 		}
-		rows := []string{panel.Row(th, "Login", login)}
-		if ts.LoggedIn {
-			rows = append(rows, panel.Row(th, "Method", th.Muted.Render(ts.LoginMethod)))
-			if ts.Mesh.ServeURL != "" {
-				rows = append(rows, panel.Row(th, "URL", th.Cyan.Render(ts.Mesh.ServeURL)))
-			}
-		}
-		key := th.Muted.Render("not set (optional)")
-		if ts.KeySaved {
-			key = th.Cyan.Render(ts.KeyMasked) + " " + th.Muted.Render("(saved)")
-		}
-		https := th.Muted.Render("HTTP only (port 80)")
-		if ts.HTTPS {
-			https = "Let's Encrypt auto-certificates"
-		}
-		return append(rows,
-			panel.Row(th, "Mesh", c.OnOff(ts.Enabled)),
-			panel.Row(th, "Auth key", key),
-			panel.Row(th, "Device", th.White.Render(ts.Hostname)),
-			panel.Row(th, "HTTPS", https),
-		)
+		return []panel.Field{login}
 	},
 }

@@ -11,7 +11,9 @@ import (
 	"cloudvault/internal/config"
 )
 
-const interactiveLoginTimeout = 15 * time.Minute
+// interactiveLoginTimeout is how long a login waits for its approval (a variable so tests
+// do not).
+var interactiveLoginTimeout = 15 * time.Minute
 
 // loginController tracks an in-flight interactive Tailscale login goroutine
 // with generation fencing and WaitGroup ownership.
@@ -109,22 +111,31 @@ func (m *Manager) BeginLogin(clearAuthKey bool, saveLoginMethod func(method stri
 			}
 			return nil
 		})
-
-		m.login.mu.Lock()
-		defer m.login.mu.Unlock()
-		if gen != m.login.gen {
-			return
-		}
-		m.login.active, m.login.cancel = false, nil
-		switch {
-		case err == nil, errors.Is(err, context.Canceled):
-		case errors.Is(err, context.DeadlineExceeded):
-			m.login.err = "the login was not completed within 15 minutes; start it again"
-		default:
-			m.login.err = err.Error()
-		}
-		if m.login.err != "" && m.logWarn != nil {
-			m.logWarn("Tailscale login failed: %s", m.login.err)
+		if m.endLogin(gen, err) {
+			m.Stop()
 		}
 	}()
+}
+
+// endLogin notes how login gen has ended, and reports whether the node is to stop: its
+// link would still log in, to a node that the settings do not know of.
+func (m *Manager) endLogin(gen int, err error) (stop bool) {
+	m.login.mu.Lock()
+	defer m.login.mu.Unlock()
+	if gen != m.login.gen {
+		return false // a newer login has the node
+	}
+	m.login.active, m.login.cancel = false, nil
+	switch {
+	case err == nil, errors.Is(err, context.Canceled):
+		return false
+	case errors.Is(err, context.DeadlineExceeded):
+		m.login.err = "the login was not completed within 15 minutes; start it again"
+	default:
+		m.login.err = err.Error()
+	}
+	if m.logWarn != nil {
+		m.logWarn("Tailscale login failed: %s", m.login.err)
+	}
+	return m.Status().BackendState != StateRunning
 }

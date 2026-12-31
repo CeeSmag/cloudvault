@@ -1,21 +1,26 @@
 package addons
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/CeeSmag/dashygotui"
 
 	"cloudvault/internal/dashboard"
 )
 
 // [4] Start Automatically at Boot: turns the service's start at boot on or off.
-var bootOpt = dashboard.Option{
-	Label: "Start Automatically at Boot",
-	Badge: func(c *dashboard.Ctx) string { return c.State().StepBadge(c, c.State().Snap.Setup.Boot) },
-	Run: func(c *dashboard.Ctx) tea.Cmd {
+var bootOpt = dashboard.Job{
+	ID: "boot", Label: "Start Automatically at Boot",
+	Status:     func(s dashboard.State) dashygotui.Status { return s.Step(s.Snap.Setup.Boot) },
+	Rights:     func(_ context.Context, s dashboard.State) error { return s.Rights("boot") },
+	Pending:    "Turning on start at boot...",
+	Work:       func(ctx context.Context, s dashboard.State) (string, error) { return s.Service.SetBoot(ctx, true) },
+	MustFinish: true, // it may install the service first
+	WhenDone: func(c *dashboard.Ctx) tea.Cmd {
 		s := c.State()
-		pending := "Turning on start at boot..."
-		if s.Snap.Service.Unit.Enabled {
-			pending = "Turning off start at boot..."
-		}
-		return s.Privileged(c, "boot", pending, s.Service.ToggleBoot)
+		off := func(ctx context.Context) (string, error) { return s.Service.SetBoot(ctx, false) }
+		return c.RunTask("boot", "Turning off start at boot...", s.Privileged("boot", off))
 	},
 }

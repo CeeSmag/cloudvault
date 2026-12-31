@@ -29,7 +29,7 @@ const (
 // runUserSystemctl executes `systemctl --user <args...>` (variable so tests stub it).
 var runUserSystemctl = func(args ...string) error {
 	full := append([]string{"--user"}, args...)
-	cmd := exec.Command("systemctl", full...)
+	cmd := detached(exec.Command("systemctl", full...))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg != "" {

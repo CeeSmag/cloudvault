@@ -10,8 +10,10 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/tailscale"
 )
 
@@ -109,7 +111,7 @@ func TestRestartFallsBackToSudo(t *testing.T) {
 
 func TestServiceActionsWhileStopped(t *testing.T) {
 	savedConfig(t)
-	if _, err := (Service{}).OpenWeb(t.Context()); err == nil || !strings.Contains(err.Error(), "start it with [3] Start the Server first") {
+	if _, err := (Service{}).OpenWeb(t.Context()); err == nil || !strings.Contains(err.Error(), "start it first: "+rows.Start) {
 		t.Fatalf("open web: %v", err)
 	}
 	if _, err := (tailscale.Remote{}).Login(t.Context()); err == nil {
@@ -135,8 +137,10 @@ func TestSetListen(t *testing.T) {
 func TestSettingsSaveAndRefuse(t *testing.T) {
 	savedConfig(t)
 	s := Settings{}
-	if _, err := s.SetPassword(t.Context(), ""); err == nil {
-		t.Error("an empty password must be refused")
+	for _, short := range []string{"", "7 chars"} {
+		if _, err := s.SetPassword(t.Context(), short); err == nil {
+			t.Errorf("the password %q must be refused", short)
+		}
 	}
 	if _, err := s.SetTranscode(t.Context(), "invalid-gpu"); err == nil {
 		t.Error("an unknown encoder must be refused")
@@ -144,14 +148,14 @@ func TestSettingsSaveAndRefuse(t *testing.T) {
 	if !config.VerifyPassword("test-password", config.LoadConfig().MasterPassword) {
 		t.Fatal("refused values must not be saved")
 	}
-	if msg, err := s.SetPassword(t.Context(), "a"); err != nil || msg == "" {
+	if msg, err := s.SetPassword(t.Context(), "8 letter"); err != nil || msg == "" {
 		t.Fatalf("password: %q %v", msg, err)
 	}
 	if msg, err := s.SetTranscode(t.Context(), "nvenc"); err != nil || !strings.Contains(msg, "applies when the server starts") {
 		t.Fatalf("transcode: %q %v", msg, err)
 	}
 	got := config.LoadConfig()
-	if !config.VerifyPassword("a", got.MasterPassword) || got.HardwareAccel != "nvenc" {
+	if !config.VerifyPassword("8 letter", got.MasterPassword) || got.HardwareAccel != "nvenc" {
 		t.Fatalf("saved: %+v", got)
 	}
 }
@@ -207,7 +211,7 @@ func TestApplyByRestart(t *testing.T) {
 	signalProcess = func(int, syscall.Signal) error { signalled.Store(true); return nil }
 	serviceOnline = func(string) bool { return !signalled.Load() }
 	_, err := applyByRestart(cfg, "Saved.")
-	for _, want := range []string{"It is saved", "has not come back", "[16] Diagnostics", "[3] Start the Server"} {
+	for _, want := range []string{"It is saved", "has not come back", rows.Diagnostics, rows.Start} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("failed restart: %v does not say %q", err, want)
 		}
@@ -333,11 +337,11 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 func TestSettingsStorageLimits(t *testing.T) {
 	savedConfig(t)
 	s := Settings{}
-	limits, err := s.Limits()
-	if err != nil || limits.FreeBytes <= 0 {
-		t.Fatalf("Limits: %+v %v", limits, err)
+	disk := ReadDisk(config.ResolveStorageDir(loadConfig().StorageDir))
+	if !disk.Readable {
+		t.Fatal("the test disk cannot be read")
 	}
-	freeMB := limits.FreeBytes >> 20
+	freeMB := disk.FreeBytes >> 20
 	if _, err := s.SetStorageLimit(t.Context(), "lots"); err == nil {
 		t.Error("an unreadable size must be refused")
 	}
@@ -345,12 +349,11 @@ func TestSettingsStorageLimits(t *testing.T) {
 		t.Error("a negative reserve must be refused")
 	}
 	for _, v := range []string{"100MB", strconv.FormatInt(freeMB*4, 10)} {
-		if _, err := s.SetStorageLimit(t.Context(), v); err == nil {
-			t.Errorf("storage limit %s must be refused", v)
+		if _, err := s.SetStorageLimit(t.Context(), v); err == nil || !strings.Contains(err.Error(), "the storage limit cannot be") {
+			t.Errorf("storage limit %s must be refused, with what is allowed: %v", v, err)
 		}
-		c, err := s.CheckStorageLimit(v)
-		if err != nil || !c.OutOfRange || !c.Fits || c.NearestMB < c.MinMB || c.NearestMB > c.MaxMB {
-			t.Errorf("check %s: %+v %v", v, c, err)
+		if w := s.ReadSettings(loadConfig()).LimitWarning(false, v); w != "" {
+			t.Errorf("%s is refused, and yet asked about: %s", v, w)
 		}
 	}
 	for _, v := range []string{"499", strconv.FormatInt(freeMB+1024, 10)} {
@@ -361,8 +364,11 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if got := config.LoadConfig(); got.StorageLimitMB != 0 || got.DiskReserveMB != config.DefaultDiskReserveMB {
 		t.Fatalf("refused values were saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
 	}
-	if c, err := s.CheckStorageLimit("0"); err != nil || !c.Unchanged {
-		t.Fatalf("Max Storage is the saved value: %+v %v", c, err)
+	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "unchanged") {
+		t.Fatalf("Max Storage is the saved value: %q %v", msg, err)
+	}
+	if msg, err := s.SetDiskReserve(t.Context(), "1GB"); err != nil || !strings.Contains(msg, "unchanged") {
+		t.Fatalf("1 GB is the saved reserve: %q %v", msg, err)
 	}
 
 	if freeMB < 2*1024 {
@@ -377,8 +383,21 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if got := config.LoadConfig(); got.StorageLimitMB != 1024 || got.DiskReserveMB != 500 {
 		t.Fatalf("saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
 	}
-	if c, err := s.CheckReserve(strconv.FormatInt(freeMB-100, 10)); err != nil || !c.LimitSqueezed {
-		t.Fatalf("a reserve that leaves less than the limit is flagged: %+v %v", c, err)
+	if w := s.ReadSettings(loadConfig()).LimitWarning(true, strconv.FormatInt(freeMB-100, 10)); !strings.Contains(w, "less than its 1 GB limit") {
+		t.Fatalf("a reserve that leaves less than the limit: %q", w)
+	}
+	if w := s.ReadSettings(loadConfig()).LimitWarning(true, "600MB"); w != "" {
+		t.Fatalf("a reserve that leaves enough: %q", w)
+	}
+	s.Vault = &VaultMeter{last: Vault{Ready: true, VaultBytes: 3 << 30}, at: time.Now()}
+	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "2GB"); !strings.Contains(w, "already holds 3.0 GB, more than 2 GB") {
+		t.Fatalf("a limit below what is stored: %q", w)
+	}
+	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "100MB"); w != "" {
+		t.Fatalf("100 MB cannot be saved anyway: %q", w)
+	}
+	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "0"); w != "" {
+		t.Fatalf("no limit is below nothing: %q", w)
 	}
 	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "Max Storage") {
 		t.Fatalf("Max Storage: %q %v", msg, err)

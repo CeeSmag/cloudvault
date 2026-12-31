@@ -1,0 +1,169 @@
+package addons
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+
+	"cloudvault/internal/config"
+	"cloudvault/internal/dashboard"
+	"cloudvault/internal/dashboard/fakebackend"
+	"cloudvault/internal/system"
+)
+
+// The master password is typed twice, and a new one has 8 characters.
+func TestMasterPasswordIsTypedTwice(t *testing.T) {
+	b := fakebackend.New()
+	d := start(t, b)
+	d.Press("1", "enter")
+	d.Type("7 chars")
+	d.Press("enter")
+	d.RequireContains("needs at least 8 characters")
+	d.Press("ctrl+u")
+	d.Type("test-password")
+	d.Press("enter")
+	requireCalls(t, b)
+	d.Type("test-pasword")
+	d.Press("enter")
+	requireCalls(t, b) // a slip locks nobody out
+	d.RequireAbsent("test-pas")
+
+	d.Press("esc", "1", "enter")
+	for range 2 {
+		d.Type("test-password")
+		d.Press("enter")
+	}
+	requireCalls(t, b, "set_password test-password")
+	d.RequireContains("Restart CloudVault?")
+	d.Press("enter")
+	requireCalls(t, b, "set_password test-password", "restart")
+}
+
+func TestMasterPasswordOfAStoppedServer(t *testing.T) {
+	b := fakebackend.New()
+	b.Update(stopped)
+	d := start(t, b)
+	d.Press("1", "enter")
+	for range 2 {
+		d.Type("test-password")
+		d.Press("enter")
+	}
+	requireCalls(t, b, "set_password test-password")
+	d.RequireAbsent("Restart CloudVault?")
+}
+
+// The rows know two limits that they cannot ask for.
+func TestLimitsOfTheRowsAreThoseOfTheSettings(t *testing.T) {
+	for n := range 20 {
+		password := strings.Repeat("ä", n)
+		if row, saved := passwordOpt.Validate(password), config.CheckNewPassword(password); (row == nil) != (saved == nil) {
+			t.Errorf("a password of %d characters: the row says %v, saving it %v", n, row, saved)
+		}
+	}
+	if trashdaysOpt.Max != config.MaxTrashDays {
+		t.Errorf("up to %d days, and %d can be saved", trashdaysOpt.Max, config.MaxTrashDays)
+	}
+}
+
+func TestVideoTranscodingIsOneList(t *testing.T) {
+	b := fakebackend.New()
+	b.Update(func(s *dashboard.Snapshot) {
+		s.Settings.TranscodeAuto, s.Settings.TranscodeID, s.Settings.TranscodeName = false, "amd-igpu", "AMD iGPU"
+	})
+	d := start(t, b)
+	d.Press("1", "3", "enter")
+	d.RequireContains("Automatic (Recommended)", "AMD iGPU [current]", "CPU", "libx264")
+	d.Press("down", "enter")
+	requireCalls(t, b, "set_transcode cpu")
+}
+
+func TestUploadWorkersIsOneList(t *testing.T) {
+	for name, tt := range map[string]struct {
+		keys []string
+		call string
+	}{
+		"the optimum": {[]string{"2", "enter"}, "set_workers 4"},
+		"automatic":   {[]string{"1", "enter"}, "set_workers auto"},
+		"one's own":   {[]string{"3", "enter", "ctrl+u", "7", "enter"}, "set_workers 7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := fakebackend.New()
+			d := start(t, b)
+			d.Press("1", "8", "enter")
+			d.RequireContains("Automatic (Recommended) [current]", "Optimal: 4 workers (this machine can take 16)", "NVMe SSD, Gigabit Ethernet, 8 threads", "Another number...")
+			d.Press(tt.keys...)
+			requireCalls(t, b, tt.call)
+		})
+	}
+}
+
+// A number that this machine cannot take is refused where it was typed.
+func TestUploadWorkersRefused(t *testing.T) {
+	b := fakebackend.New()
+	b.Fail["set_workers"] = errors.New("more than this machine can take")
+	d := start(t, b)
+	d.Press("1", "8", "enter", "3", "enter", "ctrl+u", "9", "9", "enter")
+	d.RequireContains("more than this machine can take", "99")
+}
+
+// A part of the address can be changed, and nothing typed is nothing changed.
+func TestListenAddressIsThereToChange(t *testing.T) {
+	b := fakebackend.New()
+	d := start(t, b)
+	d.Press("5", "enter", "1", "enter", "backspace", "1", "enter")
+	requireCalls(t, b, "set_listen 0.0.0.0:8081")
+}
+
+func TestAuthKey(t *testing.T) {
+	for name, tt := range map[string]struct {
+		loggedIn bool
+		typed    string
+		word     bool // "yes" is asked for first
+		call     string
+	}{
+		"first login":           {false, "tskey-auth-example", false, "ts_key tskey-auth-example"},
+		"replaces a login":      {true, "tskey-auth-example", true, "ts_key_replace tskey-auth-example"},
+		"clear replaces nobody": {true, "clear", false, "ts_key clear"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := fakebackend.New()
+			if tt.loggedIn {
+				b.Update(loggedIn)
+			}
+			d := start(t, b)
+			d.Press("t", "3", "enter")
+			d.Type(tt.typed)
+			d.RequireAbsent("tskey-auth-example")
+			d.Press("enter")
+			if tt.word {
+				requireCalls(t, b)
+				d.RequireContains("Already logged in", "lose remote access")
+				d.Type("yes")
+				d.Press("enter")
+			}
+			requireCalls(t, b, tt.call)
+		})
+	}
+}
+
+// At 80 columns a row has room for a few letters: the word that counts comes first.
+func TestEverySettingThatWaitsSaysSoAt80Columns(t *testing.T) {
+	waits := system.Pending{Junk: true, Webapp: true, Transcode: true, Workers: true, TrashDays: true, StorageDir: true}
+	b := fakebackend.New()
+	b.Update(func(s *dashboard.Snapshot) { s.Service.Pending = waits })
+	d := start(t, b)
+	d.Resize(80, 40)
+	d.Press("tab")
+	screen := d.Screen()
+	for _, n := range []int{2, 11, 13, 14, 15, 18} {
+		_, line, _ := strings.Cut(screen, "["+strconv.Itoa(n)+"] ")
+		line, _, _ = strings.Cut(line, "│")
+		if !strings.Contains(line, "[! not a") {
+			t.Errorf("row %d says %q", n, line)
+		}
+	}
+	if !strings.Contains(screen, "[! restart") {
+		t.Errorf("Restart Server does not say it:\n%s", screen)
+	}
+}

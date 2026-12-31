@@ -8,6 +8,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/termstyle"
 )
 
@@ -49,7 +50,7 @@ func cmdDoctor(ctx context.Context, args []string, d Deps) int {
 	}
 	if err := d.CheckStorage(*cfg); err != nil {
 		report.OverallStatus = "CRITICAL"
-		report.Checks = slices.Insert(report.Checks, 0, diag.DoctorCheckItem{Name: "Storage Folder", Status: "FAIL", Details: err.Error()})
+		report.Checks = slices.Insert(report.Checks, 0, diag.DoctorCheckItem{Name: "Storage Folder", Status: "FAIL", Details: rows.Plain(err.Error())})
 	}
 
 	if *asJSON {

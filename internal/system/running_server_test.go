@@ -12,6 +12,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // runningServer answers /api/system/settings like the CloudVault server of this
@@ -123,9 +124,9 @@ func TestSetTrashDays(t *testing.T) {
 	}{
 		"told":                    {answers(http.StatusOK, `{"trash_ttl_days":365}`), "set to 365 days. The server uses it now.", false},
 		"stopped":                 {nil, "It applies when the server starts.", false},
-		"an older server":         {answers(http.StatusOK, `{"webapp_enabled":true}`), "Restart the server ([8])", false},
-		"it has the old password": {answers(http.StatusUnauthorized, `{}`), "Restart the server ([8])", false},
-		"it fails":                {answers(http.StatusInternalServerError, `{"error":"disk full"}`), "saved, but not in use yet: Enter tries again, or [8] Restart Server. Reason: disk full", true},
+		"an older server":         {answers(http.StatusOK, `{"webapp_enabled":true}`), rows.Restart, false},
+		"it has the old password": {answers(http.StatusUnauthorized, `{}`), rows.Restart, false},
+		"it fails":                {answers(http.StatusInternalServerError, `{"error":"disk full"}`), "saved, but not in use yet: Enter tries again, or " + rows.Restart + ". Reason: disk full", true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -155,7 +156,7 @@ func TestSetTrashDays(t *testing.T) {
 		savedConfig(t)
 		installFakeSystem(t)
 		fakeService(t, 4242, true, false, nil)
-		if msg, err := (Settings{}).SetTrashDays(t.Context(), "365"); err != nil || !strings.Contains(msg, "Restart the server ([8])") {
+		if msg, err := (Settings{}).SetTrashDays(t.Context(), "365"); err != nil || !strings.Contains(msg, rows.Restart) {
 			t.Errorf("SetTrashDays = %q, %v", msg, err)
 		}
 	})
@@ -183,8 +184,8 @@ func TestSetWebappTellsTheRunningServer(t *testing.T) {
 	}{
 		"it runs on its old address": {true, http.StatusOK, "Web app is OFF", false},
 		"it is stopped":              {false, 0, "Web app is OFF", false},
-		"it runs and cannot be told": {true, 0, "Restart the server ([8]) so it uses it.", false},
-		"it has the old password":    {true, http.StatusUnauthorized, "Restart the server ([8]) so it uses it.", false},
+		"it runs and cannot be told": {true, 0, "Restart the server so it uses it: " + rows.Restart, false},
+		"it has the old password":    {true, http.StatusUnauthorized, "Restart the server so it uses it: " + rows.Restart, false},
 		"it fails":                   {true, http.StatusInternalServerError, "the server was not told", true},
 	} {
 		t.Run(name, func(t *testing.T) {

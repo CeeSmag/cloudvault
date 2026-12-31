@@ -28,15 +28,15 @@ func ensureMasterPassword(cfg *config.Config, reader *bufio.Reader, out io.Write
 		return nil
 	}
 	fmt.Fprintf(out, "\n%sCloudVault first-time setup%s\n", ansiBrightCyan, ansiReset)
-	fmt.Fprintln(out, "Create the master password for the web app (any length, not empty).")
+	fmt.Fprintln(out, "Create the master password for the web app (at least 8 characters).")
 	fmt.Fprintln(out, "CloudVault does not serve any files until it is set.")
 	for attempt := 0; attempt < 5; attempt++ {
 		p1, err := readSecret(reader, out, "\nNew master password: ")
 		if err != nil {
 			return errSetupAborted
 		}
-		if p1 == "" {
-			fmt.Fprintf(out, "%s✗ The password cannot be empty.%s\n", ansiBrightRed, ansiReset)
+		if err := config.CheckNewPassword(p1); err != nil {
+			fmt.Fprintf(out, "%s✗ %v.%s\n", ansiBrightRed, err, ansiReset)
 			continue
 		}
 		p2, err := readSecret(reader, out, "Repeat the password: ")

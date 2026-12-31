@@ -4,78 +4,62 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
 
 	"cloudvault/internal/dashboard"
 )
 
-// The Local Network Access window's status: the listen address, what the
-// firewall allows, and the addresses other devices use.
+// The Local Network Access window's status: what the firewall allows, and the
+// addresses other devices use.
 var networkStatusSubwidget = dashboard.Widget{
-	Title:     "Status",
-	Subtitle:  "other devices at home - firewall changes need sudo",
-	MinHeight: 6,
-	Render: func(c *dashboard.Ctx, _ dashygotui.Size) []string {
+	Title: "Status", Subtitle: "other devices at home - firewall changes need sudo", MinHeight: 6,
+	Fields: func(c *dashboard.Ctx) (fields []panel.Field) {
+		if !c.Ready() {
+			return nil
+		}
 		th, svc := c.Theme(), c.State().Snap.Service
 		fw, port := svc.Firewall, svc.Port
-		reach := th.Muted.Render("(this computer only)")
-		if svc.OnNetwork {
-			reach = th.Muted.Render("(reachable from the local network)")
-		}
-		rows := []string{panel.Row(th, "Listen", th.White.Render(svc.Listen)+" "+reach)}
+		add := func(label, value string) { fields = append(fields, panel.Field{Label: label, Value: value}) }
 
-		var firewall []string
+		var from []string
+		for _, r := range fw.Allowed {
+			if r.Anywhere() {
+				r.Source = "anywhere"
+			}
+			if !slices.Contains(from, r.Source) {
+				from = append(from, r.Source)
+			}
+		}
 		switch {
 		case fw.Unknown():
-			firewall = []string{th.Muted.Render(strings.TrimSpace("not checked: only the administrator can read the rules of the firewall " + fw.Other))}
+			add("Firewall", strings.TrimSpace("not checked: only the administrator can read the rules of the firewall "+fw.Other))
 		case !fw.Installed:
-			firewall = []string{th.Muted.Render("no ufw firewall on this PC: port " + port + " is not blocked")}
+			add("Firewall", "no ufw firewall on this PC: port "+port+" is not blocked")
 		case !fw.Enabled:
-			firewall = []string{th.Amber.Render("ufw is installed but turned off: port " + port + " is not blocked")}
+			add("Firewall", th.Amber.Render("ufw is installed but turned off: port "+port+" is not blocked"))
 		case fw.Blocked():
-			firewall = []string{th.Red.Render("port " + port + " BLOCKED: other devices cannot connect")}
+			add("Firewall", th.Red.Render("port "+port+" BLOCKED: other devices cannot connect"))
+		case fw.OtherNetwork:
+			add("Firewall", th.Amber.Render("port "+port+" allowed from "+strings.Join(from, ", ")+", not from the network of today"))
 		default:
-			var from []string
-			anywhere := false
-			for _, r := range fw.Allowed {
-				src := r.Source
-				if r.Anywhere() {
-					src, anywhere = "anywhere", true
-				}
-				if !slices.Contains(from, src) {
-					from = append(from, src)
-				}
-			}
-			firewall = []string{th.Green.Render("port " + port + " ALLOWED from " + strings.Join(from, ", "))}
-			if fw.OtherNetwork {
-				firewall = []string{th.Amber.Render("port " + port + " allowed from " + strings.Join(from, ", ") + ", not from the network of today")}
-			}
-			if anywhere {
-				firewall = append(firewall, th.Amber.Render(`! "anywhere" includes any network this PC joins (e.g. public Wi-Fi)`))
-			}
+			add("Firewall", th.Green.Render("port "+port+" ALLOWED from "+strings.Join(from, ", ")))
 		}
-		for i, line := range firewall {
-			label := ""
-			if i == 0 {
-				label = "Firewall"
-			}
-			rows = append(rows, panel.Row(th, label, line))
+		if slices.Contains(from, "anywhere") {
+			add("Firewall", th.Amber.Render(`! "anywhere" includes any network this PC joins (e.g. public Wi-Fi)`))
 		}
 		if fw.ReadErr != nil {
-			rows = append(rows, panel.Row(th, "", th.Amber.Render("could not read all ufw rules: "+text.OneLine(fw.ReadErr.Error()))))
+			add("Firewall", th.Amber.Render("could not read all ufw rules: "+text.OneLine(fw.ReadErr.Error())))
 		}
-		for i, url := range svc.LAN {
-			label := ""
-			if i == 0 {
-				label = "From home"
-			}
-			rows = append(rows, panel.Row(th, label, th.Cyan.Render(url)+" "+th.Muted.Render("(plain HTTP)")))
+		for _, url := range svc.LAN {
+			add("From home", th.Cyan.Render(url)+" (plain HTTP)")
 		}
-		if len(svc.LAN) == 0 {
-			rows = append(rows, panel.Row(th, "From home", th.Muted.Render("no local network address found")))
+		switch {
+		case !svc.OnNetwork:
+			add("From home", "this computer only, as Who Can Connect says")
+		case len(svc.LAN) == 0:
+			add("From home", "no local network address found")
 		}
-		return rows
+		return fields
 	},
 }
