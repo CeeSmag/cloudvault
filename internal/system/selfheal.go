@@ -244,8 +244,9 @@ func serviceRunsBinary(path string) bool {
 	return err == nil && UnitExecStart(string(data)) == path
 }
 
-// resumeMarkerPath is written by Ctrl+Q (stop and exit) in $XDG_STATE_HOME/cloudvault;
-// the next launch starts the service and tray again and removes it.
+// resumeMarkerPath is written in $XDG_STATE_HOME/cloudvault by Ctrl+Q (stop and exit),
+// and by the installer when there is no password yet; the next launch starts the
+// service and tray and removes it.
 func resumeMarkerPath() string {
 	return filepath.Join(config.StateDir(), "resume-on-launch")
 }
@@ -254,6 +255,14 @@ func resumeMarkerPath() string {
 // launch so upgrades from older versions still resume seamlessly.
 func legacyResumeMarkerPath() string {
 	return filepath.Join(filepath.Dir(config.ConfigFilePath()), "cloudvault-resume-on-launch")
+}
+
+// markResume has the next launch start the service.
+func markResume() error {
+	if err := config.WriteFileAtomic(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		return fmt.Errorf("could not remember to start CloudVault on the next launch: %w", err)
+	}
+	return nil
 }
 
 func hasResumeMarker() bool {
@@ -392,7 +401,7 @@ func LaunchChecks(cfg config.Config, out io.Writer) {
 		if systemctlQuery("is-active") {
 			clearResumeMarker()
 		} else {
-			fmt.Fprintln(out, "Starting the CloudVault service again (it was stopped with Ctrl+Q)...")
+			fmt.Fprintln(out, "Starting the CloudVault service...")
 			if err := startVerified(cfg, runPrivileged); err != nil {
 				problems = append(problems, err)
 			} else {
@@ -432,6 +441,9 @@ var startTiming = struct {
 // startVerified starts the service and confirms it is running and answering,
 // instead of assuming success. With Type=notify, the first check succeeds immediately.
 func startVerified(cfg config.Config, run func(...string) error) error {
+	if err := CheckStorageFolder(cfg); err != nil {
+		return err
+	}
 	if err := run("systemctl", "start", "cloudvault"); err != nil {
 		return fmt.Errorf("systemctl start failed: %w", err)
 	}

@@ -30,6 +30,7 @@ const (
 	StepTodo                      // still to do
 	StepWrong                     // done, but something is off
 	StepOptional                  // deliberately not used
+	StepUnknown                   // nobody can tell; not a step that is left to do
 )
 
 // Step is one setup step with its current state.
@@ -50,6 +51,9 @@ func (s Step) IsWrong() bool { return s.State == StepWrong }
 // IsOptional reports whether the step is deliberately not used.
 func (s Step) IsOptional() bool { return s.State == StepOptional }
 
+// IsUnknown reports whether nobody can tell how the step stands.
+func (s Step) IsUnknown() bool { return s.State == StepUnknown }
+
 // Setup is the checklist.
 type Setup struct {
 	Password, Storage, Server, Boot, Network, Remote Step
@@ -60,14 +64,17 @@ func (s Setup) Steps() []Step {
 	return []Step{s.Password, s.Storage, s.Server, s.Boot, s.Network, s.Remote}
 }
 
-// Ready counts the steps that need no further attention, out of all of them.
+// Ready counts the steps that need no further attention, out of all of which that is known.
 func (s Setup) Ready() (ok, total int) {
 	for _, st := range s.Steps() {
 		if st.IsDone() || st.IsOptional() {
 			ok++
 		}
+		if !st.IsUnknown() {
+			total++
+		}
 	}
-	return ok, len(s.Steps())
+	return ok, total
 }
 
 // ReadSetup works out the checklist from the config and what was probed.
@@ -106,6 +113,8 @@ func serverStep(svc ServiceState) Step {
 	switch {
 	case svc.Online:
 		return Step{StepDone, "Running"}
+	case svc.StorageGone != "":
+		return storageStep(config.Config{}, svc) // it cannot start: say why
 	case svc.Unit.Active:
 		return Step{StepWrong, "Not responding"}
 	}
@@ -123,8 +132,12 @@ func networkStep(svc ServiceState) Step {
 	switch {
 	case !svc.OnNetwork:
 		return Step{StepOptional, "This PC only"}
-	case svc.Firewall.Installed && svc.Firewall.Enabled && len(svc.Firewall.Allowed) == 0:
+	case svc.Firewall.Blocked():
 		return Step{StepWrong, "Firewall blocks " + svc.Port}
+	case svc.Firewall.Unknown():
+		return Step{StepUnknown, "Not checked"}
+	case svc.Firewall.OtherNetwork:
+		return Step{StepWrong, "Other network"}
 	}
 	return Step{StepDone, "Port " + svc.Port + " open"}
 }

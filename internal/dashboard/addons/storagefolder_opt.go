@@ -25,6 +25,9 @@ var storagefolderOpt = stdaddons.DirBrowser[dashboard.State]{
 		return s.StepBadge(c, s.Snap.Setup.Storage)
 	},
 	Start: func(c *dashboard.Ctx) string {
+		if gone := c.State().Snap.Service.StorageGone; gone != "" {
+			c.OpenModal(&modal.Notice[dashboard.State]{Title: "Is the Disk Connected?", Lines: []string{gone}})
+		}
 		set := c.State().Snap.Settings
 		if dir := set.StorageDir; dir != "" {
 			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {

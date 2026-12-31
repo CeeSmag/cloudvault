@@ -1,0 +1,106 @@
+package addons
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"cloudvault/internal/dashboard"
+	"cloudvault/internal/dashboard/fakebackend"
+	"cloudvault/internal/system"
+)
+
+var errFake = errors.New("open user.rules: permission denied")
+
+const goneText = "The folder with your files is not there. Connect its disk and start again, or choose a folder with [2] in the dashboard. The files are not lost, they are on that disk: /mnt/photos/vault"
+
+func diskMissing(s *dashboard.Snapshot) {
+	stopped(s)
+	s.Service.StorageGone, s.Service.StorageProblem = goneText, "disk missing?"
+	s.Service.NeedsSudo[system.ActStart] = false
+	s.Setup.Storage = system.Step{State: system.StepWrong, Detail: "Disk missing?"}
+	s.Setup.Server = s.Setup.Storage
+}
+
+func TestMissingDiskIsExplained(t *testing.T) {
+	explained := []string{"Connect its disk", "choose a folder with [2]", "not lost", "/mnt/photos/vault"}
+	b := fakebackend.New()
+	b.Update(diskMissing)
+	d := start(t, b)
+	d.Resize(80, 24)
+
+	d.Press("s")
+	d.RequireContains(explained...)
+	requireCalls(t, b)
+	d.Press("esc")
+
+	d.Type("2")
+	d.Press("enter")
+	d.RequireContains(explained...)
+	d.Press("esc")
+	d.RequireContains("Choose Storage Folder")
+	d.RequireAbsent("not lost")
+}
+
+// oneLine is a screen without its borders and line breaks.
+func oneLine(screen string) string {
+	return strings.Join(strings.FieldsFunc(screen, func(r rune) bool { return strings.ContainsRune(" \n│╭╮╰╯─┐┌└┘", r) }), " ")
+}
+
+func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
+	foreign := system.FirewallRule{Proto: "tcp", Source: "0.0.0.0/0", Comment: "made by hand"}
+	tests := map[string]struct {
+		firewall system.FirewallState
+		step     system.Step
+		row      string // the badge of row [5]
+		window   []string
+		opens    bool // [2] in the window opens the port, or asks whether to block it
+	}{
+		"not readable": {
+			firewall: system.FirewallState{Installed: true, Enabled: true, ReadErr: errFake}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
+			row: "[? Not checked]", window: []string{"NOT CHECKED", "[not checked]", "only the administrator can read"}, opens: true,
+		},
+		"other network": {
+			firewall: system.FirewallState{Installed: true, Enabled: true, OtherNetwork: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "198.51.100.0/24", Comment: "cloudvault"}}},
+			step:     system.Step{State: system.StepWrong, Detail: "Other network"},
+			row:      "[! Other network]", window: []string{"OTHER NETWORK", "allow this network", "198.51.100.0/24, not from the network of today"}, opens: true,
+		},
+		"firewalld": {
+			firewall: system.FirewallState{Other: "firewalld"}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
+			row: "[? Not checked]", window: []string{"NOT CHECKED", "firewalld"},
+		},
+		"somebody else's rule": {
+			firewall: system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}, foreign}},
+			step:     system.Step{State: system.StepDone, Detail: "Port 8080 open"},
+			row:      "Port 8080 open]", window: []string{"ALLOWED"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := fakebackend.New()
+			b.Update(func(s *dashboard.Snapshot) { s.Service.Firewall, s.Setup.Network = tc.firewall, tc.step })
+			b.SudoOK = true
+			d := start(t, b)
+			d.Press("tab")
+			d.RequireContains(tc.row)
+			d.Type("5")
+			d.Press("enter")
+			d.RequireContains(tc.window...)
+			d.Type("2")
+			d.Press("enter")
+			switch {
+			case tc.opens:
+				requireCalls(t, b, "allow_port")
+			case tc.firewall.Installed:
+				screen := oneLine(d.Screen())
+				goes, stays, _ := strings.Cut(screen, "These rules stay")
+				if !strings.Contains(goes, "allow 8080/tcp from 192.0.2.0/24") || strings.Contains(goes, "made by hand") || !strings.Contains(stays, "made by hand") {
+					t.Fatalf("the question does not tell our rules from others:\n%s", d.Screen())
+				}
+			default:
+				requireCalls(t, b)
+				d.RequireContains("firewalld is on")
+			}
+		})
+	}
+}

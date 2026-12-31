@@ -224,6 +224,8 @@ func (State) StepBadge(c *Ctx, st system.Step) string {
 		return th.Amber.Render("[! " + st.Detail + "]")
 	case st.IsOptional():
 		return th.Muted.Render("[- " + st.Detail + "]")
+	case st.IsUnknown():
+		return th.Muted.Render("[? " + st.Detail + "]")
 	}
 	return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
 }

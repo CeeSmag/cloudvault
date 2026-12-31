@@ -1,15 +1,17 @@
 package system
 
 import (
+	"errors"
+	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 var (
-	_, tailscaleCGNAT, _ = net.ParseCIDR("100.64.0.0/10")
-
 	lanAddrCache struct {
 		mu    sync.Mutex
 		addrs []*net.IPNet
@@ -21,14 +23,15 @@ const lanAddrCacheTTL = 5 * time.Second
 
 // LANWebURLs lists the addresses other devices on the local network can use,
 // e.g. http://192.0.2.10:8080. Empty when CloudVault only listens on this
-// computer. Container/VM bridges and Tailscale addresses are left out.
+// computer. Container/VM bridges, Tailscale addresses and addresses of the
+// internet, such as a rented server has, are left out.
 func LANWebURLs(listenAddr string) []string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
 	if err != nil {
 		return nil
 	}
 	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
-		if ip.IsLoopback() {
+		if !ip.IsPrivate() {
 			return nil
 		}
 		return []string{"http://" + net.JoinHostPort(host, port)}
@@ -58,8 +61,8 @@ func isActivePhysicalInterface(ifc net.Interface) bool {
 }
 
 // LANInterfaceAddrs are the IPv4 addresses of this PC's real network
-// interfaces (Wi-Fi, Ethernet), without loopback, link-local, container/VM
-// bridges and Tailscale addresses.
+// interfaces (Wi-Fi, Ethernet) in a home network, without loopback, link-local,
+// container/VM bridges, Tailscale and public addresses.
 func LANInterfaceAddrs() []*net.IPNet {
 	lanAddrCache.mu.Lock()
 	if !lanAddrCache.at.IsZero() && time.Since(lanAddrCache.at) < lanAddrCacheTTL {
@@ -92,10 +95,34 @@ func appendLANIPv4Addrs(out []*net.IPNet, ifc net.Interface) []*net.IPNet {
 	addrs, _ := ifc.Addrs()
 	for _, a := range addrs {
 		ipNet, ok := a.(*net.IPNet)
-		if !ok || ipNet.IP.To4() == nil || ipNet.IP.IsLinkLocalUnicast() || tailscaleCGNAT.Contains(ipNet.IP) {
+		if !ok || ipNet.IP.To4() == nil || !ipNet.IP.IsPrivate() {
 			continue
 		}
 		out = append(out, ipNet)
 	}
 	return out
+}
+
+// listenProbe is a variable so that no test opens the port of the real service.
+var listenProbe = net.Listen
+
+// CheckListenAddr reports why the server could not listen on addr (host:port).
+func CheckListenAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	p, perr := strconv.Atoi(port)
+	if err != nil || perr != nil || p < 1 || p > 65535 || host != "" && host != "localhost" && net.ParseIP(host) == nil {
+		return errors.New("use an IP address and a port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
+	}
+	ln, err := listenProbe("tcp", addr)
+	switch {
+	case err == nil:
+		return ln.Close()
+	case errors.Is(err, syscall.EADDRINUSE):
+		return nil // as a rule by CloudVault itself
+	case errors.Is(err, syscall.EADDRNOTAVAIL):
+		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for the whole local network", host, port)
+	case errors.Is(err, syscall.EACCES):
+		return fmt.Errorf("port %s is kept for the system; use one from 1024 on, such as 8080", port)
+	}
+	return fmt.Errorf("the server could not listen there: %w", err)
 }

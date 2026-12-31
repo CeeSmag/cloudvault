@@ -325,6 +325,10 @@ func (x *Index) readVault() string {
 	return v
 }
 
+// VaultOf reads the vault ID off a storage folder without opening its index
+// ("" when it has none or cannot hold one).
+func VaultOf(root string) string { return (&Index{root: root}).readVault() }
+
 // settleVault decides the vault ID: the one on the storage folder, else the one
 // in the database, else a new one, and writes it to both places.
 func (x *Index) settleVault(diskVault string) error {

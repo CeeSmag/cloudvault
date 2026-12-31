@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,6 +108,13 @@ func cmdConfigSet(args []string, d Deps) int {
 	if key == "master_password" || key == "tailscale_auth_key" {
 		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard.\n", key)
 		return ExitUsage
+	}
+	if key == "storage_dir" && val != "" { // made now: a chosen folder that is missing at a later start is gone
+		val = config.ResolveStorageDir(val)
+		if err := os.MkdirAll(val, 0o755); err != nil {
+			fmt.Fprintf(d.Stderr, "Error making the storage folder: %v\n", err)
+			return ExitError
+		}
 	}
 	mut, err := buildConfigMutator(key, val)
 	if err != nil {

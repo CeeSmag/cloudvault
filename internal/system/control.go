@@ -13,9 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -61,22 +59,35 @@ func debugf(format string, args ...any) {
 // hand in a config without a file).
 var loadConfig = func() config.Config { return *config.LoadConfig() }
 
-// startService repairs the installation and starts the service, and confirms
-// it answers.
-func startService(context.Context) (string, error) {
+// startService repairs the installation, installs the service when there is none,
+// and starts it, and confirms it answers. It does not turn on the start at boot.
+func startService(ctx context.Context) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
 		return "CloudVault is already running. Use [8] Restart Server to restart it.", nil
 	}
+	if err := CheckStorageFolder(cfg); err != nil {
+		return "", err
+	}
+	if DetectServiceScope() == ScopeUser {
+		return userAction("start", "started")(ctx)
+	}
 	var log bytes.Buffer
 	problems := repairInstallation(cfg, runPrivilegedQuiet, &log)
+	hint := ""
+	if !fileExists(serviceUnitPath) {
+		if err := installUnit(cfg, runPrivilegedQuiet, &log); err != nil {
+			return "", fmt.Errorf("could not install the service: %w", err)
+		}
+		hint = " Turn on [4] to have it start with this computer."
+	}
 	if err := startVerified(cfg, runPrivilegedQuiet); err != nil {
 		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
 	debugf("Service started in %s (repair_problems=%d)", time.Since(started).Round(time.Millisecond), len(problems))
-	msg := "CloudVault is running at " + config.LocalWebURL(cfg.ListenAddr) + "."
+	msg := "CloudVault is running at " + config.LocalWebURL(cfg.ListenAddr) + "." + hint
 	if len(problems) > 0 {
 		msg += " Note: " + problems[0].Error()
 	}
@@ -100,8 +111,8 @@ func stopService(context.Context) (string, error) {
 // remembers to start them again on the next launch.
 func stopForExit(context.Context) (string, error) {
 	cfg := loadConfig()
-	if err := config.WriteFileAtomic(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
+	if err := markResume(); err != nil {
+		return "", err
 	}
 	stopTray()
 	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
@@ -178,12 +189,11 @@ func blockPort(context.Context) (string, error) {
 	return fmt.Sprintf("Port %s blocked (%d firewall rule(s) removed).", port, len(removed)), nil
 }
 
-// SetListen saves the listen address (host:port).
+// SetListen saves the listen address (host:port), when the server could use it.
 func (Service) SetListen(_ context.Context, value string) (string, error) {
 	value = strings.TrimSpace(value)
-	_, port, err := net.SplitHostPort(value)
-	if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
-		return "", errors.New("use host:port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
+	if err := CheckListenAddr(value); err != nil {
+		return "", err
 	}
 	old := loadConfig().ListenAddr
 	if err := config.Update(func(c *config.Config) { c.ListenAddr = value }); err != nil {

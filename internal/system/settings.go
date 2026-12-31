@@ -18,6 +18,7 @@ import (
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/media"
+	"cloudvault/internal/storage"
 )
 
 // Settings runs the dashboard's settings actions. Vault is the meter whose
@@ -302,6 +303,10 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 		c.StorageDir, c.TrashDir = dir, trashDir
 	}); err != nil {
 		return "", err
+	}
+	// The user has seen this folder: it is the right one from now on, also when it is empty.
+	if err := (storage.Served{Path: servedFoldersPath()}).Remember(dir); err != nil {
+		return "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
 	}
 	return "Storage directory set to " + dir + ". Restart the service (r) to use it.", nil
 }

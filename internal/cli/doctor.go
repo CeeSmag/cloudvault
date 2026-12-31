@@ -3,10 +3,31 @@ package cli
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 
+	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
 	"cloudvault/internal/termstyle"
 )
+
+// storageFolder is the storage folder as the health report sees it while no
+// server runs. It opens nothing, so it makes nothing.
+type storageFolder struct{ cfg *config.Config }
+
+func (f storageFolder) RootDir() string { return config.ResolveStorageDir(f.cfg.StorageDir) }
+
+func (f storageFolder) TrashDir() string {
+	if f.cfg.TrashDir == "" {
+		return filepath.Join(f.RootDir(), ".trash")
+	}
+	return config.ResolveStorageDir(f.cfg.TrashDir)
+}
+
+func (f storageFolder) TrashCount() (int, error) {
+	items, err := filepath.Glob(filepath.Join(f.TrashDir(), "*.meta.json"))
+	return len(items), err
+}
 
 func cmdDoctor(ctx context.Context, args []string, d Deps) int {
 	fs := newFlagSet("doctor", d.Stderr)
@@ -25,6 +46,10 @@ func cmdDoctor(ctx context.Context, args []string, d Deps) int {
 	}
 	if !fetched {
 		report = d.RunDoctorOffline(cfg)
+	}
+	if err := d.CheckStorage(*cfg); err != nil {
+		report.OverallStatus = "CRITICAL"
+		report.Checks = slices.Insert(report.Checks, 0, diag.DoctorCheckItem{Name: "Storage Folder", Status: "FAIL", Details: err.Error()})
 	}
 
 	if *asJSON {

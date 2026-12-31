@@ -21,6 +21,7 @@ type statusReport struct {
 	ListenAddr     string `json:"listen_addr"`
 	LocalURL       string `json:"local_url"`
 	StorageDir     string `json:"storage_dir"`
+	StorageProblem string `json:"storage_problem,omitempty"`
 	StorageLimitMB int64  `json:"storage_limit_mb"`
 	WebappEnabled  bool   `json:"webapp_enabled"`
 	ControlSocket  string `json:"control_socket,omitempty"`
@@ -56,6 +57,9 @@ func cmdStatus(ctx context.Context, args []string, d Deps) int {
 		WebappEnabled:  cfg.WebappEnabled,
 		ControlSocket:  config.ControlSocketPath(),
 		Tailscale:      tailscaleSummary(ctx, cfg, online, d.LocalAPI),
+	}
+	if err := d.CheckStorage(*cfg); err != nil {
+		rep.StorageProblem = err.Error()
 	}
 	if online && d.LocalAPI != nil {
 		if ts, err := d.LocalAPI.GetTailscale(ctx, *cfg); err == nil && ts.ServeURL != "" {
@@ -110,6 +114,9 @@ func renderStatusText(d Deps, rep statusReport, scope system.ServiceScope) {
 	fmt.Fprintln(d.Stdout)
 	fmt.Fprintf(d.Stdout, "  Local URL:  %s (webapp=%v)\n", rep.LocalURL, rep.WebappEnabled)
 	fmt.Fprintf(d.Stdout, "  Storage:    %s\n", rep.StorageDir)
+	if rep.StorageProblem != "" {
+		fmt.Fprintf(d.Stdout, "  Problem:    %s\n", termstyle.Paint(d.Stdout, termstyle.Red, rep.StorageProblem))
+	}
 	if rep.ControlSocket != "" {
 		fmt.Fprintf(d.Stdout, "  Control:    %s\n", rep.ControlSocket)
 	}

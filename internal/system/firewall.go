@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,17 @@ var (
 	UFWConfPath   = "/etc/ufw/ufw.conf"
 	UFWRulesPaths = []string{"/etc/ufw/user.rules", "/etc/ufw/user6.rules"}
 	UFWBinary     = "ufw"
+	// otherFirewall names a firewall other than ufw that is on. Only root can
+	// read what it lets in (a variable so tests never ask systemd).
+	otherFirewall = func() string {
+		names := []string{"firewalld", "nftables", "iptables"}
+		out, _ := exec.Command("systemctl", append([]string{"is-active"}, names...)...).Output() // it fails when one is off
+		if i := slices.Index(strings.Fields(string(out)), "active"); i >= 0 && i < len(names) {
+			return names[i]
+		}
+		return ""
+	}
+	lanSubnets = LANSubnets
 	// runPrivilegedOutput runs `sudo -n` and returns the output: the firewall
 	// changes run inside the dashboard, after it cached sudo's credentials,
 	// so sudo must never ask (a variable so tests never run ufw).
@@ -45,11 +58,42 @@ func (r FirewallRule) Anywhere() bool {
 	return r.Source == "0.0.0.0/0" || r.Source == "::/0"
 }
 
+// Own reports whether CloudVault made the rule.
+func (r FirewallRule) Own() bool { return strings.Contains(r.Comment, FirewallRuleComment) }
+
 type FirewallState struct {
-	Installed bool
-	Enabled   bool
-	Allowed   []FirewallRule
-	ReadErr   error
+	Installed    bool // ufw
+	Enabled      bool
+	Allowed      []FirewallRule
+	OtherNetwork bool   // the rules are for networks this computer is not in now
+	Other        string // another firewall that is on, such as "firewalld"
+	ReadErr      error
+}
+
+// Blocked reports whether ufw is on and nothing opens the port.
+func (st FirewallState) Blocked() bool {
+	return st.Enabled && st.ReadErr == nil && len(st.Allowed) == 0
+}
+
+// Unknown reports whether only root can read what lets the port in or keeps it shut.
+func (st FirewallState) Unknown() bool {
+	return !st.Blocked() && (st.Other != "" || st.ReadErr != nil && len(st.Allowed) == 0)
+}
+
+// otherNetwork reports whether no rule is for one of subnets.
+func otherNetwork(rules []FirewallRule, subnets []string) bool {
+	for _, r := range rules {
+		src, err := netip.ParsePrefix(r.Source)
+		if addr, aerr := netip.ParseAddr(r.Source); aerr == nil {
+			src, err = netip.PrefixFrom(addr, addr.BitLen()), nil
+		}
+		for _, s := range subnets {
+			if lan, lerr := netip.ParsePrefix(s); err != nil || lerr != nil || lan.Overlaps(src) {
+				return false
+			}
+		}
+	}
+	return len(rules) > 0 && len(subnets) > 0
 }
 
 var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?: comment=(\S+))?`)
@@ -132,7 +176,7 @@ func ReadFirewall(port string) FirewallState {
 }
 
 func readFirewallFromDisk(port string, confExists bool) FirewallState {
-	var st FirewallState
+	st := FirewallState{Other: otherFirewall()}
 	if _, err := exec.LookPath(UFWBinary); err != nil && !confExists {
 		return st
 	}
@@ -152,6 +196,7 @@ func readFirewallFromDisk(port string, confExists bool) FirewallState {
 		}
 		st.Allowed = append(st.Allowed, rules...)
 	}
+	st.OtherNetwork = st.Enabled && otherNetwork(st.Allowed, lanSubnets())
 	return st
 }
 
@@ -175,7 +220,7 @@ func ParseUFWRules(path, port string) ([]FirewallRule, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		m := ufwTuple.FindStringSubmatch(strings.TrimSpace(sc.Text()))
-		if m == nil || m[1] != "allow" {
+		if m == nil || m[1] != "allow" && m[1] != "limit" {
 			continue
 		}
 		proto, dport, src := m[2], m[3], m[6]
@@ -254,13 +299,13 @@ type UFWNumbered struct {
 	Line string
 }
 
-var ufwNumberedLine = regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s{2,}ALLOW(?: IN)?\s+(.+?)\s*(?:#.*)?$`)
+var ufwNumberedLine = regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s{2,}(?:ALLOW|LIMIT)(?: IN)?\s+(.+?)\s*(?:#.*)?$`)
 
 func ParseUFWNumbered(out string) []UFWNumbered {
 	var rules []UFWNumbered
 	for _, line := range strings.Split(out, "\n") {
 		m := ufwNumberedLine.FindStringSubmatch(strings.TrimRight(line, " "))
-		if m == nil {
+		if m == nil || strings.HasPrefix(m[3], "OUT ") || strings.HasPrefix(m[3], "FWD ") {
 			continue
 		}
 		n, _ := strconv.Atoi(m[1])
@@ -269,8 +314,10 @@ func ParseUFWNumbered(out string) []UFWNumbered {
 	return rules
 }
 
+// ToForPort reports whether the "To" column of a ufw rule includes the TCP port:
+// "8080/tcp", "8000:9000/tcp on eth0", or "Anywhere", which is every port.
 func ToForPort(to, port string) bool {
-	spec := strings.TrimSpace(strings.TrimSuffix(to, "(v6)"))
+	spec, _, _ := strings.Cut(strings.TrimSpace(strings.TrimSuffix(to, "(v6)")), " on ")
 	if f := strings.Fields(spec); len(f) > 0 {
 		spec = f[len(f)-1]
 	}
@@ -278,7 +325,7 @@ func ToForPort(to, port string) bool {
 	if hasProto && proto != "tcp" {
 		return false
 	}
-	return PortListIncludes(ports, port)
+	return ports == "Anywhere" || PortListIncludes(ports, port)
 }
 
 var ErrNoLAN = errors.New("no local network found on this PC (Wi-Fi or Ethernet)")
@@ -305,6 +352,8 @@ func FirewallAllowPort(port string) ([]string, error) {
 	return subnets, nil
 }
 
+// FirewallBlockPort removes CloudVault's own rules for the port. It fails when a rule
+// that somebody else made still opens it, and names that.
 func FirewallBlockPort(port string) ([]string, error) {
 	if !validPortNumber(port) {
 		return nil, fmt.Errorf("invalid port number %q", port)
@@ -314,10 +363,16 @@ func FirewallBlockPort(port string) ([]string, error) {
 		return nil, fmt.Errorf("ufw status failed: %w", err)
 	}
 	var match []UFWNumbered
+	var others []string
 	for _, r := range ParseUFWNumbered(out) {
 		// Only remove rules tagged with CloudVault's comment so unrelated admin/range rules stay untouched.
-		if ToForPort(r.To, port) && strings.Contains(r.Line, FirewallRuleComment) {
+		switch {
+		case !ToForPort(r.To, port):
+		case strings.Contains(r.Line, FirewallRuleComment):
 			match = append(match, r)
+		default:
+			_, rule, _ := strings.Cut(r.Line, "]") // the numbers change with every removal
+			others = append(others, strings.Join(strings.Fields(rule), " "))
 		}
 	}
 	sort.Slice(match, func(i, j int) bool { return match[i].Num > match[j].Num })
@@ -330,6 +385,9 @@ func FirewallBlockPort(port string) ([]string, error) {
 		removed = append(removed, r.Line)
 	}
 	invalidateFirewallCache()
+	if len(others) > 0 {
+		return removed, fmt.Errorf("port %s is still open: CloudVault did not make this rule and leaves it: %s. Remove it yourself with sudo ufw", port, strings.Join(others, "; "))
+	}
 	return removed, nil
 }
 

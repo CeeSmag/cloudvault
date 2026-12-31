@@ -22,7 +22,7 @@ func TestLANWebURLs(t *testing.T) {
 	if urls := system.LANWebURLs("cloudvault-host:8080"); len(urls) != 0 {
 		t.Fatalf("hostname listen address must list no LAN URLs: %v", urls)
 	}
-	if urls := system.LANWebURLs("192.0.2.10:8080"); len(urls) != 1 || urls[0] != "http://192.0.2.10:8080" {
+	if urls := system.LANWebURLs("10.0.0.10:8080"); len(urls) != 1 || urls[0] != "http://10.0.0.10:8080" {
 		t.Fatalf("specific address: %v", urls)
 	}
 	wantWildcard := system.LANWebURLs("0.0.0.0:8080")

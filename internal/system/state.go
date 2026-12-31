@@ -37,6 +37,7 @@ type ServiceState struct {
 
 	StorageDir     string // the resolved storage folder
 	StorageProblem string // why the storage folder cannot hold files ("" = fine)
+	StorageGone    string // what to do when the folder with the files is gone ("" = it is not)
 
 	// Pending lists the saved settings the running server does not use yet
 	// (they wait for a restart). Unknown is never reported as pending.
@@ -97,6 +98,10 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 			ActStart: true, ActStop: true, ActBoot: true, ActFirewall: true, ActStopForExit: true,
 			ActRestart: !canSelfRestart(unit),
 		},
+	}
+	if err := CheckStorageFolder(cfg); err != nil {
+		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "disk missing?"
+		st.NeedsSudo[ActStart] = false // it is refused: no password for that
 	}
 	// After a new listen address was saved nothing answers there until the
 	// restart, but an active service still does over the control socket.

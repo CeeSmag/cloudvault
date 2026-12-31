@@ -74,8 +74,8 @@ func TestSecurity_FirewallValidatesPortAndCommentScope(t *testing.T) {
 		return "", nil
 	}
 	removed, err := FirewallBlockPort("8080")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "still open") {
+		t.Fatalf("rule #1 still opens the port, but: %v", err)
 	}
 	if len(removed) != 1 || len(deleted) != 1 || !strings.Contains(deleted[0], "delete 2") {
 		t.Fatalf("expected only cloudvault-commented rule #2 deleted, got removed=%v deleted=%v", removed, deleted)

@@ -28,11 +28,13 @@ var networkStatusSubwidget = dashboard.Widget{
 
 		var firewall []string
 		switch {
+		case fw.Unknown():
+			firewall = []string{th.Muted.Render(strings.TrimSpace("not checked: only the administrator can read the rules of the firewall " + fw.Other))}
 		case !fw.Installed:
 			firewall = []string{th.Muted.Render("no ufw firewall on this PC: port " + port + " is not blocked")}
 		case !fw.Enabled:
 			firewall = []string{th.Amber.Render("ufw is installed but turned off: port " + port + " is not blocked")}
-		case len(fw.Allowed) == 0:
+		case fw.Blocked():
 			firewall = []string{th.Red.Render("port " + port + " BLOCKED: other devices cannot connect")}
 		default:
 			var from []string
@@ -47,6 +49,9 @@ var networkStatusSubwidget = dashboard.Widget{
 				}
 			}
 			firewall = []string{th.Green.Render("port " + port + " ALLOWED from " + strings.Join(from, ", "))}
+			if fw.OtherNetwork {
+				firewall = []string{th.Amber.Render("port " + port + " allowed from " + strings.Join(from, ", ") + ", not from the network of today")}
+			}
 			if anywhere {
 				firewall = append(firewall, th.Amber.Render(`! "anywhere" includes any network this PC joins (e.g. public Wi-Fi)`))
 			}

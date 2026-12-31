@@ -52,6 +52,7 @@ type Deps struct {
 	LocalAPI         LocalClient
 	ServiceStatus    func() system.ServiceStatus
 	ServiceOnline    func(addr string) (bool, string)
+	CheckStorage     func(cfg config.Config) error // the folder with the files is gone
 	DetectScope      func() system.ServiceScope
 	StartService     func(ctx context.Context, scope system.ServiceScope) (string, error)
 	StopService      func(ctx context.Context, scope system.ServiceScope) (string, error)
@@ -79,6 +80,7 @@ func DefaultDeps() Deps {
 		LocalAPI:         localapi.NewClient(),
 		ServiceStatus:    system.CloudVaultServiceStatus,
 		ServiceOnline:    system.CloudVaultOnline,
+		CheckStorage:     system.CheckStorageFolder,
 		DetectScope:      system.DetectServiceScope,
 		StartService:     svc.StartWithScope,
 		StopService:      svc.StopWithScope,
@@ -88,7 +90,7 @@ func DefaultDeps() Deps {
 		UninstallService: defaultUninstallService,
 		SetBootEnabled:   system.SetBootEnabled,
 		RenderUnit:       system.RenderUnitForScope,
-		RunDoctorOffline: func(cfg *config.Config) diag.DoctorReport { return diag.RunCloudVaultDoctor(cfg, nil) },
+		RunDoctorOffline: func(cfg *config.Config) diag.DoctorReport { return diag.RunCloudVaultDoctor(cfg, storageFolder{cfg}) },
 		RunJournalctl:    defaultRunJournalctl,
 		InstallBinary:    defaultInstallBinary,
 	}

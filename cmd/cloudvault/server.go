@@ -27,13 +27,17 @@ import (
 
 const httpShutdownTimeout = 10 * time.Second
 
+// listenServer opens the server's port (a variable so that no test opens the
+// port of the real service).
+var listenServer = listenTCPWithKeepAlive
+
 // runServer starts the CloudVault HTTP server, blocks until shutdown or
 // restart, tears down all owned resources deterministically, and returns the
 // POSIX process exit code (0 on clean stop, 75 on systemd restart, 1 on error).
 func runServer(cfg *config.Config) int {
 	store, ttlDays, err := initServerStorage(cfg)
 	if err != nil {
-		log.Printf("Failed to initialize storage: %v", err)
+		log.Printf("CloudVault did not start: %v", err)
 		return 1
 	}
 
@@ -64,7 +68,7 @@ func runServer(cfg *config.Config) int {
 	}
 
 	handler := server.Routes()
-	ln, err := listenTCPWithKeepAlive(cfg.ListenAddr, 15*time.Second)
+	ln, err := listenServer(cfg.ListenAddr, 15*time.Second)
 	if err != nil {
 		log.Printf("Server failed to bind %s: %v", cfg.ListenAddr, err)
 		return 1
@@ -211,7 +215,9 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 		ttlDays = 30
 	}
 
+	served := system.ServedFolders(*config.LoadConfig())
 	store, err := storage.New(storage.Options{
+		Served:         served,
 		RootDir:        cfg.StorageDir,
 		TrashDir:       cfg.TrashDir,
 		StorageLimitMB: cfg.StorageLimitMB,
@@ -226,6 +232,9 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 			}
 		},
 	})
+	if gone := system.CheckStorageFolder(*cfg); errors.Is(err, storage.ErrFolderGone) && gone != nil {
+		return nil, 0, gone
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("storage init: %w", err)
 	}
@@ -238,6 +247,9 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 		Logf: func(format string, args ...any) { diag.LogInfo("SYSTEM", format, args...) },
 	}); err != nil {
 		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
+	}
+	if err := served.Remember(cfg.StorageDir); err != nil { // after the index: it gives the folder its vault ID
+		diag.LogWarn("SYSTEM", "A missing disk will not be noticed at the next start: %v", err)
 	}
 
 	return store, ttlDays, nil

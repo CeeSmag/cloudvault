@@ -300,7 +300,7 @@ func Typical() dashboard.Snapshot {
 		Service: system.ServiceState{
 			Online: true, Unit: system.ServiceStatus{Active: true, Enabled: true, PID: 4242},
 			Uptime: "01h 00m 00s", Listen: "0.0.0.0:8080", Port: "8080", OnNetwork: true,
-			Firewall:   system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24"}}},
+			Firewall:   system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}}},
 			LAN:        []string{"http://192.0.2.10:8080"},
 			StorageDir: "/home/user/CloudVault",
 			NeedsSudo: map[string]bool{system.ActStart: true, system.ActStop: true, system.ActBoot: true,

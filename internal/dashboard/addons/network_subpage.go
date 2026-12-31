@@ -15,12 +15,16 @@ var networkSubpage = dashboard.Option{
 func networkBadge(c *dashboard.Ctx) string {
 	th, fw := c.Theme(), c.State().Snap.Service.Firewall
 	switch {
+	case fw.Unknown():
+		return th.Muted.Render(th.G.Bullet + " NOT CHECKED")
 	case !fw.Installed:
 		return th.Muted.Render(th.G.Bullet + " no ufw")
 	case !fw.Enabled:
 		return th.Amber.Render(th.G.Bullet + " ufw off")
-	case len(fw.Allowed) == 0:
+	case fw.Blocked():
 		return th.Red.Render(th.G.Bullet + " BLOCKED")
+	case fw.OtherNetwork:
+		return th.Amber.Render(th.G.Bullet + " OTHER NETWORK")
 	}
 	return th.Green.Render(th.G.Bullet + " ALLOWED")
 }

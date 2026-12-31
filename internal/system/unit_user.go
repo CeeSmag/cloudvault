@@ -201,7 +201,12 @@ func userAction(verb, done string) func(context.Context) (string, error) {
 // StartWithScope starts the CloudVault service in the specified scope.
 func (s Service) StartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
 	if scope == ScopeUser {
-		return s.alone(ctx, userAction("start", "started"))
+		return s.alone(ctx, func(ctx context.Context) (string, error) {
+			if err := CheckStorageFolder(loadConfig()); err != nil {
+				return "", err
+			}
+			return userAction("start", "started")(ctx)
+		})
 	}
 	return s.Start(ctx)
 }

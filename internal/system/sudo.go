@@ -23,7 +23,7 @@ var (
 	runPrivileged = func(args ...string) error {
 		cmd := exec.Command("sudo", args...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return cmd.Run()
+		return sudoError(cmd.Run(), nil)
 	}
 
 	runPrivilegedQuiet = func(args ...string) error {
@@ -32,8 +32,10 @@ var (
 	}
 
 	// sudoReady reports whether sudo can run without asking for a password.
+	// Without a sudo there is none to ask for: the action itself says so.
 	sudoReady = func() bool {
-		return exec.Command("sudo", "-n", "true").Run() == nil
+		err := exec.Command("sudo", "-n", "true").Run()
+		return err == nil || errors.Is(err, exec.ErrNotFound)
 	}
 
 	// systemctlQuery runs an unprivileged `systemctl <verb> --quiet cloudvault`
@@ -56,6 +58,9 @@ func SudoCommand() *exec.Cmd {
 func sudoError(err error, out []byte) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return errors.New("sudo is not installed, and CloudVault needs it to change this computer: install it first")
 	}
 	lines := strings.Split(strings.TrimSpace(string(bytes.TrimSpace(out))), "\n")
 	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {

@@ -2,8 +2,10 @@ package system
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func TestMain(m *testing.M) {
 		"XDG_DATA_HOME":   filepath.Join(dir, ".local", "share"),
 		"XDG_CACHE_HOME":  filepath.Join(dir, ".cache"),
 		"XDG_STATE_HOME":  filepath.Join(dir, ".local", "state"),
-		"XDG_RUNTIME_DIR": "", // no control socket: the real service listens on one
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "tmp"), // the real service listens on a control socket in the real one
 		"TMPDIR":          filepath.Join(dir, "tmp"),
 		"SUDO_USER":       "",
 		"DISPLAY":         "",
@@ -77,6 +79,13 @@ func stubSystem(dir string) {
 	serviceOnline = func(string) bool { return false }
 	signalProcess = func(pid int, sig syscall.Signal) error { return errBlocked("signal", sig, pid) }
 	serverPIDs = func() []int { return nil }
+	listenProbe = func(network, addr string) (net.Listener, error) {
+		if strings.HasSuffix(addr, ":8080") {
+			panic("a test would open the port of the real service: " + addr)
+		}
+		return net.Listen(network, addr)
+	}
+	otherFirewall = func() string { return "" }
 	firewallAllow = func(port string) ([]string, error) { return nil, errBlocked("ufw allow", port) }
 	firewallBlock = func(port string) ([]string, error) { return nil, errBlocked("ufw delete", port) }
 	openURL = func(url string) error { return errBlocked("browser", url) }

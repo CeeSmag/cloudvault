@@ -23,6 +23,9 @@ func freshConfig(t *testing.T) config.Config {
 	cfg := *config.DefaultConfig()
 	cfg.MasterPassword = "test-password"
 	cfg.StorageDir = filepath.Join(testHome, "storage")
+	if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil { // as when it was chosen
+		t.Fatal(err)
+	}
 	return cfg
 }
 

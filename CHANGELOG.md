@@ -14,6 +14,19 @@ All notable changes to this project are documented here. The format follows
   - Added `WatchdogSec=30s` with `WATCHDOG=1` heartbeats and live `STATUS=`, zero-drop `SIGHUP` live configuration reload (`ExecReload=/bin/kill -HUP $MAINPID`), additional Go-safe unit sandboxing directives, and opt-in rootless `systemd --user` service support (`--user`).
   - Added a `0600` local Unix domain control socket at `$XDG_RUNTIME_DIR/cloudvault/control.sock` enforcing both `SO_PEERCRED` same-UID verification and HMAC Bearer tokens, with transparent loopback TCP fallback in `localapi`.
 
+### Fixed
+- **Deleted files are kept as long as "Keep Deleted Files" says**: a new number of days takes effect at once, without a restart, and more days also count for what is in the trash already. No file goes before the date it was given when it was deleted.
+- **A missing disk is no empty cloud**: a storage folder that was served or chosen before and is gone, or empty all of a sudden, is not made anew. The server does not start and says what to do; so do Start the Server, Choose Storage Folder, `cloudvault status` and `cloudvault doctor`. The folders that were served are noted in `$XDG_STATE_HOME/cloudvault/served-folders.json`.
+- **Start the Server works on a new machine**: it installs the service when there is none. The system-wide install no longer starts the server before there is a password.
+- **The firewall rows say only what is known**: "Not checked" for a firewall other than ufw or rules that cannot be read, "Other network" for rules that are not for the network of today. Blocking the port names the rules that somebody else made, and fails when one still opens it.
+- **Stop Server asks first**, also by its key `x`.
+- **Two actions on the service no longer run at once**, neither in the dashboard nor with the command line, which waits.
+- A new storage folder or listen address shows that it waits for a restart.
+- Nothing shows as ready before the first look has ended.
+- Who Can Connect refuses addresses the server cannot listen on, and public addresses are not shown as at home.
+- Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away.
+- `cloudvault doctor` works while the server is stopped, and the arrows of the traffic graph match the figures.
+
 ### Security
 - **P0 Auth, Storage, Media, OS & Web Hardening**:
   - Enforced strict canonical base64url decoding on session tokens (`base64.URLEncoding.Strict()`), bounded login JSON payloads with `http.MaxBytesReader`, capped Argon2id concurrency cleanly with context awareness, and hardened token revocation.

@@ -122,10 +122,10 @@ func TestSetListen(t *testing.T) {
 			t.Errorf("%q must be refused", bad)
 		}
 	}
-	if msg, err := (Service{}).SetListen(t.Context(), "127.0.0.1:2"); err != nil || !strings.Contains(msg, "port changed") {
+	if msg, err := (Service{}).SetListen(t.Context(), "127.0.0.1:18082"); err != nil || !strings.Contains(msg, "port changed") {
 		t.Fatalf("a port change mentions the firewall: %q %v", msg, err)
 	}
-	if got := config.LoadConfig().ListenAddr; got != "127.0.0.1:2" {
+	if got := config.LoadConfig().ListenAddr; got != "127.0.0.1:18082" {
 		t.Fatalf("saved %q", got)
 	}
 }

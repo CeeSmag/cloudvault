@@ -211,12 +211,21 @@ func finalizeUnitInstall(tmpFile, userHome, realExe string, currentUser *user.Us
 }
 
 // InstallService installs the unit and enables and starts it, asking for the
-// sudo password on the terminal. It is the installer's last step.
+// sudo password on the terminal. It is the installer's last step. Without a master
+// password the server cannot run: the next launch, which asks for one, starts it.
 func InstallService(cfg config.Config, out io.Writer) error {
 	if err := installUnit(cfg, runPrivileged, out); err != nil {
 		return fmt.Errorf("installing the systemd unit: %w", err)
 	}
-	if err := runPrivileged("systemctl", "enable", "--now", "cloudvault"); err != nil {
+	enable := []string{"systemctl", "enable", "--now", "cloudvault"}
+	if cfg.MasterPassword == "" {
+		enable = []string{"systemctl", "enable", "cloudvault"}
+		if err := markResume(); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "CloudVault starts as soon as you have chosen its password in the dashboard.")
+	}
+	if err := runPrivileged(enable...); err != nil {
 		return fmt.Errorf("enabling the service: %w", err)
 	}
 	return nil

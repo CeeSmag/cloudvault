@@ -17,12 +17,16 @@ var networkFirewallSubopt = dashboard.Option{
 	Badge: func(c *dashboard.Ctx) string {
 		th, fw := c.Theme(), c.State().Snap.Service.Firewall
 		switch {
+		case fw.Unknown():
+			return th.Muted.Render("[not checked]")
 		case !fw.Installed:
 			return th.Muted.Render("[no ufw]")
 		case !fw.Enabled:
 			return th.Amber.Render("[ufw off - add rule]")
-		case len(fw.Allowed) == 0:
+		case fw.Blocked():
 			return th.Red.Render("[BLOCKED - allow it]")
+		case fw.OtherNetwork:
+			return th.Amber.Render("[allow this network]")
 		}
 		return th.Green.Render("[ALLOWED - block it]")
 	},
@@ -30,16 +34,21 @@ var networkFirewallSubopt = dashboard.Option{
 		s := c.State()
 		fw, port := s.Snap.Service.Firewall, s.Snap.Service.Port
 		if !fw.Installed {
-			c.Flash(fmt.Sprintf("No ufw firewall on this PC: port %s is not blocked.", port))
+			msg := fmt.Sprintf("No ufw firewall on this PC: port %s is not blocked.", port)
+			if fw.Other != "" {
+				msg = fmt.Sprintf("%s is on, and CloudVault cannot change it: if a phone at home cannot connect, allow port %s there.", fw.Other, port)
+			}
+			c.Flash(msg)
 			return nil
 		}
-		if !fw.Enabled || len(fw.Allowed) == 0 {
+		if !fw.Enabled || len(fw.Allowed) == 0 || fw.OtherNetwork {
 			return s.Privileged(c, "firewall", "Allowing port "+port+" from your home network...", s.Service.AllowPort)
 		}
 		lines := []string{
-			fmt.Sprintf("Other devices at home can reach CloudVault on port %s. Blocking it removes these firewall rules:", port),
+			fmt.Sprintf("Other devices at home can reach CloudVault on port %s. Blocking it removes the firewall rules that CloudVault made:", port),
 			"",
 		}
+		others := []string{"", "These rules stay, and so the port stays open: somebody else made them."}
 		for _, r := range fw.Allowed {
 			src := r.Source
 			if r.Anywhere() {
@@ -49,7 +58,14 @@ var networkFirewallSubopt = dashboard.Option{
 			if r.Comment != "" {
 				line += "  # " + r.Comment
 			}
-			lines = append(lines, line)
+			if r.Own() {
+				lines = append(lines, line)
+			} else {
+				others = append(others, line)
+			}
+		}
+		if len(others) > 2 {
+			lines = append(lines, others...)
 		}
 		lines = append(lines, "", "The web app keeps working on this computer.")
 		c.OpenModal(&modal.Confirm[dashboard.State]{
