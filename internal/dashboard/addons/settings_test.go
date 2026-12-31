@@ -2,6 +2,7 @@ package addons
 
 import (
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestMasterPasswordIsTypedTwice(t *testing.T) {
 		d.Press("enter")
 	}
 	requireCalls(t, b, "set_password test-password")
-	d.RequireContains("Restart CloudVault?")
+	d.RequireContains("Restart Now?")
 	d.Press("enter")
 	requireCalls(t, b, "set_password test-password", "restart")
 }
@@ -50,7 +51,55 @@ func TestMasterPasswordOfAStoppedServer(t *testing.T) {
 		d.Press("enter")
 	}
 	requireCalls(t, b, "set_password test-password")
-	d.RequireAbsent("Restart CloudVault?")
+	d.RequireAbsent("Restart Now?")
+}
+
+// What a running server takes over only at its next start is followed by the question
+// whether to restart it now. A choice that changes nothing is not.
+func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
+	who := []string{"5", "enter", "1", "enter"}
+	tests := map[string]struct {
+		before func(*dashboard.Snapshot)
+		keys   []string
+		call   string
+		asks   bool
+	}{
+		"this PC only":       {nil, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true},
+		"the address of now": {nil, append(who, "1", "enter"), "set_listen 0.0.0.0:8080", false},
+		"a stopped server":   {stopped, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := fakebackend.New()
+			if tt.before != nil {
+				b.Update(tt.before)
+			}
+			d := start(t, b)
+			d.Press(tt.keys...)
+			requireCalls(t, b, tt.call)
+			if !tt.asks {
+				d.RequireAbsent("Restart Now?")
+				return
+			}
+			d.RequireContains("Restart Now?", "It is saved")
+			d.Press("enter")
+			requireCalls(t, b, tt.call, "restart")
+		})
+	}
+
+	b := fakebackend.New()
+	d, old := chooseFolder(t, b)
+	d.Press("enter")
+	d.RequireContains("Restart Now?")
+	d.Press("esc")
+	requireCalls(t, b, "set_storage_folder "+filepath.Join(old, "uploads"))
+
+	b = fakebackend.New()
+	b.Fail["set_storage_folder"] = errors.New("it cannot be used")
+	d, _ = chooseFolder(t, b)
+	d.Press("enter")
+	d.RequireContains("it cannot be used")
+	d.RequireAbsent("Restart Now?")
 }
 
 // The rows know two limits that they cannot ask for.
@@ -73,7 +122,7 @@ func TestVideoTranscodingIsOneList(t *testing.T) {
 	})
 	d := start(t, b)
 	d.Press("1", "3", "enter")
-	d.RequireContains("Automatic (Recommended)", "AMD iGPU [current]", "CPU", "libx264")
+	d.RequireContains("Automatic (recommended)", "AMD iGPU [current]", "CPU", "libx264")
 	d.Press("down", "enter")
 	requireCalls(t, b, "set_transcode cpu")
 }
@@ -91,7 +140,7 @@ func TestUploadWorkersIsOneList(t *testing.T) {
 			b := fakebackend.New()
 			d := start(t, b)
 			d.Press("1", "8", "enter")
-			d.RequireContains("Automatic (Recommended) [current]", "Optimal: 4 workers (this machine can take 16)", "NVMe SSD, Gigabit Ethernet, 8 threads", "Another number...")
+			d.RequireContains("Automatic (recommended) [current]", "Best for this computer: 4 (at most 16)", "NVMe SSD, Gigabit Ethernet, 8 threads", "Another number...")
 			d.Press(tt.keys...)
 			requireCalls(t, b, tt.call)
 		})
@@ -111,7 +160,9 @@ func TestUploadWorkersRefused(t *testing.T) {
 func TestListenAddressIsThereToChange(t *testing.T) {
 	b := fakebackend.New()
 	d := start(t, b)
-	d.Press("5", "enter", "1", "enter", "backspace", "1", "enter")
+	d.Press("5", "enter", "1", "enter", "3", "enter", "ctrl+u")
+	d.Type("0.0.0.0:8081")
+	d.Press("enter")
 	requireCalls(t, b, "set_listen 0.0.0.0:8081")
 }
 
@@ -138,7 +189,7 @@ func TestAuthKey(t *testing.T) {
 			d.Press("enter")
 			if tt.word {
 				requireCalls(t, b)
-				d.RequireContains("Already logged in", "lose remote access")
+				d.RequireContains("Already Logged In", "remote access is lost")
 				d.Type("yes")
 				d.Press("enter")
 			}
@@ -159,11 +210,10 @@ func TestEverySettingThatWaitsSaysSoAt80Columns(t *testing.T) {
 	for _, n := range []int{2, 11, 13, 14, 15, 18} {
 		_, line, _ := strings.Cut(screen, "["+strconv.Itoa(n)+"] ")
 		line, _, _ = strings.Cut(line, "│")
-		if !strings.Contains(line, "[! not a") {
+		if !strings.Contains(line, "[! Restart]") {
 			t.Errorf("row %d says %q", n, line)
 		}
 	}
-	if !strings.Contains(screen, "[! restart") {
-		t.Errorf("Restart Server does not say it:\n%s", screen)
-	}
+	d.Press("shift+tab")
+	d.RequireContains("[! Needed for your changes]")
 }

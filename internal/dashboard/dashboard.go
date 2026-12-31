@@ -8,16 +8,20 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
-	"strings"
+	"slices"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/chart"
 	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/stdaddons"
 	"github.com/CeeSmag/dashygotui/text"
@@ -48,6 +52,7 @@ type (
 	LogEntry = diag.LogEntry
 	Check    = diag.DoctorCheckItem
 	Stream   = diag.ActiveStreamInfo
+	Advice   = system.Advice // one thing to tell the owner
 )
 
 // Logs collects this program's log output while the dashboard owns the
@@ -62,13 +67,14 @@ type Snapshot struct {
 	Settings  system.SettingsState // what the settings rows show
 	Setup     system.Setup         // the first-time setup checklist
 	Tailscale tailscale.Status     // remote access
-	Diag      diag.Snapshot        // filled only while the Diagnostics window is open
+	Diag      diag.Snapshot        // filled only while Health and Logs is open
 }
 
 // State is what every feature sees: the latest snapshot, and the services
 // whose methods the features call.
 type State struct {
 	Snap      Snapshot
+	Advice    []Advice // what to do, as Snap says
 	Service   Service
 	Tailscale Tailscale
 	Diag      Diag
@@ -104,7 +110,7 @@ type Tailscale interface {
 	SetName(context.Context, string) (string, error)
 }
 
-// Diag runs the Diagnostics window.
+// Diag runs the window Health and Logs.
 type Diag interface {
 	Want(on bool)
 	ToggleDebug(context.Context) (string, error)
@@ -154,7 +160,7 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Title:     "CloudVault",
 		Map:       mp,
 		Store:     st,
-		Initial:   State{Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings},
+		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings},
 		Poll:      poll(deps),
 		Interval:  time.Second,
 		Header:    header(deps.Version),
@@ -185,6 +191,7 @@ func poll(deps Deps) func(context.Context) (State, error) {
 		}
 		return State{
 			Snap:      snap,
+			Advice:    system.ReadAdvice(snap.Service, snap.Settings, snap.Setup),
 			Service:   deps.Service,
 			Tailscale: deps.Tailscale,
 			Diag:      deps.Diag,
@@ -193,20 +200,20 @@ func poll(deps Deps) func(context.Context) (State, error) {
 	}
 }
 
-// header is the top line: version, host, OS, load and clock.
+// header is the top line: whether the cloud runs, host, version and clock.
 func header(version string) func(*Ctx) []panel.Segment {
 	if version == "" {
 		version = "dev"
 	}
 	return func(c *Ctx) []panel.Segment {
-		th, h := c.Theme(), c.State().Snap.Host
-		return []panel.Segment{
-			{Text: th.White.Render("CloudVault v" + version), Prio: 100},
-			{Text: th.Cyan.Render(h.Hostname), Prio: 60},
-			{Text: th.Muted.Render(fmt.Sprintf("%s (%d Cores)", h.OSName, max(h.Cores, 1))), Prio: 20},
-			{Text: th.Muted.Render(fmt.Sprintf("Load: %.2f", h.Load1)), Prio: 40},
+		th := c.Theme()
+		return slices.DeleteFunc([]panel.Segment{
+			{Text: th.White.Render("CloudVault"), Prio: 100},
+			{Text: c.StatusBadge(c.State().Running(c)), Prio: 90},
+			{Text: th.Cyan.Render(c.State().Snap.Host.Hostname), Prio: 60},
+			{Text: th.Muted.Render("v" + version), Prio: 40},
 			{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
-		}
+		}, func(s panel.Segment) bool { return text.Width(s.Text) == 0 }) // not known yet
 	}
 }
 
@@ -218,7 +225,28 @@ func (s State) Rights(action string) error {
 	if !s.Snap.Service.NeedsSudo[action] || s.Service.SudoReady() {
 		return nil
 	}
-	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Administrator rights (sudo) were not granted; nothing was changed."}
+	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Nothing was changed: the password of this computer was not given."}
+}
+
+// Running says whether the cloud runs. Before the first look, and when the last
+// one failed, nobody knows.
+func (s State) Running(c *Ctx) dashygotui.Status {
+	if !c.Ready() || c.Err() != nil {
+		return dashygotui.Status{}
+	}
+	st := s.Step(s.Snap.Setup.Server) // the row is a switch, and has less room
+	st.Text = cmp.Or(map[string]string{"On": "Running", "Off": "Stopped"}[st.Text], st.Text)
+	return st
+}
+
+// RestartNow asks for the restart that a changed setting waits for. A stopped server needs none.
+func (s State) RestartNow(c *Ctx, changed bool) tea.Cmd {
+	if !changed || !s.Snap.Service.Online {
+		return nil
+	}
+	return c.Ask(&modal.Confirm[State]{Title: "Restart Now?", Accept: "Restart now", Lines: []string{
+		"It is saved, and in use once your cloud has restarted. That takes some seconds, and cuts off what is being uploaded or watched now."}},
+		func(c *Ctx) tea.Cmd { return c.RunRow("restart") })
 }
 
 // Privileged is do after the Rights for action, for what is not the Work of a Job.
@@ -257,21 +285,20 @@ func (State) Step(st system.Step) dashygotui.Status {
 }
 
 // Applied is how a setting with this value stands; waits says that the running server
-// does not use it yet. That comes first: at 80 columns a row has room for a word.
+// does not use it yet. That is all it says then: at 80 columns a row has room for a word.
 func (State) Applied(value string, waits bool) dashygotui.Status {
 	if waits {
-		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "not applied: " + value}
+		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Restart"}
 	}
 	return dashygotui.Status{Text: value}
 }
 
 // OnOff is Applied for a switch.
 func (s State) OnOff(on, waits bool) dashygotui.Status {
-	st := s.Applied(strings.ToUpper(s.Word(on)), waits)
 	if on && !waits {
-		st.Tone = dashygotui.ToneGood
+		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "On"}
 	}
-	return st
+	return s.Applied("Off", waits)
 }
 
 // Word is "on" or "off", which is how a switch is saved.
@@ -279,9 +306,11 @@ func (State) Word(on bool) string { return map[bool]string{true: "on", false: "o
 
 // Verdict is how the health report, or one test of it, has ended.
 func (State) Verdict(word string) dashygotui.Status {
-	tones := map[string]dashygotui.Tone{"HEALTHY": dashygotui.ToneGood, "PASS": dashygotui.ToneGood, "DEGRADED": dashygotui.ToneWarn,
-		"WARN": dashygotui.ToneWarn, "CRITICAL": dashygotui.ToneDanger, "FAIL": dashygotui.ToneDanger}
-	return dashygotui.Status{Tone: tones[word], Text: word}
+	return map[string]dashygotui.Status{
+		"HEALTHY": {Tone: dashygotui.ToneGood, Text: "Healthy"}, "PASS": {Tone: dashygotui.ToneGood, Text: "Good"},
+		"DEGRADED": {Tone: dashygotui.ToneWarn, Text: "Small problem"}, "WARN": {Tone: dashygotui.ToneWarn, Text: "Small problem"},
+		"CRITICAL": {Tone: dashygotui.ToneDanger, Text: "Serious problem"}, "FAIL": {Tone: dashygotui.ToneDanger, Text: "Does not work"},
+	}[word]
 }
 
 // Named is message with the rows in it as the user sees them, where the library does
@@ -300,9 +329,9 @@ func (State) Busy(c *Ctx, rate float64) string {
 	case !c.Ready():
 		return ""
 	case rate > 1024:
-		return c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneGood, Text: "ACTIVE"})
+		return c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Busy"})
 	}
-	return c.StatusBadge(dashygotui.Status{Text: "IDLE"})
+	return c.StatusBadge(dashygotui.Status{Text: "Quiet"})
 }
 
 // Graph is the history of two rates, with up above the axis and down below it.

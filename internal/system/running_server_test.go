@@ -122,8 +122,8 @@ func TestSetTrashDays(t *testing.T) {
 		says    string
 		wantErr bool
 	}{
-		"told":                    {answers(http.StatusOK, `{"trash_ttl_days":365}`), "set to 365 days. The server uses it now.", false},
-		"stopped":                 {nil, "It applies when the server starts.", false},
+		"told":                    {answers(http.StatusOK, `{"trash_ttl_days":365}`), "set to 365 days. It is in use now.", false},
+		"stopped":                 {nil, "It is in use from the next start.", false},
 		"an older server":         {answers(http.StatusOK, `{"webapp_enabled":true}`), rows.Restart, false},
 		"it has the old password": {answers(http.StatusUnauthorized, `{}`), rows.Restart, false},
 		"it fails":                {answers(http.StatusInternalServerError, `{"error":"disk full"}`), "saved, but not in use yet: Enter tries again, or " + rows.Restart + ". Reason: disk full", true},
@@ -182,11 +182,11 @@ func TestSetWebappTellsTheRunningServer(t *testing.T) {
 		says    string
 		wantErr bool
 	}{
-		"it runs on its old address": {true, http.StatusOK, "Web app is OFF", false},
-		"it is stopped":              {false, 0, "Web app is OFF", false},
-		"it runs and cannot be told": {true, 0, "Restart the server so it uses it: " + rows.Restart, false},
-		"it has the old password":    {true, http.StatusUnauthorized, "Restart the server so it uses it: " + rows.Restart, false},
-		"it fails":                   {true, http.StatusInternalServerError, "the server was not told", true},
+		"it runs on its old address": {true, http.StatusOK, "Off: browsers find nothing", false},
+		"it is stopped":              {false, 0, "Off: browsers find nothing", false},
+		"it runs and cannot be told": {true, 0, "It is in use after a restart: " + rows.Restart, false},
+		"it has the old password":    {true, http.StatusUnauthorized, "It is in use after a restart: " + rows.Restart, false},
+		"it fails":                   {true, http.StatusInternalServerError, "saved, but not in use yet", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			saved := savedConfig(t)

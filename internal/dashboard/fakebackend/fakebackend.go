@@ -231,8 +231,8 @@ func (b *Backend) ResetAll(context.Context) (string, error) {
 // TranscodeChoices are an integrated GPU and the CPU.
 func (b *Backend) TranscodeChoices() []system.TranscodeChoice {
 	return []system.TranscodeChoice{
-		{ID: "amd-igpu", Name: "AMD iGPU", Detail: "AMD integrated GPU hardware encoding (VAAPI)"},
-		{ID: "cpu", Name: "CPU", Detail: "Universal software encoding (libx264)"},
+		{ID: "amd-igpu", Name: "AMD iGPU", Detail: "The built-in graphics of AMD (VAAPI)"},
+		{ID: "cpu", Name: "CPU", Detail: "The processor: works everywhere, but slower (libx264)"},
 	}
 }
 
@@ -242,10 +242,10 @@ func Typical() dashboard.Snapshot {
 	setup := system.Setup{
 		Password: system.Step{State: system.StepDone, Detail: "Set"},
 		Storage:  system.Step{State: system.StepDone, Detail: "~/CloudVault"},
-		Server:   system.Step{State: system.StepDone, Detail: "Running"},
+		Server:   system.Step{State: system.StepDone, Detail: "On"},
 		Boot:     system.Step{State: system.StepDone, Detail: "On"},
-		Network:  system.Step{State: system.StepDone, Detail: "Port 8080 open"},
-		Remote:   system.Step{State: system.StepOptional, Detail: "Off - optional"},
+		Network:  system.Step{State: system.StepDone, Detail: "Open"},
+		Remote:   system.Step{State: system.StepOptional, Detail: "Off"},
 	}
 	return dashboard.Snapshot{
 		Host: system.Host{
@@ -260,6 +260,7 @@ func Typical() dashboard.Snapshot {
 			Uptime: "01h 00m 00s", Listen: "0.0.0.0:8080", Port: "8080", OnNetwork: true,
 			Firewall:   system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}}},
 			LAN:        []string{"http://192.0.2.10:8080"},
+			Local:      "http://127.0.0.1:8080",
 			StorageDir: "/home/user/CloudVault",
 			NeedsSudo: map[string]bool{system.ActStart: true, system.ActStop: true, system.ActBoot: true,
 				system.ActFirewall: true, system.ActStopForExit: true},
@@ -277,7 +278,6 @@ func Typical() dashboard.Snapshot {
 		Setup: setup,
 		Tailscale: tailscale.Status{
 			Hostname: "cloudvault",
-			Mesh:     tailscale.Mesh{IP: "Disabled (tsnet)", MagicDNS: "Set up in Remote Access"},
 			Service: tailscale.ServiceStatus{
 				RatesReady: true, RxRate: 20_000, TxRate: 5_000,
 			},

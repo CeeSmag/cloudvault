@@ -34,6 +34,7 @@ type ServiceState struct {
 	OnNetwork bool   // it listens on more than this computer
 	Firewall  FirewallState
 	LAN       []string // local-network URLs of the web app
+	Local     string   // its URL on this computer
 
 	StorageDir     string // the resolved storage folder
 	StorageProblem string // why the storage folder cannot hold files ("" = fine)
@@ -92,6 +93,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		OnNetwork:      ListensOnNetwork(cfg.ListenAddr),
 		Firewall:       ReadFirewall(port),
 		LAN:            LANWebURLs(cfg.ListenAddr),
+		Local:          config.LocalWebURL(cfg.ListenAddr),
 		StorageDir:     storageDir,
 		StorageProblem: storageProblem(cfg.StorageDir),
 		Desktop:        hasGraphicalSession(),
@@ -101,7 +103,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		},
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
-		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "disk missing?"
+		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "no folder"
 		st.NeedsSudo[ActStart], st.NeedsSudo[ActRestart] = false, false // refused: no password for that
 	}
 	// After a new listen address was saved nothing answers there until the

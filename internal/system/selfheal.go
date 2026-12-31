@@ -2,7 +2,7 @@ package system
 
 // The service must never depend on where the project or a download lives.
 // It runs a fixed installed copy (InstalledBinaryPath); every dashboard
-// launch (and Start the Server) checks the installation and repairs it:
+// launch (and Start CloudVault) checks the installation and repairs it:
 //
 //   - the installed copy is updated when a newer build is launched;
 //   - a service unit whose ExecStart is not the installed copy (moved or
@@ -446,7 +446,7 @@ func repairAndResume(cfg config.Config, run func(...string) error, out io.Writer
 var launchPause = time.Sleep
 
 // errServiceNotStarted is what Start reports when the service never answered.
-var errServiceNotStarted = errors.New("the CloudVault service did not start; see `journalctl -u cloudvault -n 30`")
+var errServiceNotStarted = errors.New("your cloud did not start. " + rows.Diagnostics + " says why")
 
 // startTiming is how long startVerified waits for the service to answer
 // (a variable so tests do not wait).
@@ -462,7 +462,7 @@ func startVerified(cfg config.Config, scope ServiceScope, run func(...string) er
 		return err
 	}
 	if err := scope.systemctl(run, "start"); err != nil {
-		return fmt.Errorf("systemctl start failed: %w", err)
+		return fmt.Errorf("your cloud did not start: %w", err)
 	}
 	for i := range startTiming.tries {
 		if serviceOnline(cfg.ListenAddr) {

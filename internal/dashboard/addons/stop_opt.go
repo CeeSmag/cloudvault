@@ -9,12 +9,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [9] Stop Server.
+// [9] Stop CloudVault.
 var stopOpt = dashboard.Job{
-	ID: "stop", Label: "Stop Server",
+	ID: "stop", Label: "Stop CloudVault",
+	Help: "Switches your cloud off for everybody until you start it again. Your files stay as they are.",
 	Status: func(s dashboard.State) dashygotui.Status {
 		if s.Stopped() {
-			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "already stopped"}
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Stopped"}
 		}
 		return dashygotui.Status{}
 	},
@@ -25,13 +26,9 @@ var stopOpt = dashboard.Job{
 		return &modal.Confirm[dashboard.State]{
 			Title: "Stop CloudVault?",
 			Lines: []string{
-				"This stops the CloudVault service for everybody. Your files are untouched.",
+				"Your cloud stops for everybody. Your files stay as they are.",
 				"",
-				"- The web app stops working on every device.",
-				"- VaultDrive disconnects and uploads in progress fail.",
-				"- Remote access over Tailscale stops.",
-				"",
-				"The dashboard stays open, and start at boot stays as it is set. To start CloudVault again, use " + c.RowRef("start") + ".",
+				"Nobody can open them, at home or away, until you start it again with " + c.RowRef("start") + ". What is being uploaded now is cut off.",
 			},
 			Accept: "Stop",
 		}
@@ -45,7 +42,7 @@ var stopOpt = dashboard.Job{
 	Pending: "Stopping CloudVault...",
 	Work: func(ctx context.Context, s dashboard.State) (string, error) {
 		if s.Stopped() {
-			return "CloudVault is stopped already. Start it with {row:start}.", nil
+			return "Your cloud is off already. Start it with {row:start}.", nil
 		}
 		return s.Service.Stop(ctx)
 	},

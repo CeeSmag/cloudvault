@@ -90,17 +90,7 @@ func (s *Server) GetHealthSummary() HealthSummary {
 	}
 
 	// 2. Tailscale
-	var tsInfo tailscale.LiveInfo
-	if s.tailscale != nil {
-		tsInfo = s.tailscale.Status()
-	} else {
-		tsInfo = tailscale.LiveInfo{
-			IP:           "Disabled",
-			MagicDNS:     "Not enabled",
-			BackendState: tailscale.StateStopped,
-			PeersList:    []string{},
-		}
-	}
+	tsInfo := s.tailscale.Status()
 	summary.Tailscale.Enabled = cfg.TailscaleEnabled
 	summary.Tailscale.Connected = tsInfo.Connected
 	summary.Tailscale.Mode = "embedded"
@@ -400,14 +390,15 @@ func (s *Server) applyTailscaleRuntime(w http.ResponseWriter, r *http.Request, c
 	if s.tailscale == nil {
 		return true
 	}
-	if cfg.TailscaleEnabled || cfg.TailscaleAuthKey != "" {
-		if err := s.tailscale.Restart(s.routesHandler, cfg); err != nil {
-			ServerError(w, r, "Could not start Tailscale", err)
-			return false
-		}
+	if !cfg.TailscaleEnabled { // whatever key is saved
+		s.tailscale.CancelLogin(false, nil, nil) // its link would switch it on again
+		s.tailscale.Stop()
 		return true
 	}
-	s.tailscale.Stop()
+	if err := s.tailscale.Restart(s.routesHandler, cfg); err != nil {
+		ServerError(w, r, "Could not start Tailscale", err)
+		return false
+	}
 	return true
 }
 

@@ -44,8 +44,8 @@ Template for an entry:
 
 ## Warn on a narrow panel
 
-- **Needed:** "not applied" beside a value, also at 80 columns.
-- **Did instead:** a `Status` with the word before the value (`State.Applied`); `Warn` only where a row is wide.
+- **Needed:** "Restart" beside a value, also at 80 columns.
+- **Did instead:** a `Status` that says the word and leaves the value out (`State.Applied`).
 - **Shortest API that would have avoided it:** a `Warn` that stays when there is no room, and the value that goes.
 - **Would a second application use it?** Yes: a warning that is left out first is not one.
 

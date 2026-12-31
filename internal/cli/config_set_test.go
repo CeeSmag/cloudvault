@@ -128,7 +128,7 @@ func TestConfigKeysThatAreOffered(t *testing.T) {
 	}
 }
 
-// The command line refuses the address that [5] Local Network Access refuses.
+// The command line refuses the address that [5] At Home refuses.
 func TestConfigSetListenAddrIsChecked(t *testing.T) {
 	cfg := config.DefaultConfig()
 	saved := cfg.ListenAddr

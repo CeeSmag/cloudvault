@@ -26,15 +26,15 @@ import (
 
 // ErrServiceDown means nothing answers on the listen address: the service is
 // not running.
-var ErrServiceDown = errors.New("CloudVault service is not running; start it first: " + rows.Start)
+var ErrServiceDown = errors.New("your cloud is off. Start it first: " + rows.Start)
 
 // ErrStalePassword means the running service refused the dashboard's password:
 // it still runs with an older master password.
-var ErrStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it: " + rows.Restart)
+var ErrStalePassword = errors.New("your cloud still uses the old password. Restart it: " + rows.Restart)
 
 // ErrNeedsRestart means the running service is an older one, which reads this
 // setting only when it starts.
-var ErrNeedsRestart = errors.New("the running service reads this setting only when it starts")
+var ErrNeedsRestart = errors.New("your cloud reads this setting only when it starts")
 
 const (
 	tokenLifetime       = 5 * time.Minute
@@ -285,9 +285,9 @@ func classifyTransportErr(err error) error {
 	case errors.Is(err, syscall.ECONNREFUSED), errors.As(err, &opErr) && opErr.Op == "dial":
 		return ErrServiceDown
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("the CloudVault service did not answer in time")
+		return errors.New("your cloud did not answer in time")
 	default:
-		return fmt.Errorf("could not reach the CloudVault service: %w", err)
+		return fmt.Errorf("your cloud could not be reached: %w", err)
 	}
 }
 
@@ -457,9 +457,9 @@ func (c *Client) ResetAll(ctx context.Context, cfg config.Config) error {
 func FormatApplyStatus(err error) string {
 	switch {
 	case err == nil:
-		return "Applied."
+		return "It is in use now."
 	case errors.Is(err, ErrServiceDown):
-		return "Saved; it applies when the service starts."
+		return "It is in use from the next start."
 	}
-	return "Saved, but the running service was not updated: " + err.Error()
+	return "It is saved but not in use yet: " + err.Error()
 }

@@ -333,7 +333,7 @@ func NormalizeHardwareAccel(mode string) string {
 
 // DefaultListenAddr listens on every network interface, so other devices on
 // the local network can reach CloudVault (http://<this-pc-ip>:8080). Use
-// "127.0.0.1:8080" (dashboard [5] Local Network Access) to allow only this computer.
+// "127.0.0.1:8080" (dashboard [5] At Home) to allow only this computer.
 const DefaultListenAddr = "0.0.0.0:8080"
 
 // DefaultUploadWorkers returns a sensible default for parallel upload workers (4, or the CPU threads if fewer).

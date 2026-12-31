@@ -3,20 +3,22 @@ package addons
 import (
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CeeSmag/dashygotui"
+
 	"cloudvault/internal/dashboard"
 )
 
-// Detailed Debug Logging On / Off: verbose tracing in the server's log.
+// Detailed Log: verbose tracing in the server's log.
 var diagnosticsDebugSubopt = dashboard.Option{
-	Label: "Detailed Debug Logging On / Off",
-	Badge: func(c *dashboard.Ctx) string {
-		s := c.State().Snap
-		if s.Diag.Ready {
-			return c.OnOff(s.Diag.Debug)
+	Label: "Detailed Log",
+	Help:  "Writes much more into the log, for somebody who looks for a fault (debug). Switch it off again afterwards: it takes space and time.",
+	Status: func(s dashboard.State) dashygotui.Status {
+		if s.Snap.Diag.Ready {
+			return s.OnOff(s.Snap.Diag.Debug, false)
 		}
-		return c.OnOff(s.Settings.Debug)
+		return s.OnOff(s.Snap.Settings.Debug, false)
 	},
 	Run: func(c *dashboard.Ctx) tea.Cmd {
-		return c.RunTask("debug", "Switching debug logging...", c.State().Diag.ToggleDebug)
+		return c.RunTask("debug", "Switching the detailed log...", c.State().Diag.ToggleDebug)
 	},
 }

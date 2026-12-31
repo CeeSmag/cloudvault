@@ -98,13 +98,13 @@ func TestDiag_CenterReportJournalToggleAndExport(t *testing.T) {
 	// ToggleDebug on then off + ExportReport
 	SetVerboseDebug(false)
 	t.Cleanup(func() { SetVerboseDebug(false) })
-	if msg, err := center.ToggleDebug(context.Background()); err != nil || !strings.Contains(msg, "enabled") {
+	if msg, err := center.ToggleDebug(context.Background()); err != nil || !strings.Contains(msg, "is on") {
 		t.Fatalf("ToggleDebug on = (%q, %v)", msg, err)
 	}
-	if msg, err := center.ToggleDebug(context.Background()); err != nil || !strings.Contains(msg, "disabled") {
+	if msg, err := center.ToggleDebug(context.Background()); err != nil || !strings.Contains(msg, "is off") {
 		t.Fatalf("ToggleDebug off = (%q, %v)", msg, err)
 	}
-	if msg, err := center.ExportReport(context.Background()); err != nil || !strings.Contains(msg, "Diagnostic report saved to") {
+	if msg, err := center.ExportReport(context.Background()); err != nil || !strings.Contains(msg, "In your home folder: cloudvault-diagnostics-") {
 		t.Fatalf("ExportReport = (%q, %v)", msg, err)
 	}
 }

@@ -100,14 +100,14 @@ func UseStorageFolder(value string, update func(func(*config.Config)) error) (di
 	dir = config.ResolveStorageDir(value)
 	trash := filepath.Join(dir, ".trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {
-		return "", fmt.Errorf("could not create %s: %w", trash, err)
+		return "", fmt.Errorf("your files cannot be kept in %s (%w). Choose another folder", dir, err)
 	}
 	if err := update(func(c *config.Config) { c.StorageDir, c.TrashDir = dir, trash }); err != nil {
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	// The user has seen this folder: it is the right one from now on, whatever is in it.
 	if err := (storage.Served{Path: config.ServedFoldersPath()}).Remember(dir); err != nil {
-		return "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
+		return "", fmt.Errorf("the folder is saved, but your cloud may refuse it: %w", err)
 	}
 	return dir, nil
 }

@@ -8,21 +8,20 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Forget This Device.
+// Log Out.
 var tailscaleForgetSubopt = dashboard.Job{
-	ID: "tailscale.forget", Label: "Forget This Device (log in fresh)",
+	ID: "tailscale.forget", Label: "Log Out",
+	Help: "Forgets the login for remote access, and a saved key with it. Nobody gets in from outside until you log in again. Your files and settings stay.",
 	Ask: func(*dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
-			Title: "Forget This Device?",
+			Title: "Log Out?",
 			Lines: []string{
-				"This deletes the Tailscale identity this server logged in with, so it has to log in again and may appear under a new name in your tailnet.",
-				"",
-				"VaultDrive clients lose remote access until the new login is done.",
+				"Nobody gets in from outside until you log in again, and your cloud may then have another name and address. A saved key is removed too. Your files and the other settings stay.",
 			},
-			Accept: "Forget it",
+			Accept: "Log out",
 		}
 	},
-	Pending:    "Resetting the node...",
+	Pending:    "Logging out...",
 	Work:       func(ctx context.Context, s dashboard.State) (string, error) { return s.Tailscale.Forget(ctx) },
 	MustFinish: true, // half an identity logs in nowhere
 }

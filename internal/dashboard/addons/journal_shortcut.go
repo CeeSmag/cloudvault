@@ -10,11 +10,11 @@ import (
 
 // l: follow the service's journal in the terminal (journalctl -f).
 var journalShortcut = dashboard.Shortcut{
-	Key: "l", Label: "Journal", Prio: 30,
+	Key: "l", Label: "Log", Prio: 30,
 	Run: func(c *dashboard.Ctx) tea.Cmd {
-		c.Flash("Following the journal; press Ctrl+C to come back.")
+		c.Flash("Following the log. Ctrl+C brings you back.")
 		return c.Exec(c.State().Service.JournalCommand(), "journal", func(c *dashboard.Ctx, _ dashygotui.TaskResult) tea.Cmd {
-			c.Flash("Back from the journal.")
+			c.Flash("Back from the log.")
 			return nil
 		})
 	},

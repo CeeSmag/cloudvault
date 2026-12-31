@@ -10,7 +10,7 @@ import (
 	"cloudvault/internal/diag"
 )
 
-// openDiagnostics opens a row of the Diagnostics window with these things in it.
+// openDiagnostics opens a row of the window Health and Logs with these things in it.
 func openDiagnostics(t *testing.T, row string, change func(*diag.Snapshot)) (screen func(keys ...string) string) {
 	t.Helper()
 	b := fakebackend.New()
@@ -63,8 +63,8 @@ func TestNoErrorsAreClaimedBeforeTheProbe(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Diag = diag.Snapshot{} })
 	d := start(t, b)
 	d.Press("d")
-	d.RequireContains("Running diagnostics...")
-	d.RequireAbsent("All clear", "HEALTHY", "Errors: 0")
+	d.RequireContains("Testing...")
+	d.RequireAbsent("Nothing", "Healthy", "0 errors")
 	d.Press("3", "enter")
 	d.RequireContains("No errors or warnings are known.")
 }
@@ -72,7 +72,7 @@ func TestNoErrorsAreClaimedBeforeTheProbe(t *testing.T) {
 func TestHealthCheckAndStreams(t *testing.T) {
 	requireAll(t, openDiagnostics(t, "1", func(d *diag.Snapshot) {
 		d.Report.Checks = []diag.DoctorCheckItem{{Name: "Storage", Status: "PASS", Details: "writable"}, {Name: "Trash", Status: "WARN"}, {Name: "Video", Status: "FAIL", Error: "no ffmpeg"}}
-	})(), "Storage", "✓ PASS", "writable", "! WARN", "✗ FAIL", "no ffmpeg")
+	})(), "Storage", "✓ Good", "writable", "! Small problem", "✗ Does not work", "no ffmpeg")
 
 	requireAll(t, openDiagnostics(t, "4", func(d *diag.Snapshot) {
 		d.Report.ActiveStreams = []diag.ActiveStreamInfo{{ID: "a", Path: "/films/holiday.mkv", ClientIP: "192.0.2.7", Quality: "720p", Duration: "3m"}}
@@ -81,5 +81,5 @@ func TestHealthCheckAndStreams(t *testing.T) {
 
 // A journal that cannot be read is said, and not an empty window.
 func TestLiveLogsWithoutAJournal(t *testing.T) {
-	requireAll(t, openDiagnostics(t, "2", func(d *diag.Snapshot) { d.Journal = nil })(), "may not read the journal")
+	requireAll(t, openDiagnostics(t, "2", func(d *diag.Snapshot) { d.Journal = nil })(), "may not read the log")
 }

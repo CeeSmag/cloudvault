@@ -5,7 +5,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/modal"
 
 	"cloudvault/internal/dashboard"
@@ -15,22 +14,18 @@ import (
 // asks for a new master password: the server locks itself until it has one.
 var resetOpt = dashboard.Job{
 	ID: "reset", Label: "Reset All Settings",
-	Status: func(dashboard.State) dashygotui.Status {
-		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Caution"}
-	},
+	Help: "Forgets the password, the login for remote access and every setting, and starts over. Your files stay.",
 	Ask: func(c *dashboard.Ctx) dashboard.Modal {
 		return &modal.Typed[dashboard.State]{
-			Title: "Reset All Settings",
+			Title: "Reset All Settings?",
 			Lines: []string{
-				"This clears " + c.State().Snap.Settings.ConfigFile + " and starts over.",
+				"Lost: the master password, the login for remote access and every setting. Every device has to log in again.",
 				"",
-				"It deletes: the master password, the port, the storage folder setting, the upload and trash limits, every Tailscale setting and this server's Tailscale identity.",
+				"Kept: all your files and the trash, in " + c.State().Snap.Settings.StorageDir + ". If you chose that folder yourself, choose it again afterwards: until then your cloud looks empty.",
 				"",
-				"It does not touch your stored files, the trash, or the installed program and its service.",
-				"",
-				"The server locks itself until a new master password is set.",
+				"Nobody gets in until there is a new password. You are asked for it next.",
 			},
-			Word: "reset", Prompt: "Type reset and press Enter to confirm:",
+			Word: "reset", Prompt: "Type reset and press Enter:",
 		}
 	},
 	Pending:    "Resetting all settings...",

@@ -1,18 +1,20 @@
 package tailscale
 
 import (
-	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
+	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/rows"
 )
 
 // TestMain points HOME and the XDG folders at a temporary directory (the
@@ -39,7 +41,6 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	hostTailscale = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("tailscale blocked in tests") }
 	code := m.Run()
 	_ = os.RemoveAll(dir) // best effort: a leftover temp dir is harmless
 	os.Exit(code)
@@ -51,6 +52,7 @@ type fakeServer struct {
 	status int
 	body   string
 	posted []string
+	sent   localapi.TailscaleUpdate // the last one
 }
 
 func startFake(t *testing.T, tailscaleEnabled bool) (*fakeServer, config.Config) {
@@ -60,8 +62,9 @@ func startFake(t *testing.T, tailscaleEnabled bool) (*fakeServer, config.Config)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
-		if r.Method == http.MethodPost {
-			fs.posted = append(fs.posted, r.URL.Path)
+		if r.Method == http.MethodPost && fs.status == http.StatusOK {
+			fs.posted, fs.sent = append(fs.posted, r.URL.Path), localapi.TailscaleUpdate{}
+			_ = json.NewDecoder(r.Body).Decode(&fs.sent)
 			_, _ = w.Write([]byte(`{"hostname":"cloudvault-office"}`))
 			return
 		}
@@ -85,7 +88,7 @@ func TestReadFromTheServer(t *testing.T) {
 	if st.Err != "" || !st.LoggedIn || st.LoginMethod != "Auth key" {
 		t.Fatalf("status: %+v", st)
 	}
-	if !st.Mesh.Connected || st.Mesh.IP != "192.0.2.5" || !st.Mesh.ServeActive || st.Mesh.PeersCount != 1 {
+	if !st.Mesh.Connected || st.Service.IP != "192.0.2.5" || !st.Mesh.ServeActive || st.Mesh.PeersCount != 1 {
 		t.Fatalf("mesh: %+v", st.Mesh)
 	}
 }
@@ -96,15 +99,15 @@ func TestReadFallsBackWhenTheServerRefuses(t *testing.T) {
 	fs.status = http.StatusUnauthorized
 	fs.mu.Unlock()
 	st := Read(t.Context(), cfg)
-	if !st.StalePassword || st.LoggedIn || st.Mesh.Connected || st.Mesh.IP != "Daemon stopped" {
-		t.Fatalf("a refused request falls back to the saved settings: %+v", st)
+	if !st.StalePassword || st.LoggedIn || st.Mesh.Connected || st.Mesh.ServeURL != "" {
+		t.Fatalf("a refused request says nothing about the node: %+v", st)
 	}
 }
 
 func TestSetNameSendsItToTheServer(t *testing.T) {
 	fs, _ := startFake(t, true)
 	msg, err := (Remote{}).SetName(t.Context(), "Office")
-	if err != nil || !strings.Contains(msg, "cloudvault-office") || !strings.Contains(msg, "The node restarted") {
+	if err != nil || !strings.Contains(msg, "cloudvault-office") || !strings.Contains(msg, "in use now") {
 		t.Fatalf("SetName: %q %v", msg, err)
 	}
 	if got := config.LoadConfig().TailscaleHostname; got != "cloudvault-office" {
@@ -117,6 +120,81 @@ func TestSetNameSendsItToTheServer(t *testing.T) {
 	}
 }
 
+// While the node is off, or the server away, no address is said to lead to the cloud,
+// whatever is saved: neither that of the last time nor the computer's own.
+func TestNoAddressWhileRemoteAccessIsOff(t *testing.T) {
+	fs, cfg := startFake(t, false)
+	cfg.TailscaleAuthKey = "tskey-auth-example"
+	fs.mu.Lock()
+	fs.body = `{"enabled":false,"has_auth_key":true,"serve_url":"https://cloudvault.example.ts.net","peers_count":1,"backend_state":"Stopped"}`
+	fs.mu.Unlock()
+	if st := Read(t.Context(), cfg); !reflect.DeepEqual(st.Mesh, Mesh{}) || st.LoggedIn {
+		t.Errorf("off: %+v", st.Mesh)
+	}
+	cfg.TailscaleEnabled, cfg.ListenAddr = true, "127.0.0.1:1"
+	if st := Read(t.Context(), cfg); !reflect.DeepEqual(st.Mesh, Mesh{}) || st.Err == "" {
+		t.Errorf("away: %+v", st.Mesh)
+	}
+}
+
+// Logging out takes a saved key along, and a login with a new key does not.
+func TestWhatBecomesOfTheSavedKey(t *testing.T) {
+	const key, other = "tskey-auth-example", "tskey-auth-other"
+	fs, cfg := startFake(t, true)
+	cfg.TailscaleAuthKey = key
+	if err := config.SaveConfig(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	sent := func() (string, bool) {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		if fs.sent.AuthKey == nil {
+			t.Fatal("no key was sent, so the server keeps its own")
+		}
+		return *fs.sent.AuthKey, fs.sent.ResetNode
+	}
+	if _, err := (Remote{}).Forget(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, reset := sent(); got != "" || !reset {
+		t.Errorf("logged out: key %q, reset %v", got, reset)
+	}
+	if _, err := (Remote{}).ReplaceAuthKey(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if got, reset := sent(); got != other || !reset || config.LoadConfig().TailscaleAuthKey != other {
+		t.Errorf("another key: sent %q, reset %v, saved %q", got, reset, config.LoadConfig().TailscaleAuthKey)
+	}
+
+	fs.mu.Lock()
+	fs.status = http.StatusInternalServerError
+	fs.mu.Unlock()
+	if _, err := (Remote{}).Forget(t.Context()); err == nil || config.LoadConfig().TailscaleAuthKey != other {
+		t.Errorf("not logged out: %v, saved %q", err, config.LoadConfig().TailscaleAuthKey)
+	}
+	if err := config.Update(func(c *config.Config) { c.ListenAddr = "127.0.0.1:1" }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Remote{}).Forget(t.Context()); err != nil || config.LoadConfig().TailscaleAuthKey != "" {
+		t.Errorf("without a server: %v, saved %q", err, config.LoadConfig().TailscaleAuthKey)
+	}
+}
+
+// What a running server refused is saved, and no success.
+func TestASettingThatTheServerRefuses(t *testing.T) {
+	fs, _ := startFake(t, false)
+	fs.mu.Lock()
+	fs.status = http.StatusUnauthorized
+	fs.mu.Unlock()
+	msg, err := (Remote{}).Toggle(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "not in use yet") || !strings.Contains(err.Error(), rows.Restart) {
+		t.Fatalf("%q %v", msg, err)
+	}
+	if !config.LoadConfig().TailscaleEnabled {
+		t.Fatal("it is not saved")
+	}
+}
+
 func TestActionsWhileTheServiceIsDown(t *testing.T) {
 	cfg := *config.DefaultConfig()
 	cfg.ListenAddr = "127.0.0.1:1"
@@ -124,7 +202,7 @@ func TestActionsWhileTheServiceIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, err := (Remote{}).ToggleHTTPS(t.Context())
-	if err != nil || !strings.Contains(msg, "applies when the service starts") {
+	if err != nil || !strings.Contains(msg, "from the next start") {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if config.LoadConfig().TailscaleHTTPS == cfg.TailscaleHTTPS {
@@ -136,10 +214,10 @@ func TestActionsWhileTheServiceIsDown(t *testing.T) {
 	if _, err := (Remote{}).SetAuthKey(t.Context(), ""); err == nil {
 		t.Fatal("an empty key is refused")
 	}
-	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "tskey-auth-example"); !strings.Contains(msg, "Auth key saved") || !config.LoadConfig().TailscaleEnabled {
+	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "tskey-auth-example"); !strings.Contains(msg, "The key is saved") || !config.LoadConfig().TailscaleEnabled {
 		t.Fatalf("key: %q", msg)
 	}
-	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "clear"); !strings.Contains(msg, "cleared") || config.LoadConfig().TailscaleAuthKey != "" {
+	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "clear"); !strings.Contains(msg, "is removed") || config.LoadConfig().TailscaleAuthKey != "" {
 		t.Fatalf("clear: %q", msg)
 	}
 	if _, err := (Remote{}).SetName(t.Context(), "!!!"); err == nil {

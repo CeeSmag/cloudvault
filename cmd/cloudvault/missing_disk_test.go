@@ -129,7 +129,7 @@ func TestMissingDisk_ServerDoesNotStart(t *testing.T) {
 				t.Fatalf("exit code %d, want 1", code)
 			}
 			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-			for _, want := range []string{"files is not there", "Connect its disk", "choose a folder (Choose Storage Folder in the dashboard)", "not lost", cfg.StorageDir} {
+			for _, want := range []string{"files is not there", "Connect its disk", "choose a folder (Files Folder in the dashboard)", "not lost", cfg.StorageDir} {
 				if !strings.Contains(lines[len(lines)-1], want) {
 					t.Errorf("the last line of the log does not say %q:\n%s", want, out.String())
 				}
@@ -309,7 +309,7 @@ func TestMissingDisk_AnotherCloudInItsPlaceIsRefused(t *testing.T) {
 		t.Errorf("the server started on another cloud in the place of the missing disk")
 	}
 	if err := system.CheckStorageFolder(*cfg); err == nil {
-		t.Errorf("status, doctor and Start the Server say that nothing is wrong")
+		t.Errorf("status, doctor and Start CloudVault say that nothing is wrong")
 	}
 }
 

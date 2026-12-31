@@ -343,6 +343,10 @@ func TestTailscaleCommand(t *testing.T) {
 		t.Fatalf("tailscale disable failed: code=%d", code)
 	}
 	out.Reset()
+	fc.tailscale.Enabled, fc.tailscale.Connected = false, false // and the server remembers its address
+	if code := cli.Run(context.Background(), []string{"tailscale", "url"}, d); code != cli.ExitError || out.String() != "" {
+		t.Fatalf("tailscale url of a node that is off = %d %q", code, out.String())
+	}
 	if code := cli.Run(context.Background(), []string{"tailscale", "https", "on"}, d); code != cli.ExitOK || !cfg.TailscaleHTTPS {
 		t.Fatalf("tailscale https on failed: code=%d", code)
 	}

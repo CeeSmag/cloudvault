@@ -8,19 +8,20 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [7] Open Web App.
+// [7] Open in the Browser.
 var openwebOpt = dashboard.Option{
-	Label: "Open Web App",
+	Label: "Open in the Browser",
+	Help:  "Shows your files in the web browser of this computer (the web app). You log in with the master password.",
 	Status: func(s dashboard.State) dashygotui.Status {
 		switch {
 		case !s.Snap.Settings.Webapp:
-			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "disabled"}
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Browsers are off"}
 		case !s.Snap.Service.Online:
-			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "server stopped"}
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Stopped"}
 		}
 		return dashygotui.Status{}
 	},
 	Run: func(c *dashboard.Ctx) tea.Cmd {
-		return c.RunTask("open_web", "Opening the web app...", c.State().Service.OpenWeb)
+		return c.RunTask("open_web", "Opening the browser...", c.State().Service.OpenWeb)
 	},
 }

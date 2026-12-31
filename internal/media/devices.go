@@ -45,7 +45,7 @@ func CPUDevice() Device {
 		Vendor:     "CPU",
 		Kind:       "CPU",
 		Encoder:    "cpu",
-		Detail:     "Universal software encoding (libx264)",
+		Detail:     "The processor: works everywhere, but slower (libx264)",
 		IsDiscrete: false,
 	}
 }
@@ -156,7 +156,7 @@ func detectDevices(
 			Vendor:     "Nvidia",
 			Kind:       "dGPU",
 			Encoder:    "nvenc",
-			Detail:     "NVIDIA discrete GPU hardware encoding (NVENC)",
+			Detail:     "The graphics card of NVIDIA (NVENC)",
 			IsDiscrete: true,
 		}}, dgpus...)
 	}
@@ -182,9 +182,9 @@ func probeDRMRenderNode(
 		return Device{}, false
 	}
 
-	kind, kindLong := "iGPU", "integrated GPU"
+	kind, kindLong := "iGPU", "built-in graphics"
 	if isDiscrete {
-		kind, kindLong = "dGPU", "discrete GPU"
+		kind, kindLong = "dGPU", "graphics card"
 	}
 	id := strings.ToLower(vendor) + "-" + strings.ToLower(kind)
 	dispName := vendor + " " + kind
@@ -197,7 +197,7 @@ func probeDRMRenderNode(
 			Kind:       kind,
 			Encoder:    enc,
 			RenderNode: renderNode,
-			Detail:     fmt.Sprintf("%s %s hardware encoding (%s)", label, kindLong, strings.ToUpper(enc)),
+			Detail:     fmt.Sprintf("The %s of %s (%s)", kindLong, label, strings.ToUpper(enc)),
 			IsDiscrete: isDiscrete,
 		}
 	}

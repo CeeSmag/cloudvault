@@ -259,7 +259,7 @@ func SetBootEnabled(scope ServiceScope, enabled bool) (string, error) {
 	if err := line.withRights(func(run func(...string) error) error { return scope.systemctl(run, verb) }); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("CloudVault system service boot %sd.", verb), nil
+	return fmt.Sprintf("The start with this computer is %sd.", verb), nil
 }
 
 // setUserBoot is setBoot for the service of the user's own account.
@@ -271,7 +271,7 @@ func setUserBoot(on bool) (string, error) {
 	if on {
 		_ = enableUserLinger() // best effort for boot-time user services
 	}
-	return fmt.Sprintf("CloudVault user service boot %sd.", verb), nil
+	return fmt.Sprintf("The start with this computer is %sd.", verb), nil
 }
 
 func bootVerb(on bool) string {

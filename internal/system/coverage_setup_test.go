@@ -62,7 +62,7 @@ func TestSetup_ReadSetupAndShortPath(t *testing.T) {
 
 	// Remote login pending, not connected, HTTPS inactive
 	rPending := ReadSetup(config.Config{TailscaleEnabled: true}, ServiceState{Online: true}, RemoteStatus{LoginPending: true})
-	if !rPending.Remote.IsTodo() || !strings.Contains(rPending.Remote.Detail, "Approve") {
+	if !rPending.Remote.IsTodo() || !strings.Contains(rPending.Remote.Detail, "Log in") {
 		t.Fatalf("rPending = %+v", rPending.Remote)
 	}
 	rNeedLogin := ReadSetup(config.Config{TailscaleEnabled: true}, ServiceState{Online: true}, RemoteStatus{})
@@ -79,7 +79,7 @@ func TestSetup_ReadSetupAndShortPath(t *testing.T) {
 		t.Fatal("empty ShortPath")
 	}
 	longPath := filepath.Join(home, "very", "deep", "nested", "folder", "VaultStorage")
-	if got := ShortPath(longPath, 10); got != ".../VaultStorage" {
+	if got := ShortPath(longPath, 10); got != "VaultStorage" {
 		t.Fatalf("ShortPath long = %q", got)
 	}
 	if capitalize("") != "" || capitalize("abc") != "Abc" {

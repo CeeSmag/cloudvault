@@ -39,7 +39,6 @@ var loadConfig = func() config.Config { return *config.LoadConfig() }
 // localapi.ErrServiceDown means they are only in the config file and apply
 // when the service starts.
 func (r Remote) sendSettings(ctx context.Context, cfg config.Config, resetNode bool) (string, error) {
-	defer Invalidate()
 	authKey := cfg.TailscaleAuthKey
 	enabled := cfg.TailscaleEnabled
 	hostname := cfg.TailscaleHostname
@@ -64,15 +63,18 @@ func (r Remote) updateAndSync(ctx context.Context, mut func(*config.Config), res
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	_, err := r.sendSettings(ctx, loadConfig(), resetNode)
+	if err != nil && !errors.Is(err, localapi.ErrServiceDown) {
+		return "", errors.New(localapi.FormatApplyStatus(err))
+	}
 	return what + " " + localapi.FormatApplyStatus(err), nil
 }
 
 // Toggle turns CloudVault's Tailscale node on or off.
 func (r Remote) Toggle(ctx context.Context) (string, error) {
 	next := !loadConfig().TailscaleEnabled
-	what := "Tailscale disabled."
+	what := "Remote access is switched off."
 	if next {
-		what = "Tailscale enabled."
+		what = "Remote access is switched on."
 	}
 	return r.updateAndSync(ctx, func(c *config.Config) { c.TailscaleEnabled = next }, false, what)
 }
@@ -81,9 +83,9 @@ func (r Remote) Toggle(ctx context.Context) (string, error) {
 // HTTP on port 80.
 func (r Remote) ToggleHTTPS(ctx context.Context) (string, error) {
 	next := !loadConfig().TailscaleHTTPS
-	what := "HTTP mode (port 80) enabled."
+	what := "The address begins with http, and browsers will warn."
 	if next {
-		what = "HTTPS with automatic certificates enabled."
+		what = "The address begins with https."
 	}
 	return r.updateAndSync(ctx, func(c *config.Config) { c.TailscaleHTTPS = next }, false, what)
 }
@@ -110,27 +112,30 @@ func (r Remote) OpenLoginLink(ctx context.Context) (string, error) {
 	st := ReadWith(ctx, loadConfig(), r.client())
 	u := st.Service.AuthURL
 	if u == "" {
-		return "", errors.New("there is no login link yet; wait for it or press r for a new one")
+		return "", errors.New("there is no login link yet. Wait for it, or press r for a new one")
 	}
 	if !strings.HasPrefix(u, "https://") || strings.ContainsAny(u, " \t\r\n\x00") {
 		return "", errors.New("refusing to open unexpected login URL")
 	}
 	if r.OpenURL == nil {
-		return "", errors.New("could not open a browser; open the link on any device")
+		return "", errors.New("no browser opened. Open the link on any device")
 	}
 	if err := r.OpenURL(u); err != nil {
-		return "", fmt.Errorf("could not open a browser (%w); open the link on any device", err)
+		return "", fmt.Errorf("no browser opened (%w). Open the link on any device", err)
 	}
 	// Best effort: only the recorded login method depends on it.
 	_ = r.client().TailscaleLogin(ctx, 5*time.Second, loadConfig(), localapi.TailscaleLoginRequest{OpenedLink: true})
 	return "Opened the login link in the browser.", nil
 }
 
-// Forget deletes the node's identity, so it logs in fresh.
+// Forget deletes the node's identity, and a saved key, which would log in again by itself.
 func (r Remote) Forget(ctx context.Context) (string, error) {
-	_, err := r.sendSettings(ctx, loadConfig(), true)
+	cfg := loadConfig()
+	cfg.TailscaleAuthKey = ""
+	_, err := r.sendSettings(ctx, cfg, true) // the server saves them
 	if errors.Is(err, localapi.ErrServiceDown) {
-		if rerr := os.RemoveAll(DefaultStateDir()); rerr != nil {
+		rerr := errors.Join(config.Update(func(c *config.Config) { c.TailscaleAuthKey = "" }), os.RemoveAll(DefaultStateDir()))
+		if rerr != nil {
 			return "", fmt.Errorf("deleting the Tailscale identity: %w", rerr)
 		}
 		err = nil
@@ -138,7 +143,7 @@ func (r Remote) Forget(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "This device was forgotten. Log in again: " + rows.Login + ".", nil
+	return "Logged out. To log in again: " + rows.Login + ".", nil
 }
 
 // setKey saves an auth key ("clear" removes it); replace also deletes the
@@ -149,12 +154,12 @@ func (r Remote) setKey(ctx context.Context, value string, replace bool) (string,
 		return "", errors.New("paste a key, or type clear to remove the saved one")
 	}
 	if strings.EqualFold(value, "clear") {
-		return r.updateAndSync(ctx, func(c *config.Config) { c.TailscaleAuthKey = "" }, false, "Auth key cleared.")
+		return r.updateAndSync(ctx, func(c *config.Config) { c.TailscaleAuthKey = "" }, false, "The key is removed.")
 	}
 	return r.updateAndSync(ctx, func(c *config.Config) {
 		c.TailscaleAuthKey = value
 		c.TailscaleEnabled = true
-	}, replace, "Auth key saved; embedded Tailscale enabled.")
+	}, replace, "The key is saved, and remote access is on.")
 }
 
 // SetAuthKey saves an auth key that logs the node in without a browser.
@@ -180,11 +185,11 @@ func (r Remote) SetName(ctx context.Context, value string) (string, error) {
 	if saved != "" {
 		full = saved
 	}
-	msg := "Hostname set to " + full + ". "
+	msg := "Your cloud is called " + full + " in Tailscale. "
 	if serr == nil {
-		msg += "The node restarted with it."
+		msg += "It is in use now."
 	} else {
-		msg += "It applies when the node restarts."
+		msg += "It is in use from the next start."
 	}
-	return msg + ` If the name is taken in your tailnet, Tailscale adds "-1".`, nil
+	return msg + ` If the name is taken there, Tailscale adds "-1".`, nil
 }

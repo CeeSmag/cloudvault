@@ -266,7 +266,7 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 		if err := run("systemctl", "disable", "cloudvault"); err != nil {
 			return "", fmt.Errorf("could not disable the startup service: %w", err)
 		}
-		return "Startup service OFF: CloudVault will not start at boot.", nil
+		return "Off: somebody has to start your cloud by hand after a reboot.", nil
 	}
 	if _, err := os.Stat(serviceUnitPath); err != nil {
 		if err := installUnit(cfg, run, io.Discard); err != nil {
@@ -276,7 +276,7 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 	if err := run("systemctl", "enable", "cloudvault"); err != nil {
 		return "", fmt.Errorf("could not enable the startup service: %w", err)
 	}
-	return "Startup service ON: CloudVault starts at boot.", nil
+	return "On: your cloud starts by itself when this computer does.", nil
 }
 
 // Restarting the server without sudo. The service runs as the same user as
@@ -316,7 +316,7 @@ func restartServer(cfg config.Config, scope ServiceScope) error {
 	case ran && !serviceOnline(cfg.ListenAddr):
 		return fmt.Errorf("%w (%w)", errNotBack, err)
 	}
-	return fmt.Errorf("restart failed: %w", err)
+	return fmt.Errorf("your cloud did not restart: %w", err)
 }
 
 // startProblem says why a server would refuse to start with the saved settings,
@@ -326,10 +326,10 @@ func startProblem(cfg config.Config) error {
 		return err
 	}
 	if cfg.MasterPassword == "" {
-		return errors.New("there is no master password; set one first: " + rows.Password)
+		return errors.New("there is no master password. Set one first: " + rows.Password)
 	}
 	if what := storageProblem(cfg.StorageDir); what == "not a folder" || what == "cannot be read" {
-		return fmt.Errorf("the storage folder is no use (%s); choose another one (%s): %s", what, rows.Folder, cfg.StorageDir)
+		return fmt.Errorf("the folder for your files is no use (%s). Choose another one (%s): %s", what, rows.Folder, cfg.StorageDir)
 	}
 	st, err := openStorage(cfg) // as the server will
 	if err != nil {

@@ -360,7 +360,7 @@ func ToForPort(to, port string) bool {
 	return ports == "Anywhere" || PortListIncludes(ports, port)
 }
 
-var ErrNoLAN = errors.New("no local network found on this PC (Wi-Fi or Ethernet)")
+var ErrNoLAN = errors.New("this computer is in no home network (WiFi or cable)")
 
 func validPortNumber(port string) bool {
 	p, err := strconv.Atoi(port)
@@ -385,13 +385,13 @@ func FirewallAllowPort(port string) (allowed []string, err error) {
 			continue
 		}
 		if _, err := runPrivilegedOutput(UFWBinary, "allow", "from", s, "to", "any", "port", port, "proto", "tcp", "comment", FirewallRuleComment); err != nil {
-			return nil, fmt.Errorf("ufw allow from %s failed: %w", s, err)
+			return nil, fmt.Errorf("the firewall did not open for %s: %w", s, err)
 		}
 		allowed = append(allowed, s)
 	}
 	invalidateFirewallCache()
 	if len(allowed) == 0 {
-		return nil, fmt.Errorf("a rule of ufw that CloudVault did not make shuts port %s; remove that first with sudo ufw", port)
+		return nil, fmt.Errorf("a rule that CloudVault did not make shuts port %s. Remove that first with sudo ufw", port)
 	}
 	return allowed, nil
 }
@@ -404,7 +404,7 @@ func FirewallBlockPort(port string) ([]string, error) {
 	}
 	out, err := runPrivilegedOutput(UFWBinary, "status", "numbered")
 	if err != nil {
-		return nil, fmt.Errorf("ufw status failed: %w", err)
+		return nil, fmt.Errorf("the firewall did not say what is open: %w", err)
 	}
 	var match []UFWNumbered
 	var others []string
@@ -424,7 +424,7 @@ func FirewallBlockPort(port string) ([]string, error) {
 	for _, r := range match {
 		if _, err := runPrivilegedOutput(UFWBinary, "--force", "delete", strconv.Itoa(r.Num)); err != nil {
 			invalidateFirewallCache()
-			return removed, fmt.Errorf("ufw delete %d failed: %w", r.Num, err)
+			return removed, fmt.Errorf("the firewall did not close: %w", err)
 		}
 		removed = append(removed, r.Line)
 	}

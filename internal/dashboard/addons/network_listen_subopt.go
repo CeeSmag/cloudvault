@@ -3,23 +3,39 @@ package addons
 import (
 	"context"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/stdaddons"
 
 	"cloudvault/internal/dashboard"
 )
 
 // Who Can Connect: the listen address.
-var networkListenSubopt = stdaddons.Text[dashboard.State]{
-	ID: "network.listen", Label: "Who Can Connect (listen address)",
-	Help: "0.0.0.0:8080 = reachable from your local network (the default); 127.0.0.1:8080 = only from this computer. The server uses a new address after a restart.",
-	Warn: func(s dashboard.State) string {
-		if s.Snap.Service.Pending.Listen {
-			return "not applied"
+var networkListenSubopt = stdaddons.Pick[dashboard.State]{
+	ID: "network.listen", Label: "Who Can Connect",
+	Help: "Everybody in your home network who has the password, or nobody but this computer. Away from home it makes no difference.",
+	Rows: func(c *dashboard.Ctx) []modal.Item {
+		port := ":" + c.State().Snap.Service.Port
+		return []modal.Item{
+			{Label: "Home network (recommended)", Value: "0.0.0.0" + port, Detail: "Phones and computers at home, with the password"},
+			{Label: "This PC only", Value: "127.0.0.1" + port, Detail: "Nobody else in your home network"},
 		}
-		return ""
+	},
+	Own: modal.Item{Label: "Another address or port...", Detail: "For experts: 0.0.0.0:8090, if another program has port 8080"},
+	Status: func(s dashboard.State) dashygotui.Status {
+		who := "This PC only"
+		if s.Snap.Service.OnNetwork {
+			who = "Home network"
+		}
+		return s.Applied(who, s.Snap.Service.Pending.Listen)
 	},
 	Get: func(s dashboard.State) string { return s.Snap.Service.Listen },
 	Save: func(ctx context.Context, s dashboard.State, address string) (string, error) {
 		return s.Service.SetListen(ctx, address)
+	},
+	OnChange: func(c *dashboard.Ctx, address string) tea.Cmd {
+		return c.State().RestartNow(c, address != c.State().Snap.Service.Listen)
 	},
 }

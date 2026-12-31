@@ -49,12 +49,13 @@ func TestDashboard_ConfigPollHeaderAndRights(t *testing.T) {
 			return Snapshot{
 				Host:    system.Host{Hostname: "cloudvault-host", OSName: "Linux", Cores: 4, Load1: 0.42},
 				Service: system.ServiceState{NeedsSudo: map[string]bool{"tag.x": true}},
+				Setup:   system.Setup{Server: system.Step{State: system.StepTodo, Detail: "Off"}},
 			}, nil
 		},
 	}
 	d := dashtest.New(t, Config(nil, depsCached, makeMap()), 120, 40)
 	d.Tick()
-	d.RequireContains("CloudVault v2026.11.26.1")
+	d.RequireContains("CloudVault", "[✗ Stopped]", "cloudvault-host", "v2026.11.26.1")
 	d.Press("x")
 	if ran != 1 || len(d.Execs()) != 0 {
 		t.Fatalf("cached sudo ran=%d execs=%v", ran, d.Execs())
@@ -69,7 +70,7 @@ func TestDashboard_ConfigPollHeaderAndRights(t *testing.T) {
 	depsUncached.Service = stubService{sudoReady: false, sudoCmd: exec.Command("sudo", "-v")}
 	d2 := dashtest.New(t, Config(nil, depsUncached, makeMap()), 120, 40)
 	d2.Tick()
-	d2.RequireContains("CloudVault vdev")
+	d2.RequireContains("vdev")
 	d2.Press("x")
 	if len(d2.Execs()) != 1 {
 		t.Fatalf("uncached sudo execs=%v, want 1", d2.Execs())
@@ -87,5 +88,5 @@ func TestDashboard_ConfigPollHeaderAndRights(t *testing.T) {
 	if ran != 2 {
 		t.Fatalf("denied sudo should not run action, ran=%d", ran)
 	}
-	d3.RequireContains("sudo")
+	d3.RequireContains("Nothing was changed", "password of this computer was not given")
 }

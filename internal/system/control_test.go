@@ -111,7 +111,7 @@ func TestRestartFallsBackToSudo(t *testing.T) {
 
 func TestServiceActionsWhileStopped(t *testing.T) {
 	savedConfig(t)
-	if _, err := (Service{}).OpenWeb(t.Context()); err == nil || !strings.Contains(err.Error(), "start it first: "+rows.Start) {
+	if _, err := (Service{}).OpenWeb(t.Context()); err == nil || !strings.Contains(err.Error(), "Start it first: "+rows.Start) {
 		t.Fatalf("open web: %v", err)
 	}
 	if _, err := (tailscale.Remote{}).Login(t.Context()); err == nil {
@@ -126,7 +126,7 @@ func TestSetListen(t *testing.T) {
 			t.Errorf("%q must be refused", bad)
 		}
 	}
-	if msg, err := (Service{}).SetListen(t.Context(), "127.0.0.1:18082"); err != nil || !strings.Contains(msg, "port changed") {
+	if msg, err := (Service{}).SetListen(t.Context(), "127.0.0.1:18082"); err != nil || !strings.Contains(msg, rows.Firewall) {
 		t.Fatalf("a port change mentions the firewall: %q %v", msg, err)
 	}
 	if got := config.LoadConfig().ListenAddr; got != "127.0.0.1:18082" {
@@ -151,7 +151,7 @@ func TestSettingsSaveAndRefuse(t *testing.T) {
 	if msg, err := s.SetPassword(t.Context(), "8 letter"); err != nil || msg == "" {
 		t.Fatalf("password: %q %v", msg, err)
 	}
-	if msg, err := s.SetTranscode(t.Context(), "nvenc"); err != nil || !strings.Contains(msg, "applies when the server starts") {
+	if msg, err := s.SetTranscode(t.Context(), "nvenc"); err != nil || !strings.Contains(msg, "from the next start") {
 		t.Fatalf("transcode: %q %v", msg, err)
 	}
 	got := config.LoadConfig()
@@ -166,14 +166,14 @@ func TestSettingsJunkFilter(t *testing.T) {
 	if !config.LoadConfig().IgnoreOSJunk {
 		t.Fatal("the junk file filter must be ON by default")
 	}
-	if msg, err := s.SetJunk(t.Context(), "on"); err != nil || !strings.Contains(msg, "already ON") {
+	if msg, err := s.SetJunk(t.Context(), "on"); err != nil || !strings.Contains(msg, "on already") {
 		t.Fatalf("choosing the current value changes nothing: %q %v", msg, err)
 	}
 	msg, err := s.SetJunk(t.Context(), "off")
-	if err != nil || !strings.Contains(msg, "OFF") || config.LoadConfig().IgnoreOSJunk {
+	if err != nil || !strings.Contains(msg, "Off") || config.LoadConfig().IgnoreOSJunk {
 		t.Fatalf("off: %q %v", msg, err)
 	}
-	if !strings.Contains(msg, "applies when the server starts") {
+	if !strings.Contains(msg, "from the next start") {
 		t.Fatalf("a stopped server is not restarted: %q", msg)
 	}
 	if _, err := s.SetJunk(t.Context(), "maybe"); err == nil || config.LoadConfig().IgnoreOSJunk {
@@ -184,7 +184,7 @@ func TestSettingsJunkFilter(t *testing.T) {
 func TestSettingsWebappWhileStopped(t *testing.T) {
 	savedConfig(t)
 	msg, err := (Settings{}).SetWebapp(t.Context(), "off")
-	if err != nil || !strings.Contains(msg, "OFF") || config.LoadConfig().WebappEnabled {
+	if err != nil || !strings.Contains(msg, "Off") || config.LoadConfig().WebappEnabled {
 		t.Fatalf("off: %q %v", msg, err)
 	}
 }
@@ -196,7 +196,7 @@ func TestApplyByRestart(t *testing.T) {
 	installFakeSystem(t)
 	fakeService(t, 4242, false, true, nil)
 	serviceOnline = func(string) bool { return true }
-	if msg, err := applyByRestart(cfg, "Saved."); err != nil || !strings.Contains(msg, "The server restarted and uses it now") {
+	if msg, err := applyByRestart(cfg, "Saved."); err != nil || !strings.Contains(msg, "has restarted and uses it") {
 		t.Fatalf("success: %q %v", msg, err)
 	}
 
@@ -304,7 +304,7 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 			}
 			save(t, func(c *config.Config) { c.TrashDir = filepath.Join(media, "disk", "trash") })
 		}, "", "failed to create trash dir"},
-		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "in use by another program"},
+		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "another program has port"},
 		"its own port":            {listen(other.Addr().String()), other.Addr().String(), ""},
 		"a port nobody speaks of": {listen(other.Addr().String()), "", ""},
 		"no address of this PC":   {listen("192.0.2.1:9"), "192.0.2.1:9", "not an address of this computer"},
@@ -364,10 +364,10 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if got := config.LoadConfig(); got.StorageLimitMB != 0 || got.DiskReserveMB != config.DefaultDiskReserveMB {
 		t.Fatalf("refused values were saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
 	}
-	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "unchanged") {
-		t.Fatalf("Max Storage is the saved value: %q %v", msg, err)
+	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "Nothing has changed") {
+		t.Fatalf("no limit is the saved value: %q %v", msg, err)
 	}
-	if msg, err := s.SetDiskReserve(t.Context(), "1GB"); err != nil || !strings.Contains(msg, "unchanged") {
+	if msg, err := s.SetDiskReserve(t.Context(), "1GB"); err != nil || !strings.Contains(msg, "Nothing has changed") {
 		t.Fatalf("1 GB is the saved reserve: %q %v", msg, err)
 	}
 
@@ -399,8 +399,8 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "0"); w != "" {
 		t.Fatalf("no limit is below nothing: %q", w)
 	}
-	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "Max Storage") {
-		t.Fatalf("Max Storage: %q %v", msg, err)
+	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "No limit") {
+		t.Fatalf("no limit: %q %v", msg, err)
 	}
 }
 

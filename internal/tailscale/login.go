@@ -51,8 +51,8 @@ func (m *Manager) MarkLoginLinkOpened() {
 }
 
 // CancelLogin stops any in-flight interactive login. When restore is true and
-// a login was active while the node is not Running, it restarts the node with
-// the saved config returned by getCfg.
+// a login was active while the node is not Running, the node is again as the saved
+// config returned by getCfg has it.
 func (m *Manager) CancelLogin(restore bool, handler http.Handler, getCfg func() *config.Config) {
 	if m == nil {
 		return
@@ -72,8 +72,13 @@ func (m *Manager) CancelLogin(restore bool, handler http.Handler, getCfg func() 
 	if st := m.Status(); st.BackendState == StateRunning {
 		return
 	}
-	if handler != nil && getCfg != nil {
-		_ = m.Restart(handler, getCfg()) // best effort restore of previous node config
+	if handler == nil || getCfg == nil {
+		return
+	}
+	if cfg := getCfg(); cfg.TailscaleEnabled {
+		_ = m.Restart(handler, cfg) // best effort
+	} else {
+		m.Stop()
 	}
 }
 
@@ -130,7 +135,7 @@ func (m *Manager) endLogin(gen int, err error) (stop bool) {
 	case err == nil, errors.Is(err, context.Canceled):
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
-		m.login.err = "the login was not completed within 15 minutes; start it again"
+		m.login.err = "nobody approved the login within 15 minutes; start it again"
 	default:
 		m.login.err = err.Error()
 	}

@@ -181,7 +181,7 @@ func TestASettingWaitsForTheActionUnderWay(t *testing.T) {
 		online.Store(true)
 		done()
 		<-ended
-		if got := ran.take(); err != nil || !strings.Contains(msg, "uses it now") || !slices.Equal(got, []string{"systemctl restart cloudvault"}) {
+		if got := ran.take(); err != nil || !strings.Contains(msg, "has restarted and uses it") || !slices.Equal(got, []string{"systemctl restart cloudvault"}) {
 			t.Fatalf("%q %v, commands %q", msg, err, got)
 		}
 	})
@@ -195,7 +195,7 @@ func TestWaitingEnds(t *testing.T) {
 		if _, err := (Service{Wait: true}).Stop(t.Context()); !errors.Is(err, errBusy) {
 			t.Fatalf("an action that never ends: %v", err)
 		}
-		if _, err := applyByRestart(loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved, but the server did not restart") {
+		if _, err := applyByRestart(loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved but not in use yet") {
 			t.Fatalf("a setting whose restart never gets its turn: %v", err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -298,7 +298,7 @@ func TestAPasswordPromptHoldsNoLock(t *testing.T) {
 	close(answer)
 	<-done
 	if errors.Is(err, errBusy) {
-		t.Errorf("`cloudvault service boot on` waits at its password prompt, and Stop Server says: %v", err)
+		t.Errorf("`cloudvault service boot on` waits at its password prompt, and Stop CloudVault says: %v", err)
 	}
 	if got := ran.take(); !slices.Contains(got, "systemctl enable cloudvault") {
 		t.Errorf("commands %q: the answer came, and nothing followed", got)

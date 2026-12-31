@@ -13,9 +13,9 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Disk I/O Activity: bytes and operations per second of the physical disks.
+// Disk Traffic: bytes and operations per second of the physical disks.
 var diskioWidget = dashboard.Widget{
-	Title: "Disk I/O Activity", Subtitle: "storage read & write throughput", MinHeight: 6,
+	Title: "Disk Traffic", Subtitle: "reading and writing", MinHeight: 6,
 	Badge: func(c *dashboard.Ctx) string {
 		return c.State().Busy(c, c.State().Snap.Host.DiskReadRate+c.State().Snap.Host.DiskWriteRate)
 	},
@@ -31,11 +31,11 @@ var diskioWidget = dashboard.Widget{
 			return nil
 		}
 		if n := len(h.DiskDevices); n > 0 {
-			disk.Value, disk.Note = h.DiskDevices[0], fmt.Sprintf("(%d physical)", n)
+			disk.Value, disk.Note = h.DiskDevices[0], fmt.Sprintf("(%d in this computer)", n)
 		}
 		return []panel.Field{
-			{Label: "Read", Value: th.Green.Render(th.G.Up) + " " + text.Rate(h.DiskReadRate), Note: fmt.Sprintf("(%d IOPS)", h.DiskReadIOPS)},
-			{Label: "Write", Value: th.Cyan.Render(th.G.Down) + " " + text.Rate(h.DiskWriteRate), Note: fmt.Sprintf("(%d IOPS)", h.DiskWriteIOPS)},
+			{Label: "Read", Value: th.Green.Render(th.G.Up) + " " + text.Rate(h.DiskReadRate), Note: fmt.Sprintf("(%d times a second)", h.DiskReadIOPS)},
+			{Label: "Write", Value: th.Cyan.Render(th.G.Down) + " " + text.Rate(h.DiskWriteRate), Note: fmt.Sprintf("(%d times a second)", h.DiskWriteIOPS)},
 			disk,
 		}
 	},

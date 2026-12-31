@@ -154,7 +154,7 @@ func updateSettings(mut func(*config.Config)) error {
 // restarts the server (without sudo when it can), and says what happened.
 func applyByRestart(cfg config.Config, saved string) (string, error) {
 	notApplied := func(err error) error {
-		return fmt.Errorf("%s It is saved, but the server did not restart (%w), so it still uses the old value; %s tries again", saved, err, rows.Restart)
+		return fmt.Errorf("%s It is saved but not in use yet, as your cloud did not restart: %w. %s tries again", saved, err, rows.Restart)
 	}
 	// The value is saved, so its restart waits for an action under way. Only
 	// then is the server looked for: that action may be starting it.
@@ -164,7 +164,7 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 	}
 	defer unlock()
 	if !serviceOnline(cfg.ListenAddr) {
-		return saved + " It applies when the server starts.", nil
+		return saved + " It is in use from the next start.", nil
 	}
 	switch err := restartServer(cfg, DetectServiceScope()); {
 	case errors.Is(err, errNotBack):
@@ -172,7 +172,7 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 	case err != nil:
 		return "", notApplied(err)
 	}
-	return saved + " The server restarted and uses it now.", nil
+	return saved + " Your cloud has restarted and uses it.", nil
 }
 
 // SetPassword saves a new master password.
@@ -183,7 +183,7 @@ func (Settings) SetPassword(_ context.Context, value string) (string, error) {
 	if err := updateSettings(func(c *config.Config) { c.MasterPassword = value }); err != nil {
 		return "", err
 	}
-	return "Master password saved. The server uses it after a restart: " + rows.Restart + ".", nil
+	return "Saved. It is in use after a restart: " + rows.Restart + ".", nil
 }
 
 // SetStorageFolder saves the storage folder, creating it and its trash.
@@ -197,7 +197,7 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	return "Storage directory set to " + dir + ". The server uses it after a restart: " + rows.Restart + "." + LeftInTrash(old, loadConfig().TrashDir), nil
+	return "Saved: " + dir + ". It is in use after a restart: " + rows.Restart + "." + LeftInTrash(old, loadConfig().TrashDir), nil
 }
 
 // SetStorageLimit saves a storage limit ("0" is Max Storage) that is in
@@ -210,7 +210,7 @@ func (s Settings) SetStorageLimit(_ context.Context, value string) (string, erro
 		return "", fmt.Errorf("reading the size: %w", err)
 	}
 	if mb == cfg.StorageLimitMB {
-		return "The storage limit is unchanged.", nil
+		return "Nothing has changed: that is the limit already.", nil
 	}
 	if mb > 0 {
 		f, err := s.space(cfg)
@@ -227,7 +227,7 @@ func (s Settings) SetStorageLimit(_ context.Context, value string) (string, erro
 	cfg.StorageLimitMB = mb
 	msg := fmt.Sprintf("Storage limit set to %s.", config.FormatMB(mb))
 	if mb == 0 {
-		msg = fmt.Sprintf("Max Storage: the folder may use the free disk space minus the %s reserve.", config.FormatMB(cfg.DiskReserveMB))
+		msg = fmt.Sprintf("No limit: your files may fill the disk, but for %s.", config.FormatMB(cfg.DiskReserveMB))
 	}
 	return applyByRestart(cfg, msg)
 }
@@ -241,7 +241,7 @@ func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error
 		return "", fmt.Errorf("reading the size: %w", err)
 	}
 	if mb == cfg.DiskReserveMB {
-		return "The reserve is unchanged.", nil
+		return "Nothing has changed: that much stays free already.", nil
 	}
 	f, err := s.space(cfg)
 	if err != nil {
@@ -254,7 +254,7 @@ func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error
 		return "", err
 	}
 	cfg.DiskReserveMB = mb
-	return applyByRestart(cfg, fmt.Sprintf("Reserve set to %s of free disk space.", config.FormatMB(mb)))
+	return applyByRestart(cfg, fmt.Sprintf("%s of the disk always stay free.", config.FormatMB(mb)))
 }
 
 // SetTranscode saves the video encoder ("auto", "cpu" or a device ID), and
@@ -266,13 +266,13 @@ func (Settings) SetTranscode(_ context.Context, value string) (string, error) {
 	mode := config.NormalizeHardwareAccel(value)
 	cfg := loadConfig()
 	if mode == config.NormalizeHardwareAccel(cfg.HardwareAccel) {
-		return "Video transcoding is already set to " + transcodeLabel(mode) + ".", nil
+		return "Nothing has changed: " + transcodeName(mode) + " converts the videos already.", nil
 	}
 	if err := updateSettings(func(c *config.Config) { c.HardwareAccel = mode }); err != nil {
 		return "", err
 	}
 	cfg.HardwareAccel = mode
-	return applyByRestart(cfg, "Video transcoding set to "+transcodeLabel(mode)+".")
+	return applyByRestart(cfg, transcodeName(mode)+" converts the videos.")
 }
 
 // SetJunk turns the junk file filter "on" or "off", and restarts a running
@@ -284,15 +284,15 @@ func (Settings) SetJunk(_ context.Context, value string) (string, error) {
 	}
 	cfg := loadConfig()
 	if on == cfg.IgnoreOSJunk {
-		return "The junk file filter is already " + onOff(on) + ".", nil
+		return "Nothing has changed: it is " + onOff(on) + " already.", nil
 	}
 	if err := updateSettings(func(c *config.Config) { c.IgnoreOSJunk = on }); err != nil {
 		return "", err
 	}
 	cfg.IgnoreOSJunk = on
-	msg := "Junk file filter is OFF: junk files are stored and shown like any other file."
+	msg := "Off: junk files are kept and shown like any other file."
 	if on {
-		msg = "Junk file filter is ON: junk files are hidden and dropped on upload."
+		msg = "On: junk files are hidden, and left out when they are uploaded."
 	}
 	return applyByRestart(cfg, msg)
 }
@@ -306,21 +306,21 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 	}
 	cfg := loadConfig()
 	if on == cfg.WebappEnabled {
-		return "The web app is already " + onOff(on) + ".", nil
+		return "Nothing has changed: it is " + onOff(on) + " already.", nil
 	}
 	if err := updateSettings(func(c *config.Config) { c.WebappEnabled = on }); err != nil {
 		return "", err
 	}
 	switch err := s.apiClient().SetWebapp(ctx, cfg, on); {
 	case errors.Is(err, localapi.ErrServiceDown) && serviceStatus().Active, errors.Is(err, localapi.ErrStalePassword):
-		return "Web app set to " + onOff(on) + ". Restart the server so it uses it: " + rows.Restart + ".", nil
+		return "Saved. It is in use after a restart: " + rows.Restart + ".", nil
 	case err != nil && !errors.Is(err, localapi.ErrServiceDown):
-		return "", fmt.Errorf("the web app is saved as %s, but the server was not told; %s helps: %w", onOff(on), rows.Restart, err)
+		return "", fmt.Errorf("saved, but not in use yet: %w. %s helps", err, rows.Restart)
 	}
 	if on {
-		return "Web app is ON: the web application is available in the browser.", nil
+		return "On: any browser can open your cloud, with the password.", nil
 	}
-	return "Web app is OFF: the web UI is disabled; the API and VaultDrive keep working.", nil
+	return "Off: browsers find nothing. VaultDrive goes on working.", nil
 }
 
 // SetTrashDays saves how many days a deleted file stays in the trash, and tells
@@ -340,11 +340,11 @@ func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error
 	err = s.apiClient().SetTrashDays(ctx, loadConfig(), days)
 	switch {
 	case err == nil:
-		return saved + " The server uses it now.", nil
+		return saved + " It is in use now.", nil
 	case errors.Is(err, localapi.ErrServiceDown) && !serviceStatus().Active:
-		return saved + " It applies when the server starts.", nil
+		return saved + " It is in use from the next start.", nil
 	case errors.Is(err, localapi.ErrServiceDown), errors.Is(err, localapi.ErrNeedsRestart), errors.Is(err, localapi.ErrStalePassword):
-		return saved + " Restart the server so it uses it: " + rows.Restart + ".", nil
+		return saved + " It is in use after a restart: " + rows.Restart + ".", nil
 	}
 	return "", fmt.Errorf("saved, but not in use yet: Enter tries again, or %s. Reason: %w", rows.Restart, err)
 }
@@ -364,11 +364,11 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 		}
 		cfg.UploadWorkersMode = config.UploadWorkersModeAuto
 		cfg.UploadWorkers = profile.OptimalWorkers
-		return applyByRestart(cfg, fmt.Sprintf("Upload workers set to Auto (%d workers evaluated).", profile.OptimalWorkers))
+		return applyByRestart(cfg, fmt.Sprintf("Files at Once is automatic: %d now.", profile.OptimalWorkers))
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		return "", errors.New("enter a whole number, e.g. 4")
+		return "", errors.New("enter a whole number, such as 4")
 	}
 	val, err := config.ValidateUploadWorkers(n, profile.CeilingWorkers)
 	if err != nil {
@@ -382,7 +382,7 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	}
 	cfg.UploadWorkersMode = config.UploadWorkersModeManual
 	cfg.UploadWorkers = val
-	return applyByRestart(cfg, fmt.Sprintf("Upload workers set to %d.", val))
+	return applyByRestart(cfg, fmt.Sprintf("Files at Once set to %d.", val))
 }
 
 // EmptyTrash deletes everything in the trash for good. A running server does
@@ -499,14 +499,6 @@ func transcodeName(mode string) string {
 	return res.Device.Name
 }
 
-// transcodeLabel is "Auto - AMD iGPU" or "Manual - CPU".
-func transcodeLabel(mode string) string {
-	if mode == "auto" {
-		return "Auto - " + transcodeName(mode)
-	}
-	return "Manual - " + transcodeName(mode)
-}
-
 // parseOnOff reads an on/off setting: on, true, 1, yes or off, false, 0, no.
 func parseOnOff(value string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
@@ -520,7 +512,7 @@ func parseOnOff(value string) (bool, error) {
 
 func onOff(on bool) string {
 	if on {
-		return "ON"
+		return "on"
 	}
-	return "OFF"
+	return "off"
 }

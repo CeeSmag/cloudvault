@@ -34,7 +34,7 @@ func TestStopAsksFirst(t *testing.T) {
 			d := start(t, b)
 			d.Press(keys...)
 			requireCalls(t, b)
-			d.RequireContains("Stop CloudVault?", "web app stops working on every device", "Your files", "are untouched", "[3] Start the Server")
+			d.RequireContains("Stop CloudVault?", "for everybody", "Your files stay as they are", "being uploaded now", "[3] Start CloudVault")
 
 			d.Press("esc")
 			requireCalls(t, b)
@@ -53,7 +53,7 @@ func TestStopSaysOnASmallTerminalThatTheFilesStay(t *testing.T) {
 		d := start(t, fakebackend.New())
 		d.Resize(40, 12)
 		d.Press(key)
-		d.RequireContains("for everybody", "files", "untouched")
+		d.RequireContains("for everybody", "Your files", "stay as they are")
 	}
 }
 
@@ -75,7 +75,7 @@ func TestStopWhenStoppedSaysSo(t *testing.T) {
 	d := start(t, b)
 	d.Press("x")
 	requireCalls(t, b)
-	d.RequireContains("CloudVault is stopped already.")
+	d.RequireContains("Your cloud is off already.")
 	d.RequireAbsent("Stop CloudVault?")
 }
 
@@ -106,24 +106,29 @@ func TestStartBeforeTheFirstLook(t *testing.T) {
 // Until the first look has ended nothing is known, so nothing is claimed.
 func TestNothingIsClaimedBeforeTheFirstLook(t *testing.T) {
 	d := startUnknown(t, fakebackend.New())
-	d.RequireAbsent("Running", "Stopped", "stopped", "Connected", "disconnected", "Off - optional", "not readable", "None", "Inactive", "0.0%", "B/s", "IDLE")
+	d.RequireContains("CloudVault │ vdev", "Looking...")
+	d.RequireAbsent("Running", "Stopped", "stopped", "Nothing", "to do", "✓", "[✗", "At home", "Browsers are off")
+	d.Press("enter", "f") // on "Looking..." there is nothing to put right
+	d.RequireAbsent("[f]", "nothing has")
+	d.Press("esc", "tab")
+	d.RequireAbsent("ready", "✓", "[✗", "[! ", "Off")
+	requireRow(t, d, 1, "Master Password")
 	d.Press("tab")
-	d.RequireAbsent("ready", "✓", "already stopped", "server stopped", "disabled")
-	requireRow(t, d, 1, "Set Master Password")
+	d.RequireAbsent("Running", "Stopped", "stopped", "not readable", "none", "off", "0.0%", "B/s", "Quiet")
 	d.Press("t")
-	d.RequireAbsent("Connected", "Off - optional", "[✓ logged in]", "Not logged in")
+	d.RequireAbsent("[✓ On]", "[Off]", "Logged in", "Not logged in", "not set")
 	d.Press("esc", "5", "enter")
-	d.RequireAbsent("ufw", "no local network address")
+	d.RequireAbsent("found", "in no home network", "[Home network]", "[This PC only]")
 	d.Press("2", "enter", "1", "enter")
 	d.RequireContains("Nobody has looked at the firewall yet.")
 	d.Press("esc", "d")
-	d.RequireAbsent("All clear")
+	d.RequireAbsent("[✓ Nothing]", "Healthy")
 	d.Press("3", "enter")
-	d.RequireAbsent("All Clear", "Nothing has gone wrong")
+	d.RequireAbsent("Nothing")
 
 	d = startUnknown(t, fakebackend.New())
 	d.Resize(40, 12)
-	d.RequireContains("CloudVault S", "more") // the other panels are further down
+	d.RequireContains("Your Cloud", "more") // the other panels are further down
 	d.RequireAbsent("Running", "Stopped")
 }
 
@@ -133,6 +138,7 @@ func TestTrafficArrowsAgree(t *testing.T) {
 	b := fakebackend.New()
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Service.RxRate, s.Tailscale.Service.TxRate = 20_000, 0 })
 	d := start(t, b)
+	d.Press("tab", "tab")
 	d.RequireContains("▼ 20.0 KB/s   ▲ 0 B/s", "▲ Upload", "▼ Download")
 	for range 5 {
 		d.Tick()

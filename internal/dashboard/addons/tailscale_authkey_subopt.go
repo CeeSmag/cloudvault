@@ -11,30 +11,29 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Log In with an Auth Key. Replacing the login of a node that is logged in asks first.
+// Log In With a Key. Replacing the login of a server that is logged in asks first.
 var tailscaleAuthkeySubopt = stdaddons.Text[dashboard.State]{
-	ID: "tailscale.key", Label: "Log In with an Auth Key (optional)",
-	Help:   "A key that looks like tskey-auth-... from login.tailscale.com/admin/settings/keys. It logs this machine in without a browser. Type clear to remove a saved key.",
+	ID: "tailscale.key", Label: "Log In With a Key",
+	Help:   "For experts: logs in without a phone or a browser, with an auth key (tskey-auth-...) from login.tailscale.com/admin/settings/keys. Everybody else uses the row above. Type clear to remove a saved key.",
 	Secret: true,
 	Status: func(s dashboard.State) dashygotui.Status {
 		if s.Snap.Tailscale.KeySaved {
-			return dashygotui.Status{Tone: dashygotui.ToneInfo, Text: "saved"}
+			return dashygotui.Status{Tone: dashygotui.ToneInfo, Text: "Saved"}
 		}
-		return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "not set"}
+		return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Not needed"}
 	},
 	Ask: func(c *dashboard.Ctx, key string) dashboard.Modal {
 		if !tailscaleAuthkeyReplaces(c.State(), key) {
 			return nil
 		}
 		return &modal.Typed[dashboard.State]{
-			Title: "Already logged in",
+			Title: "Already Logged In",
 			Lines: []string{
-				"This server is logged in already. Logging in with the key deletes the identity it uses now, so VaultDrive clients lose remote access until the new login is done, and the device may come back under a new name.",
+				"This throws the login of today away: remote access is lost until the new login is done, and your cloud may then have another name and address.",
 				"",
-				"Nothing changes if you cancel.",
+				"Nothing changes if you press Esc.",
 			},
-			Word:   "yes",
-			Prompt: "Type yes to continue, Esc cancels:",
+			Word: "yes", Prompt: "Type yes and press Enter:",
 		}
 	},
 	Save: func(ctx context.Context, s dashboard.State, key string) (string, error) {

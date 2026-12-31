@@ -153,7 +153,7 @@ func parseFlags() cliOptions {
 	for _, name := range retiredFlags {
 		flag.String(name, "", "")
 	}
-	flag.StringVar(&storageLimitArg, "storage-limit", "", "Most the storage folder may hold, e.g. 20GB or 500MB (0 = Max Storage: the free disk space minus the reserve; at least 500MB otherwise)")
+	flag.StringVar(&storageLimitArg, "storage-limit", "", "Most the storage folder may hold, e.g. 20GB or 500MB (0 = no limit: the free disk space minus the reserve; at least 500MB otherwise)")
 	flag.StringVar(&diskReserveArg, "disk-reserve", "", "Free disk space that is never used, e.g. 1GB (at least 500MB)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")

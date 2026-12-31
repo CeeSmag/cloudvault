@@ -126,7 +126,7 @@ func CheckListenAddr(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
 	p, perr := strconv.Atoi(port)
 	if err != nil || perr != nil || p < 1 || p > 65535 || host != "" && host != "localhost" && net.ParseIP(host) == nil {
-		return errors.New("use an IP address and a port, e.g. 0.0.0.0:8080 (local network) or 127.0.0.1:8080 (this computer only)")
+		return errors.New("use an IP address and a port, e.g. 0.0.0.0:8080 (your home network) or 127.0.0.1:8080 (this computer only)")
 	}
 	ln, err := listenProbe("tcp", addr)
 	switch {
@@ -135,11 +135,11 @@ func CheckListenAddr(addr string) error {
 	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && ListenPort(runningListenAddr()) == port:
 		return nil // CloudVault itself has it
 	case errors.Is(err, syscall.EADDRINUSE):
-		return fmt.Errorf("port %s is in use by another program; choose another one, such as 8090: %s", port, rows.Listen)
+		return fmt.Errorf("another program has port %s. Choose another one, such as 8090: %s", port, rows.Listen)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
-		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for the whole local network", host, port)
+		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for your whole home network", host, port)
 	case errors.Is(err, syscall.EACCES):
 		return fmt.Errorf("port %s is kept for the system; use one from 1024 on, such as 8080", port)
 	}
-	return fmt.Errorf("the server could not listen there: %w", err)
+	return fmt.Errorf("your cloud cannot be reached at that address: %w", err)
 }

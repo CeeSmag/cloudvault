@@ -6,11 +6,11 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// networkPage is the Local Network Access window.
+// networkPage is the window At Home.
 func networkPage() dashboard.Page {
 	return dashboard.Page{Layout: dashygotui.LayoutRows, Row: networkSubpage, Badge: networkBadge, Panels: []dashboard.Panel{
 		{Widget: networkStatusSubwidget},
-		{Title: "Local Network Access Options", Items: []dashboard.Addon{
+		{Title: "Let Them In or Keep Them Out", Items: []dashboard.Addon{
 			networkListenSubopt,   // [1]
 			networkFirewallSubopt, // [2]
 		}},

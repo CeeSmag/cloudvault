@@ -58,8 +58,8 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 
 	// transcodeName fallbacks across all vendor names
 	for _, mode := range []string{"auto", "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu", "unknown"} {
-		if transcodeName(mode) == "" || transcodeLabel(mode) == "" {
-			t.Fatalf("empty transcodeName/Label for %q", mode)
+		if transcodeName(mode) == "" {
+			t.Fatalf("empty transcodeName for %q", mode)
 		}
 	}
 
@@ -80,7 +80,7 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if _, err := s.SetPassword(ctx, ""); err == nil {
 		t.Fatal("expected empty password error")
 	}
-	if msg, err := s.SetPassword(ctx, "test-password"); err != nil || !strings.Contains(msg, "saved") {
+	if msg, err := s.SetPassword(ctx, "test-password"); err != nil || !strings.Contains(msg, "Saved") {
 		t.Fatalf("SetPassword = (%q, %v)", msg, err)
 	}
 	if _, err := s.SetStorageFolder(ctx, "   "); err == nil {
@@ -95,7 +95,7 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if _, err := s.SetStorageLimit(ctx, "bad"); err == nil {
 		t.Fatal("expected bad limit error")
 	}
-	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "unchanged") {
+	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "Nothing has changed") {
 		t.Fatalf("SetStorageLimit(0) = (%q, %v)", msg, err)
 	}
 	if _, err := s.SetDiskReserve(ctx, "100MB"); err == nil {
@@ -112,33 +112,33 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if msg, err := s.SetTranscode(ctx, "auto"); err != nil || !strings.Contains(msg, "already") {
 		t.Fatalf("SetTranscode(auto) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetTranscode(ctx, "cpu"); err != nil || !strings.Contains(msg, "Manual - CPU") {
+	if msg, err := s.SetTranscode(ctx, "cpu"); err != nil || !strings.Contains(msg, "CPU converts") {
 		t.Fatalf("SetTranscode(cpu) = (%q, %v)", msg, err)
 	}
 
 	if _, err := s.SetJunk(ctx, "maybe"); err == nil {
 		t.Fatal("expected invalid junk value error")
 	}
-	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "already ON") {
+	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "on already") {
 		t.Fatalf("SetJunk(on) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetJunk(ctx, "off"); err != nil || !strings.Contains(msg, "OFF") {
+	if msg, err := s.SetJunk(ctx, "off"); err != nil || !strings.Contains(msg, "Off: ") {
 		t.Fatalf("SetJunk(off) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "ON") {
+	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "On: ") {
 		t.Fatalf("SetJunk(on again) = (%q, %v)", msg, err)
 	}
 
 	if _, err := s.SetWebapp(ctx, "maybe"); err == nil {
 		t.Fatal("expected invalid webapp error")
 	}
-	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "already ON") {
+	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "on already") {
 		t.Fatalf("SetWebapp(on) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetWebapp(ctx, "off"); err != nil || !strings.Contains(msg, "OFF") {
+	if msg, err := s.SetWebapp(ctx, "off"); err != nil || !strings.Contains(msg, "Off: ") {
 		t.Fatalf("SetWebapp(off) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "ON") {
+	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "On: ") {
 		t.Fatalf("SetWebapp(on again) = (%q, %v)", msg, err)
 	}
 
@@ -154,14 +154,14 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if _, err := s.SetWorkers(ctx, "99999"); err == nil {
 		t.Fatal("expected >ceiling SetWorkers error")
 	}
-	if msg, err := s.SetWorkers(ctx, "auto"); err != nil || !strings.Contains(msg, "Auto") {
+	if msg, err := s.SetWorkers(ctx, "auto"); err != nil || !strings.Contains(msg, "automatic") {
 		t.Fatalf("SetWorkers(auto) = (%q, %v)", msg, err)
 	}
 	if msg, err := s.SetWorkers(ctx, "1"); err != nil || !strings.Contains(msg, "1.") {
 		t.Fatalf("SetWorkers(1) = (%q, %v)", msg, err)
 	}
 
-	if onOff(true) != "ON" || onOff(false) != "OFF" {
+	if onOff(true) != "on" || onOff(false) != "off" {
 		t.Fatal("onOff mismatch")
 	}
 }

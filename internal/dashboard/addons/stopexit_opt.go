@@ -13,20 +13,16 @@ import (
 // [97] Stop CloudVault and Exit, also on Ctrl+Q. When it fails the dashboard stays open and says why.
 var stopexitOpt = dashboard.Job{
 	ID: "stopexit", Label: "Stop CloudVault and Exit",
+	Help: "Switches your cloud off for everybody and closes this window. To leave and keep it running, press q instead.",
 	Ask: func(*dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
 			Title: "Stop CloudVault and Exit?",
 			Lines: []string{
-				"This stops the CloudVault service for everybody, not just this dashboard. Your files are untouched.",
+				"Your cloud stops for everybody, not just this window. Your files stay as they are.",
 				"",
-				"- The web app stops working on every device.",
-				"- VaultDrive disconnects and uploads in progress fail.",
-				"- Remote access over Tailscale stops.",
-				"- The tray icon closes.",
+				"Nobody can open them, at home or away, until you open CloudVault here again: that also starts it. What is being uploaded now is cut off.",
 				"",
-				"Start at boot stays as it is set. The next time you open the dashboard, the service and the tray icon start again.",
-				"",
-				"To leave the dashboard and keep CloudVault running, press q instead.",
+				"To leave and keep your cloud running, press q instead.",
 			},
 			Accept: "Stop & exit",
 		}

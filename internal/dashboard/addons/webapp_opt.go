@@ -8,15 +8,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [15] Web App.
+// [15] Browser Access.
 var webappOpt = stdaddons.Pick[dashboard.State]{
-	ID: "webapp", Label: "Web App",
-	Help: "The web app is the browser file manager, served over HTTP and Tailscale. " +
-		"ON serves it to browsers. OFF disables the web UI entirely (browsers get 404 Not Found). " +
-		"Desktop and mobile clients (such as VaultDrive) keep working either way.",
+	ID: "webapp", Label: "Browser Access",
+	Help: "Lets you open your files in any web browser (the web app). When it is off, only programs such as VaultDrive get in.",
 	Items: []modal.Item{
-		{Label: "ON (Recommended)", Value: "on", Detail: "Serve the web app to browsers"},
-		{Label: "OFF", Value: "off", Detail: "Disable the web UI; the API and VaultDrive keep working"},
+		{Label: "On (recommended)", Value: "on", Detail: "Any browser can open your cloud, with the password"},
+		{Label: "Off", Value: "off", Detail: "Browsers find nothing; VaultDrive goes on working"},
 	},
 	Status: func(s dashboard.State) dashygotui.Status {
 		return s.OnOff(s.Snap.Settings.Webapp, s.Snap.Service.Pending.Webapp)

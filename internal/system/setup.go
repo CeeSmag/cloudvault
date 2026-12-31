@@ -36,7 +36,7 @@ const (
 // Step is one setup step with its current state.
 type Step struct {
 	State  StepState
-	Detail string // a few words: "Running", "Port 8080 open", "Not set"
+	Detail string // a few words: "On", "Open", "Not set"
 }
 
 // IsDone reports whether the step is finished.
@@ -94,7 +94,7 @@ func passwordStep(cfg config.Config, remote RemoteStatus) Step {
 	case cfg.MasterPassword == "":
 		return Step{StepTodo, "Not set"}
 	case remote.StalePassword:
-		return Step{StepWrong, "Restart to use it"}
+		return Step{StepWrong, "Restart"}
 	}
 	return Step{StepDone, "Set"}
 }
@@ -102,7 +102,7 @@ func passwordStep(cfg config.Config, remote RemoteStatus) Step {
 func storageStep(cfg config.Config, svc ServiceState) Step {
 	switch svc.StorageProblem {
 	case "":
-		return Step{StepDone, ShortPath(cfg.StorageDir, 18)}
+		return Step{StepDone, ShortPath(cfg.StorageDir, 12)}
 	case "not set", "folder missing":
 		return Step{StepTodo, capitalize(svc.StorageProblem)}
 	}
@@ -112,13 +112,13 @@ func storageStep(cfg config.Config, svc ServiceState) Step {
 func serverStep(svc ServiceState) Step {
 	switch {
 	case svc.Online:
-		return Step{StepDone, "Running"}
+		return Step{StepDone, "On"}
 	case svc.StorageGone != "":
 		return storageStep(config.Config{}, svc) // it cannot start: say why
 	case svc.Unit.Active:
-		return Step{StepWrong, "Not responding"}
+		return Step{StepWrong, "No answer"}
 	}
-	return Step{StepTodo, "Stopped"}
+	return Step{StepTodo, "Off"}
 }
 
 func bootStep(svc ServiceState) Step {
@@ -133,29 +133,29 @@ func networkStep(svc ServiceState) Step {
 	case !svc.OnNetwork:
 		return Step{StepOptional, "This PC only"}
 	case svc.Firewall.Blocked():
-		return Step{StepWrong, "Firewall blocks " + svc.Port}
+		return Step{StepWrong, "Firewall closed"}
 	case svc.Firewall.Unknown():
 		return Step{StepUnknown, "Not checked"}
 	case svc.Firewall.OtherNetwork:
 		return Step{StepWrong, "Other network"}
 	}
-	return Step{StepDone, "Port " + svc.Port + " open"}
+	return Step{StepDone, "Open"}
 }
 
 func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
 	switch {
 	case !cfg.TailscaleEnabled:
-		return Step{StepOptional, "Off - optional"}
+		return Step{StepOptional, "Off"}
 	case remote.Err != "" && !svc.Online:
-		return Step{StepTodo, "Start server first"}
-	case remote.LoginPending:
-		return Step{StepTodo, "Approve login"}
-	case !remote.Connected:
-		return Step{StepTodo, "Log in needed"}
+		return Step{StepTodo, "Stopped"}
+	case remote.Err != "":
+		return Step{StepUnknown, "Unknown"}
+	case remote.LoginPending, !remote.Connected:
+		return Step{StepTodo, "Log in"}
 	case cfg.TailscaleHTTPS && !remote.ServeActive:
-		return Step{StepWrong, "HTTPS not active"}
+		return Step{StepWrong, "No HTTPS"}
 	}
-	return Step{StepDone, "Connected"}
+	return Step{StepDone, "On"}
 }
 
 // ShortPath shortens a path for a badge: the home folder becomes ~, and
@@ -174,7 +174,7 @@ func ShortPath(path string, n int) string {
 	if len([]rune(path)) <= n {
 		return path
 	}
-	return ".../" + filepath.Base(path)
+	return filepath.Base(path)
 }
 
 func capitalize(s string) string {

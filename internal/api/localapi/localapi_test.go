@@ -237,9 +237,9 @@ func TestApplied(t *testing.T) {
 		err  error
 		want string
 	}{
-		{nil, "Applied."},
-		{localapi.ErrServiceDown, "Saved; it applies when the service starts."},
-		{errors.New("boom"), "Saved, but the running service was not updated: boom"},
+		{nil, "It is in use now."},
+		{localapi.ErrServiceDown, "It is in use from the next start."},
+		{errors.New("boom"), "It is saved but not in use yet: boom"},
 	}
 	for _, tt := range tests {
 		if got := localapi.FormatApplyStatus(tt.err); got != tt.want {

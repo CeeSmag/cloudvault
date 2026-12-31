@@ -6,11 +6,11 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// tailscalePage is the Remote Access (Tailscale) window.
+// tailscalePage is the window Away From Home.
 func tailscalePage() dashboard.Page {
 	return dashboard.Page{Layout: dashygotui.LayoutRows, Row: tailscaleSubpage, Badge: tailscaleBadge, Panels: []dashboard.Panel{
 		{Widget: tailscaleStatusSubwidget},
-		{Title: "Remote Access Options", Items: []dashboard.Addon{
+		{Title: "Set It Up", Items: []dashboard.Addon{
 			tailscalePowerSubopt,   // [1]
 			tailscaleLoginSubmodal, // [2]
 			tailscaleAuthkeySubopt, // [3]

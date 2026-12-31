@@ -8,13 +8,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [13] Video Transcoding: the encoder, chosen automatically or picked.
+// [13] Video Playback: the encoder, chosen automatically or picked.
 var transcodeOpt = stdaddons.Pick[dashboard.State]{
-	ID: "transcode", Label: "Video Transcoding",
-	Help: "How CloudVault transcodes videos that browsers cannot play (.mkv, .avi, HEVC), for on-the-fly playback. " +
-		"Only what this machine has is listed. Saving restarts the server.",
+	ID: "transcode", Label: "Video Playback",
+	Help: "Movies that a browser cannot play (mkv, avi) are converted while you watch, by the processor or the graphics card (GPU). " +
+		"Automatic is right for nearly everybody. Saving restarts your cloud.",
 	Rows: func(c *dashboard.Ctx) []modal.Item {
-		items := []modal.Item{{Label: "Automatic (Recommended)", Value: "auto", Detail: "Prefers a discrete GPU, then an integrated GPU, then the CPU"}}
+		items := []modal.Item{{Label: "Automatic (recommended)", Value: "auto", Detail: "The graphics card if it can, else the processor"}}
 		for _, d := range c.State().Settings.TranscodeChoices() {
 			items = append(items, modal.Item{Label: d.Name, Value: d.ID, Detail: d.Detail})
 		}
@@ -23,7 +23,7 @@ var transcodeOpt = stdaddons.Pick[dashboard.State]{
 	Status: func(s dashboard.State) dashygotui.Status {
 		name := s.Snap.Settings.TranscodeName
 		if s.Snap.Settings.TranscodeAuto {
-			name = "Auto - " + name
+			name = "Automatic"
 		}
 		return s.Applied(name, s.Snap.Service.Pending.Transcode)
 	},

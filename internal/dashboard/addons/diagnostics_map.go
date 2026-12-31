@@ -6,7 +6,7 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// diagnosticsPage is the Diagnostics & Logs window.
+// diagnosticsPage is the window Health and Logs.
 func diagnosticsPage() dashboard.Page {
 	return dashboard.Page{Layout: dashygotui.LayoutRows, ID: "diagnostics", Row: diagnosticsSubpage,
 		Badge: func(c *dashboard.Ctx) string {
@@ -15,7 +15,7 @@ func diagnosticsPage() dashboard.Page {
 		Session: func(c *dashboard.Ctx) func() { return c.State().Probe() },
 		Panels: []dashboard.Panel{
 			{Widget: diagnosticsHealthSubwidget},
-			{Title: "Diagnostic Tools & Inspections", Items: []dashboard.Addon{
+			{Title: "Find the Fault", Items: []dashboard.Addon{
 				diagnosticsHealthcheckSubview, // [1]
 				diagnosticsLivelogsSubview,    // [2]
 				diagnosticsErrorsSubview,      // [3]

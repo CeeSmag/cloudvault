@@ -12,9 +12,9 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Network Monitor: the traffic with the devices on the tailnet.
+// Remote Traffic: to and from the devices away from home.
 var networkWidget = dashboard.Widget{
-	Title: "Network Monitor", Subtitle: "Tailscale traffic", MinHeight: 6,
+	Title: "Remote Traffic", Subtitle: "to and from devices away", MinHeight: 6,
 	Badge: func(c *dashboard.Ctx) string {
 		return c.State().Busy(c, c.State().Snap.Tailscale.Service.RxRate+c.State().Snap.Tailscale.Service.TxRate)
 	},

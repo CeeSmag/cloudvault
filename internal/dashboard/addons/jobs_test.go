@@ -93,7 +93,7 @@ func TestAFailedJobSaysWhy(t *testing.T) {
 			if d.Quit() {
 				t.Fatal("the dashboard closed")
 			}
-			d.RequireContains("It failed: no luck today; use", "[8] Restart Server", "Try again")
+			d.RequireContains("It failed: no luck today; use", "[8] Restart CloudVault", "Try again")
 			requireCalls(t, b, call)
 
 			delete(b.Fail, call)
@@ -114,7 +114,7 @@ func TestARefusedPasswordIsNoFailure(t *testing.T) {
 	d.Press("x", "enter")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b)
-	d.RequireContains("Administrator rights (sudo) were not granted; nothing was changed.")
+	d.RequireContains("Nothing was changed: the password of this computer was not given.")
 	d.RequireAbsent("It failed", "failed]")
 }
 
@@ -127,7 +127,7 @@ func TestNoPasswordForNothing(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Firewall = system.FirewallState{} })
 	d.Tick()
 	d.Press("5", "enter", "2", "enter", "2", "enter")
-	d.RequireContains("No ufw firewall on this PC: port 8080 is not blocked.")
+	d.RequireContains("No firewall found that CloudVault can open or close.")
 	if got := d.Execs(); len(got) != 0 {
 		t.Errorf("asked for a password: %q", got)
 	}
@@ -167,9 +167,9 @@ func TestTheRemoteAccessWindowNamesRows(t *testing.T) {
 	d.Press("t", "2", "enter") // the login is open when the server goes away
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Err = "not running; start it first: " + rows.Start })
 	d.Tick()
-	d.RequireContains("Checking the service", "[3] Start the Server")
+	d.RequireContains("Waiting for your cloud", "[3] Start CloudVault")
 	d.RequireAbsent("{row:")
 	d.Press("esc")
-	d.RequireContains("Login", "start it first:", "[3] Start the Server")
+	d.RequireContains("Login", "start it first:", "[3] Start CloudVault")
 	d.RequireAbsent("{row:")
 }

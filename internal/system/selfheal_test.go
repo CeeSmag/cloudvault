@@ -285,7 +285,7 @@ func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 	if _, err := os.Stat(resumeMarkerPath()); err != nil {
 		t.Fatal("a failed start must keep the marker")
 	}
-	if !strings.Contains(out.String(), "systemctl start failed") {
+	if !strings.Contains(out.String(), "your cloud did not start") {
 		t.Fatalf("failure not reported: %s", out.String())
 	}
 	if err := os.Remove(resumeMarkerPath()); err != nil {

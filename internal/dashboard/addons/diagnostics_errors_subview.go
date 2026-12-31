@@ -9,10 +9,10 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Recent Errors & Warnings: what went wrong lately, and opened its cause.
+// What Went Wrong: what went wrong lately, and opened its cause.
 var diagnosticsErrorsSubview = dashboard.View{
-	ID: "errors", Title: "Recent Errors & Warnings",
-	Row: dashboard.Option{Status: func(s dashboard.State) dashygotui.Status {
+	ID: "errors", Title: "What Went Wrong",
+	Row: dashboard.Option{Help: "The errors and warnings of late, with the reason where it is known.", Status: func(s dashboard.State) dashygotui.Status {
 		switch d := s.Snap.Diag; {
 		case !d.Ready:
 			return dashygotui.Status{}
@@ -21,7 +21,7 @@ var diagnosticsErrorsSubview = dashboard.View{
 		case d.Warns > 0:
 			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: fmt.Sprintf("%d warnings", d.Warns)}
 		}
-		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "All clear"}
+		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Nothing"}
 	}},
 	Session: func(c *dashboard.Ctx) func() { return c.State().Probe() },
 	Table: dashboard.Table[dashboard.LogEntry]{

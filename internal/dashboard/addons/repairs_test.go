@@ -16,9 +16,9 @@ const goneText = "The folder with your files is not there. Connect its disk and 
 
 func diskMissing(s *dashboard.Snapshot) {
 	stopped(s)
-	s.Service.StorageGone, s.Service.StorageProblem = goneText, "disk missing?"
+	s.Service.StorageGone, s.Service.StorageProblem = goneText, "no folder"
 	s.Service.NeedsSudo[system.ActStart] = false
-	s.Setup.Storage = system.Step{State: system.StepWrong, Detail: "Disk missing?"}
+	s.Setup.Storage = system.Step{State: system.StepWrong, Detail: "No folder"}
 	s.Setup.Server = s.Setup.Storage
 }
 
@@ -31,14 +31,14 @@ func TestMissingDiskIsExplained(t *testing.T) {
 	d.Resize(80, 24)
 
 	d.Press("s")
-	d.RequireContains(append(explained, "choose a folder ([2] Choose Storage")...)
+	d.RequireContains(append(explained, "choose a folder ([2] Files Folder")...)
 	d.Press("esc")
 
 	d.Type("2")
 	d.Press("enter")
 	d.RequireContains(append(explained, "choose a folder (here)")...)
 	d.Press("esc")
-	d.RequireContains("Choose Storage Folder")
+	d.RequireContains("Files Folder")
 	d.RequireAbsent("not lost")
 }
 
@@ -58,12 +58,12 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 	}{
 		"not readable": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, ReadErr: errFake}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
-			row: "[? Not checked]", window: []string{"[? Not checked]", "[not checked]", "only the administrator can read"}, opens: true,
+			row: "[? Not checked]", window: []string{"[? Not checked]", "[Not checked]", "only the administrator can read"}, opens: true,
 		},
 		"other network": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, OtherNetwork: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "198.51.100.0/24", Comment: "cloudvault"}}},
 			step:     system.Step{State: system.StepWrong, Detail: "Other network"},
-			row:      "[! Other network]", window: []string{"[! Other network]", "allow this network", "198.51.100.0/24, not from the network of today"}, opens: true,
+			row:      "[! Other network]", window: []string{"[! Other network]", "[! Open for another network]", "198.51.100.0/24, not for the network of today"}, opens: true,
 		},
 		"firewalld": {
 			firewall: system.FirewallState{Other: "firewalld"}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
@@ -71,8 +71,8 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 		},
 		"somebody else's rule": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}, foreign}},
-			step:     system.Step{State: system.StepDone, Detail: "Port 8080 open"},
-			row:      "Port 8080 open]", window: []string{"ALLOWED"},
+			step:     system.Step{State: system.StepDone, Detail: "Open"},
+			row:      "[✓ Open]", window: []string{"[✓ Open for your home]"},
 		},
 	}
 	for name, tc := range tests {

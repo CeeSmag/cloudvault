@@ -42,7 +42,7 @@ func TestStartInstallsAMissingService(t *testing.T) {
 	runningWhenStarted(t, sys)
 
 	msg, err := (Service{}).Start(t.Context())
-	if err != nil || !strings.Contains(msg, "is running") || !strings.Contains(msg, rows.Boot) {
+	if err != nil || !strings.Contains(msg, "is on: http") || !strings.Contains(msg, rows.Boot) {
 		t.Fatalf("Start on a new machine: %q %v", msg, err)
 	}
 	unit, err := os.ReadFile(serviceUnitPath)
@@ -145,11 +145,11 @@ func TestMissingDisk_DashboardAndStart(t *testing.T) {
 	sys := installFakeSystem(t)
 	st := ReadServiceState(t.Context(), cfg)
 	step := ReadSetup(cfg, st, RemoteStatus{}).Storage
-	if !step.IsWrong() || step.Detail != "Disk missing?" {
+	if !step.IsWrong() || step.Detail != "No folder" {
 		t.Fatalf("row [2] = %+v", step)
 	}
 	st.Unit.Active = true // systemd is trying
-	if server := ReadSetup(cfg, st, RemoteStatus{}).Server; !server.IsWrong() || server.Detail != "Disk missing?" {
+	if server := ReadSetup(cfg, st, RemoteStatus{}).Server; !server.IsWrong() || server.Detail != "No folder" {
 		t.Fatalf("row [3] = %+v", server)
 	}
 	if st.NeedsSudo[ActStart] {
@@ -218,18 +218,18 @@ func TestFirewallSaysOnlyWhatIsKnown(t *testing.T) {
 		state              StepState
 		detail             string
 	}{
-		"no firewall":                {state: StepDone, detail: "Port 8080 open"},
+		"no firewall":                {state: StepDone, detail: "Open"},
 		"another firewall":           {other: "firewalld", state: StepUnknown, detail: "Not checked"},
-		"ufw blocks":                 {conf: conf, state: StepWrong, detail: "Firewall blocks 8080"},
-		"ufw blocks beside another":  {conf: conf, other: "nftables", state: StepWrong, detail: "Firewall blocks 8080"},
-		"open at home":               {conf: conf, rules: home, state: StepDone, detail: "Port 8080 open"},
-		"open for a few at a time":   {conf: conf, rules: strings.Replace(home, "allow", "limit", 1), state: StepDone, detail: "Port 8080 open"},
-		"open for one phone":         {conf: conf, rules: phone, state: StepDone, detail: "Port 8080 open"},
-		"open for everybody":         {conf: conf, rules: any, state: StepDone, detail: "Port 8080 open"},
+		"ufw blocks":                 {conf: conf, state: StepWrong, detail: "Firewall closed"},
+		"ufw blocks beside another":  {conf: conf, other: "nftables", state: StepWrong, detail: "Firewall closed"},
+		"open at home":               {conf: conf, rules: home, state: StepDone, detail: "Open"},
+		"open for a few at a time":   {conf: conf, rules: strings.Replace(home, "allow", "limit", 1), state: StepDone, detail: "Open"},
+		"open for one phone":         {conf: conf, rules: phone, state: StepDone, detail: "Open"},
+		"open for everybody":         {conf: conf, rules: any, state: StepDone, detail: "Open"},
 		"open, and another firewall": {conf: conf, rules: home, other: "firewalld", state: StepUnknown, detail: "Not checked"},
 		"a new router":               {conf: conf, rules: old, state: StepWrong, detail: "Other network"},
-		"a new router, both rules":   {conf: conf, rules: old + home, state: StepDone, detail: "Port 8080 open"},
-		"no network today":           {conf: conf, rules: old, lan: []string{}, state: StepDone, detail: "Port 8080 open"},
+		"a new router, both rules":   {conf: conf, rules: old + home, state: StepDone, detail: "Open"},
+		"no network today":           {conf: conf, rules: old, lan: []string{}, state: StepDone, detail: "Open"},
 		"rules nobody may read":      {conf: conf, rules: home, unreadable: true, state: StepUnknown, detail: "Not checked"},
 	}
 	for name, tc := range tests {
@@ -318,7 +318,7 @@ func TestBlockPortSaysWhatStillOpensIt(t *testing.T) {
 				t.Fatalf("%d rules removed, want ours", deleted)
 			}
 			if tc.named == "" {
-				if err != nil || !strings.Contains(msg, "blocked") {
+				if err != nil || !strings.Contains(msg, "is closed") {
 					t.Fatalf("closed: %q %v", msg, err)
 				}
 				return
@@ -586,7 +586,7 @@ func TestAllowPortDoesNotAddARuleBehindADeny(t *testing.T) {
 		if !slices.Equal(allowed, tt.allowed) || !slices.Equal(added, tt.allowed) {
 			t.Errorf("%s: said %v, added %v", name, allowed, added)
 		}
-		if refused := err != nil && strings.Contains(err.Error(), "shuts port 8080; remove that first"); refused != (tt.allowed == nil) {
+		if refused := err != nil && strings.Contains(err.Error(), "shuts port 8080. Remove that first"); refused != (tt.allowed == nil) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

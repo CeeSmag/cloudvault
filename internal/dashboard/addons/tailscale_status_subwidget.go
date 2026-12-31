@@ -9,10 +9,10 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// The Remote Access window's status: the login, how it was done, and the address.
+// The status in the window Away From Home: the login, how it was done, and the address.
 // The rows below say the rest.
 var tailscaleStatusSubwidget = dashboard.Widget{
-	Title: "Status", Subtitle: "reach CloudVault from anywhere", MinHeight: 5,
+	Title: "Status", Subtitle: "reach your cloud from anywhere", MinHeight: 5,
 	Fields: func(c *dashboard.Ctx) []panel.Field {
 		if !c.Ready() {
 			return nil
@@ -23,12 +23,12 @@ var tailscaleStatusSubwidget = dashboard.Widget{
 		case ts.Err != "":
 			login.Value = th.Amber.Render(text.OneLine(c.State().Named(c, ts.Err)))
 		case ts.LoggedIn:
-			login.Value, login.More = th.Green.Render("Logged in as "+cmp.Or(svc.LoginName, "this tailnet")), []string{svc.Tailnet, svc.IP}
-			return []panel.Field{login, {Label: "Method", Value: ts.LoginMethod}, {Label: "URL", Value: th.Cyan.Render(ts.Mesh.ServeURL)}}
+			login.Value, login.More = th.Green.Render("Logged in as "+cmp.Or(svc.LoginName, "an account")), []string{svc.Tailnet, svc.IP}
+			return []panel.Field{login, {Label: "By", Value: ts.LoginMethod}, {Label: "Address", Value: th.Cyan.Render(ts.Mesh.ServeURL)}}
 		case svc.BackendState == "NeedsMachineAuth":
-			login.Value = th.Orange.Render("Logged in; waiting for an admin to approve this device")
+			login.Value = th.Orange.Render("Logged in; the administrator of the account has to approve this server")
 		case svc.LoginActive || svc.AuthURL != "":
-			login.Value = th.Orange.Render("Waiting for login approval")
+			login.Value = th.Orange.Render("Waits for you: log in and approve this server")
 		case svc.LoginError != "":
 			login.Value = th.Red.Render(text.OneLine(svc.LoginError))
 		}

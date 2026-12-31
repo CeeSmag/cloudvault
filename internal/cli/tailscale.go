@@ -82,6 +82,10 @@ func cmdTailscaleURL(ctx context.Context, args []string, d Deps) int {
 	if err != nil {
 		return report(d, "", err)
 	}
+	if !st.Connected {
+		fmt.Fprintln(d.Stderr, "Remote access is off or not logged in: no address leads here from outside.")
+		return ExitError
+	}
 	if st.ServeURL != "" {
 		fmt.Fprintln(d.Stdout, st.ServeURL)
 		return ExitOK

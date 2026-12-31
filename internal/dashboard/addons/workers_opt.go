@@ -11,26 +11,26 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [18] Upload Workers: automatic, what an evaluation of this machine recommends,
+// [18] Files at Once: automatic, what an evaluation of this machine recommends,
 // or a number of the user's own.
 var workersOpt = stdaddons.Pick[dashboard.State]{
-	ID: "workers", Label: "Upload Workers",
-	Help: "How many files can upload simultaneously. More workers speed up multi-file transfers on fast networks; " +
-		"fewer workers reduce disk and Wi-Fi contention. Saving restarts the server.",
+	ID: "workers", Label: "Files at Once",
+	Help: "Upload speed: how many files are uploaded at the same time. Automatic is right for nearly everybody; " +
+		"fewer helps when the WiFi or the disk is slow. Saving restarts your cloud.",
 	Rows: func(c *dashboard.Ctx) []modal.Item {
 		p := c.State().Snap.Settings.Machine
 		return []modal.Item{
-			{Label: "Automatic (Recommended)", Value: "auto", Detail: "Auto-tune upload workers on every server start"},
-			{Label: fmt.Sprintf("Optimal: %d workers (this machine can take %d)", p.OptimalWorkers, p.CeilingWorkers), Value: strconv.Itoa(p.OptimalWorkers),
+			{Label: "Automatic (recommended)", Value: "auto", Detail: "Finds the best number each time your cloud starts"},
+			{Label: fmt.Sprintf("Best for this computer: %d (at most %d)", p.OptimalWorkers, p.CeilingWorkers), Value: strconv.Itoa(p.OptimalWorkers),
 				Detail: fmt.Sprintf("%s, %s, %d threads", p.DriveDescription, p.NetworkDesc, p.CPUThreads)},
 		}
 	},
-	Own: modal.Item{Label: "Another number...", Detail: "A whole number, up to what this machine can take."},
+	Own: modal.Item{Label: "Another number...", Detail: "Up to what this computer can take"},
 	Status: func(s dashboard.State) dashygotui.Status {
 		set := s.Snap.Settings
-		value := fmt.Sprintf("%d / %d threads", set.Workers, set.Threads)
+		value := strconv.Itoa(set.Workers)
 		if set.WorkersAuto {
-			value = "Auto - " + value
+			value = "Automatic, " + value
 		}
 		return s.Applied(value, s.Snap.Service.Pending.Workers)
 	},
