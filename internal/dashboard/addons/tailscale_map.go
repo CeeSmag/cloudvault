@@ -8,7 +8,7 @@ import (
 
 // tailscalePage is the window Away From Home.
 func tailscalePage() dashboard.Page {
-	return dashboard.Page{Layout: dashygotui.LayoutRows, Row: tailscaleSubpage, Badge: tailscaleBadge, Panels: []dashboard.Panel{
+	return dashboard.Page{ID: "tailscale", Layout: dashygotui.LayoutRows, Row: tailscaleSubpage, Badge: tailscaleBadge, Panels: []dashboard.Panel{
 		{Widget: tailscaleStatusSubwidget},
 		{Title: "Set It Up", Items: []dashboard.Addon{
 			tailscalePowerSubopt,   // [1]

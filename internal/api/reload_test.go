@@ -2,6 +2,7 @@ package api
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"cloudvault/internal/auth"
@@ -97,5 +98,34 @@ func TestReloadConfigAppliesLiveFieldsAndFlagsRestartFields(t *testing.T) {
 	// Verify live quota limits propagated into Storage.
 	if st.LimitBytes() != 512<<20 || st.ReserveBytes() != 64<<20 {
 		t.Errorf("Storage quota = (limit=%d, reserve=%d), want (%d, %d)", st.LimitBytes(), st.ReserveBytes(), 512<<20, 64<<20)
+	}
+}
+
+// The node goes on as it is after a reload, so whatever is saved for it waits for a restart.
+func TestReloadNamesRemoteAccess(t *testing.T) {
+	dir := t.TempDir()
+	st, err := storage.New(storage.Options{RootDir: filepath.Join(dir, "vault"), TrashDir: filepath.Join(dir, "trash")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := config.DefaultConfig()
+	cfg.TailscaleEnabled = true
+	srv, err := NewServer(ServerOptions{Storage: st, AuthManager: auth.NewManager(), Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, change := range map[string]func(*config.Config){
+		"":     func(*config.Config) {},
+		"off":  func(c *config.Config) { c.TailscaleEnabled = false },
+		"key":  func(c *config.Config) { c.TailscaleAuthKey = "tskey-auth-example" },
+		"name": func(c *config.Config) { c.TailscaleHostname = "cloudvault-home" },
+		"http": func(c *config.Config) { c.TailscaleHTTPS = !c.TailscaleHTTPS },
+	} {
+		fresh := *cfg
+		change(&fresh)
+		if got := srv.ReloadConfig(&fresh); slices.Contains(got, "tailscale") != (what != "") || !srv.configSnapshot().TailscaleEnabled {
+			t.Errorf("%q: %q", what, got)
+		}
 	}
 }

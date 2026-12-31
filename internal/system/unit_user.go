@@ -13,6 +13,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/fsatomic"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/termstyle"
 )
 
@@ -192,7 +193,7 @@ func (Service) Reload(ctx context.Context) (string, error) {
 		if err := runUserSystemctl("reload", "cloudvault"); err != nil {
 			return "", fmt.Errorf("reloading user service: %w", err)
 		}
-		return "Configuration reloaded (user service).", nil
+		return "Configuration reloaded (user service). What waits for a restart is in the log: " + rows.Diagnostics, nil
 	}
 	pids := serverPIDs()
 	if len(pids) == 0 {
@@ -203,7 +204,7 @@ func (Service) Reload(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("sending SIGHUP to pid %d: %w", pid, err)
 		}
 	}
-	return "Configuration reloaded via SIGHUP.", nil
+	return "Configuration reloaded via SIGHUP. What waits for a restart is in the log: " + rows.Diagnostics, nil
 }
 
 // serviceCommand is a systemctl or journalctl that only reads, for the service

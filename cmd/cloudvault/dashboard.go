@@ -45,6 +45,7 @@ func newDashboardDeps() dashboard.Deps {
 			cfg := *saved
 			svc := system.ReadServiceStateWith(ctx, cfg, apiClient)
 			ts := tailscale.ReadWith(ctx, cfg, apiClient)
+			cfg.TailscaleEnabled = ts.Enabled
 			remote := system.RemoteStatus{
 				Err:           ts.Err,
 				StalePassword: ts.StalePassword,

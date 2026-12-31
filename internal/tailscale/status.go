@@ -40,7 +40,7 @@ type Status struct {
 
 	Mesh Mesh
 
-	// The saved settings.
+	// The saved settings, but for Enabled: a server that answers knows better.
 	Enabled  bool
 	HTTPS    bool
 	Hostname string
@@ -69,7 +69,7 @@ func ReadWith(ctx context.Context, cfg config.Config, client *localapi.Client) S
 	}
 	svc, err := client.GetTailscale(ctx, cfg)
 	if err == nil {
-		st.Service = svc
+		st.Service, st.Enabled = svc, svc.Enabled || svc.Connected // whatever the file says by now
 	} else {
 		st.Err = err.Error()
 		st.StalePassword = errors.Is(err, localapi.ErrStalePassword)

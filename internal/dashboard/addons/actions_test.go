@@ -57,6 +57,15 @@ func TestStopSaysOnASmallTerminalThatTheFilesStay(t *testing.T) {
 	}
 }
 
+// With Start With the PC on, everybody gets in again after a reboot.
+func TestStopAndExitSaysWhatStartsItAgain(t *testing.T) {
+	d := start(t, fakebackend.New())
+	d.Press("ctrl+q")
+	if said := oneLine(d.Screen()); !strings.Contains(said, "until you open CloudVault here again") || !strings.Contains(said, "starts with the PC, that starts it too") {
+		t.Errorf("%s", d.Screen())
+	}
+}
+
 func TestStopAsksForSudoAfterTheQuestion(t *testing.T) {
 	b := fakebackend.New()
 	d := start(t, b)

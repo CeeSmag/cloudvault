@@ -205,24 +205,21 @@ func (s *Server) configSnapshot() *config.Config {
 	return config.DefaultConfig()
 }
 
-// updateConfig applies mut to the settings the server runs with and to the
-// saved file. The file gets only mut's changes: a setting the dashboard saved
-// while the server keeps its older copy (waiting for a restart) stays saved.
+// updateConfig applies mut to the saved file and then, if that worked, to the
+// settings the server runs with. The file gets only mut's changes: a setting
+// the dashboard saved while the server keeps its older copy (waiting for a
+// restart) stays saved.
 func (s *Server) updateConfig(mut func(*config.Config)) error {
 	s.cfgMu.Lock()
-	cur := s.cfg.Load()
-	var cp config.Config
-	if cur != nil {
-		cp = *cur
-	} else {
-		cp = *config.DefaultConfig()
+	defer s.cfgMu.Unlock()
+	if s.onUpdateConfig != nil {
+		if err := s.onUpdateConfig(mut); err != nil {
+			return err
+		}
 	}
+	cp := *s.configSnapshot()
 	mut(&cp)
 	s.cfg.Store(&cp)
-	s.cfgMu.Unlock()
-	if s.onUpdateConfig != nil {
-		return s.onUpdateConfig(mut)
-	}
 	return nil
 }
 
@@ -245,13 +242,7 @@ func (s *Server) ReloadConfig(fresh *config.Config) []string {
 		return nil
 	}
 	s.cfgMu.Lock()
-	cur := s.cfg.Load()
-	var cp config.Config
-	if cur != nil {
-		cp = *cur
-	} else {
-		cp = *config.DefaultConfig()
-	}
+	cp := *s.configSnapshot()
 
 	var restartNeeded []string
 	if fresh.ListenAddr != "" && fresh.ListenAddr != cp.ListenAddr {
@@ -259,6 +250,10 @@ func (s *Server) ReloadConfig(fresh *config.Config) []string {
 	}
 	if fresh.StorageDir != "" && config.ResolveStorageDir(fresh.StorageDir) != config.ResolveStorageDir(cp.StorageDir) {
 		restartNeeded = append(restartNeeded, "storage_dir")
+	}
+	if fresh.TailscaleEnabled != cp.TailscaleEnabled || fresh.TailscaleHTTPS != cp.TailscaleHTTPS ||
+		fresh.TailscaleHostname != cp.TailscaleHostname || fresh.TailscaleAuthKey != cp.TailscaleAuthKey {
+		restartNeeded = append(restartNeeded, "tailscale")
 	}
 	if fresh.MasterPassword != "" {
 		cp.MasterPassword = fresh.MasterPassword

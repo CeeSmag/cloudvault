@@ -16,6 +16,7 @@ import (
 // The master password is typed twice, and a new one has 8 characters.
 func TestMasterPasswordIsTypedTwice(t *testing.T) {
 	b := fakebackend.New()
+	waitsAfter(b, "set_password")
 	d := start(t, b)
 	d.Press("1", "enter")
 	d.Type("7 chars")
@@ -41,9 +42,24 @@ func TestMasterPasswordIsTypedTwice(t *testing.T) {
 	requireCalls(t, b, "set_password test-password", "restart")
 }
 
+// waitsAfter has the server go on with what it uses when this is saved.
+func waitsAfter(b *fakebackend.Backend, call string) {
+	b.During = func(name string) {
+		if name == call {
+			b.Update(func(s *dashboard.Snapshot) {
+				s.Service.Pending.Listen, s.Service.Pending.StorageDir = call == "set_listen", call == "set_storage_folder"
+				if call == "set_password" {
+					s.Setup.Password = system.Step{State: system.StepWrong, Detail: "Restart"}
+				}
+			})
+		}
+	}
+}
+
 func TestMasterPasswordOfAStoppedServer(t *testing.T) {
 	b := fakebackend.New()
 	b.Update(stopped)
+	waitsAfter(b, "set_password")
 	d := start(t, b)
 	d.Press("1", "enter")
 	for range 2 {
@@ -55,24 +71,36 @@ func TestMasterPasswordOfAStoppedServer(t *testing.T) {
 }
 
 // What a running server takes over only at its next start is followed by the question
-// whether to restart it now. A choice that changes nothing is not.
+// whether to restart it now. A choice that the server uses already is not, and neither is
+// one after which it would not start again.
 func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
 	who := []string{"5", "enter", "1", "enter"}
 	tests := map[string]struct {
 		before func(*dashboard.Snapshot)
 		keys   []string
 		call   string
+		waits  bool
 		asks   bool
 	}{
-		"this PC only":       {nil, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true},
-		"the address of now": {nil, append(who, "1", "enter"), "set_listen 0.0.0.0:8080", false},
-		"a stopped server":   {stopped, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", false},
+		"this PC only":       {nil, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, true},
+		"the address of now": {nil, append(who, "1", "enter"), "set_listen 0.0.0.0:8080", false, false},
+		"a stopped server":   {stopped, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, false},
+		"its disk is not here": {func(s *dashboard.Snapshot) { s.Service.StorageGone, s.Service.StorageProblem = "gone", "no folder" },
+			append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, false},
+		"back to what is used": {func(s *dashboard.Snapshot) {
+			s.Service.Listen, s.Service.OnNetwork, s.Service.Pending.Listen = "127.0.0.1:8080", false, true
+		}, append(who, "1", "enter"), "set_listen 0.0.0.0:8080", false, false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			b := fakebackend.New()
 			if tt.before != nil {
 				b.Update(tt.before)
+			}
+			if tt.waits {
+				waitsAfter(b, "set_listen")
+			} else {
+				b.During = func(string) { b.Update(func(s *dashboard.Snapshot) { s.Service.Pending = system.Pending{} }) }
 			}
 			d := start(t, b)
 			d.Press(tt.keys...)
@@ -88,6 +116,7 @@ func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
 	}
 
 	b := fakebackend.New()
+	waitsAfter(b, "set_storage_folder")
 	d, old := chooseFolder(t, b)
 	d.Press("enter")
 	d.RequireContains("Restart Now?")
@@ -164,6 +193,15 @@ func TestListenAddressIsThereToChange(t *testing.T) {
 	d.Type("0.0.0.0:8081")
 	d.Press("enter")
 	requireCalls(t, b, "set_listen 0.0.0.0:8081")
+}
+
+// An address that cannot be read has no port, and the two choices lead out of it.
+func TestWhoCanConnectWithoutAPort(t *testing.T) {
+	b := fakebackend.New()
+	b.Update(func(s *dashboard.Snapshot) { s.Service.Listen, s.Service.Port = "8080", "" })
+	d := start(t, b)
+	d.Press("5", "enter", "1", "enter", "1", "enter")
+	requireCalls(t, b, "set_listen 0.0.0.0:8080")
 }
 
 func TestAuthKey(t *testing.T) {

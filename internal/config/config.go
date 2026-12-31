@@ -383,10 +383,10 @@ func ValidateUploadWorkers(workers, ceiling int) (int, error) {
 		ceiling = 1
 	}
 	if workers < 1 {
-		return 0, errors.New("upload workers must be at least 1")
+		return 0, errors.New("it has to be 1 at least")
 	}
 	if workers > ceiling {
-		return 0, fmt.Errorf("upload workers cannot exceed the evaluator limit of %d on this system", ceiling)
+		return 0, fmt.Errorf("this computer can take %d at most", ceiling)
 	}
 	return workers, nil
 }

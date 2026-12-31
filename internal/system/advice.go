@@ -20,13 +20,10 @@ type Advice struct {
 // wrong line is worse than none: what is not known is not in the list, and
 // neither is what cannot be done yet, such as starting without a password.
 func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
-	gone, room, used, trash := svc.StorageGone != "", set.RoomBytes, set.Vault.UsedBytes(), set.Vault.TrashBytes
+	gone, room, used := svc.StorageGone != "", set.RoomBytes, set.Vault.UsedBytes()
 	startable := !setup.Storage.IsWrong() && !setup.Password.IsTodo()
 	running := func(when bool) bool { return svc.Online && when }
-	helps, row, more := "Make room", "storagelimits", ""
-	if trash > 0 && trash*20 >= used {
-		helps, row, more = "Empty the trash", "trash", " The trash holds "+formatBytes(trash)+"."
-	}
+	helps, row, more := makeRoom(set)
 
 	var out []Advice
 	for _, a := range []struct {
@@ -55,6 +52,8 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 			"Saved, but your cloud takes them over only when it restarts: " + strings.Join(svc.Pending.names(), ", ") + "."}},
 		{running(setup.Remote.IsTodo()), Advice{false, "Remote access: not logged in", "Log in", "tailscale.login",
 			"Away from home nobody reaches your cloud until you log in and approve this server. Tailscale also asks for a new login every few months. At home it works as before."}},
+		{running(setup.Remote.IsWrong()), Advice{false, "No address from outside", "See Away From Home", "tailscale",
+			"Your Tailscale account gives out no certificate, so nobody gets in from outside. Switch on HTTPS in the account (login.tailscale.com, page DNS), or switch Safe Address off here. At home it works as before."}},
 		{running(svc.Unit.Active && setup.Boot.IsTodo()), Advice{false, "Stays off after a power cut", "Start it with the PC", "boot",
 			"Your cloud runs now, but nothing starts it again when this computer has been off."}},
 	} {
@@ -65,9 +64,20 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 	return out
 }
 
+// makeRoom is what helps when there is little room left, and which row leads there.
+func makeRoom(set SettingsState) (helps, row, more string) {
+	switch used, trash, limit := set.Vault.UsedBytes(), set.Vault.TrashBytes, set.StorageLimitMB<<20; {
+	case trash > 0 && trash*20 >= used:
+		return "Empty the trash", "trash", " The trash holds " + formatBytes(trash) + "."
+	case limit == 0 || limit-used > set.RoomBytes: // it is the disk that is full
+		return "Delete some files", "trash", " Delete files and then empty the trash, or use a larger disk."
+	}
+	return "Make room", "storagelimits", ""
+}
+
 // names are the settings that wait.
 func (p Pending) names() (out []string) {
-	names := []string{"storage folder", "who can connect", "storage limits", "how long deleted files are kept", "videos", "junk files", "web app", "upload workers"}
+	names := []string{"files folder", "who can connect", "storage limits", "how long deleted files are kept", "videos", "junk files", "browser access", "files at once"}
 	for i, waits := range []bool{p.StorageDir, p.Listen, p.StorageLimit || p.DiskReserve, p.TrashDays, p.Transcode, p.Junk, p.Webapp, p.Workers} {
 		if waits {
 			out = append(out, names[i])

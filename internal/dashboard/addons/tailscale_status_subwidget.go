@@ -24,7 +24,7 @@ var tailscaleStatusSubwidget = dashboard.Widget{
 			login.Value = th.Amber.Render(text.OneLine(c.State().Named(c, ts.Err)))
 		case ts.LoggedIn:
 			login.Value, login.More = th.Green.Render("Logged in as "+cmp.Or(svc.LoginName, "an account")), []string{svc.Tailnet, svc.IP}
-			return []panel.Field{login, {Label: "By", Value: ts.LoginMethod}, {Label: "Address", Value: th.Cyan.Render(ts.Mesh.ServeURL)}}
+			return []panel.Field{login, {Label: "By", Value: ts.LoginMethod}, {Label: "Address", Value: th.Cyan.Render(cmp.Or(ts.Mesh.ServeURL, "none yet"))}}
 		case svc.BackendState == "NeedsMachineAuth":
 			login.Value = th.Orange.Render("Logged in; the administrator of the account has to approve this server")
 		case svc.LoginActive || svc.AuthURL != "":

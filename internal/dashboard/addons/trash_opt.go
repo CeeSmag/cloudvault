@@ -19,7 +19,7 @@ var trashOpt = dashboard.Job{
 		v := s.Snap.Settings.Vault
 		switch {
 		case !v.Ready:
-			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Measuring..."}
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Not known"}
 		case v.TrashCount == 0:
 			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Empty"}
 		}

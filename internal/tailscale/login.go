@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -50,89 +51,123 @@ func (m *Manager) MarkLoginLinkOpened() {
 	m.login.mu.Unlock()
 }
 
-// CancelLogin stops any in-flight interactive login. When restore is true and
-// a login was active while the node is not Running, the node is again as the saved
-// config returned by getCfg has it.
-func (m *Manager) CancelLogin(restore bool, handler http.Handler, getCfg func() *config.Config) {
-	if m == nil {
+// Login starts the node for somebody to approve it; force throws its login away before that.
+// save is called once it is approved, unless the login was cancelled.
+func (m *Manager) Login(handler http.Handler, cfg *config.Config, force bool, save func(method string) error) error {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.cancelLogin()
+	m.stop()
+	if force {
+		if err := os.RemoveAll(m.stateDir); err != nil {
+			return fmt.Errorf("deleting the old Tailscale identity: %w", err)
+		}
+	}
+	if err := m.start(handler, cfg, false); err != nil {
+		return err
+	}
+	m.beginLogin(save)
+	return nil
+}
+
+// CancelLogin gives up a login that waits, and leaves the node as the settings have it.
+func (m *Manager) CancelLogin(handler http.Handler, getCfg func() *config.Config) {
+	m.op.Lock()
+	defer m.op.Unlock()
+	if !m.cancelLogin() {
 		return
 	}
+	cfg := getCfg()
+	if cfg.TailscaleEnabled && m.Status().BackendState == StateRunning {
+		return // approved just then
+	}
+	m.stop()
+	if cfg.TailscaleEnabled {
+		_ = m.start(handler, cfg, false) // best effort
+	}
+}
+
+// cancelLogin reports whether a login was waiting. Who calls it holds m.op, and decides what
+// becomes of the node.
+func (m *Manager) cancelLogin() (waited bool) {
 	m.login.mu.Lock()
-	wasActive := m.login.active
+	defer m.login.mu.Unlock()
+	waited = m.login.active
 	if m.login.cancel != nil {
 		m.login.cancel()
 	}
 	m.login.gen++
 	m.login.active, m.login.err, m.login.cancel = false, "", nil
-	m.login.mu.Unlock()
-
-	if !restore || !wasActive {
-		return
-	}
-	if st := m.Status(); st.BackendState == StateRunning {
-		return
-	}
-	if handler == nil || getCfg == nil {
-		return
-	}
-	if cfg := getCfg(); cfg.TailscaleEnabled {
-		_ = m.Restart(handler, cfg) // best effort
-	} else {
-		m.Stop()
-	}
+	return waited
 }
 
-// BeginLogin starts an interactive Tailscale login goroutine and invokes
-// saveLoginMethod(method, clearAuthKey) when the node reaches StateRunning.
-func (m *Manager) BeginLogin(clearAuthKey bool, saveLoginMethod func(method string, clearAuthKey bool) error) {
+// beginLogin waits in the background until somebody approves the node. Who calls it holds m.op.
+func (m *Manager) beginLogin(save func(method string) error) {
 	m.login.mu.Lock()
-	if m.login.cancel != nil {
-		m.login.cancel()
-	}
+	defer m.login.mu.Unlock()
 	m.login.gen++
-	gen := m.login.gen
 	ctx, cancel := context.WithTimeout(context.Background(), interactiveLoginTimeout)
 	m.login.active, m.login.err, m.login.cancel, m.login.openedLink = true, "", cancel, false
-	m.login.wg.Add(1)
-	m.login.mu.Unlock()
-
-	go func() {
-		defer m.login.wg.Done()
+	l := currentLogin{m, m.login.gen}
+	m.login.wg.Go(func() {
 		defer cancel()
-		err := RunLoginFlow(ctx, m, DefaultLoginTimings, func() error {
-			m.login.mu.Lock()
-			method := "interactive"
-			if m.login.openedLink {
-				method = "web_link"
-			}
-			m.login.mu.Unlock()
-			if saveLoginMethod != nil {
-				if serr := saveLoginMethod(method, clearAuthKey); serr != nil {
-					return fmt.Errorf("logged in, but setting could not be saved: %w", serr)
+		err := RunLoginFlow(ctx, l, DefaultLoginTimings, func() error {
+			return l.do(func() error {
+				m.login.mu.Lock()
+				method := map[bool]string{false: "interactive", true: "web_link"}[m.login.openedLink]
+				m.login.mu.Unlock()
+				if err := save(method); err != nil {
+					return fmt.Errorf("logged in, but setting could not be saved: %w", err)
 				}
-			}
-			if m.logInfo != nil {
-				m.logInfo("Tailscale login completed")
+				if m.logInfo != nil {
+					m.logInfo("Tailscale login completed")
+				}
+				return nil
+			})
+		})
+		_ = l.do(func() error {
+			if m.endLogin(err) {
+				m.stop()
 			}
 			return nil
 		})
-		if m.endLogin(gen, err) {
-			m.Stop()
-		}
-	}()
+	})
 }
 
-// endLogin notes how login gen has ended, and reports whether the node is to stop: its
+// currentLogin is the node as login gen sees it: once that is cancelled, it leaves the node
+// and the settings alone.
+type currentLogin struct {
+	*Manager
+	gen int
+}
+
+// do does something for the login, unless it was cancelled. Nobody else starts or stops the
+// node meanwhile, or changes the settings it follows.
+func (l currentLogin) do(what func() error) error {
+	l.op.Lock()
+	defer l.op.Unlock()
+	if l.gen != l.login.gen {
+		return context.Canceled
+	}
+	return what()
+}
+
+// RestartForceLogin starts the node again, for a login that got no link.
+func (l currentLogin) RestartForceLogin() error {
+	return l.do(func() error {
+		l.stop()
+		return l.start(l.handler, l.cfg, true)
+	})
+}
+
+// endLogin notes how a login has ended, and reports whether the node is to stop: its
 // link would still log in, to a node that the settings do not know of.
-func (m *Manager) endLogin(gen int, err error) (stop bool) {
+func (m *Manager) endLogin(err error) (stop bool) {
 	m.login.mu.Lock()
 	defer m.login.mu.Unlock()
-	if gen != m.login.gen {
-		return false // a newer login has the node
-	}
 	m.login.active, m.login.cancel = false, nil
 	switch {
-	case err == nil, errors.Is(err, context.Canceled):
+	case err == nil:
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		m.login.err = "nobody approved the login within 15 minutes; start it again"

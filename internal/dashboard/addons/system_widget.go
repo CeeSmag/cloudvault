@@ -20,7 +20,7 @@ var systemWidget = dashboard.Widget{
 		}
 		th, s := c.Theme(), c.State().Snap
 		h, svc, set := s.Host, s.Service, s.Settings
-		disk, vault := panel.Field{Label: "Disk", Value: "not readable"}, panel.Field{Label: "Cloud", Value: "measuring..."}
+		disk, vault := panel.Field{Label: "Disk", Value: "not readable"}, panel.Field{Label: "Cloud", Value: "not known"}
 		if set.Disk.Readable {
 			disk = panel.Field{Label: "Disk", Meter: &set.Disk.Pct, Note: text.Bytes(set.Disk.FreeBytes) + " free"}
 		}

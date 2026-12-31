@@ -132,6 +132,8 @@ func networkStep(svc ServiceState) Step {
 	switch {
 	case !svc.OnNetwork:
 		return Step{StepOptional, "This PC only"}
+	case svc.Firewall.Blocked() && len(svc.LAN) == 0: // on purpose, as on a rented server
+		return Step{StepOptional, "Firewall closed"}
 	case svc.Firewall.Blocked():
 		return Step{StepWrong, "Firewall closed"}
 	case svc.Firewall.Unknown():
@@ -144,12 +146,12 @@ func networkStep(svc ServiceState) Step {
 
 func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
 	switch {
+	case remote.Err != "" && svc.Online: // it may run, whatever is saved
+		return Step{StepUnknown, "Unknown"}
 	case !cfg.TailscaleEnabled:
 		return Step{StepOptional, "Off"}
-	case remote.Err != "" && !svc.Online:
-		return Step{StepTodo, "Stopped"}
 	case remote.Err != "":
-		return Step{StepUnknown, "Unknown"}
+		return Step{StepTodo, "Stopped"}
 	case remote.LoginPending, !remote.Connected:
 		return Step{StepTodo, "Log in"}
 	case cfg.TailscaleHTTPS && !remote.ServeActive:

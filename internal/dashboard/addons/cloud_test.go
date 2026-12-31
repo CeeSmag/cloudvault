@@ -21,6 +21,7 @@ func startWith(t *testing.T, change func(*config.Config, *dashboard.Snapshot, *s
 	b.Update(func(s *dashboard.Snapshot) {
 		cfg, remote := config.Config{MasterPassword: "x", StorageDir: s.Service.StorageDir}, system.RemoteStatus{}
 		change(&cfg, s, &remote)
+		cfg.TailscaleEnabled = cfg.TailscaleEnabled || remote.Connected // the server knows better
 		s.Tailscale.Enabled, s.Tailscale.Err, s.Tailscale.LoggedIn = cfg.TailscaleEnabled, remote.Err, remote.Connected
 		s.Setup = system.ReadSetup(cfg, s.Service, remote)
 	})
@@ -54,7 +55,7 @@ func TestTodoLeadsToItsRow(t *testing.T) {
 			s.Settings.RoomBytes, s.Settings.Vault.TrashBytes = 0, 1<<30
 		}, "", "Empty the Trash? ┌"},
 		"Nearly full: 1.0 GB left": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
-			s.Settings.RoomBytes, s.Settings.Vault.VaultBytes = 1<<30, 50<<30
+			s.Settings.RoomBytes, s.Settings.Vault.VaultBytes, s.Settings.StorageLimitMB = 1<<30, 50<<30, 51<<10
 		}, "", "Storage Limits ┌"},
 		"Closed to your home network": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Service.Firewall.Allowed = nil
@@ -63,7 +64,10 @@ func TestTodoLeadsToItsRow(t *testing.T) {
 			r.Err, r.StalePassword = "refused", true
 		}, "restart", ""},
 		"Remote access: not logged in": {func(c *config.Config, _ *dashboard.Snapshot, _ *system.RemoteStatus) { c.TailscaleEnabled = true }, "ts_login", ""},
-		"Stays off after a power cut":  {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Unit.Enabled = false }, "boot_on", ""},
+		"No address from outside": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
+			c.TailscaleEnabled, c.TailscaleHTTPS, r.Connected = true, true, true
+		}, "", "Set It Up"},
+		"Stays off after a power cut": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Unit.Enabled = false }, "boot_on", ""},
 	}
 	for what, tt := range tests {
 		t.Run(what, func(t *testing.T) {
@@ -118,6 +122,22 @@ func TestCloudAddresses(t *testing.T) {
 		"the server refuses the password": {func(c *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			c.TailscaleEnabled, r.Err, r.StalePassword, s.Tailscale.Mesh.ServeURL = true, "refused", true, away
 		}, []string{"Away     not known"}, []string{away, "not logged in"}},
+		"the server refuses the password, and off is saved": {func(_ *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
+			r.Err, r.StalePassword = "refused", true
+		}, []string{"Away     not known"}, nil},
+		"the server is on, and off is saved": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+			r.Connected, s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = true, true, away
+		}, []string{away}, nil},
+		"the account gives no certificate": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
+			c.TailscaleEnabled, c.TailscaleHTTPS, r.Connected = true, true, true
+		}, []string{"Away     no address yet", "No address from outside"}, []string{"https://"}},
+		"nobody is at home, and the firewall is shut": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
+			s.Service.Firewall.Allowed, s.Service.LAN = nil, nil
+		}, []string{"in no home network"}, []string{"to do", "closed"}},
+		"the disk is not there": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+			stop(s, r)
+			s.Service.StorageGone, s.Service.StorageProblem = "gone", "no folder"
+		}, []string{"Room     not known", "Files    not known"}, []string{" left", " files"}},
 		"not measured": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Settings.Vault, s.Settings.RoomBytes = system.Vault{}, -1
 		}, []string{"Room     not known", "Files    not known"}, []string{" left"}},

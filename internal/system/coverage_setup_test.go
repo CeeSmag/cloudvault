@@ -52,6 +52,7 @@ func TestSetup_ReadSetupAndShortPath(t *testing.T) {
 			StorageProblem: "not writable",
 			OnNetwork:      true,
 			Port:           "8080",
+			LAN:            []string{"http://192.0.2.10:8080"},
 			Firewall:       FirewallState{Installed: true, Enabled: true},
 		},
 		RemoteStatus{StalePassword: true, Err: "service down"},

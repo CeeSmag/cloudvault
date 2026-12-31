@@ -79,6 +79,7 @@ type State struct {
 	Tailscale Tailscale
 	Diag      Diag
 	Settings  Settings
+	Read      func(context.Context) (Snapshot, error) // looks again, for what cannot wait for the next Snap
 }
 
 // Service starts, stops and configures the CloudVault service.
@@ -160,7 +161,7 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Title:     "CloudVault",
 		Map:       mp,
 		Store:     st,
-		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings},
+		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings, Read: deps.Read},
 		Poll:      poll(deps),
 		Interval:  time.Second,
 		Header:    header(deps.Version),
@@ -189,6 +190,9 @@ func poll(deps Deps) func(context.Context) (State, error) {
 		if err != nil {
 			return State{}, err // the dashboard keeps what it shows, and says why
 		}
+		if snap.Service.StorageGone != "" { // what was measured is not how it is
+			snap.Settings.Vault, snap.Settings.Disk, snap.Settings.RoomBytes = system.Vault{}, system.Disk{}, -1
+		}
 		return State{
 			Snap:      snap,
 			Advice:    system.ReadAdvice(snap.Service, snap.Settings, snap.Setup),
@@ -196,6 +200,7 @@ func poll(deps Deps) func(context.Context) (State, error) {
 			Tailscale: deps.Tailscale,
 			Diag:      deps.Diag,
 			Settings:  deps.Settings,
+			Read:      deps.Read,
 		}, nil
 	}
 }
@@ -239,14 +244,21 @@ func (s State) Running(c *Ctx) dashygotui.Status {
 	return st
 }
 
-// RestartNow asks for the restart that a changed setting waits for. A stopped server needs none.
-func (s State) RestartNow(c *Ctx, changed bool) tea.Cmd {
-	if !changed || !s.Snap.Service.Online {
-		return nil
-	}
-	return c.Ask(&modal.Confirm[State]{Title: "Restart Now?", Accept: "Restart now", Lines: []string{
-		"It is saved, and in use once your cloud has restarted. That takes some seconds, and cuts off what is being uploaded or watched now."}},
-		func(c *Ctx) tea.Cmd { return c.RunRow("restart") })
+// RestartNow asks for the restart that a setting waits for, now that it is saved. A server that
+// uses it already needs none, nor does a stopped one, and without its folder it would not start again.
+func (s State) RestartNow(c *Ctx) tea.Cmd {
+	var now Snapshot
+	return c.RunTask("restart.now", "", func(ctx context.Context) (_ string, err error) {
+		now, err = s.Read(ctx)
+		return "", err
+	}, func(c *Ctx, _ dashygotui.TaskResult) tea.Cmd {
+		if svc := now.Service; !svc.Online || svc.StorageProblem != "" || !svc.Pending.Listen && !svc.Pending.StorageDir && !now.Setup.Password.IsWrong() {
+			return nil
+		}
+		return c.Ask(&modal.Confirm[State]{Title: "Restart Now?", Accept: "Restart now", Lines: []string{
+			"It is saved, and in use once your cloud has restarted. That takes some seconds, and cuts off what is being uploaded or watched now."}},
+			func(c *Ctx) tea.Cmd { return c.RunRow("restart") })
+	})
 }
 
 // Privileged is do after the Rights for action, for what is not the Work of a Job.

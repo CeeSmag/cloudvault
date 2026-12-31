@@ -158,7 +158,7 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 		tsMgr.Stop()
 		wg.Wait()
 		cleaned = true
-	})
+	}, func() { t.Error("cut off") })
 	cancelRun()
 	select {
 	case <-done:
@@ -221,4 +221,15 @@ func TestCmd_StoredPasswordAndKeepAliveErrors(t *testing.T) {
 	if _, err := listenTCPWithKeepAlive("256.256.256.256:0", time.Second); err == nil {
 		t.Fatal("expected error for invalid listen address")
 	}
+}
+
+// Whatever hangs, a shutdown comes to its end.
+func TestAShutdownThatHangsIsCutOff(t *testing.T) {
+	prev := shutdownLimit
+	shutdownLimit = time.Millisecond
+	t.Cleanup(func() { shutdownLimit = prev })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	hangs := make(chan struct{})
+	<-watchServerShutdown(ctx, &http.Server{}, nil, func() { <-hangs }, nil, func() { close(hangs) })
 }

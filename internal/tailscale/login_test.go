@@ -20,7 +20,6 @@ func TestManagerLoginProgressAndCancel(t *testing.T) {
 		t.Fatalf("nil LoginProgress = %v, %q", active, errMsg)
 	}
 	nilMgr.MarkLoginLinkOpened()
-	nilMgr.CancelLogin(false, nil, nil)
 
 	m := NewManager(ManagerOptions{})
 	if active, errMsg := m.LoginProgress(); active || errMsg != "" {
@@ -36,9 +35,9 @@ func TestManagerLoginProgressAndCancel(t *testing.T) {
 	if !opened {
 		t.Fatal("MarkLoginLinkOpened did not record openedLink")
 	}
-	m.CancelLogin(false, nil, nil)
+	m.Stop()
 	if active, _ := m.LoginProgress(); active {
-		t.Fatal("CancelLogin did not clear active flag")
+		t.Fatal("Stop did not clear active flag")
 	}
 }
 
@@ -102,11 +101,12 @@ func TestALoginThatFailedTakesItsLinkAlong(t *testing.T) {
 		"not saved":          {2, errors.New("the disk is full"), StateRunning, false, "the disk is full"},
 		"it worked":          {2, nil, StateRunning, false, ""},
 		"it was replaced":    {1, context.DeadlineExceeded, StateNeedsLogin, false, ""},
-		"it was cancelled":   {2, context.Canceled, StateNeedsLogin, false, ""},
+		"it was cancelled":   {1, context.Canceled, StateNeedsLogin, false, ""},
 	} {
 		m := NewManager(ManagerOptions{})
 		m.login.gen, m.status.BackendState = 2, tt.state
-		stop := m.endLogin(tt.gen, tt.err)
+		stop := false
+		_ = currentLogin{m, tt.gen}.do(func() error { stop = m.endLogin(tt.err); return nil })
 		if _, says := m.LoginProgress(); stop != tt.stop || !strings.Contains(says, tt.wantError) || (says == "") != (tt.wantError == "") {
 			t.Errorf("%s: stop %v, %q", name, stop, says)
 		}
@@ -120,7 +120,7 @@ func TestTheLinkOfALoginEndsWithItsTime(t *testing.T) {
 	const link = "https://login.tailscale.com/a/123"
 	m := NewManager(ManagerOptions{})
 	m.status.BackendState, m.status.AuthURL, m.authURL = StateNeedsLogin, link, link
-	m.BeginLogin(false, nil)
+	m.beginLogin(func(string) error { return nil })
 	m.login.wg.Wait()
 	if _, left := m.LoginStatus(); left != "" || m.Status().AuthURL != "" {
 		t.Errorf("it still offers %q", left)

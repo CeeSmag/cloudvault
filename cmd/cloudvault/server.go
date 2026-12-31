@@ -28,6 +28,10 @@ import (
 
 const httpShutdownTimeout = 10 * time.Second
 
+// shutdownLimit is what a shutdown may take, whatever hangs. After 15 seconds systemd kills the
+// service, and nobody ends one that stops by itself, to start again (a variable for tests).
+var shutdownLimit = 13 * time.Second
+
 // listenServer opens the server's port (a variable so that no test opens the
 // port of the real service).
 var listenServer = listenTCPWithKeepAlive
@@ -95,14 +99,15 @@ func runServer(cfg *config.Config) int {
 	startSDWatchdog(runCtx, &wg)
 	shutdownDone := watchServerShutdown(runCtx, httpServer, ctrlServer, func() {
 		store.WakeJournalWaiters()
-		if tsMgr != nil {
-			tsMgr.Stop()
-		}
+		go tsMgr.Stop() // it may take some seconds, and cleanupResources waits for it
 	}, func() {
 		if ctrlCleanup != nil {
 			ctrlCleanup()
 		}
 		cleanupResources()
+	}, func() {
+		log.Printf("CloudVault did not stop within %s and is cut off", shutdownLimit)
+		os.Exit(map[bool]int{false: 1, true: restartExitCode}[restarting.Load()])
 	})
 
 	sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(cfg.ListenAddr)))
@@ -201,7 +206,7 @@ func startEmbeddedTailscale(tsMgr *tailscale.Manager, handler http.Handler, cfg 
 	if tsMgr == nil || !cfg.TailscaleEnabled {
 		return
 	}
-	if err := tsMgr.Start(handler, cfg, false); err != nil {
+	if err := tsMgr.Start(handler, cfg); err != nil {
 		diag.LogWarn("TSNET", "Could not start embedded Tailscale: %v", err)
 		return
 	}
@@ -312,11 +317,12 @@ func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays 
 		config.FormatListenAddr(cfg.ListenAddr), cfg.StorageDir, diag.IsVerboseDebug())
 }
 
-func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Server, beforeDrain, cleanup func()) <-chan struct{} {
+func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Server, beforeDrain, cleanup, cutOff func()) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-ctx.Done()
+		defer time.AfterFunc(shutdownLimit, cutOff).Stop()
 		sdNotify(sdNotifyStopping)
 		diag.LogInfo("SYSTEM", "Shutting down CloudVault server...")
 		if beforeDrain != nil {

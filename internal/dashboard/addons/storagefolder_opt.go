@@ -47,7 +47,10 @@ var storagefolderOpt = stdaddons.DirBrowser[dashboard.State]{
 		return c.RunTask("set_storage_folder", "Saving the folder...", func(ctx context.Context) (string, error) {
 			return s.Settings.SetStorageFolder(ctx, path)
 		}, func(c *dashboard.Ctx, res dashygotui.TaskResult) tea.Cmd {
-			return s.RestartNow(c, res.Err == nil && path != s.Snap.Service.StorageDir)
+			if res.Err != nil {
+				return nil
+			}
+			return s.RestartNow(c)
 		})
 	},
 }

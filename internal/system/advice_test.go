@@ -21,7 +21,7 @@ type machine struct {
 func healthy() machine {
 	return machine{
 		cfg: config.Config{MasterPassword: "x", TailscaleEnabled: true, StorageDir: "/home/user/CloudVault"},
-		svc: ServiceState{Port: "8080", Online: true, OnNetwork: true, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
+		svc: ServiceState{Port: "8080", Online: true, OnNetwork: true, LAN: []string{"http://192.0.2.10:8080"}, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
 			Firewall: FirewallState{Installed: true, Enabled: true, Allowed: []FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24"}}}},
 		set:    SettingsState{RoomBytes: 99 * gb, Vault: Vault{Ready: true, VaultBytes: 50 * gb, TrashBytes: gb}},
 		remote: RemoteStatus{Connected: true, ServeActive: true},
@@ -63,8 +63,11 @@ func TestAdvice(t *testing.T) {
 
 		"full, with a full trash": {func(m *machine) { m.set.RoomBytes, m.set.Vault.TrashBytes = 0, 41*gb },
 			"No room for new files", "trash", true, "The trash holds 41.0 GB"},
-		"full, and the trash is no help": {func(m *machine) { m.set.RoomBytes = 0 }, "No room for new files", "storagelimits", true, "refused"},
-		"nearly full":                    {func(m *machine) { m.set.RoomBytes = 4 * gb }, "Nearly full: 4.0 GB left", "storagelimits", false, ""},
+		"full, and the trash is no help": {func(m *machine) { m.set.RoomBytes = 0 }, "No room for new files", "trash", true, "a larger disk"},
+		"full, as the limit says":        {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 51<<10 }, "No room for new files", "storagelimits", true, "refused"},
+		"full before the limit":          {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 90<<10 }, "No room for new files", "trash", true, "a larger disk"},
+		"nearly full":                    {func(m *machine) { m.set.RoomBytes = 4 * gb }, "Nearly full: 4.0 GB left", "trash", false, "a larger disk"},
+		"nearly at the limit":            {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 4*gb, 55<<10 }, "Nearly full: 4.0 GB left", "storagelimits", false, ""},
 		"a small cloud has little room":  {change: func(m *machine) { m.set.RoomBytes, m.set.Vault.VaultBytes = 4*gb, 10*gb }},
 		"a tenth of a big disk is a lot": {change: func(m *machine) { m.set.RoomBytes, m.set.Vault.VaultBytes = 300*gb, 3700*gb }},
 		"room not measured yet":          {change: func(m *machine) { m.set.RoomBytes, m.set.Vault = -1, Vault{} }},
@@ -73,15 +76,17 @@ func TestAdvice(t *testing.T) {
 		"firewall of the old home":                      {func(m *machine) { m.svc.Firewall.OtherNetwork = true }, "Closed to your home network", "network.firewall", true, "new router"},
 		"firewall of the old home, or another firewall": {change: func(m *machine) { m.svc.Firewall.OtherNetwork, m.svc.Firewall.Other = true, "firewalld" }},
 		"firewall not known":                            {change: func(m *machine) { m.svc.Firewall = FirewallState{Other: "firewalld"} }},
+		"firewall shut, and nobody is at home":          {change: func(m *machine) { m.svc.Firewall.Allowed, m.svc.LAN = nil, nil }},
 		"only for this computer":                        {change: func(m *machine) { m.svc.OnNetwork, m.svc.Firewall.Allowed = false, nil }},
 
 		"old password": {func(m *machine) { m.remote = RemoteStatus{StalePassword: true, Err: "refused"} }, "Old password still in use", "restart", false, "the old one opens it"},
 		"settings wait": {func(m *machine) { m.svc.Pending = Pending{Junk: true, StorageDir: true} },
-			"Changes wait for a restart", "restart", false, ": storage folder, junk files."},
+			"Changes wait for a restart", "restart", false, ": files folder, junk files."},
 
 		"remote access without a login":    {func(m *machine) { m.remote = RemoteStatus{} }, "Remote access: not logged in", "tailscale.login", false, "every few months"},
 		"a login waits":                    {func(m *machine) { m.remote = RemoteStatus{LoginPending: true} }, "Remote access: not logged in", "tailscale.login", false, "approve"},
 		"the server does not tell in time": {change: func(m *machine) { m.remote = RemoteStatus{Err: "did not answer in time"} }},
+		"an account without certificates":  {func(m *machine) { m.cfg.TailscaleHTTPS, m.remote.ServeActive = true, false }, "No address from outside", "tailscale", false, "Switch on HTTPS in the account"},
 		"remote access is off":             {change: func(m *machine) { m.cfg.TailscaleEnabled, m.remote = false, RemoteStatus{} }},
 
 		"not started with the PC":            {func(m *machine) { m.svc.Unit.Enabled = false }, "Stays off after a power cut", "boot", false, ""},
@@ -92,7 +97,7 @@ func TestAdvice(t *testing.T) {
 		"all at once": {func(m *machine) {
 			m.svc.Unit.Enabled, m.svc.Firewall.Allowed, m.svc.Pending.Workers, m.set.RoomBytes = false, nil, true, 0
 			m.remote = RemoteStatus{}
-		}, "No room for new files; Closed to your home network; Changes wait for a restart; Remote access: not logged in; Stays off after a power cut", "storagelimits", true, ""},
+		}, "No room for new files; Closed to your home network; Changes wait for a restart; Remote access: not logged in; Stays off after a power cut", "trash", true, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -136,8 +141,8 @@ func TestAdviceOnAMissingFolderCanBeRead(t *testing.T) {
 // A setting that waits is always named: a new field of Pending needs a name.
 func TestEverySettingThatWaitsHasAName(t *testing.T) {
 	fields := reflect.TypeFor[Pending]()
-	words := map[string]string{"StorageLimit": "limits", "DiskReserve": "limits", "Junk": "junk", "Webapp": "webapp", "Transcode": "videos",
-		"Workers": "workers", "TrashDays": "deleted", "StorageDir": "folder", "Listen": "connect"}
+	words := map[string]string{"StorageLimit": "limits", "DiskReserve": "limits", "Junk": "junk", "Webapp": "browser", "Transcode": "videos",
+		"Workers": "atonce", "TrashDays": "deleted", "StorageDir": "folder", "Listen": "connect"}
 	for i := range fields.NumField() {
 		var p Pending
 		reflect.ValueOf(&p).Elem().Field(i).SetBool(true)

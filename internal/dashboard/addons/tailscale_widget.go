@@ -23,7 +23,7 @@ var tailscaleWidget = dashboard.Widget{
 		if m.ActivePeersCount+m.PeersCount > 0 {
 			peers.Value, peers.More, peers.Note = fmt.Sprintf("%d connected", m.ActivePeersCount), []string{fmt.Sprintf("%d known", m.PeersCount)}, strings.Join(m.ActivePeersList, ", ")
 		}
-		if m.ServeActive {
+		if strings.HasPrefix(m.ServeURL, "https") {
 			cert.Value, cert.Note = th.Green.Render("on "+th.G.Check), "with a certificate"
 		}
 		return []panel.Field{{Label: "Address", Value: cmp.Or(m.ServeURL, "none")}, peers, cert}

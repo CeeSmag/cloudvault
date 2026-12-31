@@ -264,7 +264,7 @@ func TestFirewallSaysOnlyWhatIsKnown(t *testing.T) {
 				}
 			}
 			invalidateFirewallCache()
-			setup := ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080",
+			setup := ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080", LAN: []string{"http://192.0.2.10:8080"},
 				Unit: ServiceStatus{Active: true, Enabled: true}, Firewall: ReadFirewall("8080")}, RemoteStatus{})
 			if setup.Network.State != tc.state || setup.Network.Detail != tc.detail {
 				t.Fatalf("row [5] = %+v, want %v %q", setup.Network, tc.state, tc.detail)

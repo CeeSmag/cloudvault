@@ -12,6 +12,9 @@ import (
 	"sync"
 	"testing"
 
+	"tailscale.com/envknob"
+	"tailscale.com/net/netns"
+
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/rows"
@@ -41,6 +44,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	// The nodes of the tests send no logs, ask no router for a port and stay on this computer.
+	envknob.SetNoLogsNoSupport()
+	envknob.Setenv("TS_DISABLE_PORTMAPPER", "true")
+	netns.SetEnabled(false)
 	code := m.Run()
 	_ = os.RemoveAll(dir) // best effort: a leftover temp dir is harmless
 	os.Exit(code)
@@ -134,6 +141,30 @@ func TestNoAddressWhileRemoteAccessIsOff(t *testing.T) {
 	cfg.TailscaleEnabled, cfg.ListenAddr = true, "127.0.0.1:1"
 	if st := Read(t.Context(), cfg); !reflect.DeepEqual(st.Mesh, Mesh{}) || st.Err == "" {
 		t.Errorf("away: %+v", st.Mesh)
+	}
+}
+
+// A server that answers says whether remote access is on, whatever was saved without it, and
+// the switch changes what is shown.
+func TestTheServerKnowsWhetherRemoteAccessIsOn(t *testing.T) {
+	for name, on := range map[string]bool{"on, and off is saved": true, "off, and on is saved": false} {
+		t.Run(name, func(t *testing.T) {
+			fs, cfg := startFake(t, !on)
+			fs.mu.Lock()
+			fs.body = fmt.Sprintf(`{"enabled":%v}`, on)
+			fs.mu.Unlock()
+			if st := Read(t.Context(), cfg); st.Enabled != on {
+				t.Errorf("it says %v", st.Enabled)
+			}
+			if _, err := (Remote{}).Toggle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fs.mu.Lock()
+			defer fs.mu.Unlock()
+			if fs.sent.Enabled == nil || *fs.sent.Enabled == on || config.LoadConfig().TailscaleEnabled == on {
+				t.Errorf("switched to %+v, saved %v", fs.sent.Enabled, config.LoadConfig().TailscaleEnabled)
+			}
+		})
 	}
 }
 

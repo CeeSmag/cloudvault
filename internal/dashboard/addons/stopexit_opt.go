@@ -20,7 +20,7 @@ var stopexitOpt = dashboard.Job{
 			Lines: []string{
 				"Your cloud stops for everybody, not just this window. Your files stay as they are.",
 				"",
-				"Nobody can open them, at home or away, until you open CloudVault here again: that also starts it. What is being uploaded now is cut off.",
+				"Nobody can open them, at home or away, until you open CloudVault here again. If it starts with the PC, that starts it too. What is being uploaded now is cut off.",
 				"",
 				"To leave and keep your cloud running, press q instead.",
 			},

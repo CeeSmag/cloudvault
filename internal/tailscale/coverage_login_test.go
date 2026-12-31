@@ -13,22 +13,22 @@ func TestLoginController_NilAndCancelFlows(t *testing.T) {
 		t.Fatalf("nil LoginProgress = (%v, %q)", active, errStr)
 	}
 	nilMgr.MarkLoginLinkOpened()
-	nilMgr.CancelLogin(true, nil, nil)
+	nilMgr.Stop()
 
-	// BeginLogin, MarkLoginLinkOpened, CancelLogin with restore=false and restore=true
+	// beginLogin, MarkLoginLinkOpened, CancelLogin
 	mgr := NewManager(ManagerOptions{StateDir: t.TempDir()})
 	defer mgr.Stop()
 
-	mgr.BeginLogin(true, func(string, bool) error { return nil })
+	mgr.beginLogin(func(string) error { return nil })
 	mgr.MarkLoginLinkOpened()
 	if active, _ := mgr.LoginProgress(); !active {
-		t.Fatal("expected LoginProgress active=true right after BeginLogin")
+		t.Fatal("expected LoginProgress active=true right after beginLogin")
 	}
-	mgr.CancelLogin(true, nil, func() *config.Config { return config.DefaultConfig() })
+	mgr.CancelLogin(nil, func() *config.Config { return config.DefaultConfig() })
 	if active, errStr := mgr.LoginProgress(); active || errStr != "" {
 		t.Fatalf("after CancelLogin = (%v, %q)", active, errStr)
 	}
 	// Second CancelLogin when inactive is a clean no-op
-	mgr.CancelLogin(true, nil, nil)
+	mgr.CancelLogin(nil, nil)
 	mgr.login.wg.Wait()
 }

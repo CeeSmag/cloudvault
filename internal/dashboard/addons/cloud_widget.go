@@ -51,7 +51,7 @@ var cloudWidget = dashboard.Widget{
 			space,
 			address("At home", home, off, when(!svc.OnNetwork, "only this computer, as you chose"),
 				when(s.Setup.Network.IsWrong(), "closed by the firewall"), when(len(svc.LAN) == 0, "this computer is in no home network")),
-			address("Away", ts.Mesh.ServeURL, when(!ts.Enabled, "off"), when(!svc.Online, "-"), when(ts.Err != "", "not known"),
+			address("Away", ts.Mesh.ServeURL, when(svc.Online && ts.Err != "", "not known"), when(!ts.Enabled, "off"), when(!svc.Online, "-"),
 				when(!ts.LoggedIn, "not logged in"), when(ts.Mesh.ServeURL == "", "no address yet")),
 			address("This PC", svc.Local, off, when(!s.Settings.Webapp, "browsers are switched off, VaultDrive works")),
 			files,

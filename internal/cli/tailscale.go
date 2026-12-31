@@ -82,24 +82,12 @@ func cmdTailscaleURL(ctx context.Context, args []string, d Deps) int {
 	if err != nil {
 		return report(d, "", err)
 	}
-	if !st.Connected {
-		fmt.Fprintln(d.Stderr, "Remote access is off or not logged in: no address leads here from outside.")
+	if !st.Connected || st.ServeURL == "" {
+		fmt.Fprintln(d.Stderr, "No address leads here from outside: remote access is off or not logged in, or the Tailscale account gives out no certificate for https.")
 		return ExitError
 	}
-	if st.ServeURL != "" {
-		fmt.Fprintln(d.Stdout, st.ServeURL)
-		return ExitOK
-	}
-	if st.MagicDNS != "" {
-		fmt.Fprintf(d.Stdout, "http://%s\n", st.MagicDNS)
-		return ExitOK
-	}
-	if st.IP != "" {
-		fmt.Fprintf(d.Stdout, "http://%s\n", st.IP)
-		return ExitOK
-	}
-	fmt.Fprintln(d.Stderr, "Tailscale URL is not available yet.")
-	return ExitError
+	fmt.Fprintln(d.Stdout, st.ServeURL)
+	return ExitOK
 }
 
 func cmdTailscaleToggle(ctx context.Context, enabled bool, d Deps) int {

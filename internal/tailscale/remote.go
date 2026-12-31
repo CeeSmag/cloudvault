@@ -69,9 +69,9 @@ func (r Remote) updateAndSync(ctx context.Context, mut func(*config.Config), res
 	return what + " " + localapi.FormatApplyStatus(err), nil
 }
 
-// Toggle turns CloudVault's Tailscale node on or off.
+// Toggle turns CloudVault's Tailscale node off when it is on, as Read says, or on.
 func (r Remote) Toggle(ctx context.Context) (string, error) {
-	next := !loadConfig().TailscaleEnabled
+	next := !ReadWith(ctx, loadConfig(), r.client()).Enabled
 	what := "Remote access is switched off."
 	if next {
 		what = "Remote access is switched on."

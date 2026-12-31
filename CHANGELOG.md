@@ -16,8 +16,11 @@ All notable changes to this project are documented here. The format follows
 - **My Cloud, the first page of the dashboard**: whether your cloud runs, how much room is left, the addresses that work now and why another does not, and What To Do, which names what is wrong and leads to the row that puts it right.
 
 ### Fixed
-- **Stopping remote access no longer hangs**: a node that was still starting, or waited for its login, did not stop, and switching it off, a new login link or another name ended with "did not answer in time".
-- Monitor shows no address while remote access is off or the server is stopped: it showed that of the computer's own Tailscale, which need not lead to CloudVault. `cloudvault tailscale url` prints none then either.
+- **Changes to remote access no longer hang**: a node that was still starting, or waited for its login, did not stop, and neither did two changes at once, such as a setting in the dashboard and a command. Then the server did not stop either. Now one change comes after the other, and a shutdown ends within 13 seconds, whatever hangs.
+- **A login no longer switches remote access on again** after somebody has switched it off, and one that is given up the moment it is approved leaves it as it is saved.
+- **The address for outside is the one that is served**, with `https` or `http` as it is, and there is none while nothing is served. When the Tailscale account gives out no certificate, What To Do says what helps, and the address comes without a restart once HTTPS is switched on there.
+- Whether remote access is on is what the running server says, and `cloudvault reload` names it in the log when a change to it waits for a restart. An update that is refused, or cannot be saved, changes nothing.
+- Monitor shows no address while remote access is off or the server is stopped: it showed that of the computer's own Tailscale, which need not lead to CloudVault. `cloudvault tailscale url` prints only an address that is served.
 - A setting for remote access that the running server refuses is no longer reported as done.
 - **Deleted files are kept as long as "Keep Deleted Files" says**: a new number of days takes effect at once, without a restart, and more days also count for what is in the trash already. No file goes before the date it was given when it was deleted.
 - **A settings file that is damaged or gone never means default settings**: CloudVault names the line and what to do, changes nothing, and does not start as a new, empty cloud. A running server keeps the settings it has. Reset All Settings and an uninstall still allow a fresh start.

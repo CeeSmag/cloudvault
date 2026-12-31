@@ -310,25 +310,25 @@ func (s *Server) handleTailscaleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.configSnapshot()
-	changed, err := applyTailscaleUpdate(cfg, req)
-	if err != nil {
+	if err := applyTailscaleUpdate(config.DefaultConfig(), req); err != nil {
 		WriteError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if changed {
-		if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
-			ServerError(w, r, "Could not save the settings", err)
-			return
-		}
-	}
-	if req.ResetNode && !s.resetTailscaleNode(w, r, cfg) {
-		return
-	}
-	if !s.applyTailscaleRuntime(w, r, cfg) {
+	err := s.tailscale.Update(s.routesHandler, req.ResetNode, func() (*config.Config, error) {
+		err := s.updateConfig(func(c *config.Config) {
+			_ = applyTailscaleUpdate(c, req) // looked at above
+			if req.ResetNode {
+				c.TailscaleLoginMethod = ""
+			}
+		})
+		return s.configSnapshot(), err
+	})
+	if err != nil {
+		ServerError(w, r, "Could not change remote access", err)
 		return
 	}
 
+	cfg := s.configSnapshot()
 	info := s.tailscale.Status()
 	_ = json.NewEncoder(w).Encode(localapi.TailscaleUpdateResponse{
 		Success:   true,
@@ -341,65 +341,28 @@ func (s *Server) handleTailscaleUpdate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func applyTailscaleUpdate(cfg *config.Config, req localapi.TailscaleUpdate) (bool, error) {
-	changed := false
+func applyTailscaleUpdate(cfg *config.Config, req localapi.TailscaleUpdate) error {
 	if req.AuthKey != nil {
 		key := strings.TrimSpace(*req.AuthKey)
 		if key != cfg.TailscaleAuthKey {
 			cfg.TailscaleAuthKey = key
-			if key != "" {
-				cfg.TailscaleEnabled = true
-			}
-			changed = true
+			cfg.TailscaleEnabled = cfg.TailscaleEnabled || key != ""
 		}
 	}
 	if req.Enabled != nil {
 		cfg.TailscaleEnabled = *req.Enabled
-		changed = true
 	}
 	if req.Hostname != nil && strings.TrimSpace(*req.Hostname) != "" {
 		hn, err := config.NormalizeHostname(*req.Hostname)
 		if err != nil {
-			return false, err
+			return err
 		}
 		cfg.TailscaleHostname = hn
-		changed = true
 	}
 	if req.HTTPS != nil {
 		cfg.TailscaleHTTPS = *req.HTTPS
-		changed = true
 	}
-	return changed, nil
-}
-
-func (s *Server) resetTailscaleNode(w http.ResponseWriter, r *http.Request, cfg *config.Config) bool {
-	cfg.TailscaleLoginMethod = ""
-	if err := s.updateConfig(tailscaleSettingsOf(cfg)); err != nil {
-		ServerError(w, r, "Could not save the settings", err)
-		return false
-	}
-	s.tailscale.CancelLogin(false, nil, nil)
-	if err := s.tailscale.ResetState(); err != nil {
-		ServerError(w, r, "Could not delete the Tailscale identity", err)
-		return false
-	}
-	return true
-}
-
-func (s *Server) applyTailscaleRuntime(w http.ResponseWriter, r *http.Request, cfg *config.Config) bool {
-	if s.tailscale == nil {
-		return true
-	}
-	if !cfg.TailscaleEnabled { // whatever key is saved
-		s.tailscale.CancelLogin(false, nil, nil) // its link would switch it on again
-		s.tailscale.Stop()
-		return true
-	}
-	if err := s.tailscale.Restart(s.routesHandler, cfg); err != nil {
-		ServerError(w, r, "Could not start Tailscale", err)
-		return false
-	}
-	return true
+	return nil
 }
 
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
@@ -422,7 +385,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Cancel {
-		s.tailscale.CancelLogin(true, s.routesHandler, s.configSnapshot)
+		s.tailscale.CancelLogin(s.routesHandler, s.configSnapshot)
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "cancelled": true})
 		return
 	}
@@ -444,32 +407,20 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.configSnapshot()
-	if req.Force {
-		s.tailscale.CancelLogin(false, nil, nil)
-		if err := s.tailscale.ResetState(); err != nil {
-			ServerError(w, r, "Could not delete the old Tailscale identity", err)
-			return
-		}
-	}
-
-	nodeCfg := *cfg
-	nodeCfg.TailscaleEnabled = true
-	nodeCfg.TailscaleAuthKey = ""
-	s.tailscale.Stop()
-	if err := s.tailscale.Start(s.routesHandler, &nodeCfg, false); err != nil {
+	cfg := *s.configSnapshot()
+	cfg.TailscaleEnabled, cfg.TailscaleAuthKey = true, ""
+	err := s.tailscale.Login(s.routesHandler, &cfg, req.Force, func(method string) error {
+		return s.updateConfig(func(c *config.Config) {
+			c.TailscaleEnabled, c.TailscaleLoginMethod = true, method
+			if req.Force {
+				c.TailscaleAuthKey = ""
+			}
+		})
+	})
+	if err != nil {
 		ServerError(w, r, "Could not start Tailscale", err)
 		return
 	}
-	s.tailscale.BeginLogin(req.Force, func(method string, clearAuthKey bool) error {
-		curCfg := s.configSnapshot()
-		curCfg.TailscaleEnabled = true
-		if clearAuthKey {
-			curCfg.TailscaleAuthKey = ""
-		}
-		curCfg.TailscaleLoginMethod = method
-		return s.updateConfig(tailscaleSettingsOf(curCfg))
-	})
 
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "started": true})
@@ -478,7 +429,6 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if s.tailscale != nil {
-		s.tailscale.CancelLogin(false, nil, nil)
 		s.tailscale.Stop()
 	}
 
@@ -542,17 +492,4 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		ListenAddr:        s.configSnapshot().ListenAddr,
 		StorageMark:       localapi.FolderMark(s.storage.RootDir()),
 	})
-}
-
-// tailscaleSettingsOf is the change that saves cfg's Tailscale settings and
-// nothing else, so saving them never brings back other settings as the
-// server had them at startup.
-func tailscaleSettingsOf(cfg *config.Config) func(*config.Config) {
-	return func(c *config.Config) {
-		c.TailscaleEnabled = cfg.TailscaleEnabled
-		c.TailscaleAuthKey = cfg.TailscaleAuthKey
-		c.TailscaleHostname = cfg.TailscaleHostname
-		c.TailscaleHTTPS = cfg.TailscaleHTTPS
-		c.TailscaleLoginMethod = cfg.TailscaleLoginMethod
-	}
 }

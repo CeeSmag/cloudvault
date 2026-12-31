@@ -245,13 +245,13 @@ func TestTheSystemPanelClaimsNothing(t *testing.T) {
 	})
 	d := start(t, b)
 	d.Press("tab")
-	d.RequireContains("[- Measuring...]")
+	d.RequireContains("[- Not known]")
 	d.Press("1", "2", "enter")
 	d.RequireContains("This deletes everything in the trash for good")
 	d.Press(letters("delete")...)
 	requireCalls(t, b, "empty_trash")
 	d.Press("tab")
-	d.RequireContains("Cloud     measuring...", "Disk      not readable")
+	d.RequireContains("Cloud     not known", "Disk      not readable")
 	d.RequireAbsent("0 B free")
 }
 
@@ -420,6 +420,19 @@ func TestTailscaleLoginThatTheServerGaveUp(t *testing.T) {
 	requireCalls(t, b, "ts_login", "ts_login")
 }
 
+// A certificate is there only with https.
+func TestMonitorClaimsNoCertificateWithoutHTTPS(t *testing.T) {
+	for url, says := range map[string]string{"http://cloudvault.example.ts.net": "HTTPS    off", "https://cloudvault.example.ts.net": "with a certificate"} {
+		b := fakebackend.New()
+		b.Update(func(s *dashboard.Snapshot) {
+			s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeActive, s.Tailscale.Mesh.ServeURL = true, true, url
+		})
+		d := start(t, b)
+		d.Press("tab", "tab")
+		d.RequireContains(url, says)
+	}
+}
+
 // Beside the number of those that are connected stand their names, and not everybody's.
 func TestThePeersThatAreConnected(t *testing.T) {
 	b := fakebackend.New()
@@ -557,6 +570,7 @@ func TestResetAllThenNewPasswordAndRestart(t *testing.T) {
 	d.Type("reset")
 	d.Press("enter")
 	requireCalls(t, b, "reset_all")
+	waitsAfter(b, "set_password")
 	d.RequireContains("Master Password ┌", "Without one your cloud lets")
 	d.Press("enter") // on nothing
 	d.RequireContains("needs at least 8 characters")
