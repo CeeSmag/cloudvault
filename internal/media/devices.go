@@ -53,7 +53,8 @@ type NoDecoder string
 
 func (format NoDecoder) Error() string { return "ffmpeg has no decoder for " + string(format) }
 
-var noDecoder = regexp.MustCompile(`no decoder found for: (\w+)`)
+// openSUSE has words of its own for it.
+var noDecoder = regexp.MustCompile(`(?:no decoder found for: |does not include a ")(\w+)`)
 
 // ffmpegFailed is err, or the format that ffmpeg said it cannot read; "none" is a broken file.
 func ffmpegFailed(said string, err error) error {

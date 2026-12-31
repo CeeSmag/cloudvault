@@ -44,6 +44,7 @@ const vaultEvery = 30 * time.Second
 // use, and it is safe for concurrent use.
 type VaultMeter struct {
 	mu      sync.Mutex
+	dir     string // the storage folder that is measured
 	last    Vault
 	at      time.Time // when the last walk started
 	walking bool
@@ -56,6 +57,9 @@ type VaultMeter struct {
 func (m *VaultMeter) Read(cfg config.Config) Vault {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.dir != cfg.StorageDir { // of another folder nothing is known
+		m.dir, m.last, m.stale = cfg.StorageDir, Vault{}, true
+	}
 	if !m.walking && (m.stale || m.at.IsZero() || time.Since(m.at) >= vaultEvery) {
 		m.walking, m.stale, m.at = true, false, time.Now()
 		go m.walk(cfg)
@@ -75,7 +79,7 @@ func (m *VaultMeter) walk(cfg config.Config) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.walking = false
-	if err == nil {
+	if err == nil && m.dir == cfg.StorageDir {
 		m.last = v
 	}
 }

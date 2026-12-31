@@ -30,6 +30,9 @@ var networkListenSubopt = stdaddons.Pick[dashboard.State]{
 		if s.Snap.Service.OnNetwork {
 			who = "Home network"
 		}
+		if own := s.Snap.Service.Listen; own != "0.0.0.0:8080" && own != "127.0.0.1:8080" {
+			who += ", " + own
+		}
 		return s.Applied(who, s.Snap.Service.Pending.Listen)
 	},
 	Get: func(s dashboard.State) string { return s.Snap.Service.Listen },

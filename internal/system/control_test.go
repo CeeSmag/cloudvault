@@ -389,7 +389,7 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if w := s.ReadSettings(loadConfig()).LimitWarning(true, "600MB"); w != "" {
 		t.Fatalf("a reserve that leaves enough: %q", w)
 	}
-	s.Vault = &VaultMeter{last: Vault{Ready: true, VaultBytes: 3 << 30}, at: time.Now()}
+	s.Vault = &VaultMeter{dir: loadConfig().StorageDir, last: Vault{Ready: true, VaultBytes: 3 << 30}, at: time.Now()}
 	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "2GB"); !strings.Contains(w, "already holds 3.0 GB, more than 2 GB") {
 		t.Fatalf("a limit below what is stored: %q", w)
 	}

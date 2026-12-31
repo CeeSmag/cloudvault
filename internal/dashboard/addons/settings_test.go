@@ -246,7 +246,7 @@ func TestEverySettingThatWaitsSaysSoAt80Columns(t *testing.T) {
 	for _, n := range []int{11, 13, 14, 15, 18} {
 		_, line, _ := strings.Cut(screen, "["+strconv.Itoa(n)+"] ")
 		line, _, _ = strings.Cut(line, "│")
-		if !strings.Contains(line, "[! Restart]") {
+		if !strings.Contains(line, "[! Restart") {
 			t.Errorf("row %d says %q", n, line)
 		}
 	}

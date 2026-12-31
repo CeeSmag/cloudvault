@@ -319,10 +319,10 @@ func (State) Step(st system.Step) dashygotui.Status {
 }
 
 // Applied is how a setting with this value stands; waits says that the running server
-// does not use it yet. That is all it says then: at 80 columns a row has room for a word.
+// does not use it yet. That comes first: at 80 columns a row has room for a word.
 func (State) Applied(value string, waits bool) dashygotui.Status {
 	if waits {
-		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Restart"}
+		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Restart, then " + value}
 	}
 	return dashygotui.Status{Text: value}
 }
@@ -332,7 +332,7 @@ func (s State) OnOff(on, waits bool) dashygotui.Status {
 	if on && !waits {
 		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "On"}
 	}
-	return s.Applied("Off", waits)
+	return s.Applied(map[bool]string{true: "On", false: "Off"}[on], waits)
 }
 
 // Word is "on" or "off", which is how a switch is saved.

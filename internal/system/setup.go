@@ -182,8 +182,8 @@ func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {
 	return Step{StepDone, "On"}
 }
 
-// ShortPath shortens a path for a badge: the home folder becomes ~, and
-// anything still longer than n keeps only its last element.
+// ShortPath shortens a path for a badge: the home folder becomes ~, and anything still
+// longer than n keeps only its last element, with the disk or folder before it.
 func ShortPath(path string, n int) string {
 	if path == "" {
 		return "not set"
@@ -198,7 +198,7 @@ func ShortPath(path string, n int) string {
 	if len([]rune(path)) <= n {
 		return path
 	}
-	return filepath.Base(path)
+	return strings.TrimPrefix(filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)), "~/")
 }
 
 func capitalize(s string) string {

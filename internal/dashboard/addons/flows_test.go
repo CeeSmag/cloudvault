@@ -159,7 +159,7 @@ func openLimits(t *testing.T, b *fakebackend.Backend, entry string) *dashtest.Dr
 	t.Helper()
 	d := start(t, b)
 	d.Press("1", "0", "enter")
-	d.RequireContains("No limit", "Set a limit...", "Keep free for the computer...", "now 1.0 GB")
+	d.RequireContains("No limit", "Set a limit...", "Keep free for the computer...", "now 1 GB")
 	d.Press(entry, "enter")
 	return d
 }
@@ -217,7 +217,7 @@ func TestStorageLimitsOpenOnWhatIsSet(t *testing.T) {
 }
 
 func TestLittleRoomIsSaid(t *testing.T) {
-	for left, says := range map[int64]string{1 << 30: "[! 1.0 GB left]", 50 << 30: "[No limit]", -1: "[No limit]"} {
+	for left, says := range map[int64]string{1 << 30: "[! 1.0 GB left]", 50 << 30: "[1 GB kept free]", -1: "[1 GB kept free]"} {
 		b := fakebackend.New()
 		b.Update(func(s *dashboard.Snapshot) { s.Settings.RoomBytes = left })
 		d := start(t, b)
@@ -269,22 +269,23 @@ func TestStorageLimitBadge(t *testing.T) {
 	d.RequireContains("[✗ Full]")
 	b.Update(func(s *dashboard.Snapshot) { s.Settings.RoomBytes = 1 << 30 })
 	d.Tick()
-	d.RequireContains("[! Restart]")
+	d.RequireContains("[! Restart, then 2 GB, 1 GB kept free]")
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Pending.StorageLimit = false })
 	d.Tick()
-	d.RequireContains("[2.0 GB]")
+	d.RequireContains("[2 GB, 1 GB kept free]")
 }
 
-// A saved setting that the running server does not use yet says so on its row,
-// and on Restart CloudVault.
+// A saved setting that the running server does not use yet says so on its row, with what
+// was chosen, and on Restart CloudVault.
 func TestSettingsThatWaitForARestart(t *testing.T) {
 	tests := map[string]struct {
 		pending system.Pending
 		window  []string // the keys that lead to the row
 		row     string
 	}{
-		"trash days":     {system.Pending{TrashDays: true}, nil, `Keep Deleted Files\s+\[! Restart\]`},
-		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Who Can Connect\s+\[! Restart\]`},
+		"trash days":     {system.Pending{TrashDays: true}, nil, `Keep Deleted Files\s+\[! Restart, then 30 days\]`},
+		"junk files":     {system.Pending{Junk: true}, nil, `Hide Junk Files\s+\[! Restart, then On\]`},
+		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Who Can Connect\s+\[! Restart, then Home network\]`},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -300,7 +301,7 @@ func TestSettingsThatWaitForARestart(t *testing.T) {
 				t.Fatalf("no row %s:\n%s", tt.row, d.Screen())
 			}
 			d.Resize(80, 24)
-			d.RequireContains("[! Restart]")
+			d.RequireContains("[! Restart")
 		})
 	}
 }

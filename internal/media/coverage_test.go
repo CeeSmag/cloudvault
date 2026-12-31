@@ -349,9 +349,14 @@ exit 0
 		fallbackChain: []Device{{ID: "nvidia-dgpu", Name: "Nvidia", Encoder: "nvenc"}, CPUDevice()},
 		lastAccess:    time.Now().Add(-10 * time.Minute),
 	}
-	sess.lastErr = "[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc\nError opening output file"
-	if _, err := sess.handleSegmentFailure(0, sess.hwDevice); !errors.Is(err, NoDecoder("hevc")) || sess.hwDevice.ID != "nvidia-dgpu" {
-		t.Fatalf("no encoder can help a video that ffmpeg does not read: %v, %+v", err, sess.hwDevice)
+	for _, said := range []string{
+		"Decoding requested, but no decoder found for: hevc",                                 // ffmpeg, as on Fedora
+		`Decoding was requested, but this build of ffmpeg does not include a "hevc" decoder`, // openSUSE's own words
+	} {
+		sess.lastErr = "[vist#0:0/hevc @ 0x1] " + said + "\nError opening output file"
+		if _, err := sess.handleSegmentFailure(0, sess.hwDevice); !errors.Is(err, NoDecoder("hevc")) || sess.hwDevice.ID != "nvidia-dgpu" {
+			t.Fatalf("no encoder can help a video that ffmpeg does not read: %v, %+v", err, sess.hwDevice)
+		}
 	}
 	sess.lastErr = "nvenc init failed"
 	if retry, err := sess.handleSegmentFailure(0, sess.hwDevice); err != nil || !retry || sess.hwDevice.ID != "cpu" {

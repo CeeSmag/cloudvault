@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,25 @@ func TestVaultMeterWalksInTheBackground(t *testing.T) {
 			t.Fatalf("expired walk did not observe 40 bytes (got %d)", m.Read(cfg).VaultBytes)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// What the folder of before held is not what the new one holds, also not until it is measured
+// and not when the walk of the old one ends late.
+func TestAnotherFolderIsMeasuredAtOnce(t *testing.T) {
+	old, now, m := vaultConfig(t, map[string]int{"a.bin": 10}), vaultConfig(t, map[string]int{"b.bin": 7}), &VaultMeter{}
+	m.Read(old)
+	m.walk(old)
+	if v := m.Read(now); v.Ready {
+		t.Errorf("%+v is said of a folder that nobody has measured", v)
+	}
+	m.walk(old)
+	for end := time.Now().Add(5 * time.Second); ; runtime.Gosched() {
+		if v := m.Read(now); v.Ready && v.VaultBytes == 7 {
+			return
+		} else if v.Ready || time.Now().After(end) {
+			t.Fatalf("the new folder holds %+v", v)
+		}
 	}
 }
 

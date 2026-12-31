@@ -2,6 +2,7 @@ package addons
 
 import (
 	"context"
+	"strings"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/modal"
@@ -65,12 +66,13 @@ func storagelimitsEdit(title string, reserve bool, save func(context.Context, st
 	}
 }
 
-// storagelimitsStatus is the limit, and before it what is wrong: no room, or less than 5% of it.
+// storagelimitsStatus is the limit and what is kept free, and before them what is wrong: no
+// room, or less than 5% of it.
 func storagelimitsStatus(s dashboard.State) dashygotui.Status {
 	set, waits := s.Snap.Settings, s.Snap.Service.Pending
-	label, total := "No limit", set.Disk.FreeBytes
+	label, total := storagelimitsMB(set.DiskReserveMB)+" kept free", set.Disk.FreeBytes
 	if set.StorageLimitMB > 0 {
-		label, total = storagelimitsMB(set.StorageLimitMB), set.StorageLimitMB<<20
+		label, total = storagelimitsMB(set.StorageLimitMB)+", "+label, set.StorageLimitMB<<20
 	}
 	switch {
 	case set.RoomBytes == 0:
@@ -81,4 +83,5 @@ func storagelimitsStatus(s dashboard.State) dashygotui.Status {
 	return s.Applied(label, waits.StorageLimit || waits.DiskReserve)
 }
 
-func storagelimitsMB(mb int64) string { return text.Bytes(mb << 20) }
+// storagelimitsMB is short, "10 GB" and not "10.0 GB", so that at 80 columns both numbers show.
+func storagelimitsMB(mb int64) string { return strings.Replace(text.Bytes(mb<<20), ".0 ", " ", 1) }

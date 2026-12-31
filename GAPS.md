@@ -45,7 +45,7 @@ Template for an entry:
 ## Warn on a narrow panel
 
 - **Needed:** "Restart" beside a value, also at 80 columns.
-- **Did instead:** a `Status` that says the word and leaves the value out (`State.Applied`).
+- **Did instead:** a `Status` that says the word before the value, so that at 80 columns the value is what is cut off (`State.Applied`).
 - **Shortest API that would have avoided it:** a `Warn` that stays when there is no room, and the value that goes.
 - **Would a second application use it?** Yes: a warning that is left out first is not one.
 
@@ -76,3 +76,10 @@ Template for an entry:
 - **Did instead:** `State.RestartNow` looks whether the row has a number for the user (`Context.RowRef`), which it has not from a window (`dashboard.go`).
 - **Shortest API that would have avoided it:** `Context.View() string`, as there is `Context.Page()`.
 - **Would a second application use it?** Yes: every row that is a step of a list and does something afterwards.
+
+## A change that nobody sees
+
+- **Needed:** a test that whoever changes a setting sees it afterwards in its row. "Keep free for the computer" was saved, and the row went on saying "No limit"; so did two others.
+- **Did instead:** `requireShown` changes something with keys and complains when the row looks the same, and `requireListed` goes over the methods of the services, so that a new one is not forgotten (both in `internal/dashboard/addons/shown_test.go`, which knows nothing of CloudVault). Beside them stands only the list of what is changed to what (`changes_test.go`).
+- **Shortest API that would have avoided it:** in `dashtest`, `(d *Driver) RequireShown(row string, change func())`, by the ID of the row and not by what is drawn; it could also say that a pop-up is still open. `Audit` could name the settings that no `RequireShown` has seen.
+- **Would a second application use it?** Yes: every one with settings.

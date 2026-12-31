@@ -79,9 +79,13 @@ func TestSetup_ReadSetupAndShortPath(t *testing.T) {
 	if ShortPath("", 10) != "not set" {
 		t.Fatal("empty ShortPath")
 	}
-	longPath := filepath.Join(home, "very", "deep", "nested", "folder", "VaultStorage")
-	if got := ShortPath(longPath, 10); got != "VaultStorage" {
-		t.Fatalf("ShortPath long = %q", got)
+	for path, want := range map[string]string{ // the disk tells one folder CloudVault from another
+		filepath.Join(home, "VaultStorage"): "VaultStorage",
+		"/run/media/user/Photos/CloudVault": "Photos/CloudVault",
+	} {
+		if got := ShortPath(path, 10); got != want {
+			t.Fatalf("ShortPath(%s) = %q", path, got)
+		}
 	}
 	if capitalize("") != "" || capitalize("abc") != "Abc" {
 		t.Fatal("capitalize mismatch")
