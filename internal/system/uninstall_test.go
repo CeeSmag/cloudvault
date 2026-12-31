@@ -2,6 +2,7 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,5 +98,28 @@ func TestUninstallRemovesEmbeddedTailscaleOnly(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "CloudVault was uninstalled") {
 		t.Fatalf("missing success line: %s", out.String())
+	}
+}
+
+// Without the password nothing of root's can go, so nothing goes: a service that runs on
+// without its program and settings is worse than one that is still there.
+func TestUninstallWithARefusedPasswordRemovesNothing(t *testing.T) {
+	cfg := savedConfig(t)
+	noUnit(t)
+	commands(t)
+	photo := filepath.Join(cfg.StorageDir, "photo.jpg")
+	if err := errors.Join(os.WriteFile(photo, []byte("x"), 0o600), os.MkdirAll(filepath.Dir(serviceUnitPath), 0o755), os.WriteFile(serviceUnitPath, []byte("[Service]\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	runPrivileged = func(...string) error { return errors.New("3 incorrect password attempts") }
+	var out strings.Builder
+	Uninstall(cfg, true, nil, &out)
+	if said := strings.TrimSpace(out.String()); said != "Nothing was removed: 3 incorrect password attempts" {
+		t.Errorf("it says: %s", said)
+	}
+	for _, path := range []string{photo, serviceUnitPath, config.ConfigFilePath()} {
+		if !fileExists(path) {
+			t.Errorf("removed: %s", path)
+		}
 	}
 }

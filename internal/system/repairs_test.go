@@ -525,3 +525,74 @@ func TestInstallingTheServiceKeepsTheSettings(t *testing.T) {
 		t.Fatalf("the days were 99, and are %d", got)
 	}
 }
+
+// Two networks at home. ufw goes by the order of its rules, for each network by itself.
+func TestADenyShutsOnlyItsOwnNetwork(t *testing.T) {
+	const wifi, cable, office = "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"
+	shut := func(from string) FirewallRule { return FirewallRule{Source: from, Deny: true} }
+	let := func(from string) FirewallRule { return FirewallRule{Source: from} }
+	for name, tt := range map[string]struct {
+		rules []FirewallRule
+		open  int
+	}{
+		"the other one gets in":                {[]FirewallRule{shut(wifi), let(cable)}, 1},
+		"the shut one does not":                {[]FirewallRule{shut(wifi), let(wifi)}, 0},
+		"a rule for all lets the other one in": {[]FirewallRule{shut(wifi), let("0.0.0.0/0")}, 1},
+		"both are shut":                        {[]FirewallRule{shut(wifi), shut(cable), let("0.0.0.0/0")}, 0},
+		"shut, and a rule for the office":      {[]FirewallRule{shut("0.0.0.0/0"), let(office)}, 0},
+		"a rule for the office only":           {[]FirewallRule{shut(wifi), let(office)}, 1},
+	} {
+		if open := opening(tt.rules, []string{wifi, cable}); len(open) != tt.open {
+			t.Errorf("%s: %v", name, open)
+		}
+	}
+}
+
+// ufw puts a new rule behind the others: behind one that shuts the network it changes nothing.
+func TestAllowPortDoesNotAddARuleBehindADeny(t *testing.T) {
+	const denyWifi = "### tuple ### deny tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n"
+	const denyAll = "### tuple ### deny any any 0.0.0.0/0 any 0.0.0.0/0 in\n"
+	prevLAN, prevRun := lanSubnets, runPrivilegedOutput
+	t.Cleanup(func() { lanSubnets, runPrivilegedOutput = prevLAN, prevRun })
+	for name, tt := range map[string]struct {
+		rules   string
+		allowed []string
+	}{
+		"nothing shuts it": {"", []string{"192.0.2.0/24", "198.51.100.0/24"}},
+		"one is shut":      {denyWifi, []string{"198.51.100.0/24"}},
+		"open before all":  {"### tuple ### allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n" + denyAll, []string{"192.0.2.0/24"}},
+		"all are shut":     {denyAll, nil},
+	} {
+		lanSubnets = func() []string { return []string{"192.0.2.0/24", "198.51.100.0/24"} }
+		var added []string
+		runPrivilegedOutput = func(args ...string) (string, error) {
+			if args[0] == "cat" { // on Debian and Ubuntu only root may read them
+				return tt.rules, nil
+			}
+			added = append(added, args[3])
+			return "", nil
+		}
+		allowed, err := FirewallAllowPort("8080")
+		if !slices.Equal(allowed, tt.allowed) || !slices.Equal(added, tt.allowed) {
+			t.Errorf("%s: said %v, added %v", name, allowed, added)
+		}
+		if refused := err != nil && strings.Contains(err.Error(), "shuts port 8080; remove that first"); refused != (tt.allowed == nil) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Another storage folder has a trash of its own; what is in the old one is not forgotten
+// without a word.
+func TestSetStorageFolderSaysWhatStaysInTheOldTrash(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // the note of the chosen folders
+	savedConfig(t)
+	old := t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(old, "1.meta.json"), []byte("{}"), 0o600), config.Update(func(c *config.Config) { c.TrashDir = old })); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := (Settings{}).SetStorageFolder(t.Context(), t.TempDir())
+	if err != nil || !strings.Contains(msg, "1 deleted file(s) stay in the old trash") || !strings.Contains(msg, old) {
+		t.Errorf("%q %v", msg, err)
+	}
+}

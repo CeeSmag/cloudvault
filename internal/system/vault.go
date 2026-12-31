@@ -92,36 +92,24 @@ func ServedFolders(saved config.Config) storage.Served {
 // CheckStorageFolder returns what to tell the user when the folder with the files is
 // gone, and nil when it is not. The dashboard, the server and the command line all say it.
 func CheckStorageFolder(cfg config.Config) error {
-	dir := config.ResolveStorageDir(cfg.StorageDir)
-	if err := ServedFolders(cfg).Check(dir); err != nil && (storage.Served{Path: config.ServedFoldersPath()}).Check(dir) == nil {
-		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
-			"If it is new, make it, or choose a folder with [2] in the dashboard: %s", dir)
-	} else if err != nil {
-		return fmt.Errorf("%w. Connect its disk and start again, or choose a folder with [2] in the dashboard. "+
-			"The files are not lost, they are on that disk: %s", err, dir)
-	}
-	return nil
+	return ServedFolders(cfg).Check(config.ResolveStorageDir(cfg.StorageDir), config.ResolveStorageDir(cfg.TrashDir))
 }
 
-// UseStorageFolder makes a chosen folder and its trash, and saves both with update. It
-// returns the folder, and a sentence about what stays in the old trash, if anything does.
-func UseStorageFolder(value string, update func(func(*config.Config)) error) (dir, left string, err error) {
+// UseStorageFolder makes a chosen folder and its trash, and saves both with update.
+func UseStorageFolder(value string, update func(func(*config.Config)) error) (dir string, err error) {
 	dir = config.ResolveStorageDir(value)
 	trash := filepath.Join(dir, ".trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {
-		return "", "", fmt.Errorf("could not create %s: %w", trash, err)
+		return "", fmt.Errorf("could not create %s: %w", trash, err)
 	}
-	if err := update(func(c *config.Config) {
-		left = LeftInTrash(c.TrashDir, trash)
-		c.StorageDir, c.TrashDir = dir, trash
-	}); err != nil {
-		return "", "", fmt.Errorf("could not save the settings: %w", err)
+	if err := update(func(c *config.Config) { c.StorageDir, c.TrashDir = dir, trash }); err != nil {
+		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	// The user has seen this folder: it is the right one from now on, whatever is in it.
 	if err := (storage.Served{Path: config.ServedFoldersPath()}).Remember(dir); err != nil {
-		return "", "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
+		return "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
 	}
-	return dir, left, nil
+	return dir, nil
 }
 
 // LeftInTrash says which deleted files CloudVault no longer looks after when it uses
@@ -141,17 +129,13 @@ func openStorage(cfg config.Config) (*storage.Storage, error) {
 	if trashDir != "" {
 		trashDir = config.ResolveStorageDir(trashDir)
 	}
-	st, err := storage.New(storage.Options{
+	return storage.New(storage.Options{
 		RootDir:      config.ResolveStorageDir(cfg.StorageDir),
 		TrashDir:     trashDir,
 		TrashTTLDays: cfg.TrashTTLDays,
 		IgnoreOSJunk: cfg.IgnoreOSJunk,
 		Served:       ServedFolders(cfg),
 	})
-	if err != nil {
-		return nil, fmt.Errorf("opening the storage folder: %w", err)
-	}
-	return st, nil
 }
 
 // measureVault walks the storage folder and the trash.

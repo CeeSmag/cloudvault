@@ -54,6 +54,7 @@ type Deps struct {
 	ServiceStatus    func() system.ServiceStatus
 	ServiceOnline    func(addr string) (bool, string)
 	CheckStorage     func(cfg config.Config) error // the folder with the files is gone
+	CheckListen      func(addr string) error       // the server could not listen there
 	DetectScope      func() system.ServiceScope
 	StartService     func(ctx context.Context, scope system.ServiceScope) (string, error)
 	StopService      func(ctx context.Context, scope system.ServiceScope) (string, error)
@@ -83,6 +84,7 @@ func DefaultDeps() Deps {
 		ServiceStatus:    system.CloudVaultServiceStatus,
 		ServiceOnline:    system.CloudVaultOnline,
 		CheckStorage:     system.CheckStorageFolder,
+		CheckListen:      system.CheckListenAddr,
 		DetectScope:      system.DetectServiceScope,
 		StartService:     svc.StartWithScope,
 		StopService:      svc.StopWithScope,

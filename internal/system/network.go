@@ -131,10 +131,10 @@ func CheckListenAddr(addr string) error {
 	switch {
 	case err == nil:
 		return ln.Close()
-	case errors.Is(err, syscall.EADDRINUSE) && ListenPort(runningListenAddr()) == port:
-		return nil // by CloudVault itself
+	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && ListenPort(runningListenAddr()) == port:
+		return nil // CloudVault itself has it
 	case errors.Is(err, syscall.EADDRINUSE):
-		return fmt.Errorf("another program on this computer uses port %s; choose another one, such as 8090", port)
+		return fmt.Errorf("port %s is in use by another program; choose another one in [5] Local Network Access, [1], such as 8090", port)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
 		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for the whole local network", host, port)
 	case errors.Is(err, syscall.EACCES):

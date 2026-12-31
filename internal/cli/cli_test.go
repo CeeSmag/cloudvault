@@ -83,6 +83,7 @@ func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, 
 			return system.ServiceStatus{Active: true, Enabled: true, PID: 4242, UptimeStr: "Active (running)"}
 		},
 		CheckStorage:  func(config.Config) error { return nil },
+		CheckListen:   func(string) error { return nil },
 		ServiceOnline: func(string) (bool, string) { return true, "127.0.0.1:8080" },
 		DetectScope:   func() system.ServiceScope { return system.ScopeUser },
 		StartService: func(_ context.Context, scope system.ServiceScope) (string, error) {

@@ -124,6 +124,11 @@ func runServer(cfg *config.Config) int {
 
 func teardownServerResources(store *storage.Storage, server *api.Server, tsMgr *tailscale.Manager, stopCleaners chan struct{}, wg *sync.WaitGroup) {
 	store.WakeJournalWaiters()
+	if served := system.ServedFolders(*config.LoadConfig()); served.Check(store.RootDir(), store.TrashDir()) == nil {
+		if err := served.Remember(store.RootDir()); err != nil { // whether it holds files by now
+			diag.LogWarn("SYSTEM", "The storage folder was not noted again: %v", err)
+		}
+	}
 	if tsMgr != nil {
 		tsMgr.Stop()
 	}
@@ -232,11 +237,8 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 			}
 		},
 	})
-	if gone := system.CheckStorageFolder(*cfg); errors.Is(err, storage.ErrFolderGone) && gone != nil {
-		return nil, 0, gone
-	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("storage init: %w", err)
+		return nil, 0, err
 	}
 
 	if err := store.OpenJournal(storage.JournalOptions{}); err != nil {
@@ -248,7 +250,7 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 	}); err != nil {
 		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
 	}
-	if err := served.Remember(cfg.StorageDir); err != nil { // after the index: it gives the folder its vault ID
+	if err := errors.Join(served.Remember(cfg.StorageDir), served.Remember(cfg.TrashDir)); err != nil { // after the index: it gives the folder its vault ID
 		diag.LogWarn("SYSTEM", "A missing disk will not be noticed at the next start: %v", err)
 	}
 

@@ -327,31 +327,20 @@ func startProblem(cfg config.Config) error {
 	if cfg.MasterPassword == "" {
 		return errors.New("there is no master password; set one with [1] Set Master Password first")
 	}
-	if err := CheckStorageFolder(cfg); err != nil {
-		return err
-	}
 	if what := storageProblem(cfg.StorageDir); what == "not a folder" || what == "cannot be read" {
 		return fmt.Errorf("the storage folder is no use (%s); choose another one with [2] Choose Storage Folder: %s", what, cfg.StorageDir)
 	}
-	return listenProblem(cfg)
-}
-
-// listenProblem says why the server could not listen on the saved address. A
-// port that the running server has already is its own, whatever the probe says.
-func listenProblem(cfg config.Config) error {
-	ln, err := listenProbe("tcp", cfg.ListenAddr)
-	if err == nil {
-		return ln.Close()
+	st, err := openStorage(cfg) // as the server will
+	if err != nil {
+		return err
 	}
-	taken := errors.Is(err, syscall.EADDRINUSE)
-	if port := ListenPort(cfg.ListenAddr); taken || errors.Is(err, syscall.EACCES) {
-		now := ListenPort(runningListenAddr())
-		if now == "" || now == port {
-			return nil
-		}
-		if taken {
-			return fmt.Errorf("port %s is in use by another program; choose another one in [5] Local Network Access, [1]", port)
-		}
+	_ = st.Close()
+	ln, err := listenProbe("tcp", cfg.ListenAddr)
+	switch {
+	case err == nil:
+		return ln.Close()
+	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && runningListenAddr() == "":
+		return nil // it may be the server's own, which nobody knows of
 	}
 	return CheckListenAddr(cfg.ListenAddr)
 }

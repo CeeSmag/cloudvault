@@ -99,3 +99,32 @@ func TestConfigSetMakesTheStorageFolder(t *testing.T) {
 		t.Fatalf("a folder that cannot be made: %d, saved %q", code, cfg.StorageDir)
 	}
 }
+
+// The running server goes on storing into the old folder until it is restarted. Who
+// is not told takes the old disk away, with what came in since.
+func TestConfigSetStorageDirSaysThatItNeedsARestart(t *testing.T) {
+	d, out, errOut := testDeps(t, config.DefaultConfig(), &fakeLocalClient{})
+	if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", filepath.Join(t.TempDir(), "new-disk")}, d); code != cli.ExitOK {
+		t.Fatalf("config set = %d %s", code, errOut)
+	}
+	if !strings.Contains(out.String(), "Updated storage_dir and trash_dir. The running server uses it after a restart: cloudvault restart") {
+		t.Errorf("the server runs and uses the old folder; all that is said: %q", out)
+	}
+}
+
+// What was deleted stays in the old trash folder, where nobody shows it or removes it.
+func TestConfigSetTrashDirSaysWhatStaysInTheOldOne(t *testing.T) {
+	cfg := config.DefaultConfig()
+	old := t.TempDir()
+	cfg.TrashDir = old
+	if err := errors.Join(os.WriteFile(filepath.Join(old, "1"), nil, 0o600), os.WriteFile(filepath.Join(old, "1.meta.json"), []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	d, out, _ := testDeps(t, cfg, &fakeLocalClient{})
+	if code := cli.Run(t.Context(), []string{"config", "set", "trash_dir", filepath.Join(t.TempDir(), "trash")}, d); code != cli.ExitOK {
+		t.Fatalf("config set = %d", code)
+	}
+	if !strings.Contains(out.String(), "1 deleted file(s) stay") || !strings.Contains(out.String(), old) {
+		t.Errorf("one deleted file is left in %s; all that is said: %q", old, out)
+	}
+}

@@ -127,3 +127,14 @@ func TestConfigKeysThatAreOffered(t *testing.T) {
 		t.Errorf("config set debug_mode = %d, %q", code, errOut)
 	}
 }
+
+// The command line refuses the address that [5] Local Network Access refuses.
+func TestConfigSetListenAddrIsChecked(t *testing.T) {
+	cfg := config.DefaultConfig()
+	saved := cfg.ListenAddr
+	d, _, errOut := testDeps(t, cfg, &fakeLocalClient{})
+	d.CheckListen = cli.DefaultDeps().CheckListen
+	if code := cli.Run(t.Context(), []string{"config", "set", "listen_addr", "8090"}, d); code != cli.ExitUsage || cfg.ListenAddr != saved || !strings.Contains(errOut.String(), "use an IP address and a port") {
+		t.Errorf("code %d, saved %q: %s", code, cfg.ListenAddr, errOut)
+	}
+}

@@ -329,7 +329,7 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	}
 	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
 	repairInstallation(cfg, runPrivilegedQuiet, &out)
-	if !sys.ran("systemctl restart cloudvault") {
+	if !sys.ran("systemctl try-restart cloudvault") {
 		t.Fatalf("own service not restarted after an update: %v", sys.cmds)
 	}
 
@@ -337,7 +337,7 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	sys.cmds, cfg.MasterPassword = nil, ""
 	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
 	problems := repairInstallation(cfg, runPrivilegedQuiet, &out)
-	if sys.ran("systemctl restart") || !strings.Contains(fmt.Sprint(problems), "old version goes on running") {
+	if sys.ran("systemctl try-restart") || !strings.Contains(fmt.Sprint(problems), "old version goes on running") {
 		t.Fatalf("a server that could not start again was stopped: %v, %v", problems, sys.cmds)
 	}
 	cfg.MasterPassword = "test-password"
@@ -352,7 +352,7 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	queryUserSystemctl = func(string) bool { return true }
 	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
 	repairInstallation(cfg, runPrivilegedQuiet, &out)
-	if !slices.Contains(*user, "restart cloudvault") {
+	if !slices.Contains(*user, "try-restart cloudvault") {
 		t.Fatalf("the user's service still runs the old version: %v", *user)
 	}
 }

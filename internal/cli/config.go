@@ -110,21 +110,23 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard.\n", key)
 		return ExitUsage
 	}
-	if key == "storage_dir" && val != "" { // chosen as in the dashboard: made now, and its trash with it
-		_, left, err := system.UseStorageFolder(val, d.UpdateConfig)
-		if err != nil {
-			fmt.Fprintf(d.Stderr, "Error: %v\n", err)
-			return ExitError
-		}
-		fmt.Fprintf(d.Stdout, "Updated %s and trash_dir.%s\n", key, left)
-		return ExitOK
-	}
+	old := d.LoadConfig().TrashDir
 	mut, err := buildConfigMutator(key, val)
+	if key == "listen_addr" {
+		err = d.CheckListen(val)
+	}
 	if err != nil {
 		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
 		return ExitUsage
 	}
-	if err := d.UpdateConfig(mut); err != nil {
+	updated := key
+	if key == "storage_dir" && val != "" { // as the dashboard does
+		updated = "storage_dir and trash_dir"
+		_, err = system.UseStorageFolder(val, d.UpdateConfig)
+	} else {
+		err = d.UpdateConfig(mut)
+	}
+	if err != nil {
 		fmt.Fprintf(d.Stderr, "Error saving config: %v\n", err)
 		return ExitError
 	}
@@ -133,7 +135,7 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 		fmt.Fprintf(d.Stderr, "Saved %s, but the running server still uses the old value (%v). Run: cloudvault restart\n", key, err)
 		return ExitError
 	}
-	fmt.Fprintf(d.Stdout, "Updated %s. %s\n", key, next)
+	fmt.Fprintf(d.Stdout, "Updated %s. %s%s\n", updated, next, system.LeftInTrash(old, d.LoadConfig().TrashDir))
 	return ExitOK
 }
 

@@ -1,7 +1,6 @@
 package system
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/hex"
 	"errors"
@@ -95,19 +94,21 @@ func (r FirewallRule) from() (netip.Prefix, error) {
 }
 
 // opening returns the rules that let somebody at home in: ufw goes by their order, so
-// none that comes after one that shuts home out, and none for a card that leads elsewhere.
+// none that comes after those that shut out its networks, and none for a card that leads
+// elsewhere.
 func opening(rules []FirewallRule, subnets []string) (open []FirewallRule) {
-	shut := false
+	left := slices.Clone(subnets) // the networks that nothing has shut out so far
 	for _, r := range rules {
+		reaches := func(lan string) bool { return !otherNetwork([]FirewallRule{r}, []string{lan}) }
 		switch src, _ := r.from(); { // what cannot be read shuts nothing
-		case shut || r.Card != "" && !homeCard(r.Card):
-		case !r.Deny:
-			open = append(open, r)
-		default:
-			shut = slices.ContainsFunc(subnets, func(lan string) bool {
+		case r.Card != "" && !homeCard(r.Card), len(subnets) > 0 && len(left) == 0:
+		case r.Deny:
+			left = slices.DeleteFunc(left, func(lan string) bool {
 				home, _ := netip.ParsePrefix(lan)
 				return src.Bits() <= home.Bits() && src.Contains(home.Addr())
 			})
+		case slices.ContainsFunc(left, reaches) || !slices.ContainsFunc(subnets, reaches):
+			open = append(open, r)
 		}
 	}
 	return open
@@ -243,15 +244,13 @@ func parseUFWEnabled(conf string) bool {
 // ParseUFWRules reads the rules for the TCP port, those that shut it as well, in the
 // order in which ufw goes by them.
 func ParseUFWRules(path, port string) ([]FirewallRule, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var rules []FirewallRule
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		m := ufwTuple.FindStringSubmatch(strings.TrimSpace(sc.Text()))
+	data, err := os.ReadFile(path)
+	return parseUFWRules(string(data), port), err
+}
+
+func parseUFWRules(data, port string) (rules []FirewallRule) {
+	for line := range strings.Lines(data) {
+		m := ufwTuple.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
@@ -267,7 +266,7 @@ func ParseUFWRules(path, port string) ([]FirewallRule, error) {
 		}
 		rules = append(rules, FirewallRule{Source: src, Proto: proto, Comment: comment, Card: m[7], Deny: m[1] == "deny" || m[1] == "reject"})
 	}
-	return rules, sc.Err()
+	return rules
 }
 
 func PortListIncludes(spec, port string) bool {
@@ -368,21 +367,33 @@ func validPortNumber(port string) bool {
 	return err == nil && p >= 1 && p <= 65535
 }
 
-func FirewallAllowPort(port string) ([]string, error) {
+// FirewallAllowPort opens the port for the networks at home, but for one that a rule before
+// it shuts out: ufw puts a new rule last, where it would change nothing.
+func FirewallAllowPort(port string) (allowed []string, err error) {
 	if !validPortNumber(port) {
 		return nil, fmt.Errorf("invalid port number %q", port)
 	}
-	subnets := LANSubnets()
+	subnets := lanSubnets()
 	if len(subnets) == 0 {
 		return nil, ErrNoLAN
 	}
+	data, _ := runPrivilegedOutput("cat", UFWRulesPaths[0]) // on many systems only root may read it
+	rules := parseUFWRules(data, port)
 	for _, s := range subnets {
+		opens := func(r FirewallRule) bool { return r.Source == s }
+		if !slices.ContainsFunc(opening(append(rules, FirewallRule{Source: s}), subnets), opens) {
+			continue
+		}
 		if _, err := runPrivilegedOutput(UFWBinary, "allow", "from", s, "to", "any", "port", port, "proto", "tcp", "comment", FirewallRuleComment); err != nil {
 			return nil, fmt.Errorf("ufw allow from %s failed: %w", s, err)
 		}
+		allowed = append(allowed, s)
 	}
 	invalidateFirewallCache()
-	return subnets, nil
+	if len(allowed) == 0 {
+		return nil, fmt.Errorf("a rule of ufw that CloudVault did not make shuts port %s; remove that first with sudo ufw", port)
+	}
+	return allowed, nil
 }
 
 // FirewallBlockPort removes CloudVault's own rules for the port. It fails when a rule

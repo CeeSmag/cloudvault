@@ -17,12 +17,12 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Deleted files are kept as long as "Keep Deleted Files" says**: a new number of days takes effect at once, without a restart, and more days also count for what is in the trash already. No file goes before the date it was given when it was deleted.
 - **A settings file that is damaged or gone never means default settings**: CloudVault names the line and what to do, changes nothing, and does not start as a new, empty cloud. A running server keeps the settings it has. Reset All Settings and an uninstall still allow a fresh start.
-- **A missing disk is no empty cloud**: a storage folder that was served or chosen before and is gone, empty all of a sudden, or has another cloud in its place, is not made anew. The server does not start and says what to do; so do Start the Server, Choose Storage Folder, `cloudvault status` and `cloudvault doctor`. The folders that were served are noted in `$XDG_STATE_HOME/cloudvault/served-folders.json`. A newly installed service tries for five minutes, for a disk that comes late.
+- **A missing disk is no empty cloud**: a storage folder that was served or chosen before and is gone, empty all of a sudden, or has another cloud in its place, is not made anew. The server does not start and says what to do; so do Start the Server, Choose Storage Folder, `cloudvault status` and `cloudvault doctor`. The folders that were served are noted in `$XDG_STATE_HOME/cloudvault/served-folders.json`. A cloud that never held a file does not shut out the disk with your files when that comes back, and a trash on a disk of its own is looked for in the same way. A newly installed service tries for five minutes, for a disk that comes late.
 - **A restart does not stop a server that could not start again**: settings, password, folder and port are looked at first, also for a new version. When a restart fails all the same, it is said that nobody can reach CloudVault.
 - **A new storage folder takes its trash along**, also with `cloudvault config set storage_dir` and `--dir`, and deleted files that stay in the old trash are named.
-- **`cloudvault config set` tells the running server**, or says that a restart is needed.
+- **`cloudvault config set` tells the running server**, or says that a restart is needed, and checks a listen address as the dashboard does.
 - **Start the Server works on a new machine**: it installs the service when there is none. The system-wide install no longer starts the server before there is a password.
-- **The firewall rows say only what is known**: "Not checked" for a firewall other than ufw or rules that cannot be read, "Other network" for rules that are not for the network of today. The order of the rules, denials and the network card count. Blocking the port names the rules that somebody else made, and fails when one still opens it.
+- **The firewall rows say only what is known**: "Not checked" for a firewall other than ufw or rules that cannot be read, "Other network" for rules that are not for the network of today. The order of the rules, denials and the network card count, for each home network, and no rule is added behind one that shuts it out. Blocking the port names the rules that somebody else made, and fails when one still opens it.
 - **Stop Server asks first**, also by its key `x`.
 - **Two actions on the service no longer run at once**, neither in the dashboard nor with the command line, which waits. A password prompt that nobody answers holds up nothing.
 - **A service of your own account** (`--user`) is started, stopped and restarted as such, without sudo.
@@ -31,7 +31,7 @@ All notable changes to this project are documented here. The format follows
 - Who Can Connect refuses addresses the server cannot listen on and ports that another program uses, and public addresses are not shown as at home.
 - Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away.
 - Turning the web app off also reaches a server that still listens on its old address.
-- Uninstalling no longer says that files were deleted when their disk is not connected.
+- Uninstalling no longer says that files were deleted when their disk is not connected, and removes nothing when the password is refused.
 - `cloudvault doctor` works while the server is stopped, the arrows of the traffic graph match the figures, and the manual and the bash completions name the setting `debug`.
 
 ### Security

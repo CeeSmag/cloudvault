@@ -70,8 +70,7 @@ type Options struct {
 	DiskReserveMB  int64
 	TrashTTLDays   int
 	IgnoreOSJunk   bool
-	// Served is asked before anything is made: New returns ErrFolderGone for a
-	// folder that it knows and that is gone.
+	// Served is asked before anything is made, and its error is that of New.
 	Served Served
 	// Journal tunes the change journal (zero values: the defaults).
 	Journal JournalOptions
@@ -91,7 +90,7 @@ func New(opts Options) (*Storage, error) {
 	if trashDir == "" {
 		trashDir = filepath.Join(cleanRoot, ".trash")
 	}
-	if err := opts.Served.Check(cleanRoot); err != nil {
+	if err := opts.Served.Check(cleanRoot, trashDir); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(cleanRoot, 0755); err != nil {

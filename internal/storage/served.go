@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"cloudvault/internal/fsatomic"
 	"cloudvault/internal/storage/itemindex"
 )
 
-// ErrFolderGone means that a folder which was served before is missing, or that
-// an empty one is in its place: as a rule its disk is not connected.
-var ErrFolderGone = errors.New("the folder with your files is not there")
+// unused follows the vault ID of a cloud that held no file when it was noted.
+const unused = " unused"
 
 // Served is the note of the folders a server has served, each with its vault ID.
 // It is a file outside of them, so that it is there when their disk is not. The
@@ -23,55 +23,71 @@ type Served struct {
 	Chosen string // a folder that was made when it was chosen, also when the note does not know it
 }
 
-// Check returns ErrFolderGone when dir was served or chosen before and is missing now,
-// or was served and another cloud or an empty folder is in its place.
-func (s Served) Check(dir string) error {
+// Check says what is wrong and what to do when dir, which was served or chosen before, is
+// missing, or another cloud or an empty folder is in its place, and when the trash is on a
+// disk of its own that is missing. It speaks to the user, with the rows of the dashboard.
+func (s Served) Check(dir, trash string) error {
 	dir = filepath.Clean(dir)
-	vault, known := s.read()[dir]
-	names, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) && (known || dir == s.Chosen) {
-		return ErrFolderGone
-	}
-	if err != nil || !known {
-		return nil // what else is wrong with it shows when it is opened
-	}
+	noted, known := s.read()[dir]
+	vault, neverUsed := strings.CutSuffix(noted, unused)
+	files, marked, missing := lookInto(dir)
 	present := itemindex.VaultOf(dir)
-	if vault != "" && present != "" && present != vault {
-		return ErrFolderGone // whatever is in it, it is not the cloud that was here
+	switch {
+	case missing && !known && dir == s.Chosen:
+		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
+			"If it is new, make it, or choose a folder with [2] in the dashboard: %s", dir)
+	case known && files && !neverUsed && vault != "" && present != "" && present != vault:
+		return fmt.Errorf("another cloud is in the place of yours. If yours is on a disk, connect that and start again. "+
+			"To use the one that is there, choose its folder with [2] in the dashboard: %s", dir)
+	case known && !files && (!marked || present != vault):
+		return fmt.Errorf("the folder with your files is not there. Connect its disk and start again, or choose a folder with [2] in the dashboard. "+
+			"The files are not lost, they are on that disk: %s", dir)
 	}
-	if files, marked := lookInto(dir, names); files || marked && present == vault {
-		return nil
+	return s.checkTrash(dir, filepath.Clean(trash))
+}
+
+func (s Served) checkTrash(dir, trash string) error {
+	_, known := s.read()[trash]
+	if _, err := os.Stat(trash); known && errors.Is(err, os.ErrNotExist) && !strings.HasPrefix(trash, dir+"/") {
+		return fmt.Errorf("the trash folder is not there. If it is on a disk, connect that and start again: what you deleted is still on it. "+
+			"If it was removed, make it again, or choose another one with cloudvault config set trash_dir: %s", trash)
 	}
-	return ErrFolderGone
+	return nil // what else is wrong shows when it is opened
 }
 
 // lookInto reports whether a folder holds files, also deleted ones or some that were
 // copied there by hand, and whether a server has been there.
-func lookInto(dir string, entries []os.DirEntry) (files, marked bool) {
+func lookInto(dir string) (files, marked, missing bool) {
+	entries, err := os.ReadDir(dir)
+	missing = errors.Is(err, os.ErrNotExist)
+	files = err != nil && !missing // one that cannot be read is not known to be empty
 	for _, e := range entries {
 		switch e.Name() {
 		case "lost+found": // every new ext4 disk has one
 		case ".cache", ".trash":
 			marked = true
 		default:
-			return true, marked
+			files = true
 		}
 	}
 	deleted, _ := os.ReadDir(filepath.Join(dir, ".trash")) // none, or none that can be read
-	return len(deleted) > 0, marked
+	return files || len(deleted) > 0, marked, missing
 }
 
 // Remember notes dir, as it is now, as a folder that is served.
 func (s Served) Remember(dir string) error {
-	folders, vault := s.read(), itemindex.VaultOf(dir)
+	folders, now := s.read(), itemindex.VaultOf(dir)
+	if files, _, _ := lookInto(dir); !files {
+		now += unused
+	}
 	dir = filepath.Clean(dir)
-	if noted, known := folders[dir]; known && noted == vault {
+	if noted, known := folders[dir]; known && noted == now {
 		return nil
 	}
 	if folders == nil {
 		folders = map[string]string{}
 	}
-	folders[dir] = vault
+	folders[dir] = now
 	data, err := json.MarshalIndent(folders, "", "  ")
 	if err == nil {
 		err = fsatomic.WriteFileAtomicMkdir(s.Path, data, 0o600, 0o700)

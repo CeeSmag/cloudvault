@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"cloudvault/internal/cli"
@@ -56,6 +57,17 @@ func mustServe(t *testing.T, cfg *config.Config) {
 	if err := serveOnce(t, cfg); err != nil {
 		t.Fatalf("the server must start on %s: %v", cfg.StorageDir, err)
 	}
+}
+
+// serveAndStore is a server that gets a file while it runs.
+func serveAndStore(t *testing.T, cfg *config.Config, name string) {
+	t.Helper()
+	store, _, err := initServerStorage(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, filepath.Join(cfg.StorageDir, name))
+	teardownServerResources(store, nil, nil, make(chan struct{}), &sync.WaitGroup{})
 }
 
 func addFile(t *testing.T, path string) {
@@ -412,18 +424,20 @@ func TestMissingDisk_ChoosingTheFolderInItsPlace(t *testing.T) {
 	for name, choose := range choose {
 		t.Run(name, func(t *testing.T) {
 			cfg, disk := diskCloud(t)
-			mustServe(t, cfg)
-			addFile(t, filepath.Join(cfg.StorageDir, "photo.jpg"))
+			serveAndStore(t, cfg, "photo.jpg")
 			rename(t, disk, disk+".first")
 			if err := errors.Join(os.RemoveAll(config.StateDir()), os.MkdirAll(cfg.StorageDir, 0o755)); err != nil {
 				t.Fatal(err)
 			}
-			mustServe(t, cfg)
-			addFile(t, filepath.Join(cfg.StorageDir, "photo.jpg"))
+			serveAndStore(t, cfg, "photo.jpg")
 			rename(t, disk, disk+".second")
 			rename(t, disk+".first", disk)
-			if err := serveOnce(t, cfg); err == nil {
+			err := serveOnce(t, cfg)
+			if err == nil {
 				t.Fatal("another cloud is in the place of the one that was served")
+			}
+			if !strings.Contains(err.Error(), "another cloud is in the place of yours") || !strings.Contains(err.Error(), "choose its folder with [2]") {
+				t.Errorf("both hold files, and it says: %v", err)
 			}
 			if err := choose(t, cfg.StorageDir); err != nil {
 				t.Fatal(err)
@@ -437,6 +451,59 @@ func TestMissingDisk_ChoosingTheFolderInItsPlace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The disk was away at the first start, and the server began an empty cloud in its mount
+// point: without a note, or because the same folder was chosen. A cloud that never held a
+// file shuts out none that does.
+func TestMissingDisk_AnUnusedCloudInItsPlaceGivesWay(t *testing.T) {
+	for name, begin := range map[string]func(t *testing.T, cfg *config.Config){
+		"the first start after the update was without it": func(t *testing.T, _ *config.Config) {
+			if err := os.RemoveAll(config.StateDir()); err != nil { // the version before noted nothing
+				t.Fatal(err)
+			}
+		},
+		"the same folder was chosen while it was away": func(t *testing.T, cfg *config.Config) {
+			if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", cfg.StorageDir}, cli.DefaultDeps()); code != 0 {
+				t.Fatalf("config set = %d", code)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, disk := diskCloud(t)
+			serveAndStore(t, cfg, "all-my-photos.jpg")
+			rename(t, disk, disk+".unplugged")
+			if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil { // the mount point
+				t.Fatal(err)
+			}
+			begin(t, cfg)
+			mustServe(t, cfg) // an empty cloud, nothing is put into it
+
+			rename(t, disk, disk+".under")
+			rename(t, disk+".unplugged", disk)
+			if err := serveOnce(t, cfg); err != nil {
+				t.Errorf("the disk is connected and holds %v, and the server says: %v", names(t, cfg.StorageDir), err)
+			}
+		})
+	}
+}
+
+// The trash is on a disk of its own (trash_dir, --trash-dir).
+func TestMissingDisk_OfTheTrash(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	cfg.TrashDir = filepath.Join(disk+"-trash", "trash")
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	mustServe(t, cfg) // the first time it is made
+	addFile(t, filepath.Join(cfg.TrashDir, "1"))
+	addFile(t, filepath.Join(cfg.TrashDir, "1.meta.json"))
+	rename(t, disk+"-trash", disk+"-trash.unplugged")
+	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "the trash folder is not there. If it is on a disk, connect that") || !strings.Contains(err.Error(), cfg.TrashDir) {
+		t.Errorf("the deleted files are on a disk that is away: %v, served %v", err, names(t, cfg.TrashDir))
+	}
+	rename(t, disk+"-trash.unplugged", disk+"-trash")
+	mustServe(t, cfg)
 }
 
 // --dir without --trash-dir: the trash is in the folder, as the manual says, and what

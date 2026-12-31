@@ -284,11 +284,12 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 	if value == "" {
 		return "", errors.New("enter a folder")
 	}
-	dir, left, err := UseStorageFolder(value, config.Update)
+	old := loadConfig().TrashDir
+	dir, err := UseStorageFolder(value, config.Update)
 	if err != nil {
 		return "", err
 	}
-	return "Storage directory set to " + dir + ". Restart the service (r) to use it." + left, nil
+	return "Storage directory set to " + dir + ". Restart the service (r) to use it." + LeftInTrash(old, loadConfig().TrashDir), nil
 }
 
 // SetStorageLimit saves a storage limit ("0" is Max Storage) that is in

@@ -20,8 +20,12 @@ import (
 // state paths (such as session key and embedded Tailscale identity), plus the
 // stored files when deleteStorage is set. Every step is attempted even when an
 // earlier one failed: a half-removed installation is worse than a leftover file.
+// Without the rights to remove what is root's, nothing is.
 func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out io.Writer) {
 	err := Service{Wait: true}.withRights(func(run func(...string) error) error {
+		if err := run("true"); err != nil && (fileExists(serviceUnitPath) || fileExists(systemCommandLink)) {
+			return err
+		}
 		uninstall(cfg, deleteStorage, extraPaths, run, out)
 		return nil
 	})
@@ -38,7 +42,7 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	paint := func(code, text string) string { return termstyle.Paint(out, code, text) }
 
 	if deleteStorage && CheckStorageFolder(cfg) != nil {
-		fmt.Fprintf(out, "\n%s\n", paint(termstyle.Yellow, "The storage folder is not there, so nothing in it is deleted. If its disk is not connected, your files stay on it."))
+		fmt.Fprintf(out, "\n%s\n", paint(termstyle.Yellow, "The storage folder or its trash is not there as it was, so no files are deleted. If a disk is not connected, your files stay on it."))
 		deleteStorage = false
 	}
 	if deleteStorage {

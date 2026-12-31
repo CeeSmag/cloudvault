@@ -293,6 +293,13 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 			}
 			save(t, func(c *config.Config) { c.StorageDir = file })
 		}, "", "not a folder"},
+		"a trash that cannot be made": {func(t *testing.T) { // its disk is away, and the place is the system's
+			media := filepath.Join(t.TempDir(), "media")
+			if err := os.Mkdir(media, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			save(t, func(c *config.Config) { c.TrashDir = filepath.Join(media, "disk", "trash") })
+		}, "", "failed to create trash dir"},
 		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "in use by another program"},
 		"its own port":            {listen(other.Addr().String()), other.Addr().String(), ""},
 		"a port nobody speaks of": {listen(other.Addr().String()), "", ""},

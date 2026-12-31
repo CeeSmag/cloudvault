@@ -364,3 +364,30 @@ func TestARefusedPasswordIsNotAskedForAgain(t *testing.T) {
 		t.Fatal("the lock was not given back")
 	}
 }
+
+// The service is stopped by somebody while the launch waits for the password. The restart
+// for the new version is one that leaves a stopped service alone.
+func TestStoppedWhileThePasswordWasAskedStaysStopped(t *testing.T) {
+	cfg := savedConfig(t)
+	noUnit(t)
+	ran := commands(t)
+	prev := systemctlQuery
+	t.Cleanup(func() { systemctlQuery = prev })
+	systemctlQuery = func(verb string) bool { return verb == "is-active" }
+	if err := errors.Join(os.MkdirAll(filepath.Dir(serviceUnitPath), 0o755), os.WriteFile(serviceUnitPath, []byte("[Service]\nExecStart="+InstalledBinaryPath()+" --server\n"), 0o600),
+		os.RemoveAll(filepath.Dir(InstalledBinaryPath()))); err != nil {
+		t.Fatal(err)
+	}
+	runPrivileged = func(args ...string) error {
+		if args[0] == "-v" {
+			if _, err := (Service{}).Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return ran.note(args...)
+	}
+	LaunchChecks(cfg, io.Discard)
+	if got := ran.take(); !slices.Contains(got, "systemctl stop cloudvault") || !slices.Contains(got, "systemctl try-restart cloudvault") || slices.Contains(got, "systemctl restart cloudvault") {
+		t.Errorf("commands: %q", got)
+	}
+}

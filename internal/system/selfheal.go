@@ -312,7 +312,7 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		fmt.Fprintln(out, "Restarting the service to run the new version...")
 		if err := startProblem(cfg); err != nil {
 			problems = append(problems, fmt.Errorf("the old version goes on running, because the new one could not start: %w", err))
-		} else if err := scope.systemctl(run, "restart"); err != nil {
+		} else if err := scope.systemctl(run, "try-restart"); err != nil {
 			problems = append(problems, fmt.Errorf("could not restart the service: %w", err))
 		}
 	}
