@@ -36,6 +36,10 @@ var (
 		return ""
 	}
 	lanSubnets = LANSubnets
+	homeCard   = func(name string) bool { // it leads to a home network
+		card, err := net.InterfaceByName(name)
+		return err == nil && isActivePhysicalInterface(*card) && len(appendLANIPv4Addrs(nil, *card)) > 0
+	}
 	// runPrivilegedOutput runs `sudo -n` and returns the output: the firewall
 	// changes run inside the dashboard, after it cached sudo's credentials,
 	// so sudo must never ask (a variable so tests never run ufw).
@@ -52,6 +56,8 @@ type FirewallRule struct {
 	Source  string
 	Proto   string
 	Comment string
+	Card    string // the network card it is for, "" for all
+	Deny    bool
 }
 
 func (r FirewallRule) Anywhere() bool {
@@ -80,13 +86,37 @@ func (st FirewallState) Unknown() bool {
 	return !st.Blocked() && (st.Other != "" || st.ReadErr != nil && len(st.Allowed) == 0)
 }
 
+// from is the network the rule is for.
+func (r FirewallRule) from() (netip.Prefix, error) {
+	if addr, err := netip.ParseAddr(r.Source); err == nil {
+		return addr.Prefix(addr.BitLen())
+	}
+	return netip.ParsePrefix(r.Source)
+}
+
+// opening returns the rules that let somebody at home in: ufw goes by their order, so
+// none that comes after one that shuts home out, and none for a card that leads elsewhere.
+func opening(rules []FirewallRule, subnets []string) (open []FirewallRule) {
+	shut := false
+	for _, r := range rules {
+		switch src, _ := r.from(); { // what cannot be read shuts nothing
+		case shut || r.Card != "" && !homeCard(r.Card):
+		case !r.Deny:
+			open = append(open, r)
+		default:
+			shut = slices.ContainsFunc(subnets, func(lan string) bool {
+				home, _ := netip.ParsePrefix(lan)
+				return src.Bits() <= home.Bits() && src.Contains(home.Addr())
+			})
+		}
+	}
+	return open
+}
+
 // otherNetwork reports whether no rule is for one of subnets.
 func otherNetwork(rules []FirewallRule, subnets []string) bool {
 	for _, r := range rules {
-		src, err := netip.ParsePrefix(r.Source)
-		if addr, aerr := netip.ParseAddr(r.Source); aerr == nil {
-			src, err = netip.PrefixFrom(addr, addr.BitLen()), nil
-		}
+		src, err := r.from()
 		for _, s := range subnets {
 			if lan, lerr := netip.ParsePrefix(s); err != nil || lerr != nil || lan.Overlaps(src) {
 				return false
@@ -96,7 +126,7 @@ func otherNetwork(rules []FirewallRule, subnets []string) bool {
 	return len(rules) > 0 && len(subnets) > 0
 }
 
-var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?: comment=(\S+))?`)
+var ufwTuple = regexp.MustCompile(`^### tuple ### (allow|deny|reject|limit)\S* (\S+) (\S+) (\S+) (\S+) (\S+) in(?:_(\S+))?(?: comment=(\S+))?$`)
 
 type firewallFileSig struct {
 	exists bool
@@ -194,7 +224,7 @@ func readFirewallFromDisk(port string, confExists bool) FirewallState {
 			}
 			continue
 		}
-		st.Allowed = append(st.Allowed, rules...)
+		st.Allowed = append(st.Allowed, opening(rules, lanSubnets())...)
 	}
 	st.OtherNetwork = st.Enabled && otherNetwork(st.Allowed, lanSubnets())
 	return st
@@ -210,6 +240,8 @@ func parseUFWEnabled(conf string) bool {
 	return enabled
 }
 
+// ParseUFWRules reads the rules for the TCP port, those that shut it as well, in the
+// order in which ufw goes by them.
 func ParseUFWRules(path, port string) ([]FirewallRule, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -220,7 +252,7 @@ func ParseUFWRules(path, port string) ([]FirewallRule, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		m := ufwTuple.FindStringSubmatch(strings.TrimSpace(sc.Text()))
-		if m == nil || m[1] != "allow" && m[1] != "limit" {
+		if m == nil {
 			continue
 		}
 		proto, dport, src := m[2], m[3], m[6]
@@ -228,12 +260,12 @@ func ParseUFWRules(path, port string) ([]FirewallRule, error) {
 			continue
 		}
 		comment := ""
-		if m[7] != "" {
-			if b, err := hex.DecodeString(m[7]); err == nil {
+		if m[8] != "" {
+			if b, err := hex.DecodeString(m[8]); err == nil {
 				comment = string(b)
 			}
 		}
-		rules = append(rules, FirewallRule{Source: src, Proto: proto, Comment: comment})
+		rules = append(rules, FirewallRule{Source: src, Proto: proto, Comment: comment, Card: m[7], Deny: m[1] == "deny" || m[1] == "reject"})
 	}
 	return rules, sc.Err()
 }
@@ -317,7 +349,8 @@ func ParseUFWNumbered(out string) []UFWNumbered {
 // ToForPort reports whether the "To" column of a ufw rule includes the TCP port:
 // "8080/tcp", "8000:9000/tcp on eth0", or "Anywhere", which is every port.
 func ToForPort(to, port string) bool {
-	spec, _, _ := strings.Cut(strings.TrimSpace(strings.TrimSuffix(to, "(v6)")), " on ")
+	spec, _, _ := strings.Cut(to, " on ")
+	spec = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec), "(v6)"))
 	if f := strings.Fields(spec); len(f) > 0 {
 		spec = f[len(f)-1]
 	}

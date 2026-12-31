@@ -160,7 +160,8 @@ func formatOptionalEnvLines(p ServiceUnitParams) string {
 	return b.String()
 }
 
-// ServiceUnit is the text of /etc/systemd/system/cloudvault.service.
+// ServiceUnit is the text of /etc/systemd/system/cloudvault.service. The start is tried
+// for five minutes, as the disk with the files may come late when the computer starts.
 func ServiceUnit(p ServiceUnitParams) string {
 	envLines := formatOptionalEnvLines(p)
 	return fmt.Sprintf(`[Unit]
@@ -168,8 +169,8 @@ Description=CloudVault Personal Cloud Storage & Web File Manager
 Documentation=man:cloudvault(1)
 After=network.target network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=60s
-StartLimitBurst=5
+StartLimitIntervalSec=600s
+StartLimitBurst=60
 
 [Service]
 Type=notify
@@ -222,8 +223,8 @@ Description=CloudVault Personal Cloud Storage & Web File Manager (User Service)
 Documentation=man:cloudvault(1)
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=60s
-StartLimitBurst=5
+StartLimitIntervalSec=600s
+StartLimitBurst=60
 
 [Service]
 Type=notify

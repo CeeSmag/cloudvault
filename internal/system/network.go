@@ -1,6 +1,8 @@
 package system
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"cloudvault/internal/api/localapi"
 )
 
 var (
@@ -106,6 +110,16 @@ func appendLANIPv4Addrs(out []*net.IPNet, ifc net.Interface) []*net.IPNet {
 // listenProbe is a variable so that no test opens the port of the real service.
 var listenProbe = net.Listen
 
+// runningListenAddr is where the running server listens, "" for none (a variable for tests).
+var runningListenAddr = func() string {
+	cfg := loadConfig()
+	running, err := localapi.NewClient().GetSettings(context.Background(), cfg)
+	if err != nil && !serviceStatus().Active {
+		return ""
+	}
+	return cmp.Or(running.ListenAddr, cfg.ListenAddr) // an older one does not say
+}
+
 // CheckListenAddr reports why the server could not listen on addr (host:port).
 func CheckListenAddr(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
@@ -117,8 +131,10 @@ func CheckListenAddr(addr string) error {
 	switch {
 	case err == nil:
 		return ln.Close()
+	case errors.Is(err, syscall.EADDRINUSE) && ListenPort(runningListenAddr()) == port:
+		return nil // by CloudVault itself
 	case errors.Is(err, syscall.EADDRINUSE):
-		return nil // as a rule by CloudVault itself
+		return fmt.Errorf("another program on this computer uses port %s; choose another one, such as 8090", port)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
 		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for the whole local network", host, port)
 	case errors.Is(err, syscall.EACCES):

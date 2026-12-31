@@ -7,6 +7,7 @@ package system
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -95,11 +96,46 @@ func ServedFolders(saved config.Config) storage.Served {
 // gone, and nil when it is not. The dashboard, the server and the command line all say it.
 func CheckStorageFolder(cfg config.Config) error {
 	dir := config.ResolveStorageDir(cfg.StorageDir)
-	if err := ServedFolders(cfg).Check(dir); err != nil {
+	if err := ServedFolders(cfg).Check(dir); err != nil && (storage.Served{Path: servedFoldersPath()}).Check(dir) == nil {
+		return fmt.Errorf("the storage folder is not there. If it is on a disk, connect that and start again. "+
+			"If it is new, make it, or choose a folder with [2] in the dashboard: %s", dir)
+	} else if err != nil {
 		return fmt.Errorf("%w. Connect its disk and start again, or choose a folder with [2] in the dashboard. "+
 			"The files are not lost, they are on that disk: %s", err, dir)
 	}
 	return nil
+}
+
+// UseStorageFolder makes a chosen folder and its trash, and saves both with update. It
+// returns the folder, and a sentence about what stays in the old trash, if anything does.
+func UseStorageFolder(value string, update func(func(*config.Config)) error) (dir, left string, err error) {
+	dir = config.ResolveStorageDir(value)
+	trash := filepath.Join(dir, ".trash")
+	if err := os.MkdirAll(trash, 0o755); err != nil {
+		return "", "", fmt.Errorf("could not create %s: %w", trash, err)
+	}
+	if err := update(func(c *config.Config) {
+		left = LeftInTrash(c.TrashDir, trash)
+		c.StorageDir, c.TrashDir = dir, trash
+	}); err != nil {
+		return "", "", fmt.Errorf("could not save the settings: %w", err)
+	}
+	// The user has seen this folder: it is the right one from now on, whatever is in it.
+	if err := (storage.Served{Path: servedFoldersPath()}).Remember(dir); err != nil {
+		return "", "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
+	}
+	return dir, left, nil
+}
+
+// LeftInTrash says which deleted files CloudVault no longer looks after when it uses
+// another trash folder: it neither shows nor removes them.
+func LeftInTrash(old, trash string) string {
+	old = config.ResolveStorageDir(old)
+	items, _ := filepath.Glob(filepath.Join(old, "*.meta.json")) // unreadable: nothing is known of it
+	if len(items) == 0 || old == config.ResolveStorageDir(trash) {
+		return ""
+	}
+	return fmt.Sprintf(" %d deleted file(s) stay in the old trash, where CloudVault neither shows nor removes them: %s.", len(items), old)
 }
 
 // openStorage opens the storage folder the way the server does.

@@ -325,9 +325,18 @@ func (x *Index) readVault() string {
 	return v
 }
 
-// VaultOf reads the vault ID off a storage folder without opening its index
-// ("" when it has none or cannot hold one).
-func VaultOf(root string) string { return (&Index{root: root}).readVault() }
+// vaultFile holds the vault ID beside the database when the folder itself cannot.
+const vaultFile = "vault"
+
+// VaultOf reads the vault ID of a storage folder without opening its index ("" when it
+// has none).
+func VaultOf(root string) string {
+	v := (&Index{root: root}).readVault()
+	if data, err := os.ReadFile(filepath.Join(root, ".cache", "index", vaultFile)); v == "" && err == nil && ValidID(string(data)) {
+		v = string(data)
+	}
+	return v
+}
 
 // settleVault decides the vault ID: the one on the storage folder, else the one
 // in the database, else a new one, and writes it to both places.
@@ -366,6 +375,9 @@ func (x *Index) settleVault(diskVault string) error {
 		}
 	case errors.Is(err, ErrXattrUnsupported):
 		x.durable = false
+		if err := os.WriteFile(filepath.Join(filepath.Dir(x.path), vaultFile), []byte(vault), 0o600); err != nil {
+			return fmt.Errorf("writing the vault id: %w", err)
+		}
 		x.printf("Item index: this file system keeps no user extended attributes; item ids are kept in the index only and last as long as the index does")
 	default:
 		return fmt.Errorf("marking the storage folder with its vault id: %w", err)

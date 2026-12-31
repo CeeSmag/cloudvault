@@ -191,9 +191,9 @@ func TestFirewall_ParsingRulesAllowBlockAndSummary(t *testing.T) {
 	commentHex := hex.EncodeToString([]byte(FirewallRuleComment))
 	_ = os.WriteFile(rulesPath, []byte(
 		"### tuple ### allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in comment="+commentHex+"\n"+
-			"### tuple ### deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n"+
 			"### tuple ### allow udp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n"+
-			"### tuple ### allow any 8000:8100 0.0.0.0/0 any 0.0.0.0/0 in\n",
+			"### tuple ### allow any 8000:8100 0.0.0.0/0 any 0.0.0.0/0 in\n"+
+			"### tuple ### deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n",
 	), 0644)
 
 	origConf, origRules, origBin, origRun := UFWConfPath, UFWRulesPaths, UFWBinary, runPrivilegedOutput

@@ -27,6 +27,10 @@ func Uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, out i
 	sudo := func(args ...string) { _ = runPrivileged(args...) }
 	paint := func(code, text string) string { return termstyle.Paint(out, code, text) }
 
+	if deleteStorage && CheckStorageFolder(cfg) != nil {
+		fmt.Fprintf(out, "\n%s\n", paint(termstyle.Yellow, "The storage folder is not there, so nothing in it is deleted. If its disk is not connected, your files stay on it."))
+		deleteStorage = false
+	}
 	if deleteStorage {
 		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Red, "The storage folder will be deleted for good."))
 	} else {

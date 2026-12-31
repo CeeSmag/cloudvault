@@ -68,7 +68,7 @@ func listServerPIDs(procRoot string, self int, wantUID uint32) []int {
 
 // installUnit writes the cloudvault unit (running the installed copy),
 // reloads systemd and adds the tray to the user's login.
-func installUnit(cfg config.Config, run func(...string) error, out io.Writer) error {
+func installUnit(_ config.Config, run func(...string) error, out io.Writer) error {
 	currentUser, err := resolveTargetUser()
 	if err != nil {
 		return err
@@ -81,9 +81,6 @@ func installUnit(cfg config.Config, run func(...string) error, out io.Writer) er
 		return errors.New("unable to detect the executable path")
 	}
 
-	if err := config.SaveConfig(&cfg); err != nil {
-		return fmt.Errorf("could not save the config file: %w", err)
-	}
 	chownUnderSudo(currentUser, config.ConfigFilePath(), realExe)
 
 	unit := ServiceUnit(buildServiceUnitParams(currentUser, realExe))

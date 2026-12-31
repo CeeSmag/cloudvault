@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"cloudvault/internal/auth"
@@ -208,6 +209,21 @@ func storedPasswordForFlag(flagPassword, saved string) (string, error) {
 	return hashed, nil
 }
 
+// applyFolderFlags puts --dir and --trash-dir over the saved folders. Another folder has
+// its own trash, unless one is given.
+func applyFolderFlags(cfg *config.Config, opts cliOptions) {
+	saved := cfg.TrashDir
+	if opts.rootDir != "" && config.ResolveStorageDir(opts.rootDir) != config.ResolveStorageDir(cfg.StorageDir) {
+		cfg.StorageDir, cfg.TrashDir = opts.rootDir, filepath.Join(opts.rootDir, ".trash")
+	}
+	if opts.trashDirPath != "" {
+		cfg.TrashDir = opts.trashDirPath
+	}
+	if left := system.LeftInTrash(saved, cfg.TrashDir); left != "" {
+		log.Printf("Warning:%s Use --trash-dir to go on with it.", left)
+	}
+}
+
 func applyFlagOverrides(cfg *config.Config, opts cliOptions) (bool, error) {
 	flagPasswordProvided := opts.masterPassword != ""
 	var err error
@@ -218,12 +234,7 @@ func applyFlagOverrides(cfg *config.Config, opts cliOptions) (bool, error) {
 	if opts.listenAddr != "" {
 		cfg.ListenAddr = opts.listenAddr
 	}
-	if opts.rootDir != "" {
-		cfg.StorageDir = opts.rootDir
-	}
-	if opts.trashDirPath != "" {
-		cfg.TrashDir = opts.trashDirPath
-	}
+	applyFolderFlags(cfg, opts)
 	if opts.storageLimitArg != "" {
 		mb, err := config.ParseSizeMB(opts.storageLimitArg)
 		if err != nil {

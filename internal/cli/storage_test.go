@@ -77,7 +77,10 @@ func TestConfigSetMakesTheStorageFolder(t *testing.T) {
 	if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", dir}, d); code != cli.ExitOK || cfg.StorageDir != dir {
 		t.Fatalf("config set = %d %s, saved %q", code, errOut, cfg.StorageDir)
 	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+	if cfg.TrashDir != filepath.Join(dir, ".trash") {
+		t.Fatalf("the trash stays at %q", cfg.TrashDir)
+	}
+	if info, err := os.Stat(cfg.TrashDir); err != nil || !info.IsDir() {
 		t.Fatalf("a chosen folder has to be there: %v", err)
 	}
 

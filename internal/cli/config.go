@@ -3,12 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/system"
 )
 
 func cmdConfig(_ context.Context, args []string, d Deps) int {
@@ -109,12 +109,14 @@ func cmdConfigSet(args []string, d Deps) int {
 		fmt.Fprintf(d.Stderr, "Refusing to accept %s on the command line (visible in shell history and process list). Set it in the interactive dashboard.\n", key)
 		return ExitUsage
 	}
-	if key == "storage_dir" && val != "" { // made now: a chosen folder that is missing at a later start is gone
-		val = config.ResolveStorageDir(val)
-		if err := os.MkdirAll(val, 0o755); err != nil {
-			fmt.Fprintf(d.Stderr, "Error making the storage folder: %v\n", err)
+	if key == "storage_dir" && val != "" { // chosen as in the dashboard: made now, and its trash with it
+		_, left, err := system.UseStorageFolder(val, d.UpdateConfig)
+		if err != nil {
+			fmt.Fprintf(d.Stderr, "Error: %v\n", err)
 			return ExitError
 		}
+		fmt.Fprintf(d.Stdout, "Updated %s and trash_dir.%s\n", key, left)
+		return ExitOK
 	}
 	mut, err := buildConfigMutator(key, val)
 	if err != nil {

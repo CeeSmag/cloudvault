@@ -9,8 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/media"
-	"cloudvault/internal/storage"
 )
 
 // Settings runs the dashboard's settings actions. Vault is the meter whose
@@ -291,24 +288,11 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 	if value == "" {
 		return "", errors.New("enter a folder")
 	}
-	dir := config.ResolveStorageDir(value)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("could not create %s: %w", dir, err)
-	}
-	trashDir := filepath.Join(dir, ".trash")
-	if err := os.MkdirAll(trashDir, 0o755); err != nil {
-		return "", fmt.Errorf("could not create the trash folder: %w", err)
-	}
-	if err := updateSettings(func(c *config.Config) {
-		c.StorageDir, c.TrashDir = dir, trashDir
-	}); err != nil {
+	dir, left, err := UseStorageFolder(value, config.Update)
+	if err != nil {
 		return "", err
 	}
-	// The user has seen this folder: it is the right one from now on, also when it is empty.
-	if err := (storage.Served{Path: servedFoldersPath()}).Remember(dir); err != nil {
-		return "", fmt.Errorf("the storage folder is saved, but the server may refuse it: %w", err)
-	}
-	return "Storage directory set to " + dir + ". Restart the service (r) to use it.", nil
+	return "Storage directory set to " + dir + ". Restart the service (r) to use it." + left, nil
 }
 
 // SetStorageLimit saves a storage limit ("0" is Max Storage) that is in

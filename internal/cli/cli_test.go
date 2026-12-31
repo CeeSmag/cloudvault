@@ -63,6 +63,7 @@ func (f *fakeLocalClient) GetLogs(_ context.Context, _ config.Config, query stri
 func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	t.Setenv("NO_COLOR", "1")
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // the note of the chosen folders
 	var out, errOut bytes.Buffer
 	d := cli.Deps{
 		Stdin:  strings.NewReader(""),

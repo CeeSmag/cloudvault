@@ -1,7 +1,9 @@
 package system
 
 import (
+	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -185,6 +187,9 @@ func TestUnitsGiveUpOnAServerThatCannotStart(t *testing.T) {
 		if number(unit, "StartLimitBurst")*number(unit, "RestartSec") >= number(unit, "StartLimitIntervalSec") {
 			t.Fatalf("systemd never reaches its start limit:\n%s", unit)
 		}
+		if number(unit, "StartLimitBurst")*number(unit, "RestartSec") < 180 {
+			t.Fatalf("a disk that comes some minutes after the start of the computer comes too late:\n%s", unit)
+		}
 	}
 }
 
@@ -359,3 +364,164 @@ func TestNoSudoSaysSo(t *testing.T) {
 
 // The runners as they are outside tests: TestMain replaces them.
 var realPrivilegedQuiet, realPrivilegedOutput = runPrivilegedQuiet, runPrivilegedOutput
+
+// Another program has the port: CloudVault saves it, and does not start any more.
+func TestSetListenRefusesThePortOfAnotherProgram(t *testing.T) {
+	savedConfig(t)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if msg, err := (Service{}).SetListen(t.Context(), other.Addr().String()); err == nil {
+		t.Errorf("%s is in use by another program, and the server does not run there: %q", other.Addr(), msg)
+	}
+}
+
+// networkStepFor is row [5] with these ufw rules, at home in 192.0.2.0/24.
+func networkStepFor(t *testing.T, rules string) (Step, FirewallState) {
+	t.Helper()
+	prevOther, prevLAN, prevUFW := otherFirewall, lanSubnets, UFWBinary
+	UFWBinary = "no-such-ufw"
+	otherFirewall = func() string { return "" }
+	lanSubnets = func() []string { return []string{"192.0.2.0/24"} }
+	t.Cleanup(func() {
+		otherFirewall, lanSubnets, UFWBinary = prevOther, prevLAN, prevUFW
+		_ = os.RemoveAll(filepath.Dir(UFWConfPath))
+		invalidateFirewallCache()
+	})
+	if err := errors.Join(os.MkdirAll(filepath.Dir(UFWConfPath), 0o755), os.WriteFile(UFWConfPath, []byte("ENABLED=yes\n"), 0o600),
+		os.WriteFile(UFWRulesPaths[0], []byte(rules), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	invalidateFirewallCache()
+	fw := ReadFirewall("8080")
+	return ReadSetup(config.Config{MasterPassword: "x"}, ServiceState{Online: true, OnNetwork: true, Port: "8080", Firewall: fw}, RemoteStatus{}).Network, fw
+}
+
+// `ufw allow in on tailscale0`, the rule that Tailscale's own guide gives: nobody
+// at home gets in, and the only action the dashboard then offers is to block.
+func TestFirewallRuleForAnotherCardDoesNotOpenAtHome(t *testing.T) {
+	step, fw := networkStepFor(t, "### tuple ### allow any any 0.0.0.0/0 any 0.0.0.0/0 in_tailscale0\n")
+	if step.State == StepDone {
+		t.Errorf("row [5] says %q for a port that is shut at home (rules read: %+v)", step.Detail, fw.Allowed)
+	}
+}
+
+// ufw takes the first rule that fits.
+func TestFirewallDenyBeforeAllowIsShut(t *testing.T) {
+	step, _ := networkStepFor(t, "### tuple ### deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n")
+	if step.State == StepDone {
+		t.Errorf("row [5] says %q for a port that is shut", step.Detail)
+	}
+}
+
+// `ufw allow in on eth0 to any port 8080 proto tcp` makes two rules; the one for
+// IPv6 is left when the other was removed by hand.
+func TestBlockPortSeesTheIPv6RuleOfACard(t *testing.T) {
+	savedConfig(t)
+	prev := runPrivilegedOutput
+	t.Cleanup(func() { runPrivilegedOutput = prev })
+	line := "[ 1] 8080/tcp (v6) on eth0      ALLOW IN    Anywhere (v6)             \n"
+	runPrivilegedOutput = func(...string) (string, error) { return line, nil }
+	if _, err := FirewallBlockPort("8080"); err == nil {
+		t.Errorf("said to be blocked, with this rule in place: %s", line)
+	}
+}
+
+// Uninstall with the files, while their disk is not connected.
+func TestUninstallDeletesNothingOnAMissingDisk(t *testing.T) {
+	cfg := gone(t)
+	prev := runPrivileged
+	runPrivileged = func(...string) error { return nil }
+	t.Cleanup(func() { runPrivileged = prev })
+	var out strings.Builder
+	Uninstall(cfg, true, nil, &out)
+	if strings.Contains(out.String(), "Storage folder deleted") {
+		t.Errorf("the files are still on the disk, and it says: %s", regexp.MustCompile(`.*Storage folder deleted.*`).FindString(out.String()))
+	}
+	if !strings.Contains(out.String(), "your files stay on it") {
+		t.Errorf("nothing says that the files are still there: %s", out.String())
+	}
+}
+
+// Its own port is no other program's: from the whole network to this computer only.
+func TestSetListenKeepsThePortOfTheRunningServer(t *testing.T) {
+	savedConfig(t)
+	own, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	prev := runningListenAddr
+	t.Cleanup(func() { runningListenAddr = prev })
+	runningListenAddr = func() string { return "0.0.0.0:" + ListenPort(own.Addr().String()) }
+	if _, err := (Service{}).SetListen(t.Context(), own.Addr().String()); err != nil {
+		t.Fatalf("the port CloudVault itself uses: %v", err)
+	}
+}
+
+// A server that runs but does not say where, as an older one or one with an older
+// password, listens on the saved address.
+func TestRunningListenAddrWithoutAnAnswer(t *testing.T) {
+	saved := savedConfig(t).ListenAddr
+	if got := runningListenAddr(); got != "" {
+		t.Fatalf("no server runs, but one listens on %q", got)
+	}
+	fakeService(t, 4242, true, false, nil)
+	if got := runningListenAddr(); got != saved {
+		t.Fatalf("listens on %q, saved %q", got, saved)
+	}
+}
+
+func TestFirewallRulesInTheirOrder(t *testing.T) {
+	const (
+		tuple = "### tuple ### "
+		allow = tuple + "allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n"
+		every = tuple + "allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in comment=636c6f75647661756c74\n"
+		card  = tuple + "allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in_wlan0 comment=636c6f75647661756c74\n"
+	)
+	prev := homeCard
+	homeCard = func(name string) bool { return name == "wlan0" }
+	t.Cleanup(func() { homeCard = prev })
+	tests := map[string]struct {
+		rules string
+		open  bool
+	}{
+		"for the card at home":             {card, true},
+		"shut for home, then for all":      {tuple + "reject tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in\n" + every, false},
+		"shut on the card at home":         {tuple + "deny any any 0.0.0.0/0 any 0.0.0.0/0 in_wlan0\n" + allow, false},
+		"allowed first":                    {allow + tuple + "deny tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in\n", true},
+		"shut for one phone":               {tuple + "deny tcp 8080 0.0.0.0/0 any 192.0.2.7 in\n" + allow, true},
+		"shut for another network":         {tuple + "deny tcp 8080 0.0.0.0/0 any 198.51.100.0/24 in\n" + allow, true},
+		"another port is shut":             {tuple + "deny tcp 9090 0.0.0.0/0 any 0.0.0.0/0 in\n" + allow, true},
+		"shut on a card that is elsewhere": {tuple + "deny any any 0.0.0.0/0 any 0.0.0.0/0 in_eth7\n" + allow, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			step, fw := networkStepFor(t, tc.rules)
+			if (step.State == StepDone) != tc.open {
+				t.Fatalf("row [5] says %q, open is %v (rules %+v)", step.Detail, tc.open, fw.Allowed)
+			}
+			if tc.rules == card && !fw.Allowed[0].Own() {
+				t.Fatalf("our own rule is not known: %+v", fw.Allowed)
+			}
+		})
+	}
+}
+
+// A setting that was saved while Start was at work stays.
+func TestInstallingTheServiceKeepsTheSettings(t *testing.T) {
+	stale := savedConfig(t)
+	noUnit(t)
+	sys := installFakeSystem(t)
+	if err := config.Update(func(c *config.Config) { c.TrashTTLDays = 99 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := installUnit(stale, sys.run(t), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.LoadConfig().TrashTTLDays; got != 99 {
+		t.Fatalf("the days were 99, and are %d", got)
+	}
+}

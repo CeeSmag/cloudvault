@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"cloudvault/internal/cli"
 	"cloudvault/internal/config"
+	"cloudvault/internal/storage/itemindex"
 	"cloudvault/internal/system"
 )
 
@@ -212,7 +215,7 @@ func TestMissingDisk_OldInstallationLearnsItsFolder(t *testing.T) {
 func TestMissingDisk_FirstStartAfterTheUpdate(t *testing.T) {
 	cfg, disk := diskCloud(t)
 	rename(t, disk, disk+".unplugged")
-	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "Connect its disk") {
+	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "If it is on a disk, connect that") {
 		t.Fatalf("the chosen folder is gone, but: %v", err)
 	}
 	if _, err := os.Stat(disk); !os.IsNotExist(err) {
@@ -260,4 +263,212 @@ func TestMissingDisk_DamagedNoteStopsNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustServe(t, cfg)
+}
+
+// A version before this one, started without the disk, made a cloud of its own in
+// the empty mount point, and a phone put a photo into it. The note knows the vault
+// ID of the real cloud, and the folder in its place has another one.
+func TestMissingDisk_AnotherCloudInItsPlaceIsRefused(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	// The start without the disk, by a version that noted nothing.
+	mustServe(t, cfg)
+	addFile(t, filepath.Join(cfg.StorageDir, "one-photo.jpg"))
+	other := itemindex.VaultOf(cfg.StorageDir)
+	rename(t, disk, disk+".under")
+	if err := os.RemoveAll(config.StateDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The disk is mounted over it, and this version serves it.
+	if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustServe(t, cfg)
+	addFile(t, filepath.Join(cfg.StorageDir, "all-my-photos.jpg"))
+	mustServe(t, cfg)
+	if real := itemindex.VaultOf(cfg.StorageDir); real == "" || other == "" || real == other {
+		t.Skipf("vault IDs %q %q: this file system cannot show it", real, other)
+	}
+
+	// The disk is not connected: what is under the mount point shows again.
+	rename(t, disk, disk+".unplugged")
+	rename(t, disk+".under", disk)
+	if err := serveOnce(t, cfg); err == nil {
+		t.Errorf("the server started on another cloud in the place of the missing disk")
+	}
+	if err := system.CheckStorageFolder(*cfg); err == nil {
+		t.Errorf("status, doctor and Start the Server say that nothing is wrong")
+	}
+}
+
+// The same with a disk that cannot hold a vault ID (exFAT, NTFS, a network share):
+// the note says "" for it, and then every empty cloud passes for it.
+func TestMissingDisk_EmptyCloudIsNoFolderWithoutVaultID(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	mustServe(t, cfg) // an earlier start without the disk; it leaves an empty cloud
+	if itemindex.VaultOf(cfg.StorageDir) == "" {
+		t.Skip("no vault IDs on this file system")
+	}
+	rename(t, disk, disk+".under")
+
+	addFile(t, filepath.Join(cfg.StorageDir, "all-my-photos.jpg"))
+	served := system.ServedFolders(*cfg)
+	if err := errors.Join(os.RemoveAll(config.StateDir()), served.Remember(cfg.StorageDir)); err != nil {
+		t.Fatal(err) // as the server notes it: a folder without a vault ID
+	}
+
+	rename(t, disk, disk+".unplugged")
+	rename(t, disk+".under", disk)
+	if err := system.CheckStorageFolder(*cfg); err == nil {
+		t.Errorf("an empty cloud with a vault ID passes for a folder that has none")
+	}
+}
+
+// The storage folder is a symbolic link to the disk. A link holds no vault ID, so
+// the note has none, and the empty cloud that an earlier version left in the mount
+// point passes for the real one.
+func TestMissingDisk_BehindASymbolicLink(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	link := filepath.Join(filepath.Dir(disk), "link")
+	if err := os.Symlink(cfg.StorageDir, link); err != nil {
+		t.Fatal(err)
+	}
+	useFolder(cfg, link)
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	mustServe(t, cfg) // an earlier version, without the disk
+	rename(t, disk, disk+".under")
+	if err := errors.Join(os.RemoveAll(config.StateDir()), os.MkdirAll(filepath.Join(disk, "vault"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	mustServe(t, cfg) // this version, with the disk
+	addFile(t, filepath.Join(link, "all-my-photos.jpg"))
+	mustServe(t, cfg)
+
+	rename(t, disk, disk+".unplugged")
+	rename(t, disk+".under", disk)
+	if err := serveOnce(t, cfg); err == nil {
+		t.Errorf("the disk is not connected, and the server serves an empty cloud: %v", names(t, link))
+	}
+}
+
+// Somebody moves to a new disk with the command line, as a server without a
+// screen has no other way, and takes the old one away.
+func TestNewFolder_FromTheCommandLineTakesItsTrashAlong(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	mustServe(t, cfg)
+	next := filepath.Join(filepath.Dir(disk), "new-disk", "vault")
+	addFile(t, filepath.Join(next, "photo.jpg"))
+	if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", next}, cli.DefaultDeps()); code != 0 {
+		t.Fatalf("config set = %d", code)
+	}
+	// The old disk is gone, and its place belongs to the system (/run/media/...).
+	saved := config.LoadConfig()
+	if saved.StorageDir != next {
+		t.Fatalf("saved %q", saved.StorageDir)
+	}
+	if err := errors.Join(os.RemoveAll(disk), os.Mkdir(disk, 0o555)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(disk, 0o755) })
+	if err := serveOnce(t, saved); err != nil {
+		t.Errorf("the files are there, and the server does not start: %v\n(status and doctor say of the storage folder: %v)", err, system.CheckStorageFolder(*saved))
+	}
+}
+
+// README: storage_dir can be set in the file. The folder never was there, and nobody
+// knows whether it is on a disk: the server asks, and says nothing of files.
+func TestNewFolder_InTheConfigFileIsNotSaidToHoldFiles(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	if err := os.RemoveAll(disk); err != nil {
+		t.Fatal(err)
+	}
+	err := serveOnce(t, cfg)
+	if err == nil || strings.Contains(err.Error(), "not lost") || !strings.Contains(err.Error(), "If it is new, make it") {
+		t.Errorf("a new machine, no file was ever stored, and it says: %v", err)
+	}
+	if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil { // as it says
+		t.Fatal(err)
+	}
+	mustServe(t, cfg)
+}
+
+// Whoever wants the other folder gets it by choosing it, also under the same path, and
+// it is the right one from then on.
+func TestMissingDisk_ChoosingTheFolderInItsPlace(t *testing.T) {
+	choose := map[string]func(t *testing.T, dir string) error{
+		"in the dashboard": func(t *testing.T, dir string) error {
+			_, err := (system.Settings{}).SetStorageFolder(t.Context(), dir)
+			return err
+		},
+		"with the command line": func(t *testing.T, dir string) error {
+			if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", dir}, cli.DefaultDeps()); code != 0 {
+				return fmt.Errorf("config set = %d", code)
+			}
+			return nil
+		},
+	}
+	for name, choose := range choose {
+		t.Run(name, func(t *testing.T) {
+			cfg, disk := diskCloud(t)
+			mustServe(t, cfg)
+			addFile(t, filepath.Join(cfg.StorageDir, "photo.jpg"))
+			rename(t, disk, disk+".first")
+			if err := errors.Join(os.RemoveAll(config.StateDir()), os.MkdirAll(cfg.StorageDir, 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			mustServe(t, cfg)
+			addFile(t, filepath.Join(cfg.StorageDir, "photo.jpg"))
+			rename(t, disk, disk+".second")
+			rename(t, disk+".first", disk)
+			if err := serveOnce(t, cfg); err == nil {
+				t.Fatal("another cloud is in the place of the one that was served")
+			}
+			if err := choose(t, cfg.StorageDir); err != nil {
+				t.Fatal(err)
+			}
+			mustServe(t, cfg)
+			mustServe(t, cfg)
+			rename(t, disk, disk+".first")
+			rename(t, disk+".second", disk)
+			if err := serveOnce(t, cfg); err == nil {
+				t.Fatal("now the other one is the wrong one")
+			}
+		})
+	}
+}
+
+// --dir without --trash-dir: the trash is in the folder, as the manual says, and what
+// is in the saved one is not forgotten without a word.
+func TestNewFolder_WithDirTakesItsTrashAlong(t *testing.T) {
+	cfg, disk := diskCloud(t)
+	mustServe(t, cfg)
+	addFile(t, filepath.Join(cfg.TrashDir, "1"))
+	addFile(t, filepath.Join(cfg.TrashDir, "1.meta.json"))
+	flags := func(opts cliOptions) (*config.Config, string) {
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		defer log.SetOutput(os.Stderr)
+		given := *cfg
+		if _, err := applyFlagOverrides(&given, opts); err != nil {
+			t.Fatal(err)
+		}
+		return &given, out.String()
+	}
+	other := filepath.Join(disk+"2", "vault")
+	given, said := flags(cliOptions{rootDir: other})
+	if given.TrashDir != filepath.Join(other, ".trash") || !strings.Contains(said, "1 deleted file(s) stay") || !strings.Contains(said, cfg.TrashDir) || !strings.Contains(said, "--trash-dir") {
+		t.Fatalf("trash %q, said %q", given.TrashDir, said)
+	}
+	// A trash folder of the user's own choice stays with the saved folder.
+	cfg.TrashDir = filepath.Join(disk+"2", "trash")
+	addFile(t, filepath.Join(cfg.TrashDir, "1.meta.json"))
+	for name, opts := range map[string]cliOptions{
+		"no flag": {}, "the saved folder": {rootDir: cfg.StorageDir + "/"}, "the trash is given": {rootDir: other, trashDirPath: cfg.TrashDir},
+	} {
+		if given, said := flags(opts); given.TrashDir != cfg.TrashDir || said != "" {
+			t.Errorf("%s: trash %q, said %q", name, given.TrashDir, said)
+		}
+	}
 }

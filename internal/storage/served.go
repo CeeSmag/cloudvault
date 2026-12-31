@@ -23,8 +23,8 @@ type Served struct {
 	Chosen string // a folder that was made when it was chosen, also when the note does not know it
 }
 
-// Check returns ErrFolderGone when dir was served or chosen before and is missing
-// now, or was served and is an empty one in its place. Any other folder passes.
+// Check returns ErrFolderGone when dir was served or chosen before and is missing now,
+// or was served and another cloud or an empty folder is in its place.
 func (s Served) Check(dir string) error {
 	dir = filepath.Clean(dir)
 	vault, known := s.read()[dir]
@@ -35,23 +35,30 @@ func (s Served) Check(dir string) error {
 	if err != nil || !known {
 		return nil // what else is wrong with it shows when it is opened
 	}
-	marked := false
-	for _, e := range names {
+	present := itemindex.VaultOf(dir)
+	if vault != "" && present != "" && present != vault {
+		return ErrFolderGone // whatever is in it, it is not the cloud that was here
+	}
+	if files, marked := lookInto(dir, names); files || marked && present == vault {
+		return nil
+	}
+	return ErrFolderGone
+}
+
+// lookInto reports whether a folder holds files, also deleted ones or some that were
+// copied there by hand, and whether a server has been there.
+func lookInto(dir string, entries []os.DirEntry) (files, marked bool) {
+	for _, e := range entries {
 		switch e.Name() {
 		case "lost+found": // every new ext4 disk has one
 		case ".cache", ".trash":
 			marked = true
 		default:
-			return nil // files: also those that were copied here by hand
+			return true, marked
 		}
 	}
-	if deleted, err := os.ReadDir(filepath.Join(dir, ".trash")); err == nil && len(deleted) > 0 {
-		return nil
-	}
-	if marked && (vault == "" || itemindex.VaultOf(dir) == vault) {
-		return nil // a cloud with nothing in it
-	}
-	return ErrFolderGone
+	deleted, _ := os.ReadDir(filepath.Join(dir, ".trash")) // none, or none that can be read
+	return len(deleted) > 0, marked
 }
 
 // Remember notes dir, as it is now, as a folder that is served.

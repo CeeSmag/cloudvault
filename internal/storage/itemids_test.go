@@ -777,3 +777,30 @@ func TestItemIDs_AreOffWithoutTheIndex(t *testing.T) {
 		t.Errorf("trash item = %+v, %v", it, err)
 	}
 }
+
+// Where the folder itself cannot hold the vault ID it is beside the index, so that
+// everybody can tell this folder from another one without opening the index.
+func TestVaultOfAFolderWithoutAttributes(t *testing.T) {
+	for name, noXattr := range map[string]bool{"on the folder": false, "beside the index": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if got := itemindex.VaultOf(dir); got != "" {
+				t.Fatalf("an empty folder has the ID %q", got)
+			}
+			st, err := storage.New(storage.Options{RootDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.OpenIndex(storage.IndexOptions{Logf: t.Logf, DisableXattr: noXattr}); err != nil {
+				t.Fatal(err)
+			}
+			id := st.VaultID()
+			if err := errors.Join(st.WaitIndex(), st.CloseIndex(), st.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if got := itemindex.VaultOf(dir); got == "" || got != id {
+				t.Fatalf("VaultOf = %q, the index says %q", got, id)
+			}
+		})
+	}
+}
