@@ -3,7 +3,15 @@ package localapi
 // Shared JSON wire DTOs for CloudVault's local-only /api/system/* IPC
 // contract between the server daemon (internal/api) and dashboard adapters.
 
-// SettingsSnapshot is GET /api/system/settings.
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+)
+
+// SettingsSnapshot is GET /api/system/settings: what the running server uses.
+// An older server leaves out what it does not know, which is not a value: 0 for
+// TrashDays, "" for ListenAddr and StorageMark.
 type SettingsSnapshot struct {
 	StorageLimitMB    int64  `json:"storage_limit_mb"`
 	DiskReserveMB     int64  `json:"disk_reserve_mb"`
@@ -12,11 +20,22 @@ type SettingsSnapshot struct {
 	HardwareAccel     string `json:"hardware_accel"`
 	UploadWorkers     int    `json:"upload_workers"`
 	UploadWorkersMode string `json:"upload_workers_mode"`
+	TrashDays         int    `json:"trash_ttl_days,omitempty"`
+	ListenAddr        string `json:"listen_addr,omitempty"`
+	StorageMark       string `json:"storage_mark,omitempty"` // FolderMark of the storage folder
+}
+
+// FolderMark tells folders apart without naming them: an answer of the server
+// never holds a path of this computer.
+func FolderMark(dir string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(dir)))
+	return hex.EncodeToString(sum[:8])
 }
 
 // SettingsUpdate is POST /api/system/settings.
 type SettingsUpdate struct {
 	WebappEnabled *bool `json:"webapp_enabled,omitempty"`
+	TrashDays     *int  `json:"trash_ttl_days,omitempty"`
 }
 
 // TailscaleStatus is GET /api/system/tailscale.

@@ -280,6 +280,7 @@ func (s *Server) ReloadConfig(fresh *config.Config) []string {
 	if s.storage != nil {
 		s.storage.SetIgnoreOSJunk(cp.IgnoreOSJunk)
 		s.storage.SetQuotaLimits(cp.StorageLimitMB, cp.DiskReserveMB)
+		s.storage.SetTrashDays(cp.TrashDays())
 	}
 	return restartNeeded
 }

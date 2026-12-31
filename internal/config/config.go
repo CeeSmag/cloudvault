@@ -353,6 +353,30 @@ func NormalizeUploadWorkers(workers int) int {
 	return workers
 }
 
+// DefaultTrashDays is how long a deleted file stays in the trash when nothing
+// else is set, and MaxTrashDays the longest that can be chosen: ten years.
+const (
+	DefaultTrashDays = 30
+	MaxTrashDays     = 3650
+)
+
+// TrashDays is how many days a deleted file stays in the trash: trash_ttl_days,
+// or the default when that is not set.
+func (c *Config) TrashDays() int {
+	if c.TrashTTLDays <= 0 {
+		return DefaultTrashDays
+	}
+	return c.TrashTTLDays
+}
+
+// CheckTrashDays reports whether days can be chosen for the trash.
+func CheckTrashDays(days int) error {
+	if days < 1 || days > MaxTrashDays {
+		return fmt.Errorf("deleted files can be kept for 1 to %d days", MaxTrashDays)
+	}
+	return nil
+}
+
 // ValidateUploadWorkers checks whether workers is an integer within [1, ceiling].
 func ValidateUploadWorkers(workers, ceiling int) (int, error) {
 	if ceiling < 1 {
@@ -377,7 +401,7 @@ func DefaultConfig() *Config {
 		StorageDir:        storagePath,
 		TrashDir:          filepath.Join(storagePath, ".trash"),
 		DiskReserveMB:     DefaultDiskReserveMB,
-		TrashTTLDays:      30,
+		TrashTTLDays:      DefaultTrashDays,
 		Debug:             false,
 		TailscaleEnabled:  false,
 		TailscaleAuthKey:  "",

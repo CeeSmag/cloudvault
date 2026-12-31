@@ -27,13 +27,13 @@ func TestStore_ErrorAndZeroValuePaths(t *testing.T) {
 		t.Fatal("expected encode error for chan value")
 	}
 
-	// Zero TrashTTLDays reports absent.
-	if err := config.Update(func(c *config.Config) { c.TrashTTLDays = 0 }); err != nil {
+	// An interval of zero reports absent.
+	if err := config.Update(func(c *config.Config) { c.DashboardIntervalMS = 0 }); err != nil {
 		t.Fatal(err)
 	}
-	var days int
-	if ok, err := st.Get(KeyTrashDays, &days); err != nil || ok {
-		t.Fatalf("Get(KeyTrashDays=0) = (%v, %v), want (false, nil)", ok, err)
+	var ms int
+	if ok, err := st.Get(KeyInterval, &ms); err != nil || ok {
+		t.Fatalf("Get(KeyInterval=0) = (%v, %v), want (false, nil)", ok, err)
 	}
 
 	// Unwritable config directory surfaces config.Update error on Set.

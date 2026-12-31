@@ -3,7 +3,7 @@ package system
 // The dashboard's settings actions and the facts its settings rows show.
 // Every action reads the current config, validates, saves, and applies the
 // change: settings the server reads when it starts are applied by restarting
-// a running server; the web app switch is sent to it live.
+// a running server; the web app switch and the trash days are sent to it live.
 
 import (
 	"context"
@@ -84,7 +84,7 @@ func (s Settings) ReadSettings(cfg config.Config) SettingsState {
 		StorageDir:     cfg.StorageDir,
 		StorageLimitMB: cfg.StorageLimitMB,
 		DiskReserveMB:  cfg.DiskReserveMB,
-		TrashDays:      cfg.TrashTTLDays,
+		TrashDays:      cfg.TrashDays(),
 		Junk:           cfg.IgnoreOSJunk,
 		Webapp:         cfg.WebappEnabled,
 		Debug:          cfg.Debug,
@@ -409,6 +409,32 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 		return "Web app is ON: the web application is available in the browser.", nil
 	}
 	return "Web app is OFF: the web UI is disabled; the API and VaultDrive keep working.", nil
+}
+
+// SetTrashDays saves how many days a deleted file stays in the trash, and tells
+// a running server, which uses them from then on without a restart.
+func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error) {
+	days, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return "", fmt.Errorf("enter a whole number of days, 1 to %d", config.MaxTrashDays)
+	}
+	if err := config.CheckTrashDays(days); err != nil {
+		return "", err
+	}
+	if err := updateSettings(func(c *config.Config) { c.TrashTTLDays = days }); err != nil {
+		return "", err
+	}
+	saved := fmt.Sprintf("Keep Deleted Files set to %d days.", days)
+	err = s.apiClient().SetTrashDays(ctx, loadConfig(), days)
+	switch {
+	case err == nil:
+		return saved + " The server uses it now.", nil
+	case errors.Is(err, localapi.ErrServiceDown):
+		return saved + " It applies when the server starts.", nil
+	case errors.Is(err, localapi.ErrNeedsRestart), errors.Is(err, localapi.ErrStalePassword):
+		return saved + " Restart the server ([8]) so it uses it.", nil
+	}
+	return "", fmt.Errorf("saved, but not in use yet: Enter tries again, or [8] Restart Server. Reason: %w", err)
 }
 
 // SetWorkers saves the upload workers: "auto", or a number up to what this

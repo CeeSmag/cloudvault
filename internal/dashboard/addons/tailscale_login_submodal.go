@@ -82,18 +82,34 @@ func tailscaleLoginRequest(c *dashboard.Ctx, force bool) tea.Cmd {
 
 // tailscaleLoginModal shows the login's progress from the snapshot.
 type tailscaleLoginModal struct {
-	force   bool
+	force   bool // it replaces a login
+	begun   bool // the server was seen without the login that is replaced
 	started time.Time
 	note    string
+	failed  string // why the server could not be asked for a link
 }
 
+// isDone reports whether the login that was asked for is there. The server has
+// the one that is replaced until it begins, so that one does not count.
 func (m *tailscaleLoginModal) isDone(c *dashboard.Ctx) bool {
 	ts := c.State().Snap.Tailscale
-	return ts.LoggedIn && (!m.force || (ts.Service.AuthURL == "" && !ts.Service.LoginActive))
+	waiting := ts.Service.AuthURL != "" || ts.Service.LoginActive
+	m.begun = m.begun || waiting || !ts.LoggedIn && ts.Err == ""
+	return ts.LoggedIn && (!m.force || m.begun && !waiting)
+}
+
+// OnResult implements dashygotui.ResultModal: it notes whether the server could
+// be asked for a link. The footer shows the result as well.
+func (m *tailscaleLoginModal) OnResult(_ *dashboard.Ctx, r dashygotui.TaskResult) (bool, tea.Cmd) {
+	if r.Tag == "ts_login" && r.Err != nil {
+		m.failed = text.OneLine(r.Err.Error())
+	}
+	return false, nil
 }
 
 // HandleKey implements dashygotui.Modal: Esc closes (cancelling a login that
-// is not done), r asks for a new link, o opens the link in the browser.
+// is not done), r asks for a new link until there is a login, o opens the link
+// in the browser.
 func (m *tailscaleLoginModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) tea.Cmd {
 	s := c.State()
 	switch strings.ToLower(msg.String()) {
@@ -104,7 +120,10 @@ func (m *tailscaleLoginModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) t
 		}
 		return c.RunTask("ts_login_cancel", "Cancelling the login...", s.Tailscale.CancelLogin)
 	case "r":
-		m.note, m.started = "Requested a new link.", c.Now()
+		if m.isDone(c) {
+			return nil // another link would throw the new login away
+		}
+		m.note, m.failed, m.started = "Requested a new link.", "", c.Now()
 		return tailscaleLoginRequest(c, m.force)
 	case "o":
 		if s.Snap.Tailscale.Service.AuthURL == "" || !s.Snap.Service.Desktop {
@@ -164,6 +183,8 @@ func (m *tailscaleLoginModal) renderLoginBody(c *dashboard.Ctx, done bool, inner
 		return wrap(th.Amber.Render, "Checking the service... ("+text.OneLine(ts.Err)+")")
 	case ts.Service.LoginError != "" && !ts.Service.LoginActive:
 		return append(wrap(th.Red.Render, th.G.Cross+" "+text.OneLine(ts.Service.LoginError)), "", th.Muted.Render("Press r to try again."))
+	case m.failed != "" && ts.Service.AuthURL == "" && !ts.Service.LoginActive:
+		return append(wrap(th.Red.Render, th.G.Cross+" "+m.failed), "", th.Muted.Render("Press r to try again."))
 	case ts.Service.BackendState == "NeedsMachineAuth":
 		return wrap(th.Orange.Render, "Logged in; waiting for an admin to approve this device...")
 	case ts.Service.AuthURL != "":

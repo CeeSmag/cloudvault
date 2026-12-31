@@ -216,6 +216,9 @@ func (b *Backend) SetWebapp(_ context.Context, v string) (string, error) {
 func (b *Backend) SetWorkers(_ context.Context, v string) (string, error) {
 	return b.do("set_workers", v, "Upload workers set.")
 }
+func (b *Backend) SetTrashDays(_ context.Context, v string) (string, error) {
+	return b.do("set_trash_days", v, "Keep Deleted Files set to "+v+" days. The server uses it now.")
+}
 func (b *Backend) EmptyTrash(context.Context) (string, error) {
 	return b.do("empty_trash", "", "Trash emptied: 2 items deleted for good.")
 }

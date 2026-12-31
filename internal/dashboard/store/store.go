@@ -1,6 +1,6 @@
 // Package store adapts CloudVault's JSON config file to dashygotui's Store
-// interface so dashboard preferences (theme, spacing, refresh rate, trash
-// retention) live atomically alongside the rest of CloudVault's settings.
+// interface so dashboard preferences (theme, spacing, refresh rate) live
+// atomically alongside the rest of CloudVault's settings.
 package store
 
 import (
@@ -12,17 +12,14 @@ import (
 	"cloudvault/internal/config"
 )
 
-// Keys Store understands. The dashygotui.* and stdaddons.* keys are owned by
-// the dashboard library; cloudvault.* keys map onto settings edited via the
-// library's ready-made setting rows.
+// Keys Store understands. They are owned by the dashboard library.
 const (
-	KeySpacing   = "dashygotui.spacing"
-	KeyPalette   = "dashygotui.palette"
-	KeyInterval  = "dashygotui.interval_ms"
-	KeyGlyphs    = "dashygotui.glyphs"
-	KeyBG        = "dashygotui.background"
-	KeyBGBefore  = "stdaddons.transparency.previous"
-	KeyTrashDays = "cloudvault.trash_days"
+	KeySpacing  = "dashygotui.spacing"
+	KeyPalette  = "dashygotui.palette"
+	KeyInterval = "dashygotui.interval_ms"
+	KeyGlyphs   = "dashygotui.glyphs"
+	KeyBG       = "dashygotui.background"
+	KeyBGBefore = "stdaddons.transparency.previous"
 )
 
 var allowedModes = map[string][]string{
@@ -96,11 +93,6 @@ func valueFromConfig(cfg *config.Config, key string) (any, bool) {
 			return nil, false
 		}
 		return cfg.DashboardIntervalMS, true
-	case KeyTrashDays:
-		if cfg.TrashTTLDays <= 0 {
-			return nil, false
-		}
-		return cfg.TrashTTLDays, true
 	case KeyGlyphs, KeyBG, KeyBGBefore:
 		mode := *modeField(cfg, key)
 		if mode == "" {
@@ -138,12 +130,6 @@ func mutationFor(key string, v any) (func(*config.Config), error) {
 			return nil, fmt.Errorf("reading the refresh interval: %v is not a positive number of milliseconds", v)
 		}
 		return func(cfg *config.Config) { cfg.DashboardIntervalMS = ms }, nil
-	case KeyTrashDays:
-		var days int
-		if err := convert(v, &days); err != nil || days <= 0 {
-			return nil, fmt.Errorf("reading the trash retention: %v is not a positive number of days", v)
-		}
-		return func(cfg *config.Config) { cfg.TrashTTLDays = days }, nil
 	case KeyGlyphs, KeyBG, KeyBGBefore:
 		var mode string
 		if err := convert(v, &mode); err != nil || !slices.Contains(allowedModes[key], mode) {

@@ -507,9 +507,9 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 }
 
-// handleSystemSettings answers the settings this server process runs with,
-// which are read at startup. It also accepts POST to dynamically hot-reload settings
-// such as WebappEnabled without requiring a service restart.
+// handleSystemSettings answers the settings this server process runs with, for
+// the dashboard to see which saved ones it does not use yet. POST changes those
+// that need no restart: the web app, and the days deleted files are kept.
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var req localapi.SettingsUpdate
@@ -525,6 +525,17 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if req.TrashDays != nil {
+			if err := config.CheckTrashDays(*req.TrashDays); err != nil {
+				WriteError(w, r, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err := s.updateConfig(func(c *config.Config) { c.TrashTTLDays = *req.TrashDays }); err != nil {
+				ServerError(w, r, "Could not save setting", err)
+				return
+			}
+			s.storage.SetTrashDays(*req.TrashDays)
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -536,6 +547,9 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		HardwareAccel:     config.NormalizeHardwareAccel(s.configSnapshot().HardwareAccel),
 		UploadWorkers:     config.NormalizeUploadWorkers(s.configSnapshot().UploadWorkers),
 		UploadWorkersMode: config.NormalizeUploadWorkersMode(s.configSnapshot().UploadWorkersMode),
+		TrashDays:         s.storage.TrashDays(),
+		ListenAddr:        s.configSnapshot().ListenAddr,
+		StorageMark:       localapi.FolderMark(s.storage.RootDir()),
 	})
 }
 

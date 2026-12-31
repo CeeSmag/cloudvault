@@ -31,7 +31,7 @@ type Storage struct {
 	trashDir       string
 	storageLimitMB atomic.Int64 // 0 = Max Storage (see quota.go)
 	diskReserveMB  atomic.Int64
-	trashTTLDays   int
+	trashDays      atomic.Int64 // see SetTrashDays
 	junkFilter     junk.Filter
 	trashMu        sync.Mutex
 	// nsMu serialises every change to the folder tree that checks something
@@ -88,10 +88,6 @@ func New(opts Options) (*Storage, error) {
 	if trashDir == "" {
 		trashDir = filepath.Join(cleanRoot, ".trash")
 	}
-	ttl := opts.TrashTTLDays
-	if ttl <= 0 {
-		ttl = 30
-	}
 	if err := os.MkdirAll(cleanRoot, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create storage root: %w", err)
 	}
@@ -108,18 +104,18 @@ func New(opts Options) (*Storage, error) {
 		realRoot = cleanRoot
 	}
 	st := &Storage{
-		root:         root,
-		rootDir:      cleanRoot,
-		realRoot:     filepath.Clean(realRoot),
-		trashDir:     filepath.Clean(trashDir),
-		trashTTLDays: ttl,
-		journalOpts:  opts.Journal,
-		logInfo:      opts.LogInfo,
-		logWarn:      opts.LogWarn,
-		logDebug:     opts.LogDebug,
+		root:        root,
+		rootDir:     cleanRoot,
+		realRoot:    filepath.Clean(realRoot),
+		trashDir:    filepath.Clean(trashDir),
+		journalOpts: opts.Journal,
+		logInfo:     opts.LogInfo,
+		logWarn:     opts.LogWarn,
+		logDebug:    opts.LogDebug,
 	}
 	st.storageLimitMB.Store(opts.StorageLimitMB)
 	st.diskReserveMB.Store(opts.DiskReserveMB)
+	st.SetTrashDays(opts.TrashTTLDays)
 	st.junkFilter.SetEnabled(opts.IgnoreOSJunk)
 	st.use.dirty = make(chan struct{}, 1)
 	st.uploads.init()

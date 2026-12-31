@@ -573,8 +573,9 @@ func TestItemIDs_DeletingForGoodRetiresTheIDForever(t *testing.T) {
 	}
 	manifest := filepath.Join(st.TrashDir(), pi.ID+".meta.json")
 	data, _ := os.ReadFile(manifest)
-	old := strings.Replace(string(data), fmt.Sprintf(`"expires_at": %d`, pi.ExpiresAt), `"expires_at": 1`, 1)
-	if old == string(data) {
+	old := strings.NewReplacer(fmt.Sprintf(`"expires_at": %d`, pi.ExpiresAt), `"expires_at": 2`,
+		fmt.Sprintf(`"deleted_at": %d`, pi.DeletedAt), `"deleted_at": 1`).Replace(string(data))
+	if strings.Contains(old, fmt.Sprint(pi.ExpiresAt)) || strings.Contains(old, fmt.Sprintf(`: %d`, pi.DeletedAt)) {
 		t.Fatalf("could not age the manifest: %s", data)
 	}
 	writeText(t, manifest, old)

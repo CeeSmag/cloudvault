@@ -10,7 +10,14 @@ import (
 // network.
 var networkListenSubopt = dashboard.Option{
 	Label: "Who Can Connect (listen address)",
-	Badge: func(c *dashboard.Ctx) string { return c.Badge(c.State().Snap.Service.Listen) },
+	Badge: func(c *dashboard.Ctx) string {
+		svc := c.State().Snap.Service
+		badge := c.Badge(svc.Listen)
+		if svc.Pending.Listen {
+			badge += " " + c.Theme().Amber.Render("[not applied]")
+		}
+		return badge
+	},
 	Modal: func(c *dashboard.Ctx) dashboard.Modal {
 		return &modal.Edit[dashboard.State]{
 			Title:   "Who Can Connect (listen address)",

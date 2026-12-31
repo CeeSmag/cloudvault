@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
 	dashstore "cloudvault/internal/dashboard/store"
+	"cloudvault/internal/system"
 )
 
 // requireCalls fails unless the backend saw exactly these calls.
@@ -184,6 +186,53 @@ func TestStorageLimitBadge(t *testing.T) {
 	d.RequireContains("2.0 GB limit", "FULL", "[not applied]", "[restart to apply]")
 }
 
+// A saved setting that the running server does not use yet says so on its row,
+// and on Restart Server.
+func TestSettingsThatWaitForARestart(t *testing.T) {
+	tests := map[string]struct {
+		pending system.Pending
+		window  []string // the keys that lead to the row
+		row     string
+	}{
+		"trash days":     {system.Pending{TrashDays: true}, nil, `Keep Deleted Files\s+\[30 days\] \[not applied\]`},
+		"storage folder": {system.Pending{StorageDir: true}, nil, `Choose Storage Folder\s+\[! not applied\]`},
+		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Who Can Connect \(listen address\)\s+\[0\.0\.0\.0:8080\] \[not applied\]`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := fakebackend.New()
+			d := start(t, b)
+			d.Press("tab")
+			d.RequireAbsent("[not applied]", "[restart to apply]")
+			b.Update(func(s *dashboard.Snapshot) { s.Service.Pending = tt.pending })
+			d.Tick()
+			d.RequireContains("[restart to apply]")
+			d.Press(tt.window...)
+			if !regexp.MustCompile(tt.row).MatchString(d.Screen()) {
+				t.Fatalf("no row %s:\n%s", tt.row, d.Screen())
+			}
+			d.Resize(80, 24)
+			d.RequireContains("not applied]")
+		})
+	}
+}
+
+func TestKeepDeletedFiles(t *testing.T) {
+	b := fakebackend.New()
+	d := start(t, b)
+	d.Type("11")
+	d.Press("enter")
+	d.RequireContains("Current: 30 days", "More days also count")
+	b.Fail["set_trash_days"] = errors.New("saved, but not in use yet: Enter tries again")
+	d.Type("365")
+	d.Press("enter")
+	d.RequireContains("saved, but not in use yet: Enter tries again")
+	delete(b.Fail, "set_trash_days")
+	d.Press("enter")
+	requireCalls(t, b, "set_trash_days 365", "set_trash_days 365")
+	d.RequireAbsent("saved, but not in use yet")
+}
+
 func TestTailscaleWindowAndLogin(t *testing.T) {
 	b := fakebackend.New()
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Enabled = true })
@@ -228,6 +277,85 @@ func TestTailscaleLoginAgainAsksFirst(t *testing.T) {
 	d.Type("yes")
 	d.Press("enter")
 	requireCalls(t, b, "ts_login_again")
+}
+
+func loggedIn(s *dashboard.Snapshot) {
+	s.Tailscale.Enabled, s.Tailscale.LoggedIn, s.Tailscale.Service.LoginName = true, true, "user@example.com"
+}
+
+// loginAgain replaces the login of a server that is logged in.
+func loginAgain(t *testing.T, b *fakebackend.Backend) *dashtest.Driver {
+	t.Helper()
+	b.Update(loggedIn)
+	d := start(t, b)
+	d.Press("t", "2", "enter")
+	d.Type("yes")
+	d.Press("enter")
+	requireCalls(t, b, "ts_login_again")
+	return d
+}
+
+// The old login is there until the server has thrown it away: it is not the new
+// one. Once that is there, r, which the pop-up no longer offers, throws nothing away.
+func TestTailscaleLoginAgain(t *testing.T) {
+	b := fakebackend.New()
+	d := loginAgain(t, b)
+	d.Tick()
+	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireAbsent("Logged in as user@example.com\n", "✓ Logged in as")
+
+	b.Update(func(s *dashboard.Snapshot) {
+		s.Tailscale.LoggedIn, s.Tailscale.Service.LoginActive = false, true
+		s.Tailscale.Service.AuthURL = "https://login.example.ts.net/a/123"
+	})
+	d.Tick()
+	d.RequireContains("https://login.example.ts.net/a/123", "r New link")
+	d.Press("r") // a new link, while there is no login yet
+	requireCalls(t, b, "ts_login_again", "ts_login_again")
+
+	b.Update(func(s *dashboard.Snapshot) {
+		loggedIn(s)
+		s.Tailscale.Service.LoginActive, s.Tailscale.Service.AuthURL = false, ""
+	})
+	d.Tick()
+	d.RequireContains("✓ Logged in as user@example.com")
+	d.RequireAbsent("New link")
+	d.Press("r", "esc")
+	requireCalls(t, b, "ts_login_again", "ts_login_again")
+}
+
+// While the server throws the old login away it may not answer. That it is not
+// known for a moment does not make the old login the new one.
+func TestTailscaleLoginAgainWhileTheServerDoesNotAnswer(t *testing.T) {
+	b := fakebackend.New()
+	d := loginAgain(t, b)
+	b.Update(func(s *dashboard.Snapshot) {
+		s.Tailscale.LoggedIn, s.Tailscale.Err = false, "the CloudVault service did not answer in time"
+	})
+	d.Tick()
+	d.RequireContains("Checking the service")
+
+	b.Update(func(s *dashboard.Snapshot) { loggedIn(s); s.Tailscale.Err = "" })
+	d.Tick()
+	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireAbsent("✓ Logged in as")
+}
+
+// Esc before the server has begun cancels, and a request that fails says so.
+func TestTailscaleLoginAgainStoppedEarly(t *testing.T) {
+	b := fakebackend.New()
+	d := loginAgain(t, b)
+	d.Press("esc")
+	requireCalls(t, b, "ts_login_again", "ts_cancel")
+
+	b = fakebackend.New()
+	b.Fail["ts_login_again"] = errors.New("the server is still starting")
+	d = loginAgain(t, b)
+	d.Tick()
+	d.RequireContains("✗ the server is still starting", "Press r to try again")
+	delete(b.Fail, "ts_login_again")
+	d.Press("r")
+	d.RequireContains("Getting a login link from Tailscale")
 }
 
 func TestDiagnosticsWindow(t *testing.T) {
@@ -344,9 +472,7 @@ func TestSettingsLiveInTheConfigFile(t *testing.T) {
 	d.Press("enter")
 	d.Type("14")
 	d.Press("enter")
-	if got := config.LoadConfig().TrashTTLDays; got != 14 {
-		t.Fatalf("Keep Deleted Files saved %d days, want 14", got)
-	}
+	requireCalls(t, b, "set_trash_days 14") // the service saves it, and tells the running server
 	d.Press("+")
 	if config.LoadConfig().DashboardIntervalMS <= 0 {
 		t.Fatal("the refresh interval is saved")

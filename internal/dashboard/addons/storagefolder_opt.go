@@ -20,6 +20,8 @@ var storagefolderOpt = stdaddons.DirBrowser[dashboard.State]{
 	Badge: func(c *dashboard.Ctx) string {
 		th, st := c.Theme(), c.State().Snap.Setup.Storage
 		switch {
+		case st.IsDone() && c.State().Snap.Service.Pending.StorageDir:
+			return th.Amber.Render("[! not applied]") // beside the folder there is no room for it at 80 columns
 		case st.IsDone():
 			return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
 		case st.IsWrong():

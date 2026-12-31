@@ -31,6 +31,10 @@ var ErrServiceDown = errors.New("CloudVault service is not running; start it on 
 // it still runs with an older master password.
 var ErrStalePassword = errors.New("the running service did not accept the dashboard's password (it may still use an old one); restart it with [r]")
 
+// ErrNeedsRestart means the running service is an older one, which reads this
+// setting only when it starts.
+var ErrNeedsRestart = errors.New("the running service reads this setting only when it starts")
+
 const (
 	tokenLifetime       = 5 * time.Minute
 	maxResponseBytes    = 1 << 20
@@ -324,6 +328,23 @@ func (c *Client) SetWebapp(ctx context.Context, cfg config.Config, enabled bool)
 		WebappEnabled: &enabled,
 	})
 	return err
+}
+
+// SetTrashDays tells the running server how many days deleted files are kept.
+// ErrNeedsRestart: it took the request, but does not know the setting.
+func (c *Client) SetTrashDays(ctx context.Context, cfg config.Config, days int) error {
+	data, _, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodPost, "/api/system/settings", SettingsUpdate{TrashDays: &days})
+	if err != nil {
+		return err
+	}
+	var now SettingsSnapshot
+	if err := json.Unmarshal(data, &now); err != nil {
+		return fmt.Errorf("decoding settings snapshot: %w", err)
+	}
+	if now.TrashDays != days {
+		return ErrNeedsRestart
+	}
+	return nil
 }
 
 // GetTailscale queries GET /api/system/tailscale.

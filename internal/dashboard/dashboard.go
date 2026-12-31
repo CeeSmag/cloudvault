@@ -126,6 +126,7 @@ type Settings interface {
 	SetJunk(context.Context, string) (string, error)
 	SetWebapp(context.Context, string) (string, error)
 	SetWorkers(context.Context, string) (string, error)
+	SetTrashDays(context.Context, string) (string, error)
 	EmptyTrash(context.Context) (string, error)
 	ResetAll(context.Context) (string, error)
 	CheckStorageLimit(string) (system.SpaceCheck, error)

@@ -33,6 +33,34 @@ const (
 	maxFilenameLen  = 255
 )
 
+// defaultTrashDays is how long a deleted item stays when no days are set, and
+// longestTrashDays what a larger number counts as: its date would overflow, and
+// a file that should stay for ever would go at once.
+const (
+	defaultTrashDays = 30
+	longestTrashDays = 1_000_000
+)
+
+// SetTrashDays sets how many days a deleted item stays in the trash (0 or less:
+// the default). It takes effect at once, also for what is in the trash already;
+// see staysUntil.
+func (s *Storage) SetTrashDays(days int) {
+	if days <= 0 {
+		days = defaultTrashDays
+	}
+	s.trashDays.Store(int64(min(days, longestTrashDays)))
+}
+
+// TrashDays is how many days a deleted item stays in the trash.
+func (s *Storage) TrashDays() int { return int(s.trashDays.Load()) }
+
+// staysUntil is when item may be removed for good, in Unix seconds: after the
+// days that are set now, but never before the date it was given when it was
+// deleted. The manifest keeps that date; everybody who shows or uses one asks here.
+func (s *Storage) staysUntil(item TrashItem) int64 {
+	return max(item.ExpiresAt, item.DeletedAt+s.trashDays.Load()*24*3600)
+}
+
 func truncateUTF8Bytes(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
@@ -169,11 +197,6 @@ func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeByte
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
 
-	ttlDays := s.trashTTLDays
-	if ttlDays <= 0 {
-		ttlDays = 30
-	}
-	deletedAt := time.Now().Unix()
 	item := TrashItem{
 		ID:           generateTrashID(info.Name()),
 		ItemID:       itemID,
@@ -181,9 +204,9 @@ func (s *Storage) putInTrash(srcPath, relPath string, info os.FileInfo, sizeByte
 		OriginalPath: relPath,
 		IsDir:        info.IsDir(),
 		SizeBytes:    sizeBytes,
-		DeletedAt:    deletedAt,
-		ExpiresAt:    deletedAt + int64(ttlDays*24*3600),
+		DeletedAt:    time.Now().Unix(),
 	}
+	item.ExpiresAt = s.staysUntil(item)
 	manifestBytes, err := json.MarshalIndent(item, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode trash manifest: %w", err)
@@ -223,7 +246,8 @@ func (s *Storage) discardTrashItem(item *TrashItem) {
 	s.UsageChanged()
 }
 
-// ListTrash returns all items currently in the trash directory.
+// ListTrash returns all items currently in the trash directory, each with the
+// date until which it stays (staysUntil), which may be later than its manifest says.
 func (s *Storage) ListTrash() ([]TrashItem, error) {
 	s.trashMu.Lock()
 	defer s.trashMu.Unlock()
@@ -249,6 +273,7 @@ func (s *Storage) ListTrash() ([]TrashItem, error) {
 				if _, err := os.Lstat(filepath.Join(s.trashDir, strings.TrimSuffix(entry.Name(), ".meta.json"))); err != nil {
 					continue // the item is gone (a leftover manifest): it cannot be restored, so it is not listed
 				}
+				item.ExpiresAt = s.staysUntil(item)
 				items = append(items, item)
 			}
 		}
@@ -403,7 +428,8 @@ func (s *Storage) EmptyTrash() error {
 	return s.syncDirs(s.trashDir)
 }
 
-// PurgeExpiredTrash deletes items older than the configured TTL (default 30 days).
+// PurgeExpiredTrash deletes the items that have stayed in the trash until
+// their date (staysUntil).
 func (s *Storage) PurgeExpiredTrash() int {
 	started := time.Now()
 	s.trashMu.Lock()
@@ -417,14 +443,8 @@ func (s *Storage) PurgeExpiredTrash() int {
 	now := time.Now().Unix()
 	purgedCount := 0
 
-	ttlDays := s.trashTTLDays
-	if ttlDays <= 0 {
-		ttlDays = 30
-	}
-	ttlSeconds := int64(ttlDays * 24 * 3600)
-
 	for _, entry := range entries {
-		if s.purgeOneExpiredTrash(entry.Name(), now, ttlSeconds) {
+		if s.purgeOneExpiredTrash(entry.Name(), now) {
 			purgedCount++
 		}
 	}
@@ -467,7 +487,7 @@ func pickRestoredDest(parentDir, destPath string) (string, error) {
 	return "", errors.New("could not find an unused restore filename")
 }
 
-func (s *Storage) purgeOneExpiredTrash(entryName string, now, ttlSeconds int64) bool {
+func (s *Storage) purgeOneExpiredTrash(entryName string, now int64) bool {
 	if !strings.HasSuffix(entryName, ".meta.json") {
 		return false
 	}
@@ -480,7 +500,7 @@ func (s *Storage) purgeOneExpiredTrash(entryName string, now, ttlSeconds int64) 
 	if err := json.Unmarshal(data, &item); err != nil {
 		return false
 	}
-	if !((item.ExpiresAt > 0 && now >= item.ExpiresAt) || (now-item.DeletedAt) > ttlSeconds) {
+	if now < s.staysUntil(item) {
 		return false
 	}
 	trashID := strings.TrimSuffix(entryName, ".meta.json")

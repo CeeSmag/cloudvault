@@ -5,6 +5,7 @@ package system
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -24,7 +25,7 @@ const (
 
 // ServiceState is the service as the dashboard sees it.
 type ServiceState struct {
-	Online bool          // CloudVault answers on its listen address
+	Online bool          // CloudVault answers, also while a new listen address waits for a restart
 	Unit   ServiceStatus // what systemd says
 	Uptime string        // how long the service has run, or "Offline"
 
@@ -57,11 +58,14 @@ type Pending struct {
 	Webapp       bool
 	Transcode    bool
 	Workers      bool
+	TrashDays    bool
+	StorageDir   bool
+	Listen       bool
 }
 
 // Any reports whether any setting waits for a restart.
 func (p Pending) Any() bool {
-	return p.StorageLimit || p.DiskReserve || p.Junk || p.Webapp || p.Transcode || p.Workers
+	return p != Pending{}
 }
 
 // ReadServiceState probes the service, the firewall and the storage folder.
@@ -94,21 +98,21 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 			ActRestart: !canSelfRestart(unit),
 		},
 	}
-	st.Uptime = processUptime(unit.PID, st.Online || unit.Active, unit.ActiveEnter)
-	if st.Online {
-		st.Pending = readPending(ctx, cfg, client)
+	// After a new listen address was saved nothing answers there until the
+	// restart, but an active service still does over the control socket.
+	if st.Online || unit.Active {
+		if running, err := client.GetSettings(ctx, cfg); err == nil {
+			st.Online, st.Pending = true, pendingSettings(cfg, running)
+		}
 	}
+	st.Uptime = processUptime(unit.PID, st.Online || unit.Active, unit.ActiveEnter)
 	return st
 }
 
-// readPending asks the running server which settings it uses (a local-only
-// endpoint). A server that does not answer, is too old to know the endpoint
-// or refuses the password leaves everything not pending.
-func readPending(ctx context.Context, cfg config.Config, client *localapi.Client) Pending {
-	a, err := client.GetSettings(ctx, cfg)
-	if err != nil {
-		return Pending{}
-	}
+// pendingSettings compares the saved settings with those the running server
+// says it uses (a). What an older server does not report is not pending; nor is
+// anything when it did not answer or refused the password.
+func pendingSettings(cfg config.Config, a localapi.SettingsSnapshot) Pending {
 	workers := a.UploadWorkers != config.NormalizeUploadWorkers(cfg.UploadWorkers)
 	if a.UploadWorkersMode != "" && cfg.UploadWorkersMode != "" && a.UploadWorkersMode != cfg.UploadWorkersMode {
 		workers = true
@@ -120,8 +124,15 @@ func readPending(ctx context.Context, cfg config.Config, client *localapi.Client
 		Webapp:       a.WebappEnabled != cfg.WebappEnabled,
 		Transcode:    a.HardwareAccel != config.NormalizeHardwareAccel(cfg.HardwareAccel),
 		Workers:      workers,
+		TrashDays:    a.TrashDays != 0 && a.TrashDays != cfg.TrashDays(),
+		StorageDir:   a.StorageMark != "" && namesOneFolder(cfg.StorageDir) && a.StorageMark != localapi.FolderMark(config.ResolveStorageDir(cfg.StorageDir)),
+		Listen:       a.ListenAddr != "" && strings.TrimSpace(a.ListenAddr) != strings.TrimSpace(cfg.ListenAddr),
 	}
 }
+
+// namesOneFolder reports whether dir means the same folder to every process. A
+// relative one depends on where each was started, so it cannot be compared.
+func namesOneFolder(dir string) bool { return filepath.IsAbs(dir) || strings.HasPrefix(dir, "~") }
 
 // storageProblem says in a few words why dir cannot hold files ("" = fine).
 func storageProblem(dir string) string {

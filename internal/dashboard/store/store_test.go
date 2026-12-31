@@ -68,14 +68,6 @@ func TestStoreRoundTrips(t *testing.T) {
 	if found, _ := s.Get(KeyInterval, &ms); !found || ms != 2500 || config.LoadConfig().DashboardIntervalMS != 2500 {
 		t.Fatalf("interval = %d", ms)
 	}
-
-	if err := s.Set(KeyTrashDays, 14); err != nil {
-		t.Fatal(err)
-	}
-	var days int
-	if found, _ := s.Get(KeyTrashDays, &days); !found || days != 14 || config.LoadConfig().TrashTTLDays != 14 {
-		t.Fatalf("trash days = %d", days)
-	}
 }
 
 func TestStoreModes(t *testing.T) {
@@ -121,12 +113,11 @@ func TestStoreRefusesInvalidValues(t *testing.T) {
 		t.Errorf("Set(unknown) = %v, want ErrNotStored", err)
 	}
 	for key, v := range map[string]any{
-		KeyInterval:  0,
-		KeyTrashDays: -1,
-		KeySpacing:   "x",
-		KeyGlyphs:    "fancy",
-		KeyBG:        3,
-		KeyPalette:   123,
+		KeyInterval: 0,
+		KeySpacing:  "x",
+		KeyGlyphs:   "fancy",
+		KeyBG:       3,
+		KeyPalette:  123,
 	} {
 		if err := s.Set(key, v); err == nil {
 			t.Errorf("Set(%q, %v) must be refused", key, v)
