@@ -37,6 +37,7 @@ func TestMain(m *testing.M) {
 		"XDG_DATA_HOME":   filepath.Join(dir, ".local", "share"),
 		"XDG_CACHE_HOME":  filepath.Join(dir, ".cache"),
 		"XDG_STATE_HOME":  filepath.Join(dir, ".local", "state"),
+		"XDG_RUNTIME_DIR": "", // no control socket: the real service listens on one
 		"TMPDIR":          filepath.Join(dir, "tmp"),
 		"SUDO_USER":       "",
 		"DISPLAY":         "",

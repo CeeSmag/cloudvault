@@ -68,7 +68,7 @@ type Deps struct {
 
 // DefaultDeps returns production CLI dependencies wired to the local machine.
 func DefaultDeps() Deps {
-	svc := system.Service{}
+	svc := system.Service{Wait: true}
 	return Deps{
 		Stdin:            os.Stdin,
 		Stdout:           os.Stdout,

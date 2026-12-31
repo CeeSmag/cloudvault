@@ -211,6 +211,23 @@ func header(version string) func(*Ctx) []panel.Segment {
 	}
 }
 
+// StepBadge is how a setup step stands, for its row. Before the first look
+// nothing is known, and a step that is not known must not look done.
+func (State) StepBadge(c *Ctx, st system.Step) string {
+	th := c.Theme()
+	switch {
+	case !c.Ready():
+		return th.Muted.Render("[...]")
+	case st.IsDone():
+		return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
+	case st.IsWrong():
+		return th.Amber.Render("[! " + st.Detail + "]")
+	case st.IsOptional():
+		return th.Muted.Render("[- " + st.Detail + "]")
+	}
+	return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
+}
+
 // sudoTag tags the `sudo -v` run, so privilegedHook knows its result.
 const sudoTag = "dashboard.sudo"
 

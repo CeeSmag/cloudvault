@@ -10,16 +10,7 @@ import (
 // uses a new one after a restart.
 var passwordOpt = dashboard.Option{
 	Label: "Set Master Password",
-	Badge: func(c *dashboard.Ctx) string {
-		th, st := c.Theme(), c.State().Snap.Setup.Password
-		switch {
-		case st.IsDone():
-			return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
-		case st.IsWrong():
-			return th.Amber.Render("[! " + st.Detail + "]")
-		}
-		return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
-	},
+	Badge: func(c *dashboard.Ctx) string { return c.State().StepBadge(c, c.State().Snap.Setup.Password) },
 	Modal: func(c *dashboard.Ctx) dashboard.Modal {
 		return &modal.Edit[dashboard.State]{
 			Title:   "Set Master Password",

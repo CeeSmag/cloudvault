@@ -23,15 +23,14 @@ var quitShortcut = dashboard.Shortcut{
 		return &modal.Confirm[dashboard.State]{
 			Title: "Stop CloudVault and Exit?",
 			Lines: []string{
-				"This stops the CloudVault service, not just this dashboard.",
+				"This stops the CloudVault service for everybody, not just this dashboard. Your files are untouched.",
 				"",
 				"- The web app stops working on every device.",
 				"- VaultDrive disconnects and uploads in progress fail.",
 				"- Remote access over Tailscale stops.",
 				"- The tray icon closes.",
 				"",
-				"Your files and the start-at-boot setting are untouched, and the",
-				"next time you open the dashboard both come back.",
+				"Start at boot stays as it is set. The next time you open the dashboard, the service and the tray icon start again.",
 				"",
 				"To leave the dashboard and keep CloudVault running, press q instead.",
 			},

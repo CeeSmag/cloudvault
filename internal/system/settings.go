@@ -247,10 +247,20 @@ func updateSettings(mut func(*config.Config)) error {
 // applyByRestart makes a running server use a setting it reads at start: it
 // restarts the server (without sudo when it can), and says what happened.
 func applyByRestart(cfg config.Config, saved string) (string, error) {
+	notApplied := func(err error) error {
+		return fmt.Errorf("%s It is saved, but the server did not restart (%w), so it still uses the old value; [8] Restart Server tries again", saved, err)
+	}
+	// The value is saved, so its restart waits for an action under way. Only
+	// then is the server looked for: that action may be starting it.
+	unlock, err := lockActions(context.Background(), true)
+	if err != nil {
+		return "", notApplied(err)
+	}
+	defer unlock()
 	if !serviceOnline(cfg.ListenAddr) {
 		return saved + " It applies when the server starts.", nil
 	}
-	err := selfRestart(cfg)
+	err = selfRestart(cfg)
 	if errors.Is(err, errNoSelfRestart) {
 		if runPrivilegedQuiet("systemctl", "restart", "cloudvault") != nil {
 			return saved + " Restart the server ([8]) so it uses it.", nil
@@ -258,7 +268,7 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 		err = nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s It is saved, but the server did not restart (%w), so it still uses the old value; [8] Restart Server tries again", saved, err)
+		return "", notApplied(err)
 	}
 	return saved + " The server restarted and uses it now.", nil
 }

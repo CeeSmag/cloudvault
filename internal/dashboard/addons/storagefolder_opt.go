@@ -18,16 +18,11 @@ var storagefolderOpt = stdaddons.DirBrowser[dashboard.State]{
 	Label: "Choose Storage Folder",
 	ID:    "cloudvault.storagefolder",
 	Badge: func(c *dashboard.Ctx) string {
-		th, st := c.Theme(), c.State().Snap.Setup.Storage
-		switch {
-		case st.IsDone() && c.State().Snap.Service.Pending.StorageDir:
-			return th.Amber.Render("[! not applied]") // beside the folder there is no room for it at 80 columns
-		case st.IsDone():
-			return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
-		case st.IsWrong():
-			return th.Amber.Render("[! " + st.Detail + "]")
+		s := c.State()
+		if s.Snap.Service.Pending.StorageDir && s.Snap.Setup.Storage.IsDone() {
+			return c.Theme().Amber.Render("[! not applied]") // beside the folder there is no room for it at 80 columns
 		}
-		return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
+		return s.StepBadge(c, s.Snap.Setup.Storage)
 	},
 	Start: func(c *dashboard.Ctx) string {
 		set := c.State().Snap.Settings

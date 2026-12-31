@@ -18,6 +18,9 @@ var tailscaleWidget = dashboard.Widget{
 	MinHeight: 5,
 	Badge: func(c *dashboard.Ctx) string {
 		th := c.Theme()
+		if !c.Ready() {
+			return th.Muted.Render(th.G.Bullet + " ...")
+		}
 		if c.State().Snap.Tailscale.Mesh.Connected {
 			return th.Green.Render(th.G.Bullet + " CONNECTED")
 		}

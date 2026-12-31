@@ -22,9 +22,12 @@ var systemWidget = dashboard.Widget{
 	Render:    func(c *dashboard.Ctx, size dashygotui.Size) []string { return systemRows(c, size.Cols, size.Rows > 9) },
 }
 
-// systemBadge is ONLINE or OFFLINE.
+// systemBadge is ONLINE or OFFLINE, once that is known.
 func systemBadge(c *dashboard.Ctx) string {
 	th := c.Theme()
+	if !c.Ready() {
+		return th.Muted.Render(th.G.Bullet + " ...")
+	}
 	if c.State().Snap.Service.Online {
 		return th.Green.Render(th.G.Bullet + " ONLINE")
 	}

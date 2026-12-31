@@ -15,6 +15,9 @@ var diagnosticsErrorsSubopt = dashboard.Option{
 	Label: "Recent Errors & Warnings",
 	Badge: func(c *dashboard.Ctx) string {
 		th, d := c.Theme(), c.State().Snap.Diag
+		if !d.Ready {
+			return th.Muted.Render("[...]")
+		}
 		if d.Errors == 0 && d.Warns == 0 {
 			return th.Green.Render("[All clear]")
 		}
@@ -24,6 +27,9 @@ var diagnosticsErrorsSubopt = dashboard.Option{
 		return &modal.Notice[dashboard.State]{Content: func(c *dashboard.Ctx, inner int) (string, string, []string) {
 			th, d := c.Theme(), c.State().Snap.Diag
 			title := "Recent Errors & Warnings"
+			if !d.Ready {
+				return title, th.Muted.Render("..."), []string{th.Muted.Render("Running diagnostics...")}
+			}
 			badge := th.Green.Render(th.G.Bullet + " All Clear")
 			if d.Errors > 0 || d.Warns > 0 {
 				badge = th.Red.Render(fmt.Sprintf("%s %d Errors", th.G.Bullet, d.Errors)) + " " + th.Amber.Render(fmt.Sprintf("%s %d Warnings", th.G.Bullet, d.Warns))

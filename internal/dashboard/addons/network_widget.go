@@ -14,7 +14,7 @@ import (
 )
 
 // Network Monitor: Tailscale peer traffic as a mirrored live graph,
-// download above the axis and upload below.
+// upload above the axis and download below, as the arrows say.
 var networkWidget = dashboard.Widget{
 	Title:     "Network Monitor",
 	Subtitle:  "Tailscale traffic",
@@ -28,7 +28,7 @@ var networkWidget = dashboard.Widget{
 	},
 	Tick: func(c *dashboard.Ctx, _ time.Time) tea.Cmd {
 		if ts := c.State().Snap.Tailscale.Service; c.Ready() && ts.RatesReady {
-			networkTraffic(c).Push(ts.RxRate, ts.TxRate)
+			networkTraffic(c).Push(ts.TxRate, ts.RxRate)
 		}
 		return nil
 	},
@@ -46,6 +46,6 @@ var networkWidget = dashboard.Widget{
 // networkTraffic is the graph's history, kept per dashboard.
 func networkTraffic(c *dashboard.Ctx) *chart.DualStream {
 	return dashygotui.LocalWith(c, "network.traffic", func() *chart.DualStream {
-		return chart.NewDualStream("Download", "Upload", chart.StreamOpts{Capacity: 240, Format: text.RateShort})
+		return chart.NewDualStream("Upload", "Download", chart.StreamOpts{Capacity: 240, Format: text.RateShort})
 	})
 }

@@ -9,16 +9,7 @@ import (
 // [3] Start the Server: repairs the installation and starts the service.
 var startserverOpt = dashboard.Option{
 	Label: "Start the Server",
-	Badge: func(c *dashboard.Ctx) string {
-		th, st := c.Theme(), c.State().Snap.Setup.Server
-		switch {
-		case st.IsDone():
-			return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
-		case st.IsWrong():
-			return th.Amber.Render("[! " + st.Detail + "]")
-		}
-		return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
-	},
+	Badge: func(c *dashboard.Ctx) string { return c.State().StepBadge(c, c.State().Snap.Setup.Server) },
 	Run: func(c *dashboard.Ctx) tea.Cmd {
 		s := c.State()
 		if s.Snap.Service.Online {

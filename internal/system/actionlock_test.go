@@ -1,0 +1,281 @@
+package system
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"testing/synctest"
+
+	"cloudvault/internal/config"
+)
+
+type action = func(context.Context) (string, error)
+
+// everyAction is each action on the service, as the dashboard and the command
+// line call it.
+func everyAction(s Service) map[string]action {
+	user := func(f func(context.Context, ServiceScope) (string, error)) action {
+		return func(ctx context.Context) (string, error) { return f(ctx, ScopeUser) }
+	}
+	return map[string]action{
+		"start": s.Start, "stop": s.Stop, "restart": s.Restart, "boot": s.ToggleBoot,
+		"allow port": s.AllowPort, "block port": s.BlockPort,
+		"user start": user(s.StartWithScope), "user stop": user(s.StopWithScope), "user restart": user(s.RestartWithScope),
+	}
+}
+
+// recorder keeps the commands that would run on the machine.
+type recorder struct {
+	mu  sync.Mutex
+	ran []string
+}
+
+func (r *recorder) note(args ...string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ran = append(r.ran, strings.Join(args, " "))
+	return nil
+}
+
+// take returns the commands so far, and forgets them.
+func (r *recorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ran := r.ran
+	r.ran = nil
+	return ran
+}
+
+// commands records what would run on the machine, in place of all of it.
+func commands(t *testing.T) *recorder {
+	t.Helper()
+	r := &recorder{}
+	prevQuiet, prevRun, prevUser, prevAllow, prevBlock := runPrivilegedQuiet, runPrivileged, runUserSystemctl, firewallAllow, firewallBlock
+	t.Cleanup(func() {
+		runPrivilegedQuiet, runPrivileged, runUserSystemctl, firewallAllow, firewallBlock = prevQuiet, prevRun, prevUser, prevAllow, prevBlock
+	})
+	runPrivilegedQuiet, runPrivileged, runUserSystemctl = r.note, r.note, r.note
+	firewallAllow = func(port string) ([]string, error) { return nil, r.note("allow", port) }
+	firewallBlock = func(port string) ([]string, error) { return nil, r.note("block", port) }
+	return r
+}
+
+// busy holds the lock as another action would, until the returned function.
+func busy(t *testing.T) (done func()) {
+	t.Helper()
+	done, err := lockActions(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return done
+}
+
+func TestASecondActionIsRefused(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	for name, act := range everyAction(Service{}) {
+		t.Run(name, func(t *testing.T) {
+			ran.take()
+			done := busy(t)
+			_, err := act(t.Context())
+			done()
+			if got := ran.take(); !errors.Is(err, errBusy) || len(got) != 0 {
+				t.Fatalf("while another action runs: %v, commands %q", err, got)
+			}
+			_, err = act(t.Context())
+			if got := ran.take(); errors.Is(err, errBusy) || len(got) == 0 {
+				t.Fatalf("after it has ended: %v, commands %q", err, got)
+			}
+		})
+	}
+}
+
+// The service is never stopped in the middle of its start.
+func TestStopDuringStart(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	var during error
+	runPrivilegedQuiet = func(args ...string) error {
+		if slices.Equal(args, []string{"systemctl", "start", "cloudvault"}) {
+			_, during = (Service{}).Stop(t.Context())
+		}
+		return ran.note(args...)
+	}
+	_, _ = (Service{}).Start(t.Context()) // nothing answers in tests, so the start itself fails
+	if got := ran.take(); !errors.Is(during, errBusy) || slices.Contains(got, "systemctl stop cloudvault") {
+		t.Fatalf("stop during the start: %v, commands %q", during, got)
+	}
+}
+
+// waits checks that act does nothing while another action runs, and all it has
+// to do afterwards.
+func waits(t *testing.T, ran *recorder, act action) {
+	t.Helper()
+	ran.take()
+	synctest.Test(t, func(t *testing.T) {
+		done := busy(t)
+		var err error
+		ended := make(chan struct{})
+		go func() { defer close(ended); _, err = act(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Fatalf("did not wait: %v", err)
+		default:
+		}
+		if got := ran.take(); len(got) != 0 {
+			t.Fatalf("commands while another action runs: %q", got)
+		}
+		done()
+		<-ended
+		if got := ran.take(); errors.Is(err, errBusy) || len(got) == 0 {
+			t.Fatalf("after the wait: %v, commands %q", err, got)
+		}
+	})
+}
+
+func TestTheCommandLineWaits(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	acts := everyAction(Service{Wait: true})
+	acts["boot at the command line"] = func(context.Context) (string, error) { return SetBootEnabled(ScopeSystem, true) }
+	acts["stop and exit"] = Service{}.StopForExit // the user leaves and cannot try again
+	for name, act := range acts {
+		t.Run(name, func(t *testing.T) {
+			waits(t, ran, act)
+		})
+	}
+}
+
+// A setting is saved already when its restart comes to it, so it waits. The
+// action under way may be a start or a restart: the server that is away now is
+// back afterwards, with the old value.
+func TestASettingWaitsForTheActionUnderWay(t *testing.T) {
+	cfg := savedConfig(t)
+	ran := commands(t)
+	prevOnline := serviceOnline
+	t.Cleanup(func() { serviceOnline = prevOnline })
+	var online atomic.Bool
+	serviceOnline = func(string) bool { return online.Load() }
+	synctest.Test(t, func(t *testing.T) {
+		done := busy(t)
+		var msg string
+		var err error
+		ended := make(chan struct{})
+		go func() { defer close(ended); msg, err = applyByRestart(cfg, "Saved.") }()
+		synctest.Wait()
+		if got := ran.take(); len(got) != 0 {
+			t.Fatalf("commands while another action runs: %q", got)
+		}
+		online.Store(true)
+		done()
+		<-ended
+		if got := ran.take(); err != nil || !strings.Contains(msg, "uses it now") || !slices.Equal(got, []string{"systemctl restart cloudvault"}) {
+			t.Fatalf("%q %v, commands %q", msg, err, got)
+		}
+	})
+}
+
+func TestWaitingEnds(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer busy(t)()
+		if _, err := (Service{Wait: true}).Stop(t.Context()); !errors.Is(err, errBusy) {
+			t.Fatalf("an action that never ends: %v", err)
+		}
+		if _, err := applyByRestart(loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved, but the server did not restart") {
+			t.Fatalf("a setting whose restart never gets its turn: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := (Service{Wait: true}).Stop(ctx); !errors.Is(err, errBusy) {
+			t.Fatalf("a cancelled wait: %v", err)
+		}
+	})
+	if got := ran.take(); len(got) != 0 {
+		t.Fatalf("commands %q", got)
+	}
+}
+
+// Another program holds the lock, as the command line does beside the
+// dashboard, and dies with it.
+func TestTheLockHoldsBetweenPrograms(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	if _, err := (Service{}).Stop(t.Context()); errors.Is(err, errBusy) {
+		t.Fatal(err)
+	}
+	ran.take()
+	other := exec.Command(os.Args[0], "-test.run=^TestHelperHoldsTheLock$")
+	other.Env = append(os.Environ(), "CLOUDVAULT_TEST_LOCK="+config.StateDir())
+	in, err := other.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "held\n" {
+		t.Fatalf("the other program says %q (%v)", line, err)
+	}
+	_, err = (Service{}).Stop(t.Context())
+	if got := ran.take(); !errors.Is(err, errBusy) || len(got) != 0 {
+		t.Fatalf("while another program acts: %v, commands %q", err, got)
+	}
+	_ = other.Process.Kill()
+	_ = other.Wait() // killed: its error says so
+	if _, err := (Service{}).Stop(t.Context()); errors.Is(err, errBusy) {
+		t.Fatal("the lock outlives the program that held it")
+	}
+}
+
+// TestHelperHoldsTheLock is the other program: it takes the lock and keeps it
+// until it is killed.
+func TestHelperHoldsTheLock(t *testing.T) {
+	dir := os.Getenv("CLOUDVAULT_TEST_LOCK")
+	if dir == "" {
+		t.Skip("run by TestTheLockHoldsBetweenPrograms")
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("held")
+	_, _ = io.Copy(io.Discard, os.Stdin) // until the parent ends
+}
+
+// A state folder that cannot be used must not keep anybody from stopping.
+func TestNoLockIsNoReasonNotToAct(t *testing.T) {
+	savedConfig(t)
+	ran := commands(t)
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", file)
+	_, err := (Service{}).Stop(t.Context())
+	if got := ran.take(); err != nil || !slices.Contains(got, "systemctl stop cloudvault") {
+		t.Fatalf("stop without a state folder: %v, commands %q", err, got)
+	}
+}

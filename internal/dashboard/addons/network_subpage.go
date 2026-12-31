@@ -8,18 +8,7 @@ import (
 // devices at home (the listen address and the ufw firewall).
 var networkSubpage = dashboard.Option{
 	Label: "Local Network Access",
-	Badge: func(c *dashboard.Ctx) string {
-		th, st := c.Theme(), c.State().Snap.Setup.Network
-		switch {
-		case st.IsDone():
-			return th.Green.Render("[" + th.G.Check + " " + st.Detail + "]")
-		case st.IsWrong():
-			return th.Amber.Render("[! " + st.Detail + "]")
-		case st.IsOptional():
-			return th.Muted.Render("[- " + st.Detail + "]")
-		}
-		return th.Red.Render("[" + th.G.Cross + " " + st.Detail + "]")
-	},
+	Badge: func(c *dashboard.Ctx) string { return c.State().StepBadge(c, c.State().Snap.Setup.Network) },
 }
 
 // networkBadge is the window's badge: what the firewall does to the port.

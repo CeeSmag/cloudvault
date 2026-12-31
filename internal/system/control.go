@@ -24,7 +24,27 @@ import (
 
 // Service runs the dashboard's actions on the CloudVault service, the boot
 // setting, the listen address and the firewall. Its zero value is ready.
-type Service struct{}
+type Service struct {
+	// Wait makes an action wait for the one under way instead of refusing. The
+	// command line waits, as a script goes on with its next line. The dashboard
+	// refuses: a stop that comes half a minute after the key is one that
+	// nobody means any more.
+	Wait bool
+}
+
+// The actions, one at a time (see alone).
+
+func (s Service) Start(ctx context.Context) (string, error)      { return s.alone(ctx, startService) }
+func (s Service) Stop(ctx context.Context) (string, error)       { return s.alone(ctx, stopService) }
+func (s Service) Restart(ctx context.Context) (string, error)    { return s.alone(ctx, restartService) }
+func (s Service) ToggleBoot(ctx context.Context) (string, error) { return s.alone(ctx, toggleBoot) }
+func (s Service) AllowPort(ctx context.Context) (string, error)  { return s.alone(ctx, allowPort) }
+func (s Service) BlockPort(ctx context.Context) (string, error)  { return s.alone(ctx, blockPort) }
+
+// StopForExit always waits: who stops and exits has left, and cannot try again.
+func (Service) StopForExit(ctx context.Context) (string, error) {
+	return Service{Wait: true}.alone(ctx, stopForExit)
+}
 
 // DebugLog receives optional guarded debug trace logs from system service
 // actions (wired by cmd/cloudvault; nil is a no-op so internal/system never
@@ -41,9 +61,9 @@ func debugf(format string, args ...any) {
 // hand in a config without a file).
 var loadConfig = func() config.Config { return *config.LoadConfig() }
 
-// Start repairs the installation and starts the service, and confirms it
-// answers.
-func (Service) Start(context.Context) (string, error) {
+// startService repairs the installation and starts the service, and confirms
+// it answers.
+func startService(context.Context) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
@@ -63,8 +83,8 @@ func (Service) Start(context.Context) (string, error) {
 	return msg, nil
 }
 
-// Stop stops the service; startup at boot is left as it is.
-func (Service) Stop(context.Context) (string, error) {
+// stopService stops the service; startup at boot is left as it is.
+func stopService(context.Context) (string, error) {
 	cfg := loadConfig()
 	stopped, err := stopAndCheck(cfg, runPrivilegedQuiet)
 	switch {
@@ -76,9 +96,9 @@ func (Service) Stop(context.Context) (string, error) {
 	return "CloudVault stopped. Startup at boot is unchanged.", nil
 }
 
-// StopForExit stops the service and the tray for Ctrl+Q (stop and exit), and
+// stopForExit stops the service and the tray for Ctrl+Q (stop and exit), and
 // remembers to start them again on the next launch.
-func (Service) StopForExit(context.Context) (string, error) {
+func stopForExit(context.Context) (string, error) {
 	cfg := loadConfig()
 	if err := config.WriteFileAtomic(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("could not remember to restart CloudVault on the next launch: %w", err)
@@ -94,9 +114,9 @@ func (Service) StopForExit(context.Context) (string, error) {
 	return "CloudVault is stopped.", nil
 }
 
-// Restart restarts the service: by asking it to restart itself (no sudo),
-// or with sudo systemctl restart when it cannot.
-func (Service) Restart(context.Context) (string, error) {
+// restartService restarts the service: by asking it to restart itself (no
+// sudo), or with sudo systemctl restart when it cannot.
+func restartService(context.Context) (string, error) {
 	started := time.Now()
 	cfg := loadConfig()
 	err := selfRestart(cfg)
@@ -117,8 +137,8 @@ func (Service) Restart(context.Context) (string, error) {
 	return "CloudVault restarted.", nil
 }
 
-// ToggleBoot turns start-at-boot on when it is off, and off when it is on.
-func (Service) ToggleBoot(context.Context) (string, error) {
+// toggleBoot turns start-at-boot on when it is off, and off when it is on.
+func toggleBoot(context.Context) (string, error) {
 	return setBoot(loadConfig(), runPrivilegedQuiet, !serviceStatus().Enabled)
 }
 
@@ -138,8 +158,8 @@ func (Service) OpenWeb(context.Context) (string, error) {
 	return "Opened " + u + " in the browser.", nil
 }
 
-// AllowPort allows the listen port from the local networks in ufw.
-func (Service) AllowPort(context.Context) (string, error) {
+// allowPort allows the listen port from the local networks in ufw.
+func allowPort(context.Context) (string, error) {
 	port := ListenPort(loadConfig().ListenAddr)
 	subnets, err := firewallAllow(port)
 	if err != nil {
@@ -148,8 +168,8 @@ func (Service) AllowPort(context.Context) (string, error) {
 	return fmt.Sprintf("Port %s allowed from your home network: %s.", port, strings.Join(subnets, ", ")), nil
 }
 
-// BlockPort removes the ufw rules that allow the listen port.
-func (Service) BlockPort(context.Context) (string, error) {
+// blockPort removes the ufw rules that allow the listen port.
+func blockPort(context.Context) (string, error) {
 	port := ListenPort(loadConfig().ListenAddr)
 	removed, err := firewallBlock(port)
 	if err != nil {

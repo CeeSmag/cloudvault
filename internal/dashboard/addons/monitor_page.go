@@ -18,7 +18,9 @@ func monitorFallback(c *dashboard.Ctx, size dashygotui.Size) []string {
 	h, svc := s.Host, s.Service
 	mw := chart.MeterWidth(size.Cols)
 	state := th.Red.Render(th.G.Bullet + " OFFLINE")
-	if svc.Online {
+	if !c.Ready() {
+		state = th.Muted.Render("...")
+	} else if svc.Online {
 		state = th.Green.Render(th.G.Bullet+" ONLINE") + th.Muted.Render(" on "+svc.Listen)
 	}
 	mesh := th.Muted.Render("disconnected")

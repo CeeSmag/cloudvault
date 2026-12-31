@@ -188,13 +188,20 @@ func (Service) Reload(ctx context.Context) (string, error) {
 	return "Configuration reloaded via SIGHUP.", nil
 }
 
+// userAction runs one systemctl --user verb on the service.
+func userAction(verb, done string) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) {
+		if err := runUserSystemctl(verb, "cloudvault"); err != nil {
+			return "", err
+		}
+		return "CloudVault user service " + done + ".", nil
+	}
+}
+
 // StartWithScope starts the CloudVault service in the specified scope.
 func (s Service) StartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
 	if scope == ScopeUser {
-		if err := runUserSystemctl("start", "cloudvault"); err != nil {
-			return "", err
-		}
-		return "CloudVault user service started.", nil
+		return s.alone(ctx, userAction("start", "started"))
 	}
 	return s.Start(ctx)
 }
@@ -202,10 +209,7 @@ func (s Service) StartWithScope(ctx context.Context, scope ServiceScope) (string
 // StopWithScope stops the CloudVault service in the specified scope.
 func (s Service) StopWithScope(ctx context.Context, scope ServiceScope) (string, error) {
 	if scope == ScopeUser {
-		if err := runUserSystemctl("stop", "cloudvault"); err != nil {
-			return "", err
-		}
-		return "CloudVault user service stopped.", nil
+		return s.alone(ctx, userAction("stop", "stopped"))
 	}
 	return s.Stop(ctx)
 }
@@ -213,16 +217,20 @@ func (s Service) StopWithScope(ctx context.Context, scope ServiceScope) (string,
 // RestartWithScope restarts the CloudVault service in the specified scope.
 func (s Service) RestartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
 	if scope == ScopeUser {
-		if err := runUserSystemctl("restart", "cloudvault"); err != nil {
-			return "", err
-		}
-		return "CloudVault user service restarted.", nil
+		return s.alone(ctx, userAction("restart", "restarted"))
 	}
 	return s.Restart(ctx)
 }
 
-// SetBootEnabled enables or disables CloudVault startup at boot for scope.
+// SetBootEnabled enables or disables CloudVault startup at boot for scope, for
+// the command line: it waits for an action under way.
 func SetBootEnabled(scope ServiceScope, enabled bool) (string, error) {
+	return Service{Wait: true}.alone(context.Background(), func(context.Context) (string, error) {
+		return setBootEnabled(scope, enabled)
+	})
+}
+
+func setBootEnabled(scope ServiceScope, enabled bool) (string, error) {
 	verb := "disable"
 	if enabled {
 		verb = "enable"
