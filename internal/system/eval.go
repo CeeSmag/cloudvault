@@ -234,7 +234,7 @@ func calculateTuning(p *Profile) {
 	switch p.DriveType {
 	case DriveTypeHDD:
 		driveOpt = 2
-		driveCeiling = 3
+		driveCeiling = min(3, threads)
 	case DriveTypeSSD:
 		driveOpt = min(6, threads)
 		driveCeiling = min(8, threads)

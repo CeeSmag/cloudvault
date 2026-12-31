@@ -106,7 +106,7 @@ func TestTheServiceOfAnotherAccountStaysAsItIs(t *testing.T) {
 	ran := commands(t)
 	Uninstall(cfg, "", nil, io.Discard)
 	for _, c := range append(ran.take(), sys.cmds...) {
-		if strings.Contains(c, "systemctl") || strings.Contains(c, serviceUnitPath) {
+		if strings.Contains(c, "systemctl") || strings.Contains(c, serviceUnitPath) || strings.HasPrefix(c, "rm ") { // their command, menu entry and "Stay Awake" too
 			t.Errorf("ran %q", c)
 		}
 	}

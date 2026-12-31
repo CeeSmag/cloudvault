@@ -100,6 +100,7 @@ func TestEval_CalculateTuningMatrix(t *testing.T) {
 		threads int
 	}{
 		{DriveTypeHDD, NetworkTypeEthernet, 1000, 16},
+		{DriveTypeHDD, NetworkTypeEthernet, 1000, 2}, // more than its threads are never used
 		{DriveTypeSSD, NetworkTypeWiFi, 0, 8},
 		{DriveTypeNVMe, NetworkTypeEthernet, 2500, 12},
 		{DriveTypeUnknown, NetworkTypeUnknown, 0, 1},
@@ -113,7 +114,7 @@ func TestEval_CalculateTuningMatrix(t *testing.T) {
 			NetworkSpeedMbps: tc.speed,
 		}
 		calculateTuning(&p)
-		if p.OptimalWorkers < 1 || p.CeilingWorkers < p.OptimalWorkers || p.Reason == "" {
+		if p.OptimalWorkers < 1 || p.CeilingWorkers < p.OptimalWorkers || p.CeilingWorkers > tc.threads || p.Reason == "" {
 			t.Errorf("calculateTuning(%+v) invalid: %+v", tc, p)
 		}
 	}

@@ -70,6 +70,13 @@ Template for an entry:
 - **Shortest API that would have avoided it:** `List.Window() []Addon` and `List.Row(i int) Addon`.
 - **Would a second application use it?** Yes: a list of steps comes to a dashboard that has these rows already.
 
+## A line that has been dealt with
+
+- **Needed:** What To Do on My Cloud says "Your cloud is stopped"; Enter and `f` start it, and then the line is gone.
+- **Did instead:** nothing. The table keeps the marked line, crossed out ("✗✗ Your cloud is stopped"), as if starting had failed. When it was the only one, not even the arrow keys take it away, only another panel or page. Another `Key` does not help: the list is empty then, and no key is in it.
+- **Shortest API that would have avoided it:** none: a line that has gone after one of its own `Keys` was used goes from the table too, as its pop-up closes by then. A mark of its own in place of the second "✗" would help where a line goes by itself.
+- **Would a second application use it?** Yes: every list of things to be done.
+
 ## Which window is open
 
 - **Needed:** no question about a restart in the window Set Up, where the next step does it.

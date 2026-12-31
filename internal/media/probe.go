@@ -375,18 +375,18 @@ func BuildStreamArgs(fullPath, ss, quality, encoder string) []string {
 	case "720p":
 		args = append(args, "-vf", "scale=-2:min(720\\,ih)")
 		args = append(args, cpuEncoderArgs(encoder, "2500k", "23", "60",
-			"-preset", "veryfast", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k")...)
+			"-g", "60", "-preset", "veryfast", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k")...)
 		args = append(args, "-c:a", "aac", "-b:a", "128k", "-ac", "2")
 	case "480p":
 		args = append(args, "-vf", "scale=-2:min(480\\,ih)")
 		args = append(args, cpuEncoderArgs(encoder, "1200k", "25", "60",
-			"-preset", "veryfast", "-crf", "25", "-maxrate", "1200k", "-bufsize", "2400k")...)
+			"-g", "60", "-preset", "veryfast", "-crf", "25", "-maxrate", "1200k", "-bufsize", "2400k")...)
 		args = append(args, "-c:a", "aac", "-b:a", "96k", "-ac", "2")
 	default:
 		if encoder == "copy" {
 			args = append(args, "-c:v", "copy")
 		} else {
-			args = append(args, cpuEncoderArgs(encoder, "6000k", "22", "60", "-preset", "ultrafast", "-crf", "22")...)
+			args = append(args, cpuEncoderArgs(encoder, "6000k", "22", "60", "-g", "60", "-preset", "ultrafast", "-crf", "22")...)
 		}
 		args = append(args, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 	}

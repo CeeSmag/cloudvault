@@ -51,6 +51,9 @@ All notable changes to this project are documented here. The format follows
 - Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away. A login that nobody approved in time leaves no link behind that would still work.
 - Switching the web app off also reaches a server that still listens on its old address.
 - Uninstalling no longer says that files were deleted when their disk is not connected, and removes nothing when the password is refused or the service cannot be removed. The folder it deletes is the one that was named in the question, whatever the settings say by then.
+- An uninstall leaves the command, the menu entry and Stay Awake to the CloudVault of another account on this computer.
+- Files at Once offers no more than can be used: on a computer with two cores and a hard disk it offered three.
+- A video that is converted starts sooner: the browser waited for up to 250 pictures.
 - `cloudvault doctor` works while the server is stopped, the arrows of the traffic graph match the figures, and the manual and the bash completions name the setting `debug`.
 
 ### Security

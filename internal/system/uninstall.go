@@ -72,14 +72,16 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ cloudvault.service stopped, disabled and removed."))
 
 	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands, desktop/man assets and installed copy...")
-	sudo("rm", "-f", systemCommandLink, awakePath)
+	if othersService() == nil { // else they belong to the CloudVault of another account
+		sudo("rm", "-f", systemCommandLink, awakePath)
+		RemoveSystemAssets(run)
+	}
 	if _, err := firewallBlock(ListenPort(cfg.ListenAddr), run); err != nil {
 		fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The firewall may still be open: %v", err)))
 	}
 	if len(readOpened()) == 0 { // the note stays with the rules, also after a reset
 		_ = os.Remove(openedPath())
 	}
-	RemoveSystemAssets(run)
 	RemoveUserAssets()
 	if home != "" {
 		// Already gone is fine; anything else is reported by the next launch.

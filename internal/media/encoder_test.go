@@ -159,6 +159,9 @@ func TestOptionsOfOpenH264(t *testing.T) {
 	limits := map[string]string{"original": "6000k", "720p": "2500k", "480p": "1200k"}
 	keyEvery := map[string]string{"stream": " -g 60 ", "hls": " -g 250 "} // the first piece of the stream is waited for
 	for quality, limit := range limits {
+		if line := strings.Join(BuildStreamArgs("/v.avi", "", quality, "libx264"), " "); !strings.Contains(line, keyEvery["stream"]) {
+			t.Errorf("%s: libx264 makes one every 250 pictures by itself: %s", quality, line)
+		}
 		for way, args := range map[string][]string{
 			"stream": BuildStreamArgs("/v.avi", "", quality, "libopenh264"),
 			"hls":    buildHLSFFmpegArgs("/v.avi", "/c", quality, Device{Encoder: "libopenh264"}, 0, 0, 80),
