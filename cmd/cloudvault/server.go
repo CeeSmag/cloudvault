@@ -177,13 +177,7 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 		diag.LogWarn("AUTH", "The note of the logins that were ended cannot be read, so these count again until they expire. A new password ends every login: %v", err)
 	}
 	tsMgr := newTailscaleManager()
-
-	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
-		profile := system.Evaluate(cfg.StorageDir)
-		cfg.UploadWorkers = profile.OptimalWorkers
-		diag.LogInfo("SYSTEM", "Upload workers auto-tuned to %d (%s, %s, %d threads)",
-			profile.OptimalWorkers, profile.DriveDescription, profile.NetworkDesc, profile.CPUThreads)
-	}
+	tuneWorkers(cfg)
 
 	hlsMgr := media.NewHLSManager(media.HLSOptions{
 		Devices:        media.NewDeviceDetector(),
@@ -213,6 +207,16 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 		return nil, nil, fmt.Errorf("failed to initialize API server: %w", err)
 	}
 	return server, tsMgr, nil
+}
+
+// tuneWorkers puts the number that fits this computer into cfg, unless the user has chosen one.
+func tuneWorkers(cfg *config.Config) {
+	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {
+		profile := system.Evaluate(cfg.StorageDir)
+		cfg.UploadWorkers = profile.OptimalWorkers
+		diag.LogInfo("SYSTEM", "Upload workers auto-tuned to %d (%s, %s, %d threads)",
+			profile.OptimalWorkers, profile.DriveDescription, profile.NetworkDesc, profile.CPUThreads)
+	}
 }
 
 func startEmbeddedTailscale(tsMgr *tailscale.Manager, handler http.Handler, cfg *config.Config) {
@@ -455,6 +459,7 @@ func reloadSettings(server *api.Server) {
 		diag.LogError("SYSTEM", err, "Settings not reloaded; the server goes on with those it has")
 		return
 	}
+	tuneWorkers(fresh)
 	if restartNeeded := server.ReloadConfig(fresh); len(restartNeeded) > 0 {
 		diag.LogWarn("SYSTEM", "Config reloaded via SIGHUP (restart required for: %v)", restartNeeded)
 	} else {

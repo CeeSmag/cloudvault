@@ -150,8 +150,9 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 // says it uses (a). What an older server does not report is not pending; nor is
 // anything when it did not answer or refused the password.
 func pendingSettings(cfg config.Config, a localapi.SettingsSnapshot) Pending {
-	workers := a.UploadWorkers != config.NormalizeUploadWorkers(cfg.UploadWorkers)
-	if a.UploadWorkersMode != "" && cfg.UploadWorkersMode != "" && a.UploadWorkersMode != cfg.UploadWorkersMode {
+	// Automatic, the server measures the number at each start, and the saved one counts for nothing.
+	workers := a.UploadWorkersMode != config.UploadWorkersModeAuto && a.UploadWorkers != config.NormalizeUploadWorkers(cfg.UploadWorkers)
+	if a.UploadWorkersMode != "" && a.UploadWorkersMode != config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) {
 		workers = true
 	}
 	return Pending{

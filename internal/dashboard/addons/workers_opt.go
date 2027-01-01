@@ -30,7 +30,7 @@ var workersOpt = stdaddons.Pick[dashboard.State]{
 		set := s.Snap.Settings
 		value := strconv.Itoa(set.Workers)
 		if set.WorkersAuto {
-			value = "Automatic, " + value
+			value = "Automatic, " + strconv.Itoa(set.Machine.OptimalWorkers)
 		}
 		return s.Applied(value, s.Snap.Service.Pending.Workers)
 	},

@@ -56,7 +56,7 @@ func redactedConfigMap(cfg *config.Config) map[string]any {
 		"update_check":        cfg.UpdateCheck,
 		"hardware_accel":      cfg.HardwareAccel,
 		"upload_workers":      cfg.UploadWorkers,
-		"upload_workers_mode": cfg.UploadWorkersMode,
+		"upload_workers_mode": config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode),
 		"rescan_minutes":      cfg.RescanMinutes,
 	}
 }
@@ -257,7 +257,7 @@ func buildNumericMutator(key, val string) (func(*config.Config), bool, error) {
 		return func(c *config.Config) { c.TrashTTLDays = n }, true, err
 	case "upload_workers":
 		n, err := parseNonNegInt(key, val)
-		return func(c *config.Config) { c.UploadWorkers = n }, true, err
+		return func(c *config.Config) { c.UploadWorkers, c.UploadWorkersMode = n, config.UploadWorkersModeManual }, true, err
 	case "rescan_minutes":
 		n, err := parseNonNegInt(key, val)
 		return func(c *config.Config) { c.RescanMinutes = n }, true, err

@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +16,8 @@ import (
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/store"
 
+	"cloudvault/internal/api"
+	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/cli"
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
@@ -23,8 +28,8 @@ import (
 )
 
 // webServer is the real server over a home of its own, which runs to the end of the test. It
-// returns what a browser gets at path.
-func webServer(t *testing.T) (get func(path string) (status int, body string)) {
+// returns what a browser gets at path, and the server itself.
+func webServer(t *testing.T) (get func(path string) (status int, body string), server *api.Server) {
 	t.Helper()
 	cfg, _ := diskCloud(t)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(config.GetUserHome(), ".local", "share"))
@@ -36,6 +41,8 @@ func webServer(t *testing.T) (get func(path string) (status int, body string)) {
 		t.Fatal(err)
 	}
 	cfg.MasterPassword = hash
+	// The server measures another number of files at once than the saved one, as on most computers.
+	cfg.UploadWorkers = system.Evaluate(cfg.StorageDir).OptimalWorkers%runtime.NumCPU() + 1
 	if err := config.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -65,13 +72,40 @@ func webServer(t *testing.T) (get func(path string) (status int, body string)) {
 			t.Fatal(err)
 		}
 		return resp.StatusCode, string(body)
+	}, server
+}
+
+// Every "config set" has the server read its settings again. The number of files at once that it
+// has measured stays, until the user chooses one.
+func TestFilesAtOnceAfterAReload(t *testing.T) {
+	_, server := webServer(t)
+	uses := func(want int) {
+		t.Helper()
+		a, err := localapi.NewClient().GetSettings(t.Context(), *config.LoadConfig())
+		if err != nil || a.UploadWorkers != want {
+			t.Errorf("the server uses %d, %v, want %d", a.UploadWorkers, err, want)
+		}
 	}
+	saved := config.LoadConfig()
+	measured := system.Evaluate(saved.StorageDir).OptimalWorkers
+	uses(measured)
+	reloadSettings(server)
+	uses(measured)
+	d := cli.DefaultDeps()
+	d.Stdout, d.Stderr = io.Discard, io.Discard
+	// The real one signals every CloudVault that runs on this computer.
+	d.ReloadService = func(context.Context) (string, error) { reloadSettings(server); return "", nil }
+	if code := cli.Run(t.Context(), []string{"config", "set", "upload_workers", strconv.Itoa(saved.UploadWorkers)}, d); code != cli.ExitOK {
+		t.Fatalf("config set = %d", code)
+	}
+	uses(saved.UploadWorkers)
 }
 
 // The whole way of the web app over the real server, dashboard and commands. Only GitHub is a
 // stand-in.
 func TestTheWholeWayOfTheWebApp(t *testing.T) {
-	get, g := webServer(t), fakegithub.New(t)
+	get, _ := webServer(t)
+	g := fakegithub.New(t)
 	page := func(when string, wantStatus int, want string) {
 		t.Helper()
 		if status, body := get("/"); status != wantStatus || !strings.Contains(body, want) {

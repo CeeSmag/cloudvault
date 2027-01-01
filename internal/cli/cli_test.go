@@ -392,6 +392,12 @@ func TestConfigCommandRedactsSecretsAndUpdatesKeys(t *testing.T) {
 		t.Fatal("master_password was unexpectedly mutated")
 	}
 
+	// Nobody has chosen a number of files at once, so it is automatic.
+	out.Reset()
+	if code := cli.Run(context.Background(), []string{"config", "get", "upload_workers_mode"}, d); code != cli.ExitOK || out.String() != "auto\n" {
+		t.Errorf("config get upload_workers_mode = %d, %q", code, out.String())
+	}
+
 	// Valid mutations.
 	for _, tc := range []struct {
 		key, val string
@@ -401,7 +407,7 @@ func TestConfigCommandRedactsSecretsAndUpdatesKeys(t *testing.T) {
 		{"webapp_enabled", "false"},
 		{"storage_limit_mb", "4096"},
 		{"trash_ttl_days", "14"},
-		{"upload_workers_mode", "manual"},
+		{"upload_workers_mode", "auto"},
 		{"upload_workers", "8"},
 		{"rescan_minutes", "10"},
 	} {
@@ -410,7 +416,7 @@ func TestConfigCommandRedactsSecretsAndUpdatesKeys(t *testing.T) {
 			t.Errorf("config set %s %s = %d (err=%s)", tc.key, tc.val, code, errOut.String())
 		}
 	}
-	if cfg.ListenAddr != "127.0.0.1:9000" || !cfg.Debug || cfg.WebappEnabled || cfg.StorageLimitMB != 4096 || cfg.TrashTTLDays != 14 || cfg.UploadWorkers != 8 {
+	if cfg.ListenAddr != "127.0.0.1:9000" || !cfg.Debug || cfg.WebappEnabled || cfg.StorageLimitMB != 4096 || cfg.TrashTTLDays != 14 || cfg.UploadWorkers != 8 || cfg.UploadWorkersMode != "manual" {
 		t.Errorf("config updates not reflected: %+v", cfg)
 	}
 

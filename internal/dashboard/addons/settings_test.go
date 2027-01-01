@@ -174,6 +174,18 @@ func TestUploadWorkersIsOneList(t *testing.T) {
 	}
 }
 
+// Automatic is the number that fits this computer, whatever was saved some time.
+func TestUploadWorkersSaysWhatIsInUse(t *testing.T) {
+	b := fakebackend.New()
+	b.Update(func(s *dashboard.Snapshot) { s.Settings.Machine.OptimalWorkers = 2 })
+	d := start(t, b)
+	d.Press("tab")
+	requireSaid(t, d, "[18] Files at Once [Automatic, 2]")
+	b.Update(func(s *dashboard.Snapshot) { s.Settings.WorkersAuto = false })
+	d.Tick()
+	requireSaid(t, d, "[18] Files at Once [4]")
+}
+
 // A number that this machine cannot take is refused where it was typed.
 func TestUploadWorkersRefused(t *testing.T) {
 	b := fakebackend.New()

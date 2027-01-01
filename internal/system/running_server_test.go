@@ -57,6 +57,9 @@ func TestPendingSettingsOfTheRunningServer(t *testing.T) {
 		delete(a, "listen_addr")
 		delete(a, "storage_mark")
 	}
+	workers := func(mode string) func(map[string]any) { // a number that no computer of today has saved
+		return func(a map[string]any) { a["upload_workers"], a["upload_workers_mode"] = 9999, mode }
+	}
 	tests := map[string]struct {
 		change func(*config.Config)
 		server func(map[string]any)
@@ -66,13 +69,18 @@ func TestPendingSettingsOfTheRunningServer(t *testing.T) {
 		"another folder":                   {func(c *config.Config) { c.StorageDir = t.TempDir() }, same, true},
 		"the same folder, written in full": {func(c *config.Config) { c.StorageDir += "/" }, same, false},
 		"a relative folder, which each process starts elsewhere": {func(c *config.Config) { c.StorageDir = "files" }, same, false},
-		"another address":                   {func(c *config.Config) { c.ListenAddr = "0.0.0.0:1" }, same, true},
-		"the same address, with a space":    {func(c *config.Config) { c.ListenAddr += " " }, same, false},
-		"other days for the trash":          {func(c *config.Config) { c.TrashTTLDays = 365 }, same, true},
-		"no days set, which is the default": {func(c *config.Config) { c.TrashTTLDays = 0 }, same, false},
-		"an older server, another folder":   {func(c *config.Config) { c.StorageDir = t.TempDir() }, older, false},
-		"an older server, another address":  {func(c *config.Config) { c.ListenAddr = "0.0.0.0:1" }, older, false},
-		"an older server, other days":       {func(c *config.Config) { c.TrashTTLDays = 365 }, older, false},
+		"another address":                                       {func(c *config.Config) { c.ListenAddr = "0.0.0.0:1" }, same, true},
+		"the same address, with a space":                        {func(c *config.Config) { c.ListenAddr += " " }, same, false},
+		"other days for the trash":                              {func(c *config.Config) { c.TrashTTLDays = 365 }, same, true},
+		"no days set, which is the default":                     {func(c *config.Config) { c.TrashTTLDays = 0 }, same, false},
+		"an older server, another folder":                       {func(c *config.Config) { c.StorageDir = t.TempDir() }, older, false},
+		"an older server, another address":                      {func(c *config.Config) { c.ListenAddr = "0.0.0.0:1" }, older, false},
+		"an older server, other days":                           {func(c *config.Config) { c.TrashTTLDays = 365 }, older, false},
+		"automatic, and the server has measured another number": {func(*config.Config) {}, workers("auto"), false},
+		"a number of one's own instead of automatic":            {func(c *config.Config) { c.UploadWorkersMode = "manual" }, workers("auto"), true},
+		"automatic instead of a number":                         {func(*config.Config) {}, workers("manual"), true},
+		"another number of one's own":                           {func(c *config.Config) { c.UploadWorkersMode = "manual" }, workers("manual"), true},
+		"an older server, which does not tell who chose it":     {func(*config.Config) {}, workers(""), true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
