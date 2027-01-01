@@ -159,4 +159,10 @@ jobs:
           cd "$RUNNER_TEMP/release"
           version="$(jq -r .version list.json)"
           jq -r '.news[] | "- " + .' list.json >../news.md
+          cat >>../news.md <<END
+
+          **To install it**, follow the [README](https://github.com/$GITHUB_REPOSITORY#install-and-first-run). \`amd64\` is for ordinary computers, with an Intel or AMD processor, and \`arm64\` for a Raspberry Pi with a 64-bit system.
+
+          **To update**, open CloudVault and press Enter on \`[27]\` New Version, or type \`cloudvault update\`.
+          END
           gh release create "v$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "CloudVault $version" --notes-file ../news.md
