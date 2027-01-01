@@ -145,9 +145,9 @@ func stopForExit(context.Context) (string, error) {
 }
 
 // restartService restarts the service with the saved settings.
-func restartService(scope ServiceScope, run func(...string) error) (string, error) {
+func restartService(ctx context.Context, scope ServiceScope, run func(...string) error) (string, error) {
 	started := time.Now()
-	if err := restartServer(loadConfig(), scope, run); err != nil {
+	if err := restartServer(ctx, loadConfig(), scope, run); err != nil {
 		debugf("Service restart failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/release"
@@ -46,5 +47,17 @@ func TestTheVersionOfBeforeStartsItself(t *testing.T) {
 	}
 	if found := release.ReadFound(); found.Failed != config.Version {
 		t.Errorf("it is noted that %q has failed", found.Failed)
+	}
+}
+
+// After an update the dashboard goes on as the new program, which is then younger than its process.
+func TestTheDashboardAfterAnUpdate(t *testing.T) {
+	diskCloud(t)
+	own, err := os.Executable()
+	if err := errors.Join(err, os.Chtimes(own, time.Time{}, time.Now().Add(time.Second)), config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"version":%q}`, config.Version), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := newDashboardDeps(false).Installed; got != "Version "+config.Version+" is installed. Your cloud uses it when it starts next." {
+		t.Errorf("it says %q", got)
 	}
 }

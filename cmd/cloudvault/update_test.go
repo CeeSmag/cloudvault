@@ -80,7 +80,7 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	c.boot()
 	c.runs(first, "1.0.0")
 	c.says("update", "n\n", 0, "It was installed before, and did not come to run. That can also be because the computer went off at that moment.", "It is faster.", "Nothing was changed.")
-	c.says("update", "y\n", 0, "Downloading from github.com", "CloudVault "+second+" is installed. Your cloud has restarted and uses it.")
+	c.says("update", "y\n", 0, "Download version "+second+"\nFrom github.com (", ")\nCheck that it runs on this computer\n", "It is ready.\nRestart your cloud\nSee whether it works\nCloudVault "+second+" is installed. Your cloud has restarted and uses it.")
 	c.runs(second, "2.0.0")
 	c.says("version", "", 0, "cloudvault "+second+" ")
 	c.says("update", "", 0, "There is no newer version than yours, "+second+".")

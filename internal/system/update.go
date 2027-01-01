@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"cloudvault/internal/fsatomic"
 	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
+	"cloudvault/internal/termstyle"
 )
 
 // look asks for the newest version (a variable so that no test asks GitHub).
@@ -34,6 +36,13 @@ var look = release.Look
 
 // fetchLimit is how long the download may take as a whole: in the dashboard nobody can stop it.
 var fetchLimit = time.Hour
+
+// The steps of an update after the download.
+const (
+	stepTry     = "Check that it runs on this computer"
+	stepRestart = "Restart your cloud"
+	stepWatch   = "See whether it works"
+)
 
 // Update is what is known of a new version.
 type Update struct {
@@ -118,6 +127,27 @@ func byHand() string {
 	return "CloudVault is not installed for this account yet. Fetch the new version from github.com/CeeSmag/cloudvault, and start it."
 }
 
+// JustInstalled is what a new version says first in the dashboard that has installed it, and "" for
+// everybody else. That dashboard goes on as the new program, so its process is older than the file
+// that it runs, and nothing has to be handed over.
+func JustInstalled(cfg config.Config) string {
+	program, err := os.Stat("/proc/self/exe")
+	stat, serr := os.ReadFile("/proc/self/stat")
+	var computer syscall.Sysinfo_t
+	if errors.Join(err, serr, syscall.Sysinfo(&computer)) != nil || release.ReadFound().Version != config.Version {
+		return ""
+	}
+	ticks, _ := strconv.Atoi(strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))[19]) // hundredths of a second from its start to ours
+	began := time.Now().Add(time.Duration(ticks)*10*time.Millisecond - time.Duration(computer.Uptime)*time.Second)
+	switch {
+	case !program.ModTime().After(began):
+		return ""
+	case serviceVersion(cfg.ListenAddr) == config.Version:
+		return "Version " + config.Version + " is installed. Your cloud uses it."
+	}
+	return "Version " + config.Version + " is installed. Your cloud uses it when it starts next."
+}
+
 // LookForUpdate asks for the newest version at once.
 func (Service) LookForUpdate(ctx context.Context) (string, error) {
 	if _, err := look(ctx); err != nil {
@@ -164,6 +194,11 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 		return "", errors.New("another update is under way already. Wait for its end, and look again")
 	}
 	defer unlock()
+	out, next := TaskOutput(ctx), []string{stepTry}
+	if canSelfRestart(serviceStatus()) {
+		next = append(next, stepRestart, stepWatch)
+	}
+	termstyle.Step(out, "Download version "+version, next...)
 	list, err := look(ctx) // what was found before may have been taken back
 	switch {
 	case err != nil:
@@ -183,19 +218,17 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 	program := filepath.Join(dir, "cloudvault")
 	short, enough := context.WithTimeout(ctx, fetchLimit)
 	defer enough()
-	switch err := list.FetchProgram(short, program, TaskOutput(ctx)); {
+	switch err := list.FetchProgram(short, program, out); {
 	case err != nil && short.Err() != nil && ctx.Err() == nil:
 		return "", errors.New("the download took too long, so nothing was changed; try again with a faster connection")
 	case err != nil:
 		return "", err
 	}
-	if out, ok := TaskOutput(ctx).(interface{ Progress(done, total int64) }); ok {
-		out.Progress(0, 0) // nobody knows how long the rest takes, and at 100% it looks stuck
-	}
+	termstyle.Step(out, stepTry)
 	if err := tryOut(ctx, program, version); err != nil {
 		return "", err
 	}
-	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(ctx context.Context) (string, error) { return replace(program, version, TaskOutput(ctx)) })
+	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(context.Context) (string, error) { return replace(program, version, out) })
 }
 
 // beside is the path of what an update needs next to the installed program.
@@ -275,12 +308,10 @@ func replace(program, version string, out io.Writer) (string, error) {
 	}
 	_ = config.SyncDir(filepath.Dir(installed)) // else a power cut finds both as they were
 	cfg, isIn := loadConfig(), "CloudVault "+version+" is installed. "
-	if canSelfRestart(serviceStatus()) {
-		fmt.Fprintln(out, "Restarting your cloud, which takes up to a minute...")
-	}
-	if errors.Is(selfRestart(cfg), errNoSelfRestart) { // also when it is off, and stays so
+	if errors.Is(selfRestart(cfg, out, stepRestart), errNoSelfRestart) { // also when it is off, and stays so
 		return isIn + "It is in use when your cloud starts next.", nil
 	}
+	termstyle.Step(out, stepWatch)
 	pid, runs := 0, ""
 	answers := func() bool {
 		pid, runs = serviceStatus().PID, serviceVersion(cfg.ListenAddr)

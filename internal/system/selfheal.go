@@ -318,7 +318,7 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		err := startProblem(cfg)
 		if err != nil {
 			err = fmt.Errorf("the old version goes on running, because the new one could not start: %w", err)
-		} else if err = selfRestart(cfg); errors.Is(err, errNoSelfRestart) { // it needs no password
+		} else if err = selfRestart(cfg, io.Discard, stepRestart); errors.Is(err, errNoSelfRestart) { // it needs no password
 			err = scope.systemctl(run, "try-restart")
 		}
 		if err != nil {

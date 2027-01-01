@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/store"
 
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
@@ -187,4 +188,24 @@ func TestAnUpdateByHand(t *testing.T) {
 	d.RequireAbsent("Install 2027")
 	d.Press("enter")
 	requireCalls(t, b)
+}
+
+// The new version says that it is installed, in a pop-up that stays until it was read, and once.
+func TestTheNewVersionSaysThatItIsInstalled(t *testing.T) {
+	const news = "Version " + nextVersion + " is installed. Your cloud uses it."
+	b := fakebackend.New()
+	b.Fail["read"] = errors.New("line 3 has a comma too many") // also when nothing else is known
+	deps := b.Deps()
+	deps.Installed = news
+	d := dashtest.New(t, dashboard.Config(store.NewMemory(), deps, Map()), 80, 24)
+	d.RequireContains(news)
+	d.Tick()
+	d.Advance(time.Minute)
+	d.RequireContains(news)
+	d.Press("enter")
+	d.RequireAbsent(news)
+	d.Press("tab", "shift+tab")
+	d.RequireContains("[● My Cloud]")
+	d.RequireAbsent(news)
+	start(t, fakebackend.New()).RequireAbsent("is installed.")
 }

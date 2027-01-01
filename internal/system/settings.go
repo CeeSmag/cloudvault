@@ -153,7 +153,7 @@ func updateSettings(mut func(*config.Config)) error {
 
 // applyByRestart makes a running server use a setting it reads at start: it
 // restarts the server (without sudo when it can), and says what happened.
-func applyByRestart(cfg config.Config, saved string) (string, error) {
+func applyByRestart(ctx context.Context, cfg config.Config, saved string) (string, error) {
 	notApplied := func(err error) error {
 		return fmt.Errorf("%s It is saved but not in use yet, as your cloud did not restart: %w. %s tries again", saved, err, rows.Restart)
 	}
@@ -167,7 +167,7 @@ func applyByRestart(cfg config.Config, saved string) (string, error) {
 	if !serviceOnline(cfg.ListenAddr) {
 		return saved + " It is in use from the next start.", nil
 	}
-	switch err := restartServer(cfg, DetectServiceScope(), runPrivilegedQuiet); {
+	switch err := restartServer(ctx, cfg, DetectServiceScope(), runPrivilegedQuiet); {
 	case errors.Is(err, errNotBack):
 		return "", fmt.Errorf("%s It is saved. %w", saved, err)
 	case err != nil:
@@ -204,7 +204,7 @@ func (Settings) SetStorageFolder(_ context.Context, value string) (string, error
 // SetStorageLimit saves a storage limit ("0" is Max Storage) that is in
 // range, and restarts a running server to apply it. A limit below what is
 // stored is allowed: the dashboard asked first.
-func (s Settings) SetStorageLimit(_ context.Context, value string) (string, error) {
+func (s Settings) SetStorageLimit(ctx context.Context, value string) (string, error) {
 	cfg := loadConfig()
 	mb, err := config.ParseSizeMB(value)
 	if err != nil {
@@ -230,12 +230,12 @@ func (s Settings) SetStorageLimit(_ context.Context, value string) (string, erro
 	if mb == 0 {
 		msg = fmt.Sprintf("No limit: your files may fill the disk, but for %s.", config.FormatMB(cfg.DiskReserveMB))
 	}
-	return applyByRestart(cfg, msg)
+	return applyByRestart(ctx, cfg, msg)
 }
 
 // SetDiskReserve saves the disk space always left free, and restarts a
 // running server to apply it.
-func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error) {
+func (s Settings) SetDiskReserve(ctx context.Context, value string) (string, error) {
 	cfg := loadConfig()
 	mb, err := config.ParseSizeMB(value)
 	if err != nil {
@@ -255,12 +255,12 @@ func (s Settings) SetDiskReserve(_ context.Context, value string) (string, error
 		return "", err
 	}
 	cfg.DiskReserveMB = mb
-	return applyByRestart(cfg, fmt.Sprintf("%s of the disk always stay free.", config.FormatMB(mb)))
+	return applyByRestart(ctx, cfg, fmt.Sprintf("%s of the disk always stay free.", config.FormatMB(mb)))
 }
 
 // SetTranscode saves the video encoder ("auto", "cpu" or a device ID), and
 // restarts a running server to apply it.
-func (Settings) SetTranscode(_ context.Context, value string) (string, error) {
+func (Settings) SetTranscode(ctx context.Context, value string) (string, error) {
 	if !config.IsValidHardwareAccel(value) {
 		return "", errors.New("choose auto, cpu, or an available GPU encoder")
 	}
@@ -273,12 +273,12 @@ func (Settings) SetTranscode(_ context.Context, value string) (string, error) {
 		return "", err
 	}
 	cfg.HardwareAccel = mode
-	return applyByRestart(cfg, transcodeName(mode)+" converts the videos.")
+	return applyByRestart(ctx, cfg, transcodeName(mode)+" converts the videos.")
 }
 
 // SetJunk turns the junk file filter "on" or "off", and restarts a running
 // server to apply it.
-func (Settings) SetJunk(_ context.Context, value string) (string, error) {
+func (Settings) SetJunk(ctx context.Context, value string) (string, error) {
 	on, err := parseOnOff(value)
 	if err != nil {
 		return "", err
@@ -295,7 +295,7 @@ func (Settings) SetJunk(_ context.Context, value string) (string, error) {
 	if on {
 		msg = "On: junk files are hidden, and left out when they are uploaded."
 	}
-	return applyByRestart(cfg, msg)
+	return applyByRestart(ctx, cfg, msg)
 }
 
 // SetWebapp turns the browser web app "on" or "off", and tells a running server,
@@ -391,7 +391,7 @@ func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error
 
 // SetWorkers saves the upload workers: "auto", or a number up to what this
 // machine can take, and restarts a running server to apply it.
-func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
+func (Settings) SetWorkers(ctx context.Context, value string) (string, error) {
 	cfg := loadConfig()
 	profile := Evaluate(cfg.StorageDir)
 	v := strings.ToLower(strings.TrimSpace(value))
@@ -404,7 +404,7 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 		}
 		cfg.UploadWorkersMode = config.UploadWorkersModeAuto
 		cfg.UploadWorkers = profile.OptimalWorkers
-		return applyByRestart(cfg, fmt.Sprintf("Files at Once is automatic: %d now.", profile.OptimalWorkers))
+		return applyByRestart(ctx, cfg, fmt.Sprintf("Files at Once is automatic: %d now.", profile.OptimalWorkers))
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
@@ -422,7 +422,7 @@ func (Settings) SetWorkers(_ context.Context, value string) (string, error) {
 	}
 	cfg.UploadWorkersMode = config.UploadWorkersModeManual
 	cfg.UploadWorkers = val
-	return applyByRestart(cfg, fmt.Sprintf("Files at Once set to %d.", val))
+	return applyByRestart(ctx, cfg, fmt.Sprintf("Files at Once set to %d.", val))
 }
 
 // EmptyTrash deletes everything in the trash for good. A running server does

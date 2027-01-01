@@ -173,7 +173,7 @@ func TestASettingWaitsForTheActionUnderWay(t *testing.T) {
 		var msg string
 		var err error
 		ended := make(chan struct{})
-		go func() { defer close(ended); msg, err = applyByRestart(cfg, "Saved.") }()
+		go func() { defer close(ended); msg, err = applyByRestart(t.Context(), cfg, "Saved.") }()
 		synctest.Wait()
 		if got := ran.take(); len(got) != 0 {
 			t.Fatalf("commands while another action runs: %q", got)
@@ -195,7 +195,7 @@ func TestWaitingEnds(t *testing.T) {
 		if _, err := (Service{Wait: true}).Stop(t.Context()); !errors.Is(err, errBusy) {
 			t.Fatalf("an action that never ends: %v", err)
 		}
-		if _, err := applyByRestart(loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved but not in use yet") {
+		if _, err := applyByRestart(t.Context(), loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved but not in use yet") {
 			t.Fatalf("a setting whose restart never gets its turn: %v", err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())

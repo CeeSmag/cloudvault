@@ -15,7 +15,7 @@ func Map() dashboard.Map {
 	return dashboard.Map{
 		Shortcuts: []dashboard.Shortcut{journalShortcut, quitShortcut},
 		Pages: []dashboard.Page{
-			{Title: "My Cloud", TinyTitle: "Cloud", Layout: dashygotui.LayoutRows,
+			{Title: "My Cloud", TinyTitle: "Cloud", Layout: dashygotui.LayoutRows, Session: installedModal(),
 				Help: "How your cloud is doing: whether it runs, at which address you reach it, how much room is left, and what needs your attention.",
 				Panels: []dashboard.Panel{
 					{Widget: cloudWidget},

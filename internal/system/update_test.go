@@ -179,28 +179,49 @@ func (m *updated) tidy() {
 	}
 }
 
+// followed is what somebody hears who follows some work.
+type followed struct {
+	logs.Output
+	t     *testing.T
+	steps []string // each with those that are to come, as it was said
+}
+
+func (f *followed) Step(name string, next ...string) {
+	fmt.Fprintln(&f.Output, name)
+	f.steps = append(f.steps, strings.Join(append([]string{name}, next...), " > "))
+}
+
+func (f *followed) requireSteps(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.steps, want) {
+		f.t.Errorf("the steps are %q, want %q", f.steps, want)
+	}
+}
+
+// follow follows whatever is done until the end of the test.
+func follow(t *testing.T) *followed {
+	t.Helper()
+	f, prev := &followed{t: t}, TaskOutput
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return f }
+	return f
+}
+
 func TestAnUpdate(t *testing.T) {
 	m := updating(t)
 	const script = "#!/bin/sh\nXDG_CONFIG_HOME=/srv/settings exec cloudvault\n"
 	writeExe(t, userCommandLink(), script, time.Now()) // the command is one of the user's own
-	var out logs.Output
-	prev, signal := TaskOutput, signalProcess
-	t.Cleanup(func() { TaskOutput = prev })
-	TaskOutput = func(context.Context) io.Writer { return &out }
-	signalProcess = func(pid int, sig syscall.Signal) error {
-		if pct, known := out.Percent(); known {
-			t.Errorf("while the cloud restarts the row stays at %v%%", pct)
-		}
-		return signal(pid, sig)
-	}
+	out := follow(t)
 	msg, err := (Service{}).InstallUpdate(t.Context(), after)
 	if err != nil || msg != "CloudVault "+after+" is installed. Your cloud has restarted and uses it." || fmt.Sprint(m.signals) != "[user defined signal 1]" {
 		t.Errorf("%q, %v, signals %v", msg, err, m.signals)
 	}
 	m.is(after)
-	if got := strings.Join(out.Lines(), "\n"); got != "Downloading from github.com (0.0 MB)\nready\nRestarting your cloud, which takes up to a minute..." {
+	if got := strings.Join(out.Lines(), "\n"); got != "Download version "+after+"\nFrom github.com (0.0 MB)\nCheck that it runs on this computer\nready\nRestart your cloud\nSee whether it works" {
 		t.Errorf("meanwhile it says %q", got)
 	}
+	out.requireSteps("Download version "+after+" > Check that it runs on this computer > Restart your cloud > See whether it works",
+		"Check that it runs on this computer", "Restart your cloud", "See whether it works")
 	if got, err := os.ReadFile(userCommandLink()); string(got) != script {
 		t.Errorf("the command of the user is %q, %v", got, err)
 	}
@@ -379,13 +400,54 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 			m.offer(after, program(after, serves, ""))
 			writeExe(t, beside("tried"), "", time.Now()) // of an update that a power cut has ended
 			set(m)
+			out := follow(t)
 			msg, err := (Service{}).InstallUpdate(t.Context(), after)
 			if err != nil || msg != "CloudVault "+after+" is installed. It is in use when your cloud starts next." || len(m.signals) > 0 || release.ReadFound().Failed != "" {
 				t.Errorf("%s: %q, %v, signals %v", name, msg, err, m.signals)
 			}
+			if said := strings.Join(out.Lines(), " "); strings.Contains(said, "Restart") || strings.Contains(said, "See") || name == "off" && strings.Contains(out.steps[0], "Restart") {
+				t.Errorf("%s: nothing is restarted, and it says %q, %q", name, said, out.steps)
+			}
 			m.boot()
 			m.is(want)
 		}
+	}
+}
+
+// The dashboard goes on as the program that it has installed, and that one says so, and only that one.
+func TestANewVersionSaysThatItIsInstalled(t *testing.T) {
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		program time.Duration // how much newer than this process it is
+		change  func(*updated)
+		says    string
+	}{
+		"after an update":             {time.Second, func(*updated) {}, "Version " + after + " is installed. Your cloud uses it."},
+		"the cloud is off":            {time.Second, func(m *updated) { m.pid = 0 }, "Version " + after + " is installed. Your cloud uses it when it starts next."},
+		"the next time":               {-time.Hour, func(*updated) {}, ""},
+		"nobody has looked yet":       {time.Second, func(*updated) { _ = os.Remove(release.FoundPath()) }, ""},
+		"the version of before again": {time.Second, func(*updated) { config.Version = before }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := updating(t)
+			if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"version":%q}`, after), 0o600); err != nil { // look is a stand-in, and notes nothing
+				t.Fatal(err)
+			}
+			config.Version = after
+			if err := os.Chtimes(own, time.Time{}, time.Now().Add(tt.program)); err != nil {
+				t.Fatal(err)
+			}
+			tt.change(m)
+			if says := JustInstalled(loadConfig()); says != tt.says {
+				t.Errorf("it says %q, want %q", says, tt.says)
+			}
+		})
 	}
 }
 

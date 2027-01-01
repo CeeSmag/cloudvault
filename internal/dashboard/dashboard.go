@@ -86,6 +86,7 @@ type State struct {
 	Diag      Diag
 	Settings  Settings
 	Read      func(context.Context) (Snapshot, error) // looks again, for what cannot wait for the next Snap
+	Installed string                                  // what a new version says first, only before the first Snap
 }
 
 // Service starts, stops and configures the CloudVault service.
@@ -166,6 +167,7 @@ type Deps struct {
 	Diag      Diag
 	Settings  Settings
 	Read      func(context.Context) (Snapshot, error)
+	Installed string // what a new version says first, "" for any other
 }
 
 // Config is the dashboard's configuration: st keeps the user's dashboard
@@ -176,7 +178,7 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Title:     "CloudVault",
 		Map:       mp,
 		Store:     st,
-		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings, Read: deps.Read},
+		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings, Read: deps.Read, Installed: deps.Installed},
 		Poll:      poll(deps),
 		Interval:  time.Second,
 		Header:    header(deps.Version),

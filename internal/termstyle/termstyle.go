@@ -2,6 +2,7 @@
 package termstyle
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -53,4 +54,14 @@ func Paint(w io.Writer, code, text string) string {
 		return text
 	}
 	return code + text + Reset
+}
+
+// Step says to whoever follows some work that it goes on with name, and what comes after that as
+// far as it is known: a dashboard shows the steps, and everybody else gets a line.
+func Step(w io.Writer, name string, next ...string) {
+	if steps, ok := w.(interface{ Step(string, ...string) }); ok {
+		steps.Step(name, next...)
+		return
+	}
+	fmt.Fprintln(w, name)
 }

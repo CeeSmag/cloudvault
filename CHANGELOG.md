@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Slow work shows how far it is**: whatever takes longer than a moment, such as an update, a restart, the web app or the video tools, opens a pop-up by itself, with its steps and a bar. It goes on when you hide it with Esc, and how it went stays there until you press Enter. Settings that restart your cloud show the same in their own window.
+- After an update the new version says that it is installed, and whether your cloud uses it already.
+
 ## [2027.1.1.12] - 2027-01-01
 
 ### Fixed
