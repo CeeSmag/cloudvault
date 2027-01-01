@@ -23,9 +23,9 @@ import (
 var Web = struct {
 	Version string
 	File
-}{"1.0.0", File{ // the line that stands on the release page of cloudvault-web
-	Name: "cloudvault-web.zip", Size: 3_117_149,
-	SHA256: "b3ee4c26e9fdbd1c55ddbe706412ac703b9d46cb25ad98fa5f06a184c1691b5d",
+}{"1.0.1", File{ // the line that stands on the release page of cloudvault-web
+	Name: "cloudvault-web.zip", Size: 3_104_435,
+	SHA256: "f93f543d4ec1dfb220b6b38c579a07bbd013dd00bfe07d503ebca9860ce71c64",
 }}
 
 // WebSource says where the web app comes from, and how large it is.

@@ -5,9 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2027.1.1.17] - 2027-01-01
+
 ### Changed
 - **Tailscale 1.106.7** instead of 1.104.0, built in as before. Connections to devices with Tailscale 1.106 or later use a post-quantum key exchange (ML-KEM-768), and it contains the fixes of Tailscale's releases since September 2026. The login, the hostname and the URL stay the same, also after a rollback.
 - Newer versions of five built-in libraries: encryption (x/crypto 0.62), system calls (x/sys 0.51), the SQLite driver, desktop notifications (dbus) and the tray icon.
+- **Web app 1.0.1** with newer versions of DOMPurify (removes harmful code from documents), PDF.js, hls.js, marked and Vue. An update of CloudVault installs it too, if the web app is installed.
 
 ## [2027.1.1.14] - 2027-01-01
 
