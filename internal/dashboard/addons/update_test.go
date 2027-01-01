@@ -37,15 +37,15 @@ func TestANewVersionIsTold(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Setup.Boot = system.Step{State: system.StepTodo, Detail: "Off"} })
 	d := start(t, b)
 	d.Resize(80, 24)
-	d.RequireContains("v2027.1.1.1, new: "+nextVersion, "Stays off after a power cut", "! New version "+nextVersion, "Install it", "2 issues")
-	if screen := d.Screen(); strings.Index(screen, "! New version") < strings.Index(screen, "! Stays off") {
+	d.RequireContains("v2027.1.1.1, new: "+nextVersion, "Start on boot disabled", "! New release: "+nextVersion, "Install update", "2 issues")
+	if screen := d.Screen(); strings.Index(screen, "! New release") < strings.Index(screen, "! Start on boot") {
 		t.Errorf("it comes before what is wrong:\n%s", screen)
 	}
-	if colourOf(t, d, "new: "+nextVersion) != colourOf(t, d, "! New version") || colourOf(t, d, "new: "+nextVersion) == colourOf(t, d, "v2027.1.1.1") {
+	if colourOf(t, d, "new: "+nextVersion) != colourOf(t, d, "! New release") || colourOf(t, d, "new: "+nextVersion) == colourOf(t, d, "v2027.1.1.1") {
 		t.Errorf("the new version is not yellow in the top line: %q", d.Raw())
 	}
 	d.Press("end", "enter")
-	requireSaid(t, d, "What is new: Videos from an iPhone start sooner. The trash shows")
+	requireSaid(t, d, "Release notes: Videos from an iPhone start sooner. The trash shows")
 	d.Press("f")
 	d.RequireContains("Install " + nextVersion + "?")
 	requireCalls(t, b)
@@ -67,7 +67,7 @@ func TestUpdateCheckOff(t *testing.T) {
 	d := start(t, b)
 	d.Resize(80, 24)
 	d.RequireContains("No issues detected.")
-	d.RequireAbsent("new: ", "New version", "1 issue")
+	d.RequireAbsent("new: ", "New release", "1 issue")
 	d.Press("tab")
 	requireSaid(t, d, "[27] Update [! "+nextVersion+"]", "[28] Update Check [Off]")
 	d.Type("28")
@@ -96,11 +96,11 @@ func TestTheRowsOfUpdates(t *testing.T) {
 // One that did not work here is not offered as if nothing had happened.
 func TestAVersionThatDidNotWorkHere(t *testing.T) {
 	d := start(t, withNew(func(u *system.Update) { u.Failed = true }))
-	d.RequireContains("! New version "+nextVersion, "Install it again")
+	d.RequireContains("! New release: "+nextVersion, "Retry the update")
 	d.Press("enter")
-	requireSaid(t, d, "It was installed before, and did not come to run.", "the computer went off", "It can be installed again. What is new: Videos")
+	requireSaid(t, d, "This version was installed before and failed to start.", "A power loss during the update", "You can install it again. Release notes: Videos")
 	d.Press("f")
-	d.RequireContains("Install "+nextVersion+"?", "It was installed before, and did not come to run")
+	d.RequireContains("Install "+nextVersion+"?", "This version was installed before and failed to start.")
 }
 
 // The row looks at once when there is nothing to install.
@@ -129,7 +129,7 @@ func TestInstallANewVersion(t *testing.T) {
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter")
-	d.RequireContains("Install 2027.1.5.2?", "│ - Videos from an iPhone start sooner. ", "│ - The trash shows who deleted a file. ", "It is 38.2 MB", "gone for some seconds", "uploaded or watched is cut off", "2027.1.1.1 comes back by itself")
+	d.RequireContains("Install 2027.1.5.2?", "│ - Videos from an iPhone start sooner. ", "│ - The trash shows who deleted a file. ", "Download: 38.2 MB from github.com", "a few seconds of downtime", "streams are interrupted", "rolls back to", "2027.1.1.1 automatically")
 	d.Press("esc")
 	requireCalls(t, b)
 	d.Press("enter")
@@ -181,7 +181,7 @@ func TestAnUpdateFromTheOverviewThatFails(t *testing.T) {
 func TestAnUpdateByHand(t *testing.T) {
 	b := withNew(func(u *system.Update) { u.ByHand = "This CloudVault came with a package of this system." })
 	d := start(t, b)
-	d.RequireContains("See what to do")
+	d.RequireContains("See instructions")
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter")

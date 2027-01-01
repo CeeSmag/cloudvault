@@ -41,33 +41,33 @@ func TestTodoLeadsToItsRow(t *testing.T) {
 		call   string // what the backend is told then, or
 		screen string // what is on the screen
 	}{
-		"Files folder not found": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+		"Storage directory not found": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			stop(s, r)
 			s.Service.StorageGone, s.Service.StorageProblem = "gone", "not found"
 		}, "", "Select the Storage Directory"},
-		"No master password": {func(c *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+		"Master password not set": {func(c *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			stop(s, r)
 			c.MasterPassword = ""
 		}, "", "Master Password ┌"},
-		"Your cloud is stopped":        {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) { stop(s, r) }, "start", ""},
-		"It runs, but does not answer": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Online = false }, "restart", ""},
-		"No room for new files": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
+		"Service stopped":        {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) { stop(s, r) }, "start", ""},
+		"Service not responding": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Online = false }, "restart", ""},
+		"Storage full: no uploads": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Settings.RoomBytes, s.Settings.Vault.TrashBytes = 0, 1<<30
 		}, "", "Empty Trash? ┌"},
-		"Nearly full: 1.0 GB left": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
+		"Low storage: 1.0 GB free": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Settings.RoomBytes, s.Settings.Vault.VaultBytes, s.Settings.StorageLimitMB = 1<<30, 50<<30, 51<<10
 		}, "", "Storage Limits ┌"},
-		"Closed to your home network": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
+		"LAN blocked by firewall": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Service.Firewall.Allowed = nil
 		}, "", "Firewall ┌"},
-		"Old password still in use": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
+		"Password change pending": {func(_ *config.Config, s *dashboard.Snapshot, r *system.RemoteStatus) {
 			r.Err, s.Service.Pending.Password = "refused", true
 		}, "restart", ""},
-		"Remote access: not logged in": {func(c *config.Config, _ *dashboard.Snapshot, _ *system.RemoteStatus) { c.TailscaleEnabled = true }, "ts_login", ""},
-		"No address from outside": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
+		"Tailscale: not authenticated": {func(c *config.Config, _ *dashboard.Snapshot, _ *system.RemoteStatus) { c.TailscaleEnabled = true }, "ts_login", ""},
+		"No Tailscale TLS certificate": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
 			c.TailscaleEnabled, c.TailscaleHTTPS, r.Connected = true, true, true
 		}, "", "Tailscale Settings"},
-		"Stays off after a power cut": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Unit.Enabled = false }, "boot_on", ""},
+		"Start on boot disabled": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Unit.Enabled = false }, "boot_on", ""},
 	}
 	for what, tt := range tests {
 		t.Run(what, func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestCloudAddresses(t *testing.T) {
 			[]string{"localhost only (listen address)", here}, []string{home}},
 		"in no network": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.LAN = nil }, []string{"no LAN interface"}, []string{home}},
 		"a new address waits": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Pending.Listen = true },
-			[]string{"[✓ Running]", "pending restart", "Changes wait for a restart"}, []string{home, here}},
+			[]string{"[✓ Running]", "pending restart", "Config changes pending"}, []string{home, here}},
 		"no web app": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Settings.Webapp = false },
 			[]string{home + "  (API only)", "web app disabled, API only (VaultDrive)"}, []string{here}},
 		"the host's own Tailscale": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
@@ -130,7 +130,7 @@ func TestCloudAddresses(t *testing.T) {
 		}, []string{away}, nil},
 		"the account gives no certificate": {func(c *config.Config, _ *dashboard.Snapshot, r *system.RemoteStatus) {
 			c.TailscaleEnabled, c.TailscaleHTTPS, r.Connected = true, true, true
-		}, []string{"Tailscale URL no DNS name assigned", "No address from outside"}, []string{"https://"}},
+		}, []string{"Tailscale URL no DNS name assigned", "No Tailscale TLS certificate"}, []string{"https://"}},
 		"nobody is at home, and the firewall is shut": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Service.Firewall.Allowed, s.Service.LAN = nil, nil
 		}, []string{"no LAN interface", "No issues detected."}, []string{"1 issue", "blocked"}},

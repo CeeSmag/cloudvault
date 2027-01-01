@@ -102,10 +102,10 @@ func TestTheOverviewSaysThatTheWebAppIsMissing(t *testing.T) {
 	d, b := startWith(t, func(c *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 		c.WebappEnabled, s.Service.Web = true, ""
 	})
-	d.RequireContains("Web app not installed", "Install it", "web app not installed, API only (VaultDrive)", "[- Web app not installed]", "http://192.0.2.10:8080  (API only)")
+	d.RequireContains("Web app not installed", "Install web app", "web app not installed, API only (VaultDrive)", "[- Web app not installed]", "http://192.0.2.10:8080  (API only)")
 	d.RequireAbsent("http://127.0.0.1:8080")
 	d.Press("enter")
-	requireSaid(t, d, "Browsers find only a page that says so")
+	requireSaid(t, d, "Browsers only get a placeholder page")
 	d.Press("f")
 	d.RequireContains("Web App", "Downloads it from "+release.WebSource())
 	d.Press("enter")

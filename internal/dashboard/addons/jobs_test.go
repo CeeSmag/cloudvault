@@ -117,7 +117,7 @@ func TestARefusedPasswordIsNoFailure(t *testing.T) {
 	d.Press("x", "enter")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b)
-	requireSaid(t, d, "No changes made: the password of this computer was not given, or")
+	requireSaid(t, d, "No changes made: sudo authentication failed, or")
 	d.RequireAbsent("It failed", "failed]")
 }
 

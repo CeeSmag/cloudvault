@@ -59,7 +59,7 @@ func TestPrivilegedAsksForSudoFirst(t *testing.T) {
 	d.Press("s")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b, "start")
-	requireSaid(t, d, "No changes made: the password of this computer was not given, or this account may not use sudo")
+	requireSaid(t, d, "No changes made: sudo authentication failed, or this user is not in the sudoers list")
 
 	// Credentials cached: no prompt.
 	b.SudoOK = true
@@ -182,7 +182,7 @@ func TestStorageLimitOutOfRange(t *testing.T) {
 
 func TestStorageLimitThatStopsUploadsAsksFirst(t *testing.T) {
 	for entry, tt := range map[string]struct{ size, says, call string }{
-		"2": {"500MB", "The folder already holds 1.0 GB", "set_storage_limit 500MB"},
+		"2": {"500MB", "The storage directory already uses 1.0 GB", "set_storage_limit 500MB"},
 		"3": {"99GB", "less than its 50 GB limit", "set_disk_reserve 99GB"},
 	} {
 		b := fakebackend.New()
