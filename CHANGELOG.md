@@ -6,8 +6,42 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Slow work shows how far it is**: whatever takes longer than a moment, such as an update or the video tools, opens a pop-up by itself, with a bar. An update, a restart and the web app show their steps, too. The work goes on when you hide it with Esc, and how it went stays there until you press Enter. Settings that restart your cloud show how far that is in their own window.
-- After an update the new version says once that it is installed, and whether your cloud uses it already.
+- **Progress pop-up**: tasks that take longer than a moment, such as an update or the installation of FFmpeg, open a pop-up with a progress bar. An update, a restart and the installation of the web app also show their steps. Esc hides it while the task continues in the background, and the result stays until you press Enter. Settings that restart the service show the progress in their own window.
+- After an update the new version reports once that it is installed, and whether the service is already running it.
+
+### Changed
+- **Technical terms in the dashboard**: pages, rows, values and messages now use the technical terms, such as service, storage directory, LAN, listen address, Tailscale, transcoding and health check. The numbers of the rows, the keys, the commands with their flags, the names in the configuration file and the HTTP API are unchanged. The messages of the commands and the log use the same terms, so a script that searches them for a text may need an update.
+
+  The names up to 2027.1.1.12 and the new ones:
+
+  | Row or page | Before | Now |
+  |---|---|---|
+  | Page 1 | My Cloud | Overview |
+  | Page 1, panel | What To Do | Action Required |
+  | `[2]` | Files Folder | Storage Path |
+  | `[3]` | Start CloudVault | Start Service |
+  | `[4]` | Start With the PC | Start on Boot |
+  | `[5]` | At Home | LAN Access |
+  | `[6]` | Away From Home | Tailscale |
+  | `[7]` | Open in the Browser | Open Web App |
+  | `[8]` | Restart CloudVault | Restart Service |
+  | `[9]` | Stop CloudVault | Stop Service |
+  | `[11]` | Keep Deleted Files | Trash Retention |
+  | `[12]` | Trash | Empty Trash |
+  | `[13]` | Video Playback | Transcoding |
+  | `[14]` | Hide Junk Files | Junk File Filter |
+  | `[15]` | Browser Access | Web App |
+  | `[16]` | Health and Logs | Diagnostics |
+  | `[17]` | Set Up or Check | Setup Wizard |
+  | `[18]` | Files at Once | Upload Workers |
+  | `[25]` | Video Tools | FFmpeg Tools |
+  | `[26]` | Stay Awake | Disable Sleep |
+  | `[27]` | New Version | Update |
+  | `[28]` | Look for Updates | Update Check |
+  | `[97]` | Stop CloudVault and Exit | Stop Service and Exit |
+  | `[98]` | Reset All Settings | Reset Configuration |
+
+  `[1]` Master Password, `[10]` Storage Limits and `[99]` Uninstall CloudVault keep their names.
 
 ## [2027.1.1.12] - 2027-01-01
 
