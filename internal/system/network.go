@@ -142,10 +142,10 @@ var runningListenAddr = func() string {
 func portHolder(addr string) string {
 	if anothersPort(ListenPort(addr)) {
 		if _, answers := cloudVaultAnswers(addr); answers {
-			return "CloudVault of another account on this computer"
+			return "the CloudVault of another user"
 		}
 	}
-	return "another program"
+	return "another process"
 }
 
 // CheckListenAddr reports why the server could not listen on addr (host:port).
@@ -153,7 +153,7 @@ func CheckListenAddr(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
 	p, perr := strconv.Atoi(port)
 	if err != nil || perr != nil || p < 1 || p > 65535 || host != "" && host != "localhost" && net.ParseIP(host) == nil {
-		return errors.New("use an IP address and a port, e.g. 0.0.0.0:8080 (your home network) or 127.0.0.1:8080 (this computer only)")
+		return errors.New("use an IP address and a port, for example 0.0.0.0:8080 (all interfaces) or 127.0.0.1:8080 (localhost only)")
 	}
 	ln, err := listenProbe("tcp", addr)
 	switch {
@@ -162,11 +162,11 @@ func CheckListenAddr(addr string) error {
 	case (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)) && ListenPort(runningListenAddr()) == port:
 		return nil // CloudVault itself has it
 	case errors.Is(err, syscall.EADDRINUSE):
-		return fmt.Errorf("%s has port %s. Choose another one, such as 8090: %s", portHolder(addr), port, rows.Listen)
+		return fmt.Errorf("port %s is already in use by %s. Use another port, for example 8090: %s", port, portHolder(addr), rows.Listen)
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
-		return fmt.Errorf("%s is not an address of this computer; use 0.0.0.0:%s for your whole home network", host, port)
+		return fmt.Errorf("%s is not an IP address of this host; use 0.0.0.0:%s for all interfaces", host, port)
 	case errors.Is(err, syscall.EACCES):
-		return fmt.Errorf("port %s is kept for the system; use one from 1024 on, such as 8080", port)
+		return fmt.Errorf("port %s is privileged; use a port from 1024 up, for example 8080", port)
 	}
-	return fmt.Errorf("your cloud cannot be reached at that address: %w", err)
+	return fmt.Errorf("the server cannot listen on this address: %w", err)
 }

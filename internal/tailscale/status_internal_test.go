@@ -9,10 +9,10 @@ func TestLoginMethodText(t *testing.T) {
 		want   string
 	}{
 		{"auth_key", true, "Auth key"},
-		{"interactive", false, "QR code / web link"},
-		{"web_link", false, "Web link (opened from the dashboard)"},
-		{"", true, "Not recorded (logged in before CloudVault recorded this; an auth key is saved)"},
-		{"", false, "Not recorded (logged in before CloudVault recorded this)"},
+		{"interactive", false, "QR code or URL"},
+		{"web_link", false, "URL (opened from the dashboard)"},
+		{"", true, "Unknown (logged in before CloudVault recorded the method; an auth key is saved)"},
+		{"", false, "Unknown (logged in before CloudVault recorded the method)"},
 	}
 	for _, tc := range cases {
 		if got := loginMethodText(tc.method, tc.hasKey); got != tc.want {

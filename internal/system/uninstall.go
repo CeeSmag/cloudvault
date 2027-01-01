@@ -54,20 +54,20 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	paint := func(code, text string) string { return termstyle.Paint(out, code, text) }
 
 	if deleteStorage && CheckStorageFolder(cfg) != nil {
-		fmt.Fprintf(out, "\n%s\n", paint(termstyle.Yellow, "The storage folder or its trash is not there as it was, so no files are deleted. If a disk is not connected, your files stay on it."))
+		fmt.Fprintf(out, "\n%s\n", paint(termstyle.Yellow, "The storage directory or the trash was not found in its expected state, so no files are deleted. If a disk is not mounted, its files are not affected."))
 		deleteStorage = false
 	}
 	if deleteStorage {
-		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Red, "The storage folder will be deleted for good."))
+		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Red, "The storage directory will be permanently deleted."))
 	} else {
-		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Green, "✓ The storage folder is kept."))
+		fmt.Fprintf(out, "\n%s\n\n", paint(termstyle.Green, "✓ The storage directory is kept."))
 	}
 	fmt.Fprintln(out, "==================================================================")
-	fmt.Fprintln(out, "               Removing CloudVault")
+	fmt.Fprintln(out, "               Uninstalling CloudVault")
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintln(out)
 
-	fmt.Fprintln(out, "[Step 1/3] Removing the CloudVault service and the tray...")
+	fmt.Fprintln(out, "[Step 1/3] Removing the systemd service and the tray icon...")
 	removeUserService()
 	if home != "" {
 		removeTrayAutostart(home)
@@ -75,13 +75,13 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 	stopTray()
 	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ cloudvault.service stopped, disabled and removed."))
 
-	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault commands, desktop/man assets and installed copy...")
+	fmt.Fprintln(out, "[Step 2/3] Removing the cloudvault command, the man page, the desktop entry and the binary...")
 	if othersService() == nil { // else they belong to the CloudVault of another account
 		sudo("rm", "-f", systemCommandLink, awakePath)
 		RemoveSystemAssets(run)
 	}
 	if _, err := firewallBlock(ListenPort(cfg.ListenAddr), run); err != nil {
-		fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The firewall may still be open: %v", err)))
+		fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The firewall may still allow the port: %v", err)))
 	}
 	if len(readOpened()) == 0 { // the note stays with the rules, also after a reset
 		_ = os.Remove(openedPath())
@@ -94,34 +94,34 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 		_ = os.Remove(filepath.Join(home, ".local", "bin", "cloudvault"))
 		_ = os.RemoveAll(filepath.Dir(InstalledBinaryPath()))
 	}
-	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ Commands, man page, desktop assets and installed copy removed."))
+	fmt.Fprintf(out, "  %s\n\n", paint(termstyle.Green, "✓ Command, man page, desktop entry and binary removed."))
 
-	fmt.Fprintln(out, "[Step 3/3] Removing the settings and the storage folder...")
+	fmt.Fprintln(out, "[Step 3/3] Removing the configuration and the storage directory...")
 	for _, p := range settingsFiles(extraPaths...) {
 		if err := os.RemoveAll(p); err != nil {
 			fmt.Fprintf(out, "  %s\n", paint(termstyle.Red, fmt.Sprintf("Could not remove %s: %v", p, err)))
 		}
 	}
-	fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Settings, session key and Tailscale login removed."))
+	fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Configuration, session key and Tailscale identity removed."))
 	if deleteStorage {
 		if abs, ok := safeToDeleteStorage(cfg.StorageDir, home); !ok {
 			if strings.TrimSpace(cfg.StorageDir) == "" {
-				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, "No storage folder is set; nothing deleted."))
+				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, "No storage directory is set; nothing deleted."))
 			} else {
-				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The storage folder is a protected path (%s); not deleted.", abs)))
+				fmt.Fprintf(out, "  %s\n", paint(termstyle.Yellow, fmt.Sprintf("The storage directory is a protected path (%s); not deleted.", abs)))
 			}
 		} else {
 			deleteStorageFolder(abs, run, out)
 		}
 	} else {
-		fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Storage folder kept at "+cfg.StorageDir))
+		fmt.Fprintf(out, "  %s\n", paint(termstyle.Green, "✓ Storage directory kept at "+cfg.StorageDir))
 	}
 
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "==================================================================")
 	fmt.Fprintf(out, "       %s\n", paint(termstyle.Green, "✓ CloudVault was uninstalled"))
 	fmt.Fprintln(out, "==================================================================")
-	fmt.Fprintln(out, "Video tools such as ffmpeg stay installed: other programs may use them, too.")
+	fmt.Fprintln(out, "FFmpeg and Poppler are not removed, because other programs may use them.")
 	fmt.Fprintln(out, "Thank you for using CloudVault!")
 	fmt.Fprintln(out)
 }
@@ -131,12 +131,12 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 func deleteStorageFolder(folder string, run func(...string) error, out io.Writer) {
 	err, said := os.RemoveAll(folder), "Could not delete %s: %v"
 	if left, lerr := os.ReadDir(folder); err != nil && lerr == nil && len(left) == 0 {
-		err, said = run("rmdir", folder), "Your files are deleted. The empty folder is still there: %s (%v)"
+		err, said = run("rmdir", folder), "The stored files are deleted. The empty directory could not be removed: %s (%v)"
 	}
 	if err != nil {
 		said = fmt.Sprintf(said, folder, err)
 	} else {
-		said = "✓ Storage folder deleted: " + folder
+		said = "✓ Storage directory deleted: " + folder
 	}
 	fmt.Fprintf(out, "  %s\n", termstyle.Paint(out, termstyle.Red, said))
 }
@@ -156,7 +156,7 @@ func RemoveSettingsFiles(extra ...string) error {
 
 // settingsFiles returns the config file paths (both spellings, honoring
 // $XDG_CONFIG_HOME as well as legacy ~/.config), resume markers, and
-// caller-provided state paths (session key, Tailscale state dir) for Reset All
+// caller-provided state paths (session key, Tailscale state dir) for Reset Configuration
 // and Uninstall.
 func settingsFiles(extra ...string) []string {
 	var paths []string

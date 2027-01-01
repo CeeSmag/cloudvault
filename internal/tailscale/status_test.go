@@ -106,7 +106,7 @@ func TestReadFallsBackWhenTheServerRefuses(t *testing.T) {
 	fs.status = http.StatusUnauthorized
 	fs.mu.Unlock()
 	st := Read(t.Context(), cfg)
-	if !strings.Contains(st.Err, "still uses the old password") || st.LoggedIn || st.Mesh.Connected || st.Mesh.ServeURL != "" {
+	if !strings.Contains(st.Err, "still uses the old master password") || st.LoggedIn || st.Mesh.Connected || st.Mesh.ServeURL != "" {
 		t.Fatalf("a refused request says nothing about the node: %+v", st)
 	}
 }
@@ -114,7 +114,7 @@ func TestReadFallsBackWhenTheServerRefuses(t *testing.T) {
 func TestSetNameSendsItToTheServer(t *testing.T) {
 	fs, _ := startFake(t, true)
 	msg, err := (Remote{}).SetName(t.Context(), "Office")
-	if err != nil || !strings.Contains(msg, "cloudvault-office") || !strings.Contains(msg, "in use now") {
+	if err != nil || !strings.Contains(msg, "cloudvault-office") || !strings.Contains(msg, "Applied.") {
 		t.Fatalf("SetName: %q %v", msg, err)
 	}
 	if got := config.LoadConfig().TailscaleHostname; got != "cloudvault-office" {
@@ -218,7 +218,7 @@ func TestASettingThatTheServerRefuses(t *testing.T) {
 	fs.status = http.StatusUnauthorized
 	fs.mu.Unlock()
 	msg, err := (Remote{}).Toggle(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "not in use yet") || !strings.Contains(err.Error(), rows.Restart) {
+	if err == nil || !strings.Contains(err.Error(), "not applied") || !strings.Contains(err.Error(), rows.Restart) {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if !config.LoadConfig().TailscaleEnabled {
@@ -233,7 +233,7 @@ func TestActionsWhileTheServiceIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, err := (Remote{}).ToggleHTTPS(t.Context())
-	if err != nil || !strings.Contains(msg, "from the next start") {
+	if err != nil || !strings.Contains(msg, "on the next start") {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if config.LoadConfig().TailscaleHTTPS == cfg.TailscaleHTTPS {
@@ -245,10 +245,10 @@ func TestActionsWhileTheServiceIsDown(t *testing.T) {
 	if _, err := (Remote{}).SetAuthKey(t.Context(), ""); err == nil {
 		t.Fatal("an empty key is refused")
 	}
-	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "tskey-auth-example"); !strings.Contains(msg, "The key is saved") || !config.LoadConfig().TailscaleEnabled {
+	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "tskey-auth-example"); !strings.Contains(msg, "Auth key saved") || !config.LoadConfig().TailscaleEnabled {
 		t.Fatalf("key: %q", msg)
 	}
-	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "clear"); !strings.Contains(msg, "is removed") || config.LoadConfig().TailscaleAuthKey != "" {
+	if msg, _ := (Remote{}).SetAuthKey(t.Context(), "clear"); !strings.Contains(msg, "Auth key deleted") || config.LoadConfig().TailscaleAuthKey != "" {
 		t.Fatalf("clear: %q", msg)
 	}
 	if _, err := (Remote{}).SetName(t.Context(), "!!!"); err == nil {
@@ -265,7 +265,7 @@ func TestLoginMethodAndLegacyStatus(t *testing.T) {
 		t.Fatal("NeedsLogin is not logged in")
 	}
 	for method, want := range map[string]string{
-		"auth_key": "Auth key", "interactive": "QR code / web link", "web_link": "Web link", "": "Not recorded",
+		"auth_key": "Auth key", "interactive": "QR code or URL", "web_link": "URL", "": "Unknown",
 	} {
 		if got := loginMethodText(method, false); !strings.Contains(got, want) {
 			t.Errorf("%q -> %q", method, got)

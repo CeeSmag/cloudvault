@@ -131,11 +131,11 @@ func TestLookInVain(t *testing.T) {
 		says  string
 		wrong func(t *testing.T, g *fakegithub.GitHub, text []byte)
 	}{
-		"another list": {"it is not signed", func(_ *testing.T, g *fakegithub.GitHub, text []byte) {
+		"another list": {"the release is not signed", func(_ *testing.T, g *fakegithub.GitHub, text []byte) {
 			g.Offer(latest, bytes.Replace(text, []byte("The first"), []byte("The worst"), 1))
 		}},
-		"no release": {"does not give it out now (404 Not Found)", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) { g.Take(latest) }},
-		"without end": {"it is not signed", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"no release": {"returned an error (404 Not Found)", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) { g.Take(latest) }},
+		"without end": {"the release is not signed", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) {
 			g.Answer = func(w http.ResponseWriter, r *http.Request) bool {
 				for err := error(nil); err == nil && r.Host != "github.com"; {
 					_, err = w.Write(make([]byte, 1<<16))
@@ -143,7 +143,7 @@ func TestLookInVain(t *testing.T) {
 				return r.Host != "github.com"
 			}
 		}},
-		"a little at a time": {"github.com could not be reached", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"a little at a time": {"github.com is not reachable", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
 			t.Cleanup(release.SetPatience(200 * time.Millisecond))
 			g.Answer = func(w http.ResponseWriter, r *http.Request) bool {
 				for err := error(nil); err == nil && r.Host != "github.com"; time.Sleep(20 * time.Millisecond) {
@@ -153,10 +153,10 @@ func TestLookInVain(t *testing.T) {
 				return r.Host != "github.com"
 			}
 		}},
-		"no internet": {"github.com could not be reached", func(*testing.T, *fakegithub.GitHub, []byte) {
+		"no internet": {"github.com is not reachable", func(*testing.T, *fakegithub.GitHub, []byte) {
 			http.DefaultTransport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrUnexpectedEOF }}
 		}},
-		"no answer": {"github.com could not be reached", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"no answer": {"github.com is not reachable", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
 			t.Cleanup(release.SetPatience(100 * time.Millisecond))
 			g.Answer = func(_ http.ResponseWriter, r *http.Request) bool { <-r.Context().Done(); return true }
 		}},
@@ -185,7 +185,7 @@ func TestLookCanBeStopped(t *testing.T) {
 	offer("2027.1.5.2")
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	if _, err := release.Look(ctx); fmt.Sprint(err) != "it was stopped, and nothing was changed" {
+	if _, err := release.Look(ctx); fmt.Sprint(err) != "canceled, no changes made" {
 		t.Error(err)
 	}
 }

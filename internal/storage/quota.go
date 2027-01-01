@@ -6,9 +6,8 @@ package storage
 //
 //   - the disk: its free space minus the reserve (disk_reserve_mb), which is
 //     never filled so a full storage folder cannot take the machine down;
-//   - the storage limit (storage_limit_mb, 0 = none, "Max Storage"): what the
-//     storage folder may hold, counting its files, its trash and the uploads
-//     still arriving.
+//   - the storage limit (storage_limit_mb, 0 = none): what the storage folder
+//     may hold, counting its files, its trash and the uploads still arriving.
 //
 // Room is the smaller of the two. A write first reserves the bytes it will
 // add (Reserve), so two uploads cannot both be promised the last free
@@ -88,7 +87,7 @@ func (s *Storage) limitBytes() int64 {
 	return mb << 20
 }
 
-// LimitBytes is the storage limit in bytes, 0 for Max Storage.
+// LimitBytes is the storage limit in bytes, 0 for no limit.
 func (s *Storage) LimitBytes() int64 { return s.limitBytes() }
 
 // ReserveBytes is the free disk space that is never used.
@@ -113,7 +112,7 @@ func (s *Storage) DescribeReserve() string {
 func (s *Storage) DescribeLimit() string {
 	mb := s.storageLimitMB.Load()
 	if mb <= 0 {
-		return "Max Storage (free disk space minus the reserve)"
+		return "none (free disk space minus the reserved disk space)"
 	}
 	return describeMB(mb)
 }

@@ -73,7 +73,7 @@ func TestNormalizeStorage(t *testing.T) {
 		}
 	}
 	if d := DefaultConfig(); d.StorageLimitMB != 0 || d.DiskReserveMB != 1024 {
-		t.Errorf("defaults: limit %d reserve %d, want Max Storage and 1 GB", d.StorageLimitMB, d.DiskReserveMB)
+		t.Errorf("defaults: limit %d reserve %d, want no limit and 1 GB", d.StorageLimitMB, d.DiskReserveMB)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestCheckStorageLimit(t *testing.T) {
 	// A nearly full disk has room for no limit at all.
 	tiny := SpaceFacts{FreeBytes: 1 * gb, UsedBytes: 0}
 	err := CheckStorageLimit(500, 1024, tiny)
-	if err == nil || !strings.Contains(err.Error(), "no storage limit fits") {
+	if err == nil || !strings.Contains(err.Error(), "no storage limit is possible") {
 		t.Errorf("tiny disk: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestCheckReserve(t *testing.T) {
 	if err := CheckReserve(11*1024, disk); err == nil || !strings.Contains(err.Error(), "more than 10 GB") {
 		t.Errorf("11 GB: %v", err)
 	}
-	if err := CheckReserve(500, SpaceFacts{FreeBytes: 300 << 20}); err == nil || !strings.Contains(err.Error(), "no reserve fits") {
+	if err := CheckReserve(500, SpaceFacts{FreeBytes: 300 << 20}); err == nil || !strings.Contains(err.Error(), "no reserved disk space is possible") {
 		t.Errorf("300 MB free: %v", err)
 	}
 }

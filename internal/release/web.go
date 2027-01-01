@@ -107,7 +107,7 @@ func FetchWeb(ctx context.Context, progress io.Writer) error {
 func putWeb(ctx context.Context, progress io.Writer) error {
 	place := WebDir(Web.Version)
 	if _, err := os.Lstat(place); err == nil && !own(Web.Version) {
-		return sentence("CloudVault did not make this folder, and needs its place; move it away, then try again: " + place)
+		return sentence("this directory was not created by CloudVault and blocks the installation; move it, then retry: " + place)
 	}
 	work, err := os.MkdirTemp(WebDir(""), ".new-*")
 	if err != nil {

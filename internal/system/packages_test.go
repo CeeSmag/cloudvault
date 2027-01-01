@@ -83,7 +83,7 @@ func TestSudoThatAsksEveryTime(t *testing.T) {
 		_, toErr := realPrivilegedTo(io.Discard, "true")
 		_, outErr := realOutput("true")
 		for _, err := range []error{realQuiet("true"), toErr, outErr} {
-			if err == nil || !strings.Contains(err.Error(), "asks for it every time") || !strings.Contains(err.Error(), "cloudvault start") || !strings.Contains(err.Error(), "cloudvault service boot on") {
+			if err == nil || !strings.Contains(err.Error(), "does not cache credentials") || !strings.Contains(err.Error(), "cloudvault start") || !strings.Contains(err.Error(), "cloudvault service boot on") {
 				t.Errorf("%s: %v", says, err)
 			}
 		}
@@ -164,19 +164,19 @@ func TestInstallToolsSaysWhyNot(t *testing.T) {
 		err           error
 		want          string
 	}{
-		"apt is locked":     {"apt-get", "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)\n", failed, "another program is installing"},
-		"old apt is locked": {"apt-get", "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n", failed, "another program is installing"},
-		"zypper is locked":  {"zypper", "System management is locked by the application with pid 4242 (zypper).\n", failed, "another program is installing"},
-		"pacman is locked":  {"pacman", "error: failed to init transaction (unable to lock database)\nerror: could not lock database: File exists\n", failed, "another program is installing"},
+		"apt is locked":     {"apt-get", "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)\n", failed, "locked by another process"},
+		"old apt is locked": {"apt-get", "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n", failed, "locked by another process"},
+		"zypper is locked":  {"zypper", "System management is locked by the application with pid 4242 (zypper).\n", failed, "locked by another process"},
+		"pacman is locked":  {"pacman", "error: failed to init transaction (unable to lock database)\nerror: could not lock database: File exists\n", failed, "locked by another process"},
 		"it took too long":  {"dnf", "timeout: sending signal TERM to command 'sh'\n", failed, "30 minutes"},
-		"an old Arch":       {"pacman", "error: failed retrieving file 'ffmpeg-1.pkg.tar.zst' from mirror : The requested URL returned error: 404\n", failed, "update this computer first"},
-		"the lock was free again, but there is no network": {"apt-get", "Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt)\nReading package lists...\nW: Failed to fetch http://deb.example.com/dists/trixie/InRelease  Temporary failure resolving 'deb.example.com'\nE: Unable to locate package ffmpeg\n", failed, "internet connection"},
-		"there was no network, and then it is locked":      {"apt-get", "W: Failed to fetch http://deb.example.com/dists/trixie/InRelease  Temporary failure resolving 'deb.example.com'\nE: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt)\n", failed, "another program is installing"},
-		"our own is still at it":                           {"apt-get", "Failed to start transient service unit: Unit cloudvault-tools.service was already loaded or has a fragment file.\n", failed, "another program is installing"},
-		"no list on Arch":                                  {"pacman", "warning: database file for 'core' does not exist (use '-Sy' to download)\nerror: target not found: ffmpeg\nerror: target not found: poppler\n", failed, "update this computer first"},
-		"something else":                                   {"dnf", "No match for argument\n", failed, "installing the video tools: exit status 100"},
+		"an old Arch":       {"pacman", "error: failed retrieving file 'ffmpeg-1.pkg.tar.zst' from mirror : The requested URL returned error: 404\n", failed, "update the system first"},
+		"the lock was free again, but there is no network": {"apt-get", "Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt)\nReading package lists...\nW: Failed to fetch http://deb.example.com/dists/trixie/InRelease  Temporary failure resolving 'deb.example.com'\nE: Unable to locate package ffmpeg\n", failed, "network connection"},
+		"there was no network, and then it is locked":      {"apt-get", "W: Failed to fetch http://deb.example.com/dists/trixie/InRelease  Temporary failure resolving 'deb.example.com'\nE: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt)\n", failed, "locked by another process"},
+		"our own is still at it":                           {"apt-get", "Failed to start transient service unit: Unit cloudvault-tools.service was already loaded or has a fragment file.\n", failed, "locked by another process"},
+		"no list on Arch":                                  {"pacman", "warning: database file for 'core' does not exist (use '-Sy' to download)\nerror: target not found: ffmpeg\nerror: target not found: poppler\n", failed, "update the system first"},
+		"something else":                                   {"dnf", "No match for argument\n", failed, "installing FFmpeg and Poppler: exit status 100"},
 		"it only says it did":                              {"dnf", "Complete!\n", nil, "ffmpeg and ffprobe and pdftoppm is still missing"},
-		"an unknown system":                                {"", "", nil, "install ffmpeg and poppler with it yourself"},
+		"an unknown system":                                {"", "", nil, "install ffmpeg and poppler manually"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -216,7 +216,7 @@ Errors occurred, no packages were upgraded.`},
 	} {
 		for _, said := range said {
 			programs(t, []string{manager}, said+"\n", errors.New("exit status 1"), false)
-			if _, err := (Service{}).InstallTools(t.Context(), readTools()); err == nil || !strings.Contains(err.Error(), "internet connection") {
+			if _, err := (Service{}).InstallTools(t.Context(), readTools()); err == nil || !strings.Contains(err.Error(), "network connection") {
 				t.Errorf("%s: %v", manager, err)
 			}
 		}
@@ -290,7 +290,7 @@ func TestInstallToolsInstallsWhatWasShown(t *testing.T) {
 	if _, err := (Service{}).InstallTools(t.Context(), shown); err == nil || len(*ran) != 1 || !strings.Contains((*ran)[0], "'dnf install -y poppler-utils'") {
 		t.Fatalf("%v, ran %q", err, *ran)
 	}
-	if msg, err := (Service{}).InstallTools(t.Context(), Tools{}); err != nil || len(*ran) != 1 || !strings.Contains(msg, "known") {
+	if msg, err := (Service{}).InstallTools(t.Context(), Tools{}); err != nil || len(*ran) != 1 || !strings.Contains(msg, "detected") {
 		t.Fatalf("nobody has looked yet: %q %v, ran %q", msg, err, *ran)
 	}
 }

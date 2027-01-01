@@ -9,8 +9,8 @@ import (
 // awakePath is CloudVault's own file among the settings of systemd (a variable for tests).
 var awakePath = "/etc/systemd/sleep.conf.d/60-cloudvault.conf"
 
-const awakeConf = `# Made by CloudVault: this computer does not go to sleep, so that the cloud can be reached.
-# Without this file it sleeps again as before.
+const awakeConf = `# Created by CloudVault: disables suspend and hibernation, so that the server stays reachable.
+# Delete this file to restore the previous sleep settings.
 [Sleep]
 AllowSuspend=no
 AllowHibernation=no
@@ -23,9 +23,9 @@ AllowSuspendThenHibernate=no
 func (Service) KeepAwake(_ context.Context, on bool) (string, error) {
 	if !on {
 		if err := runPrivilegedQuiet("rm", "-f", awakePath); err != nil {
-			return "", fmt.Errorf("could not let this computer sleep again: %w", err)
+			return "", fmt.Errorf("could not enable system sleep: %w", err)
 		}
-		return "This computer goes to sleep again as it did before.", nil
+		return "System sleep enabled. The previous sleep settings apply again.", nil
 	}
 	tmp, err := writeTempServiceUnit(awakeConf)
 	if err != nil {
@@ -33,7 +33,7 @@ func (Service) KeepAwake(_ context.Context, on bool) (string, error) {
 	}
 	defer os.Remove(tmp)
 	if err := runPrivilegedQuiet("install", "-D", "-m", "0644", tmp, awakePath); err != nil {
-		return "", fmt.Errorf("could not turn sleep off: %w", err)
+		return "", fmt.Errorf("could not disable system sleep: %w", err)
 	}
-	return "This computer no longer goes to sleep.", nil
+	return "System sleep disabled.", nil
 }

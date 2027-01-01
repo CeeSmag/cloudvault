@@ -18,7 +18,7 @@ import (
 // A setting changed on the command line is used by the running server at once
 // where that is possible, and where it is not the command says what to do.
 func TestConfigSetTellsTheRunningServer(t *testing.T) {
-	const now, restart = "The running server uses it now.", "cloudvault restart"
+	const now, restart = "Applied to the running server.", "cloudvault restart"
 	for key, tt := range map[string]struct {
 		value, says string
 		reloads     bool
@@ -62,7 +62,7 @@ func TestConfigSetTellsTheRunningServer(t *testing.T) {
 				d.ServiceOnline = func(string) (bool, string) { return false, "" }
 				d.ServiceStatus = func() system.ServiceStatus { return system.ServiceStatus{} }
 			})
-			if code != cli.ExitOK || !strings.Contains(said, "applies when the server starts") || reloaded || fc.lastUpdate != nil {
+			if code != cli.ExitOK || !strings.Contains(said, "Applied on the next start of the server") || reloaded || fc.lastUpdate != nil {
 				t.Errorf("a stopped server: code %d, %q, told %v", code, said, reloaded || fc.lastUpdate != nil)
 			}
 
@@ -90,7 +90,7 @@ func TestConfigSetTellsTheRunningServer(t *testing.T) {
 // With a settings file that cannot be used every command that goes by it says so
 // and does nothing. A server can still be stopped, and removed.
 func TestCommandsWithADamagedSettingsFile(t *testing.T) {
-	const damaged = "the settings file /srv/config.json cannot be used: line 3"
+	const damaged = "invalid configuration file /srv/config.json: line 3"
 	for command, works := range map[string]bool{
 		"status": false, "start": false, "restart": false, "reload": false, "doctor": false, "logs": false,
 		"tailscale status": false, "tailscale enable": false, "config show": false, "config get debug": false,
@@ -130,7 +130,7 @@ func TestConfigKeysThatAreOffered(t *testing.T) {
 	}
 }
 
-// The command line refuses the address that [5] At Home refuses.
+// The command line refuses the address that [5] LAN Access refuses.
 func TestConfigSetListenAddrIsChecked(t *testing.T) {
 	cfg := config.DefaultConfig()
 	saved := cfg.ListenAddr
@@ -152,7 +152,7 @@ func TestConfigSetMasterPasswordFromStandardInput(t *testing.T) {
 			t.Errorf("%q: code %d, saved %q: %s", typed, code, cfg.MasterPassword, errOut)
 		}
 	}
-	if !strings.Contains(out.String(), "after a restart: cloudvault restart") || strings.Contains(out.String()+errOut.String(), "blue") {
+	if !strings.Contains(out.String(), "Restart required: cloudvault restart") || strings.Contains(out.String()+errOut.String(), "blue") {
 		t.Errorf("it says %q %q", out, errOut)
 	}
 	if code := cli.Run(t.Context(), []string{"config", "set", "master_password", "three blue boats"}, d); code != cli.ExitUsage || !strings.Contains(errOut.String(), "master_password -") {

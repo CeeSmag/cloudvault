@@ -54,7 +54,7 @@ const (
 
 var (
 	forceLoginEnvMu sync.Mutex
-	ErrNoLoginURL   = errors.New("no login link offered by Tailscale")
+	ErrNoLoginURL   = errors.New("no login URL from Tailscale")
 )
 
 type LogFunc func(format string, args ...any)

@@ -62,12 +62,12 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 
 	c.says("update --check", "", 1, "github.com does not give it out now (404 Not Found)")
 	g.offer(second, two)
-	c.says("update --check", "", 0, "There is a new version, "+second+". To install it: cloudvault update.")
+	c.says("update --check", "", 0, "Update available: "+second+". To install it: cloudvault update.")
 	g.offer(second, two)[9] ^= 1 // the signature
-	c.says("update --yes", "", 1, "it is not signed with a key that this CloudVault knows")
+	c.says("update --yes", "", 1, "the release is not signed with a key that this CloudVault version trusts")
 	g.offer(second, two)
 	g.files["/CeeSmag/cloudvault/releases/download/v"+second+"/cloudvault-"+release.Computer] = append(bytes.Clone(two[:len(two)-1]), 'x')
-	c.says("update --yes", "", 1, "what came is not the right file")
+	c.says("update --yes", "", 1, "the downloaded file failed verification")
 	c.runs(first, "1.0.0")
 
 	// A good version, and the computer goes off in its first seconds. It can be installed again.
@@ -79,28 +79,28 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	}
 	c.boot()
 	c.runs(first, "1.0.0")
-	c.says("update", "n\n", 0, "It was installed before, and did not come to run. That can also be because the computer went off at that moment.", "It is faster.", "Nothing was changed.")
-	c.says("update", "y\n", 0, "Download version "+second+"...\nFrom github.com (", ")\nCheck that it runs on this computer...\n", "It is ready.\nRestart your cloud...\nThis takes up to a minute.\nSee whether it works...\nCloudVault "+second+" is installed. Your cloud has restarted and uses it.")
+	c.says("update", "n\n", 0, "This version was installed before and failed to start. A power loss during the update can also be the cause.", "It is faster.", "No changes made.")
+	c.says("update", "y\n", 0, "Download version "+second+"...\nFrom github.com (", ")\nVerify the new binary...\n", "Preparation complete.\nRestart the service...\nThis can take up to 60 seconds.\nRun health check...\nCloudVault "+second+" is installed. The service has restarted and is running it.")
 	c.runs(second, "2.0.0")
 	c.says("version", "", 0, "cloudvault "+second+" ")
-	c.says("update", "", 0, "There is no newer version than yours, "+second+".")
+	c.says("update", "", 0, "CloudVault is up to date: "+second+".")
 	g.offer(first, one)
-	c.says("update --yes", "", 0, "There is no newer version than yours, "+second+".")
+	c.says("update --yes", "", 0, "CloudVault is up to date: "+second+".")
 
 	g.offer(third, broken)
 	c.write("how", "hangs")
-	c.says("update --yes", "", 1, "version "+third+" did not work on this computer, so "+second+" is back and runs.", "cloudvault logs says why")
+	c.says("update --yes", "", 1, "update to "+third+" failed the health check; rolled back to "+second+".", "See the logs: cloudvault logs")
 	c.runs(second, "2.0.0")
 	c.write("how", "dies")
 	c.command = "cloudvault $* | sed '/It is ready/q'" // then the connection breaks, and nobody hears the rest
-	c.says("update --yes", "", 0, "It is ready.")
+	c.says("update --yes", "", 0, "Preparation complete.")
 	c.command = ""
 	c.runs(second, "2.0.0")
-	c.says("update", "", 0, "It was installed before, and did not come to run.")
+	c.says("update", "", 0, "This version was installed before and failed to start.")
 
 	// The cloud is off when the broken one is installed, and nobody looks after the start.
 	c.halt()
-	c.says("update --yes", "", 0, "CloudVault "+third+" is installed. It is in use when your cloud starts next.")
+	c.says("update --yes", "", 0, "CloudVault "+third+" is installed. The service uses it from the next start.")
 	c.again = 5 * time.Second
 	go func() {
 		for _, err := os.Stat(filepath.Join(c.home, "start")); err != nil && t.Context().Err() == nil; time.Sleep(50 * time.Millisecond) {
@@ -108,7 +108,7 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 		}
 		c.boot()
 	}()
-	c.says("start", "", 0, "Your cloud is on. Version "+third+" did not come to run, so the one before is back.")
+	c.says("start", "", 0, "Service started. Version "+third+" failed to start; rolled back to the previous version.")
 	c.runs(second, "2.0.0")
 }
 

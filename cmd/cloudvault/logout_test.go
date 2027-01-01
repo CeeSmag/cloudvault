@@ -98,7 +98,7 @@ func TestALogoutOutlivesARestart(t *testing.T) {
 	}
 	stop = start()
 	wants("with a damaged note", other, http.StatusOK)
-	if !warned("so these count again until they expire") {
+	if !warned("they are valid again until they expire") {
 		t.Error("the log does not say that the note is damaged")
 	}
 
@@ -108,14 +108,14 @@ func TestALogoutOutlivesARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	logout(other)
-	if !warned("after a restart it counts again") {
+	if !warned("after a restart the session is valid again") {
 		t.Error("the log does not say that it could not be noted")
 	}
 	if err := errors.Join(os.Remove(state), os.Rename(state+".away", state)); err != nil {
 		t.Fatal(err)
 	}
 
-	// Reset All Settings deletes the note.
+	// Reset Configuration deletes the note.
 	if err := system.RemoveSettingsFiles(); err != nil {
 		t.Fatal(err)
 	}

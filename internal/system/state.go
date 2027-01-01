@@ -124,7 +124,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		},
 	}
 	if err := CheckStorageFolder(cfg); err != nil {
-		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "no folder"
+		st.StorageGone, st.StorageProblem = capitalize(err.Error()), "not found"
 		st.NeedsSudo[ActStart], st.NeedsSudo[ActRestart] = false, false // refused: no password for that
 	}
 	// After a new listen address was saved nothing answers there until the
@@ -181,11 +181,11 @@ func storageProblem(dir string) string {
 	st, err := os.Stat(resolved)
 	switch {
 	case os.IsNotExist(err):
-		return "folder missing"
+		return "missing"
 	case err != nil:
-		return "cannot be read"
+		return "not readable"
 	case !st.IsDir():
-		return "not a folder"
+		return "not a directory"
 	case syscall.Access(resolved, 2) != nil: // W_OK
 		return "not writable"
 	}

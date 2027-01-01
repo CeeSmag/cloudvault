@@ -91,7 +91,7 @@ _cloudvault() {
         'logs:Show recent application logs'
         'tailscale:Inspect or manage embedded Tailscale'
         'webapp:Install or remove the web app'
-        'update:Install a new version, or look for one'
+        'update:Check for updates and install them'
         'config:Inspect or update configuration'
         'service:Manage the systemd service unit'
         'completion:Print shell completion script'
@@ -127,7 +127,7 @@ _cloudvault() {
                     _values 'webapp subcommand' install remove
                     ;;
                 update)
-                    _arguments '--check[Only look for a new version]' '--yes[Do not ask]'
+                    _arguments '--check[Only check for an update]' '--yes[Install without confirmation]'
                     ;;
                 config)
                     _values 'config subcommand' path show get set
@@ -162,7 +162,7 @@ complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a doctor -d "
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a logs -d "Show recent application logs"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a tailscale -d "Inspect or manage embedded Tailscale"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a webapp -d "Install or remove the web app"
-complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a update -d "Install a new version, or look for one"
+complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a update -d "Check for updates and install them"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a config -d "Inspect or update configuration"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a service -d "Manage the systemd service unit"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a completion -d "Print shell completion script"
@@ -172,8 +172,8 @@ complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a version -d 
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a help -d "Show usage help"
 
 complete -c cloudvault -n "__fish_seen_subcommand_from status doctor version" -l json -d "Output JSON"
-complete -c cloudvault -n "__fish_seen_subcommand_from update" -l check -d "Only look for a new version"
-complete -c cloudvault -n "__fish_seen_subcommand_from update" -l yes -d "Do not ask"
+complete -c cloudvault -n "__fish_seen_subcommand_from update" -l check -d "Only check for an update"
+complete -c cloudvault -n "__fish_seen_subcommand_from update" -l yes -d "Install without confirmation"
 complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l user -d "User scope (no sudo)"
 complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l system -d "System scope"
 complete -c cloudvault -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"

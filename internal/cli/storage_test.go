@@ -15,7 +15,7 @@ import (
 )
 
 func TestStatusAndDoctorSayThatTheDiskIsMissing(t *testing.T) {
-	const gone = "the folder with your files is not there. Connect its disk"
+	const gone = "storage directory not found. Mount its disk"
 	fc := &fakeLocalClient{doctorErr: localapi.ErrServiceDown}
 	d, out, _ := testDeps(t, config.DefaultConfig(), fc)
 	d.CheckStorage = func(config.Config) error { return errors.New(gone) }
@@ -107,7 +107,7 @@ func TestConfigSetStorageDirSaysThatItNeedsARestart(t *testing.T) {
 	if code := cli.Run(t.Context(), []string{"config", "set", "storage_dir", filepath.Join(t.TempDir(), "new-disk")}, d); code != cli.ExitOK {
 		t.Fatalf("config set = %d %s", code, errOut)
 	}
-	if !strings.Contains(out.String(), "Updated storage_dir and trash_dir. The running server uses it after a restart: cloudvault restart") {
+	if !strings.Contains(out.String(), "Updated storage_dir and trash_dir. Restart required: cloudvault restart.") {
 		t.Errorf("the server runs and uses the old folder; all that is said: %q", out)
 	}
 }
@@ -129,7 +129,7 @@ func TestConfigSetTrashDirSaysWhatStaysInTheOldOne(t *testing.T) {
 	if code := cli.Run(t.Context(), []string{"config", "set", "trash_dir", filepath.Join(t.TempDir(), "trash")}, d); code != cli.ExitOK {
 		t.Fatalf("config set = %d", code)
 	}
-	if !strings.Contains(out.String(), "1 deleted file(s) stay") || !strings.Contains(out.String(), old) {
+	if !strings.Contains(out.String(), "1 deleted file(s) remain") || !strings.Contains(out.String(), old) {
 		t.Errorf("one deleted file is left in %s; all that is said: %q", old, out)
 	}
 }

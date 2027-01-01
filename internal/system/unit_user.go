@@ -84,7 +84,7 @@ func othersService() error {
 	}
 	for line := range strings.Lines(string(unit)) {
 		if owner, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok && owner != me.Username && owner != me.Uid {
-			return fmt.Errorf("the service on this computer is that of the account %s, and stays as it is. For one of your own: cloudvault service install --user", owner)
+			return fmt.Errorf("the system service on this host belongs to user %s and is not changed. To install your own: cloudvault service install --user", owner)
 		}
 	}
 	return nil
@@ -219,7 +219,7 @@ func (Service) Reload(ctx context.Context) (string, error) {
 		if err := runUserSystemctl("reload", "cloudvault"); err != nil {
 			return "", fmt.Errorf("reloading user service: %w", err)
 		}
-		return "Configuration reloaded (user service). What waits for a restart is in the log: " + rows.Diagnostics, nil
+		return "Configuration reloaded (user service). Settings that need a restart are listed in the log: " + rows.Diagnostics, nil
 	}
 	pids := serverPIDs()
 	if len(pids) == 0 {
@@ -230,7 +230,7 @@ func (Service) Reload(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("sending SIGHUP to pid %d: %w", pid, err)
 		}
 	}
-	return "Configuration reloaded via SIGHUP. What waits for a restart is in the log: " + rows.Diagnostics, nil
+	return "Configuration reloaded via SIGHUP. Settings that need a restart are listed in the log: " + rows.Diagnostics, nil
 }
 
 // serviceCommand is a systemctl or journalctl that only reads, for the service
@@ -289,7 +289,7 @@ func SetBootEnabled(scope ServiceScope, enabled bool) (string, error) {
 	if err := line.withRights(func(run func(...string) error) error { return scope.systemctl(run, verb) }); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("The start with this computer is %sd.", verb), nil
+	return fmt.Sprintf("Start on boot is %sd.", verb), nil
 }
 
 // setUserBoot is setBoot for the service of the user's own account.
@@ -301,7 +301,7 @@ func setUserBoot(on bool) (string, error) {
 	if on {
 		_ = enableUserLinger() // best effort for boot-time user services
 	}
-	return fmt.Sprintf("The start with this computer is %sd.", verb), nil
+	return fmt.Sprintf("Start on boot is %sd.", verb), nil
 }
 
 func bootVerb(on bool) string {

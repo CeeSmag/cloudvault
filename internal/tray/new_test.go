@@ -60,15 +60,15 @@ func TestTheIconShowsANewVersion(t *testing.T) {
 	}
 	shows(trayIconOff, "stopped")
 	set(false, "2027.1.5.2")
-	shows(trayIconOffNew, "stopped. There is a new version: 2027.1.5.2")
+	shows(trayIconOffNew, "stopped. Update available: 2027.1.5.2")
 	set(true, "2027.1.5.2")
-	shows(trayIconOnNew, "running. There is a new version: 2027.1.5.2")
+	shows(trayIconOnNew, "running. Update available: 2027.1.5.2")
 	set(true, "2027.1.6.1")
-	shows(trayIconOnNew, "running. There is a new version: 2027.1.6.1")
+	shows(trayIconOnNew, "running. Update available: 2027.1.6.1")
 	set(true, "")
 	shows(trayIconOn, "running")
 	set(true, "2027.1.6.1") // the same one again
-	shows(trayIconOnNew, "running. There is a new version: 2027.1.6.1")
+	shows(trayIconOnNew, "running. Update available: 2027.1.6.1")
 	mu.Lock()
 	defer mu.Unlock()
 	if fmt.Sprint(told) != "[2027.1.5.2 2027.1.6.1]" {
@@ -165,7 +165,7 @@ func TestTheNotificationReachesTheDesktop(t *testing.T) {
 	if err := notify(t.Context(), icon, "2027.1.5.2"); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-shown; got != "CloudVault (cloudvault): CloudVault 2027.1.5.2: There is a new version. The dashboard says what is new." {
+	if got := <-shown; got != "CloudVault (cloudvault): CloudVault 2027.1.5.2: Update available. See the release notes in the dashboard." {
 		t.Error(got)
 	}
 }

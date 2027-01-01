@@ -96,7 +96,7 @@ func TestALoginThatFailedTakesItsLinkAlong(t *testing.T) {
 		stop      bool
 		wantError string
 	}{
-		"nobody approved it": {2, context.DeadlineExceeded, StateNeedsLogin, true, "approved the login within 15 minutes"},
+		"nobody approved it": {2, context.DeadlineExceeded, StateNeedsLogin, true, "not authorized within 15 minutes"},
 		"no link came":       {2, ErrNoLoginURL, StateNeedsLogin, true, ErrNoLoginURL.Error()},
 		"not saved":          {2, errors.New("the disk is full"), StateRunning, true, "the disk is full"},
 		"it worked":          {2, nil, StateRunning, false, ""},
@@ -125,7 +125,7 @@ func TestTheLinkOfALoginEndsWithItsTime(t *testing.T) {
 	if _, left := m.LoginStatus(); left != "" || m.Status().AuthURL != "" {
 		t.Errorf("it still offers %q", left)
 	}
-	if active, says := m.LoginProgress(); active || !strings.Contains(says, "nobody approved") {
+	if active, says := m.LoginProgress(); active || !strings.Contains(says, "login timed out") {
 		t.Errorf("active %v, %q", active, says)
 	}
 }

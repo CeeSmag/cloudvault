@@ -52,7 +52,7 @@ func (f *Files) UnmarshalJSON(data []byte) error {
 }
 
 // ErrNotSigned is what Open says of a list that may come from anybody.
-var ErrNotSigned = errors.New("the new version cannot be trusted: it is not signed with a key that this CloudVault knows")
+var ErrNotSigned = errors.New("release signature verification failed: the release is not signed with a key that this CloudVault version trusts")
 
 // Open reads a release.txt: on its first line signatures in base64, with spaces between them,
 // and after that the list, in which all is there that this computer needs. One of them has to be
@@ -70,17 +70,17 @@ func open(keys, text []byte) (List, error) {
 	}
 	var l List
 	if err := json.Unmarshal(list, &l); err != nil {
-		return List{}, fmt.Errorf("reading what the new version consists of: %w", err)
+		return List{}, fmt.Errorf("parsing the release manifest: %w", err)
 	}
 	if numbers(l.Version) == nil {
-		return List{}, fmt.Errorf("the new version has no right number: %q", l.Version)
+		return List{}, fmt.Errorf("invalid version number in the release manifest: %q", l.Version)
 	}
 	f, ok := l.Files[Computer]
 	if !ok {
-		return List{}, fmt.Errorf("there is no version %s for this kind of computer (%s)", l.Version, Computer)
+		return List{}, fmt.Errorf("version %s has no binary for this platform (%s)", l.Version, Computer)
 	}
 	if hash, err := hex.DecodeString(f.SHA256); err != nil || len(hash) != 32 || f.Size <= 0 || f.Size > maxProgram || f.Name != "cloudvault-"+Computer {
-		return List{}, fmt.Errorf("version %s does not say all about its file for this computer", l.Version)
+		return List{}, fmt.Errorf("the release manifest of version %s has an incomplete entry for this platform", l.Version)
 	}
 	return l, nil
 }

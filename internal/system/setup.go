@@ -95,9 +95,9 @@ func storageStep(cfg config.Config, svc ServiceState) Step {
 	switch svc.StorageProblem {
 	case "":
 		return Step{StepDone, ShortPath(cfg.StorageDir, 12)}
-	case "not set", "folder missing":
+	case "not set", "missing":
 		if !svc.Installed {
-			return Step{StepTodo, "Not chosen"} // nothing is missing on a new computer
+			return Step{StepTodo, "Not selected"} // nothing is missing on a new computer
 		}
 		return Step{StepTodo, capitalize(svc.StorageProblem)}
 	}
@@ -113,7 +113,7 @@ func serverStep(svc ServiceState) Step {
 	case svc.StorageGone != "":
 		return storageStep(config.Config{}, svc) // it cannot start: say why
 	case svc.Unit.Active:
-		return Step{StepWrong, "No answer"}
+		return Step{StepWrong, "No response"}
 	case svc.Installed:
 		return Step{StepWrong, "Off"}
 	}
@@ -130,17 +130,17 @@ func bootStep(svc ServiceState) Step {
 func networkStep(svc ServiceState, fresh bool) Step {
 	switch fw := svc.Firewall; {
 	case !svc.OnNetwork:
-		return Step{StepOptional, "This PC only"}
+		return Step{StepOptional, "Localhost only"}
 	case len(svc.LAN) == 0: // as on a rented server, whose address is not one of a home
-		return Step{StepOptional, "No home network"}
+		return Step{StepOptional, "No LAN"}
 	case fw.Blocked() && !fresh:
-		return Step{StepWrong, "Firewall closed"}
+		return Step{StepWrong, "Port blocked"}
 	case fw.Blocked(), fresh && fw.Ours() != "" && len(fw.Allowed) == 0: // on many systems only root may read that it is shut
-		return Step{StepTodo, "Not opened yet"}
+		return Step{StepTodo, "No rule"}
 	case fw.OtherNetwork:
-		return Step{StepWrong, "Other network"}
+		return Step{StepWrong, "Other subnet"}
 	case fw.Noted:
-		return Step{StepUnknown, "Opened, not checked"}
+		return Step{StepUnknown, "Rule not verified"}
 	case fw.Unknown():
 		return Step{StepUnknown, "Not checked"}
 	}
@@ -169,7 +169,7 @@ func toolsStep(t Tools, fresh bool) Step {
 	case len(t.Missing) == 0:
 		return Step{StepDone, "Installed"}
 	case t.Manager == "":
-		return Step{StepOptional, "By hand"}
+		return Step{StepOptional, "Manual"}
 	case fresh:
 		return Step{StepTodo, "Missing"}
 	}
@@ -178,9 +178,9 @@ func toolsStep(t Tools, fresh bool) Step {
 
 func awakeStep(svc ServiceState) Step {
 	if svc.Awake {
-		return Step{StepDone, "Never sleeps"}
+		return Step{StepDone, "On"}
 	}
-	return Step{StepOptional, "Sleeps"}
+	return Step{StepOptional, "Off"}
 }
 
 func remoteStep(cfg config.Config, svc ServiceState, remote RemoteStatus) Step {

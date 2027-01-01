@@ -90,12 +90,12 @@ func loginMethodText(method string, hasKey bool) string {
 	case "auth_key":
 		return "Auth key"
 	case "interactive":
-		return "QR code / web link"
+		return "QR code or URL"
 	case "web_link":
-		return "Web link (opened from the dashboard)"
+		return "URL (opened from the dashboard)"
 	}
 	if hasKey {
-		return "Not recorded (logged in before CloudVault recorded this; an auth key is saved)"
+		return "Unknown (logged in before CloudVault recorded the method; an auth key is saved)"
 	}
-	return "Not recorded (logged in before CloudVault recorded this)"
+	return "Unknown (logged in before CloudVault recorded the method)"
 }

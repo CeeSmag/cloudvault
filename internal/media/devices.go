@@ -132,9 +132,9 @@ func cpuEncoderArgs(encoder, maxRate, crf, keyEvery string, x264 ...string) []st
 
 // CPUDevice returns the universal software H.264 fallback device.
 func CPUDevice() Device {
-	detail := "The processor: cannot convert, no ffmpeg here writes H.264"
+	detail := "Software: cannot transcode, FFmpeg has no H.264 encoder"
 	if encoder, err := CPUEncoder(); err == nil {
-		detail = "The processor: works everywhere, but slower (" + encoder + ")"
+		detail = "Software encoder: always available, but slower (" + encoder + ")"
 	}
 	return Device{
 		ID:         "cpu",
@@ -257,7 +257,7 @@ func detectDevices(
 			Vendor:     "Nvidia",
 			Kind:       "dGPU",
 			Encoder:    "nvenc",
-			Detail:     "The graphics card of NVIDIA (NVENC)",
+			Detail:     "NVIDIA dedicated GPU (NVENC)",
 			IsDiscrete: true,
 		}}, dgpus...)
 	}
@@ -283,9 +283,9 @@ func probeDRMRenderNode(
 		return Device{}, false
 	}
 
-	kind, kindLong := "iGPU", "built-in graphics"
+	kind, kindLong := "iGPU", "integrated GPU"
 	if isDiscrete {
-		kind, kindLong = "dGPU", "graphics card"
+		kind, kindLong = "dGPU", "dedicated GPU"
 	}
 	id := strings.ToLower(vendor) + "-" + strings.ToLower(kind)
 	dispName := vendor + " " + kind
@@ -298,7 +298,7 @@ func probeDRMRenderNode(
 			Kind:       kind,
 			Encoder:    enc,
 			RenderNode: renderNode,
-			Detail:     fmt.Sprintf("The %s of %s (%s)", kindLong, label, strings.ToUpper(enc)),
+			Detail:     fmt.Sprintf("%s %s (%s)", label, kindLong, strings.ToUpper(enc)),
 			IsDiscrete: isDiscrete,
 		}
 	}

@@ -77,7 +77,7 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 	started := time.Now()
 	cfg := loadConfig()
 	if serviceOnline(cfg.ListenAddr) {
-		return "Your cloud is on already. To restart it: " + rows.Restart + ".", nil
+		return "Service is already running. To restart it: " + rows.Restart + ".", nil
 	}
 	if err := startProblem(cfg); err != nil {
 		return "", err
@@ -87,7 +87,7 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 		if err != nil {
 			return "", err
 		}
-		return "Your cloud is on." + said, nil
+		return "Service started." + said, nil
 	}
 	out := TaskOutput(ctx)
 	problems := repairInstallation(cfg, run, out)
@@ -97,7 +97,7 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 			return "", fmt.Errorf("could not install the service: %w", err)
 		}
 		if err != nil {
-			hint = " To have it start with the PC: " + rows.Boot + "."
+			hint = " To enable start on boot: " + rows.Boot + "."
 		}
 	}
 	said, err := startVerified(cfg, scope, run)
@@ -106,7 +106,7 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 		return "", err
 	}
 	debugf("Service started in %s (repair_problems=%d)", time.Since(started).Round(time.Millisecond), len(problems))
-	msg := "Your cloud is on: " + config.LocalWebURL(cfg.ListenAddr) + "." + said + hint
+	msg := "Service started: " + config.LocalWebURL(cfg.ListenAddr) + "." + said + hint
 	if len(problems) > 0 {
 		msg += " Note: " + problems[0].Error()
 	}
@@ -121,9 +121,9 @@ func stopService(scope ServiceScope, run func(...string) error) (string, error) 
 	case err != nil:
 		return "", err
 	case !stopped:
-		return "", errors.New("your cloud still runs: a second copy of it is on. Try again, or restart the computer")
+		return "", errors.New("service still running: a second process is active. Retry, or reboot the host")
 	}
-	return "Your cloud is off. Whether it starts with the PC stays as it was.", nil
+	return "Service stopped. Start on boot is unchanged.", nil
 }
 
 // stopForExit stops the service and the tray for Ctrl+Q (stop and exit), and
@@ -139,9 +139,9 @@ func stopForExit(context.Context) (string, error) {
 	case err != nil:
 		return "", err
 	case !stopped:
-		return "", errors.New("your cloud may still be on. Try again, or restart the computer")
+		return "", errors.New("service may still be running. Retry, or reboot the host")
 	}
-	return "Your cloud is off. Opening CloudVault here starts it again.", nil
+	return "Service stopped. It starts again the next time you open CloudVault.", nil
 }
 
 // restartService restarts the service with the saved settings.
@@ -152,7 +152,7 @@ func restartService(ctx context.Context, scope ServiceScope, run func(...string)
 		return "", err
 	}
 	debugf("Service restarted in %s", time.Since(started).Round(time.Millisecond))
-	return "Your cloud has restarted.", nil
+	return "Service restarted.", nil
 }
 
 // SetBoot turns the start at boot on or off. The command line has SetBootEnabled, which can
@@ -170,17 +170,17 @@ func (s Service) SetBoot(ctx context.Context, on bool) (string, error) {
 func (Service) OpenWeb(context.Context) (string, error) {
 	cfg := loadConfig()
 	if !cfg.WebappEnabled {
-		return "", errors.New("browsers are switched off. Switch them on first: " + rows.Webapp)
+		return "", errors.New("the web app is disabled. Enable it first: " + rows.Webapp)
 	}
 	if !serviceOnline(cfg.ListenAddr) {
-		return "", errors.New("your cloud is off. Start it first: " + rows.Start)
+		return "", errors.New("the service is stopped. Start it first: " + rows.Start)
 	}
 	if release.InstalledWeb() == "" {
 		return "", errors.New("the web app is not installed. Install it first: " + rows.Webapp)
 	}
 	u := config.LocalWebURL(cfg.ListenAddr)
 	if err := openURL(u); err != nil {
-		return "", fmt.Errorf("no browser opened (%w). Open this address yourself: %s", err, u)
+		return "", fmt.Errorf("could not open a browser (%w). Open this URL manually: %s", err, u)
 	}
 	return "Opened " + u + " in the browser.", nil
 }
@@ -192,7 +192,7 @@ func allowPort(context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("The firewall is open for your home network: port %s, %s.", port, strings.Join(subnets, ", ")), nil
+	return fmt.Sprintf("Firewall rule added: port %s, %s.", port, strings.Join(subnets, ", ")), nil
 }
 
 // blockPort removes the ufw rules that allow the listen port.
@@ -203,9 +203,9 @@ func blockPort(context.Context) (string, error) {
 		return "", err
 	}
 	if ReadFirewall(port).Firewalld() {
-		return fmt.Sprintf("Port %s is no longer opened by CloudVault. Your zone of firewalld may open it by itself, as that of Fedora Workstation does.", port), nil
+		return fmt.Sprintf("Firewall rules of CloudVault for port %s removed. The firewalld zone itself may still allow the port, as the default zone of Fedora Workstation does.", port), nil
 	}
-	return fmt.Sprintf("The firewall is closed: port %s, %d rule(s) removed.", port, len(removed)), nil
+	return fmt.Sprintf("Firewall: %d rule(s) removed for port %s.", len(removed), port), nil
 }
 
 // SetListen saves the listen address (host:port), when the server could use it.
@@ -218,9 +218,9 @@ func (Service) SetListen(_ context.Context, value string) (string, error) {
 	if err := config.Update(func(c *config.Config) { c.ListenAddr = value }); err != nil {
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
-	msg := "Saved. It is in use after a restart: " + rows.Restart + "."
+	msg := "Saved. Restart required: " + rows.Restart + "."
 	if op, np := ListenPort(old), ListenPort(value); op != np && op != "" {
-		msg += fmt.Sprintf(" The port is now %s and not %s, so open the firewall for it: %s.", np, op, rows.Firewall)
+		msg += fmt.Sprintf(" The port changed from %s to %s. Add a firewall rule for the new port: %s.", op, np, rows.Firewall)
 	}
 	return msg, nil
 }

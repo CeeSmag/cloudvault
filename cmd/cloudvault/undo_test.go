@@ -41,7 +41,7 @@ func TestTheVersionOfBeforeStartsItself(t *testing.T) {
 	server := exec.CommandContext(t.Context(), installed, "-test.run=^"+t.Name()+"$")
 	server.Env = append(os.Environ(), "UNDO="+home, "TMPDIR="+home)
 	out, err := server.CombinedOutput()
-	if err != nil || !strings.HasSuffix(string(out), fmt.Sprintf("is back, and starts now.\n%d is the one before: --server --addr 127.0.0.1:1\n", server.Process.Pid)) {
+	if err != nil || !strings.HasSuffix(string(out), fmt.Sprintf("Rolled back to the previous version, which starts now.\n%d is the one before: --server --addr 127.0.0.1:1\n", server.Process.Pid)) {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if found := release.ReadFound(); found.Failed != config.Version {
@@ -55,7 +55,7 @@ func TestTheDashboardAfterAnUpdate(t *testing.T) {
 	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, config.Version), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Version " + config.Version + " is installed. Your cloud uses it when it starts next.", ""} {
+	for _, want := range []string{"Version " + config.Version + " is installed. The service uses it from the next start.", ""} {
 		if got := newDashboardDeps(false).Installed; got != want {
 			t.Errorf("it says %q, want %q", got, want)
 		}

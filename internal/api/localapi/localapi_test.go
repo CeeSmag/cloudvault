@@ -186,7 +186,7 @@ func TestCallErrors(t *testing.T) {
 	}{
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"error":"x"}`, wantIs: localapi.ErrStalePassword},
 		{name: "server message", status: http.StatusBadRequest, body: `{"error":"storage limit too small"}`, wantErr: "storage limit too small"},
-		{name: "no message", status: http.StatusInternalServerError, body: `oops`, wantErr: "the service answered 500 Internal Server Error"},
+		{name: "no message", status: http.StatusInternalServerError, body: `oops`, wantErr: "the service returned HTTP 500 Internal Server Error"},
 	}
 	c := localapi.NewClient()
 	t.Cleanup(c.CloseIdleConnections)
@@ -237,9 +237,9 @@ func TestApplied(t *testing.T) {
 		err  error
 		want string
 	}{
-		{nil, "It is in use now."},
-		{localapi.ErrServiceDown, "It is in use from the next start."},
-		{errors.New("boom"), "It is saved but not in use yet: boom"},
+		{nil, "Applied."},
+		{localapi.ErrServiceDown, "Applied on the next start."},
+		{errors.New("boom"), "Saved but not applied: boom"},
 	}
 	for _, tt := range tests {
 		if got := localapi.FormatApplyStatus(tt.err); got != tt.want {

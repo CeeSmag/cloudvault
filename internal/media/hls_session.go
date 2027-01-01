@@ -245,7 +245,7 @@ func (s *hlsSession) watchRoom(ctx context.Context, done chan struct{}) {
 			if s.doneCh == done {
 				s.noRoom = true
 				s.stopLocked()
-				s.mgr.emitWarn("Stopped preparing %s: the disk is down to its reserve", s.relPath)
+				s.mgr.emitWarn("Stopped transcoding %s: only the reserved disk space is left", s.relPath)
 			}
 			s.mu.Unlock()
 			return

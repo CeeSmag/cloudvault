@@ -440,7 +440,7 @@ func (s *Server) handleSystemReset(w http.ResponseWriter, r *http.Request) {
 	s.locked.Store(true)
 	if err := s.authMgr.RotateSecret(); err != nil {
 		// access is locked anyway; the old key is removed with the settings
-		diag.LogError("SYSTEM", err, "Could not rotate the session key after Reset All")
+		diag.LogError("SYSTEM", err, "Could not rotate the session key after Reset Configuration")
 	}
 	diag.LogWarn("SYSTEM", "All settings were reset from the dashboard; access is locked until CloudVault is set up again and restarted")
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})

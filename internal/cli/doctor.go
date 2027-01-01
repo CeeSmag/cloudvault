@@ -53,7 +53,7 @@ func cmdDoctor(ctx context.Context, args []string, d Deps) int {
 	web := system.WebStep(cfg.WebappEnabled, release.InstalledWeb())
 	check := diag.DoctorCheckItem{Name: "Web App", Status: "PASS", Details: web.Detail}
 	if web.IsTodo() || web.IsWrong() {
-		check.Status, check.Error = "WARN", "cloudvault webapp install helps"
+		check.Status, check.Error = "WARN", "To fix it: cloudvault webapp install"
 		if report.OverallStatus == "HEALTHY" {
 			report.OverallStatus = "DEGRADED"
 		}

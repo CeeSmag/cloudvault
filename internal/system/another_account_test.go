@@ -60,7 +60,7 @@ func TestTheCloudOfAnotherAccountIsNotOurs(t *testing.T) {
 		"start":   func() error { _, err := (Service{}).Start(t.Context()); return err },
 		"address": func() error { return CheckListenAddr(cfg.ListenAddr) },
 	} {
-		if err := act(); err == nil || !strings.Contains(err.Error(), "CloudVault of another account on this computer has port "+ListenPort(cfg.ListenAddr)) || !strings.Contains(err.Error(), rows.Listen) {
+		if err := act(); err == nil || !strings.Contains(err.Error(), "port "+ListenPort(cfg.ListenAddr)+" is already in use by the CloudVault of another user") || !strings.Contains(err.Error(), rows.Listen) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -99,14 +99,14 @@ func TestTheServiceOfAnotherAccountStaysAsItIs(t *testing.T) {
 		"service boot": func() error { _, err := SetBootEnabled(ScopeSystem, false); return err },
 		"install":      func() error { return InstallService(cfg, io.Discard) }, "uninstall": func() error { return UninstallSystemService(io.Discard) },
 	} {
-		if err := act(); err == nil || !strings.Contains(err.Error(), "account anna") || !strings.Contains(err.Error(), "cloudvault service install --user") {
+		if err := act(); err == nil || !strings.Contains(err.Error(), "user anna") || !strings.Contains(err.Error(), "cloudvault service install --user") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	ran := commands(t)
 	Uninstall(cfg, "", nil, io.Discard)
 	for _, c := range append(ran.take(), sys.cmds...) {
-		if strings.Contains(c, "systemctl") || strings.Contains(c, serviceUnitPath) || strings.HasPrefix(c, "rm ") { // their command, menu entry and "Stay Awake" too
+		if strings.Contains(c, "systemctl") || strings.Contains(c, serviceUnitPath) || strings.HasPrefix(c, "rm ") { // their command, menu entry and "Disable Sleep" too
 			t.Errorf("ran %q", c)
 		}
 	}

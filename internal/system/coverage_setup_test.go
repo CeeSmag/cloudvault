@@ -145,22 +145,22 @@ func TestStepsOfANewAndAnOldInstallation(t *testing.T) {
 		state  StepState
 		detail string
 	}{
-		"the firewall, at first":     {read(cfg, shut, true).Network, StepTodo, "Not opened yet"},
-		"the firewall, later":        {read(cfg, shut, false).Network, StepWrong, "Firewall closed"},
+		"the firewall, at first":     {read(cfg, shut, true).Network, StepTodo, "No rule"},
+		"the firewall, later":        {read(cfg, shut, false).Network, StepWrong, "Port blocked"},
 		"nftables on a new computer": {read(cfg, change(func(s *ServiceState) { s.Firewall = FirewallState{Other: "nftables"} }), true).Network, StepUnknown, "Not checked"},
-		"a rented server":            {read(cfg, change(func(s *ServiceState) { s.LAN = nil }), true).Network, StepOptional, "No home network"},
+		"a rented server":            {read(cfg, change(func(s *ServiceState) { s.LAN = nil }), true).Network, StepOptional, "No LAN"},
 		"the tools, at first":        {read(cfg, shut, true).Tools, StepTodo, "Missing"},
 		"the tools, later":           {read(cfg, shut, false).Tools, StepOptional, "Missing"},
-		"tools nobody can install":   {read(cfg, change(func(s *ServiceState) { s.Tools.Manager = "" }), true).Tools, StepOptional, "By hand"},
+		"tools nobody can install":   {read(cfg, change(func(s *ServiceState) { s.Tools.Manager = "" }), true).Tools, StepOptional, "Manual"},
 		"never installed":            {read(cfg, change(func(s *ServiceState) { s.Installed = false }), true).Server, StepTodo, "Not installed"},
 		"stopped":                    {read(cfg, shut, false).Server, StepWrong, "Off"},
-		"no folder yet":              {read(cfg, change(func(s *ServiceState) { s.Installed, s.StorageProblem = false, "folder missing" }), true).Storage, StepTodo, "Not chosen"},
-		"the folder has gone":        {read(cfg, change(func(s *ServiceState) { s.StorageProblem = "folder missing" }), false).Storage, StepTodo, "Folder missing"},
+		"no folder yet":              {read(cfg, change(func(s *ServiceState) { s.Installed, s.StorageProblem = false, "missing" }), true).Storage, StepTodo, "Not selected"},
+		"the folder has gone":        {read(cfg, change(func(s *ServiceState) { s.StorageProblem = "missing" }), false).Storage, StepTodo, "Missing"},
 		"settings that wait":         {read(cfg, change(func(s *ServiceState) { s.Online, s.Unit.Active, s.Pending.Password = true, true, true }), false).Server, StepWrong, "Restart"},
 		"never logged in":            {read(cfg, shut, true).Remote, StepTodo, "Log in"},
 		"logged out":                 {read(was, shut, false).Remote, StepWrong, "Log in again"},
-		"it sleeps":                  {read(cfg, shut, true).Awake, StepOptional, "Sleeps"},
-		"it never sleeps":            {read(cfg, change(func(s *ServiceState) { s.Awake = true }), false).Awake, StepDone, "Never sleeps"},
+		"it sleeps":                  {read(cfg, shut, true).Awake, StepOptional, "Off"},
+		"it never sleeps":            {read(cfg, change(func(s *ServiceState) { s.Awake = true }), false).Awake, StepDone, "On"},
 	} {
 		if tc.got != (Step{tc.state, tc.detail}) {
 			t.Errorf("%s: %+v, want %v %q", name, tc.got, tc.state, tc.detail)

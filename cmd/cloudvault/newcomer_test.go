@@ -142,7 +142,7 @@ func TestTheWholeWayOfANewcomer(t *testing.T) {
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
 		d.Tick()
 	}
-	d.RequireContains("Before You Start", "1. Master Password", "2. Files Folder", "adds the", "manual", "service that runs", "It uses port", "5. Web App", "Downloads it from github.com", "ffmpeg and poppler-utils with apt-get")
+	d.RequireContains("Before You Start", "1. Master Password", "2. Storage Path", "Installs the binary", "man page", "systemd service", "listens on port", "5. Web App", "Downloads it from github.com", "ffmpeg and poppler-utils with apt-get")
 	if files := made(t, home); len(files) > 0 {
 		t.Fatalf("nobody has pressed Enter, and there is %q", files)
 	}
@@ -155,7 +155,7 @@ func TestTheWholeWayOfANewcomer(t *testing.T) {
 	}
 	d.Tick()
 	d.Advance(3 * time.Second)
-	d.RequireContains("Where Shall the Files Go?", "\u276f [1] Your home folder")
+	d.RequireContains("Select the Storage Directory", "\u276f [1] Home directory")
 	d.Press("enter")
 	d.Tick()
 	if got := d.Execs(); len(got) != 1 {

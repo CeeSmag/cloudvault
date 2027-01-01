@@ -29,7 +29,7 @@ type Storage struct {
 	rootDir        string
 	realRoot       string
 	trashDir       string
-	storageLimitMB atomic.Int64 // 0 = Max Storage (see quota.go)
+	storageLimitMB atomic.Int64 // 0 = no limit (see quota.go)
 	diskReserveMB  atomic.Int64
 	trashDays      atomic.Int64 // see SetTrashDays
 	junkFilter     junk.Filter

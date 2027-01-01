@@ -111,7 +111,7 @@ func TestServerThatRunsOnItsOldAddressIsOnline(t *testing.T) {
 	}
 }
 
-// Keep Deleted Files is saved, and the running server is told; the message says
+// Trash Retention is saved, and the running server is told; the message says
 // which of the two happened and what is left to do.
 func TestSetTrashDays(t *testing.T) {
 	var told []int
@@ -130,11 +130,11 @@ func TestSetTrashDays(t *testing.T) {
 		says    string
 		wantErr bool
 	}{
-		"told":                    {answers(http.StatusOK, `{"trash_ttl_days":365}`), "set to 365 days. It is in use now.", false},
-		"stopped":                 {nil, "It is in use from the next start.", false},
+		"told":                    {answers(http.StatusOK, `{"trash_ttl_days":365}`), "set to 365 days. Applied.", false},
+		"stopped":                 {nil, "Applied on the next start.", false},
 		"an older server":         {answers(http.StatusOK, `{"webapp_enabled":true}`), rows.Restart, false},
 		"it has the old password": {answers(http.StatusUnauthorized, `{}`), rows.Restart, false},
-		"it fails":                {answers(http.StatusInternalServerError, `{"error":"disk full"}`), "saved, but not in use yet: Enter tries again, or " + rows.Restart + ". Reason: disk full", true},
+		"it fails":                {answers(http.StatusInternalServerError, `{"error":"disk full"}`), "saved, but not applied: press Enter to retry, or restart the service: " + rows.Restart + ". Reason: disk full", true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -190,11 +190,11 @@ func TestSetWebappTellsTheRunningServer(t *testing.T) {
 		says    string
 		wantErr bool
 	}{
-		"it runs on its old address": {true, http.StatusOK, "Off: browsers find nothing", false},
-		"it is stopped":              {false, 0, "Off: browsers find nothing", false},
-		"it runs and cannot be told": {true, 0, "It is in use after a restart: " + rows.Restart, false},
-		"it has the old password":    {true, http.StatusUnauthorized, "It is in use after a restart: " + rows.Restart, false},
-		"it fails":                   {true, http.StatusInternalServerError, "saved, but not in use yet", true},
+		"it runs on its old address": {true, http.StatusOK, "Web app disabled", false},
+		"it is stopped":              {false, 0, "Web app disabled", false},
+		"it runs and cannot be told": {true, 0, "Restart required: " + rows.Restart, false},
+		"it has the old password":    {true, http.StatusUnauthorized, "Restart required: " + rows.Restart, false},
+		"it fails":                   {true, http.StatusInternalServerError, "saved, but not applied", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			saved := savedConfig(t)

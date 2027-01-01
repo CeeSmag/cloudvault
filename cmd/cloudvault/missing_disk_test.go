@@ -129,7 +129,7 @@ func TestMissingDisk_ServerDoesNotStart(t *testing.T) {
 				t.Fatalf("exit code %d, want 1", code)
 			}
 			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-			for _, want := range []string{"files is not there", "Connect its disk", "choose a folder (Files Folder in the dashboard)", "not lost", cfg.StorageDir} {
+			for _, want := range []string{"storage directory not found", "Mount its disk", "select a directory (Storage Path in the dashboard)", "not lost", cfg.StorageDir} {
 				if !strings.Contains(lines[len(lines)-1], want) {
 					t.Errorf("the last line of the log does not say %q:\n%s", want, out.String())
 				}
@@ -196,7 +196,7 @@ func TestMissingDisk_WhatIsNotRefused(t *testing.T) {
 		}
 		mustServe(t, cfg)
 	})
-	t.Run("after Reset All Settings", func(t *testing.T) {
+	t.Run("after Reset Configuration", func(t *testing.T) {
 		cfg, disk := diskCloud(t)
 		mustServe(t, cfg)
 		if err := errors.Join(system.RemoveSettingsFiles(), os.RemoveAll(disk)); err != nil {
@@ -227,7 +227,7 @@ func TestMissingDisk_OldInstallationLearnsItsFolder(t *testing.T) {
 func TestMissingDisk_FirstStartAfterTheUpdate(t *testing.T) {
 	cfg, disk := diskCloud(t)
 	rename(t, disk, disk+".unplugged")
-	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "If it is on a disk, connect that") {
+	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "If it is on another disk, mount that disk") {
 		t.Fatalf("the chosen folder is gone, but: %v", err)
 	}
 	if _, err := os.Stat(disk); !os.IsNotExist(err) {
@@ -397,7 +397,7 @@ func TestNewFolder_InTheConfigFileIsNotSaidToHoldFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := serveOnce(t, cfg)
-	if err == nil || strings.Contains(err.Error(), "not lost") || !strings.Contains(err.Error(), "If it is new, make it") {
+	if err == nil || strings.Contains(err.Error(), "not lost") || !strings.Contains(err.Error(), "If it is new, create it") {
 		t.Errorf("a new machine, no file was ever stored, and it says: %v", err)
 	}
 	if err := os.MkdirAll(cfg.StorageDir, 0o755); err != nil { // as it says
@@ -436,7 +436,7 @@ func TestMissingDisk_ChoosingTheFolderInItsPlace(t *testing.T) {
 			if err == nil {
 				t.Fatal("another cloud is in the place of the one that was served")
 			}
-			if !strings.Contains(err.Error(), "another cloud is in the place of yours") || !strings.Contains(err.Error(), "choose its folder ({row:folder})") {
+			if !strings.Contains(err.Error(), "the storage directory belongs to another CloudVault") || !strings.Contains(err.Error(), "select its directory ({row:folder})") {
 				t.Errorf("both hold files, and it says: %v", err)
 			}
 			if err := choose(t, cfg.StorageDir); err != nil {
@@ -499,7 +499,7 @@ func TestMissingDisk_OfTheTrash(t *testing.T) {
 	addFile(t, filepath.Join(cfg.TrashDir, "1"))
 	addFile(t, filepath.Join(cfg.TrashDir, "1.meta.json"))
 	rename(t, disk+"-trash", disk+"-trash.unplugged")
-	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "the trash folder is not there. If it is on a disk, connect that") || !strings.Contains(err.Error(), cfg.TrashDir) {
+	if err := serveOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "trash directory not found. If it is on another disk, mount that disk") || !strings.Contains(err.Error(), cfg.TrashDir) {
 		t.Errorf("the deleted files are on a disk that is away: %v, served %v", err, names(t, cfg.TrashDir))
 	}
 	rename(t, disk+"-trash.unplugged", disk+"-trash")
@@ -525,7 +525,7 @@ func TestNewFolder_WithDirTakesItsTrashAlong(t *testing.T) {
 	}
 	other := filepath.Join(disk+"2", "vault")
 	given, said := flags(cliOptions{rootDir: other})
-	if given.TrashDir != filepath.Join(other, ".trash") || !strings.Contains(said, "1 deleted file(s) stay") || !strings.Contains(said, cfg.TrashDir) || !strings.Contains(said, "--trash-dir") {
+	if given.TrashDir != filepath.Join(other, ".trash") || !strings.Contains(said, "1 deleted file(s) remain") || !strings.Contains(said, cfg.TrashDir) || !strings.Contains(said, "--trash-dir") {
 		t.Fatalf("trash %q, said %q", given.TrashDir, said)
 	}
 	// A trash folder of the user's own choice stays with the saved folder.

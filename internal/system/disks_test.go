@@ -68,7 +68,7 @@ func TestStoragePlaces(t *testing.T) {
 		{Name: "Disk locked", Path: filepath.Join(locked, "CloudVault"), FreeBytes: 500 << 30, AsksRoot: true},
 		{Name: "Disk roots", Path: filepath.Join(mine, "CloudVault"), FreeBytes: 200 << 30},
 		{Name: "Disk small", Path: filepath.Join(small, "CloudVault"), FreeBytes: 100 << 30},
-		{Name: "Your home folder", Path: filepath.Join(home, "VaultStorage"), FreeBytes: 950 << 30},
+		{Name: "Home directory", Path: filepath.Join(home, "VaultStorage"), FreeBytes: 950 << 30},
 	}
 	if got := (Settings{}).StoragePlaces(); !slices.Equal(got, want) {
 		t.Fatalf("got\n%v\nwant\n%v", got, want)
@@ -79,7 +79,7 @@ func TestStoragePlaces(t *testing.T) {
 		}
 	}
 	mountsPath = filepath.Join(home, "missing")
-	if got := StoragePlaces(); len(got) != 1 || got[0].Name != "Your home folder" {
+	if got := StoragePlaces(); len(got) != 1 || got[0].Name != "Home directory" {
 		t.Fatalf("without a list of mounts: %v", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestMakeStorageFolderOnADiskOfRoot(t *testing.T) {
 		t.Fatalf("as root %v, want %v", ran, want)
 	}
 	// A disk that keeps no owners: nothing is saved.
-	if _, err := (Settings{}).MakeStorageFolder(t.Context(), folder); err == nil || !strings.Contains(err.Error(), "mounted for your account") {
+	if _, err := (Settings{}).MakeStorageFolder(t.Context(), folder); err == nil || !strings.Contains(err.Error(), "mounted with write permission for your user") {
 		t.Fatalf("root could not make it: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestKeepAwake(t *testing.T) {
 		return errors.Join(err, os.MkdirAll(filepath.Dir(args[5]), 0o755), os.WriteFile(args[5], data, 0o600))
 	}
 	for range 2 { // on again is on, and not off
-		if msg, err := (Service{}).KeepAwake(t.Context(), true); err != nil || !strings.Contains(msg, "no longer goes to sleep") {
+		if msg, err := (Service{}).KeepAwake(t.Context(), true); err != nil || !strings.Contains(msg, "System sleep disabled") {
 			t.Fatalf("on: %q %v", msg, err)
 		}
 	}
@@ -145,7 +145,7 @@ func TestKeepAwake(t *testing.T) {
 	if st := ReadServiceState(t.Context(), savedConfig(t)); !st.Awake {
 		t.Error("nobody sees that it is on")
 	}
-	if msg, err := (Service{}).KeepAwake(t.Context(), false); err != nil || !strings.Contains(msg, "sleep again") || fileExists(awakePath) {
+	if msg, err := (Service{}).KeepAwake(t.Context(), false); err != nil || !strings.Contains(msg, "System sleep enabled") || fileExists(awakePath) {
 		t.Fatalf("off: %q %v", msg, err)
 	}
 	if !slices.Equal(ran, []string{"install", "install", "rm"}) {
