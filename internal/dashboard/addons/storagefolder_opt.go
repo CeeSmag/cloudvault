@@ -16,13 +16,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [2] Files Folder: the disks of this computer with their free room, or any folder.
+// [2] Storage Path: the disks of this host with their free space, or any directory.
 var storagefolderOpt = dashboard.Option{
-	ID: "folder", Label: "Files Folder",
-	Help:   "Where on this computer, or on which drive, your cloud keeps your photos and everything else you upload (storage). There is no second copy: for a backup, copy this folder.",
+	ID: "folder", Label: "Storage Path",
+	Help:   "Directory or mount point where uploaded files are stored. CloudVault makes no backup: back up this directory yourself.",
 	Status: func(s dashboard.State) dashygotui.Status { return s.Step(s.Snap.Setup.Storage) },
 	Modal: func(c *dashboard.Ctx) dashboard.Modal {
-		s, help := c.State(), "CloudVault makes the folder if it is not there. Files that are elsewhere now are not moved."
+		s, help := c.State(), "The directory is created if it does not exist. Existing files are not moved."
 		if gone := s.Snap.Service.StorageGone; gone != "" {
 			help = strings.ReplaceAll(gone, " ({row:folder})", " below")
 		}
@@ -37,8 +37,8 @@ var storagefolderOpt = dashboard.Option{
 			now = len(places)
 		}
 		return &modal.Choice[dashboard.State]{
-			Title: "Where Shall the Files Go?", Help: help, Cursor: now,
-			Items: append(items, modal.Item{Label: "Another folder...", Detail: "Look through the folders of this computer"}),
+			Title: "Select the Storage Directory", Help: help, Cursor: now,
+			Items: append(items, modal.Item{Label: "Browse...", Detail: "Select a directory on this host"}),
 			Ask: func(c *dashboard.Ctx, i int) dashboard.Modal {
 				if i == len(places) || first && !places[i].AsksRoot {
 					return nil
@@ -56,10 +56,10 @@ var storagefolderOpt = dashboard.Option{
 	},
 }
 
-// storagefolderView is Another Folder. It always asks before saving, because one key
+// storagefolderView is Browse. It always asks before saving, because one key
 // selects a folder.
 var storagefolderView = stdaddons.DirBrowser[dashboard.State]{
-	ID: "folder.browse", Title: "Files Folder",
+	ID: "folder.browse", Title: "Storage Path",
 	Start: func(c *dashboard.Ctx) string {
 		set := c.State().Snap.Settings
 		if fi, err := os.Stat(set.StorageDir); err == nil && fi.IsDir() {
@@ -78,15 +78,15 @@ var storagefolderView = stdaddons.DirBrowser[dashboard.State]{
 func storagefolderQuestion(c *dashboard.Ctx, p dashboard.Place) dashboard.Modal {
 	lines, s := []string{p.Path}, c.State().Snap
 	if p.AsksRoot {
-		lines = append(lines, "", "You may not write on this disk. CloudVault makes this one folder on it, for you, and needs the password of this computer for that.")
+		lines = append(lines, "", "No write permission on this disk. CloudVault creates the directory with sudo and sets you as the owner.")
 	}
 	if s.Service.Installed {
-		lines = append(lines, "", "Your files go here once your cloud has restarted.")
+		lines = append(lines, "", "It becomes the storage directory after the service restarts.")
 	}
 	if old := s.Service.StorageDir; !s.Setup.Storage.IsTodo() && old != "" && old != p.Path { // absolute, as the path is
-		lines = append(lines, "", "Files in the current folder are not moved:", old)
+		lines = append(lines, "", "Files in the current directory are not moved:", old)
 	}
-	return &modal.Confirm[dashboard.State]{Title: "Use This Folder?", Lines: lines, Accept: "Use it"}
+	return &modal.Confirm[dashboard.State]{Title: "Use This Directory?", Lines: lines, Accept: "Use it"}
 }
 
 func storagefolderSave(c *dashboard.Ctx, p dashboard.Place) tea.Cmd {
@@ -95,7 +95,7 @@ func storagefolderSave(c *dashboard.Ctx, p dashboard.Place) tea.Cmd {
 	if p.AsksRoot {
 		save = s.Privileged("folder", func(ctx context.Context) (string, error) { return s.Settings.MakeStorageFolder(ctx, p.Path) })
 	}
-	return c.RunTask("set_storage_folder", "Saving the folder...", save, func(c *dashboard.Ctx, res dashygotui.TaskResult) tea.Cmd {
+	return c.RunTask("set_storage_folder", "Saving the storage path...", save, func(c *dashboard.Ctx, res dashygotui.TaskResult) tea.Cmd {
 		if res.Err != nil {
 			return nil
 		}

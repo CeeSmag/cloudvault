@@ -10,10 +10,10 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// The status in the window At Home: what the firewall allows, and the
-// addresses other devices use.
+// The status in the window LAN Access: what the firewall allows, and the
+// URLs that LAN clients use.
 var networkStatusSubwidget = dashboard.Widget{
-	Title: "Status", Subtitle: "phones and computers in your home network", MinHeight: 6,
+	Title: "Status", Subtitle: "firewall rules and LAN URLs", MinHeight: 6,
 	Fields: func(c *dashboard.Ctx) (fields []panel.Field) {
 		if !c.Ready() {
 			return nil
@@ -33,34 +33,34 @@ var networkStatusSubwidget = dashboard.Widget{
 		}
 		switch {
 		case fw.OtherNetwork:
-			add("Firewall", th.Amber.Render("port "+port+" open for "+strings.Join(from, ", ")+", not for the network of today"))
+			add("Firewall", th.Amber.Render("port "+port+" allowed from "+strings.Join(from, ", ")+", not the current subnet"))
 		case fw.Noted:
-			add("Firewall", "port "+port+" opened in "+fw.Ours()+" for "+strings.Join(from, ", ")+", not checked")
+			add("Firewall", "port "+port+" allowed in "+fw.Ours()+" from "+strings.Join(from, ", ")+", not verified")
 		case fw.Unknown():
-			add("Firewall", strings.TrimSpace("not checked: only the administrator can read the rules of the firewall "+fw.Other))
+			add("Firewall", strings.TrimSpace(fw.Other+" rules not checked: root privileges required"))
 		case !fw.Installed:
-			add("Firewall", "none found that CloudVault can open or close")
+			add("Firewall", "no supported firewall found (ufw, firewalld)")
 		case !fw.Enabled:
-			add("Firewall", th.Amber.Render("switched off, so it keeps nobody out"))
+			add("Firewall", th.Amber.Render("ufw is disabled: no port is blocked"))
 		case fw.Blocked():
-			add("Firewall", th.Red.Render("closed: phones and computers at home cannot connect"))
+			add("Firewall", th.Red.Render("port "+port+" blocked: LAN clients cannot connect"))
 		default:
-			add("Firewall", th.Green.Render("port "+port+" open for "+strings.Join(from, ", ")))
+			add("Firewall", th.Green.Render("port "+port+" allowed from "+strings.Join(from, ", ")))
 		}
 		if slices.Contains(from, "anywhere") {
-			add("Firewall", th.Amber.Render(`! "anywhere" is every network this computer joins, public WiFi too`))
+			add("Firewall", th.Amber.Render(`! "anywhere" allows every network, including public Wi-Fi`))
 		}
 		if fw.ReadErr != nil {
-			add("Firewall", th.Amber.Render("not all of its rules can be read: "+text.OneLine(fw.ReadErr.Error())))
+			add("Firewall", th.Amber.Render("some rules could not be read: "+text.OneLine(fw.ReadErr.Error())))
 		}
 		for _, url := range svc.LAN {
-			add("Address", th.Cyan.Render(url))
+			add("LAN URL", th.Cyan.Render(url))
 		}
 		switch {
 		case !svc.OnNetwork:
-			add("Address", "this computer only, as Who Can Connect says")
+			add("LAN URL", "localhost only (listen address)")
 		case len(svc.LAN) == 0:
-			add("Address", "this computer is in no home network")
+			add("LAN URL", "no LAN interface")
 		}
 		return fields
 	},

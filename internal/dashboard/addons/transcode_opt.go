@@ -8,13 +8,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [13] Video Playback: the encoder, chosen automatically or picked.
+// [13] Transcoding: the encoder, chosen automatically or picked.
 var transcodeOpt = stdaddons.Pick[dashboard.State]{
-	ID: "transcode", Label: "Video Playback",
-	Help: "Movies that a browser cannot play (mkv, avi) are converted while you watch, by the processor or the graphics card (GPU). " +
-		"Automatic is right for nearly everybody. Saving restarts your cloud.",
+	ID: "transcode", Label: "Transcoding",
+	Help: "Encoder for live transcoding of formats that browsers cannot play (MKV, AVI): GPU (hardware) or CPU (software). " +
+		"Default: automatic. Saving restarts the service.",
 	Rows: func(c *dashboard.Ctx) []modal.Item {
-		items := []modal.Item{{Label: "Automatic (recommended)", Value: "auto", Detail: "The graphics card if it can, else the processor"}}
+		items := []modal.Item{{Label: "Automatic (recommended)", Value: "auto", Detail: "GPU if supported, otherwise CPU"}}
 		for _, d := range c.State().Settings.TranscodeChoices() {
 			items = append(items, modal.Item{Label: d.Name, Value: d.ID, Detail: d.Detail})
 		}

@@ -11,16 +11,16 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Log In With a Key. Replacing the login of a server that is logged in asks first.
+// Log In With Auth Key. Replacing the login of a server that is logged in asks first.
 var tailscaleAuthkeySubopt = stdaddons.Text[dashboard.State]{
-	ID: "tailscale.key", Label: "Log In With a Key",
-	Help:   "For experts: logs in without a phone or a browser, with an auth key (tskey-auth-...) from login.tailscale.com/admin/settings/keys. Everybody else uses the row above. Type clear to remove a saved key.",
+	ID: "tailscale.key", Label: "Log In With Auth Key",
+	Help:   "Authenticates the node with a pre-generated auth key (tskey-auth-...) from login.tailscale.com/admin/settings/keys. Type clear to delete the saved key.",
 	Secret: true,
 	Status: func(s dashboard.State) dashygotui.Status {
 		if s.Snap.Tailscale.KeySaved {
 			return dashygotui.Status{Tone: dashygotui.ToneInfo, Text: "Saved"}
 		}
-		return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Not needed"}
+		return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Optional"}
 	},
 	Ask: func(c *dashboard.Ctx, key string) dashboard.Modal {
 		if !tailscaleAuthkeyReplaces(c.State(), key) {
@@ -29,9 +29,9 @@ var tailscaleAuthkeySubopt = stdaddons.Text[dashboard.State]{
 		return &modal.Typed[dashboard.State]{
 			Title: "Already Logged In",
 			Lines: []string{
-				"This throws the login of today away: remote access is lost until the new login is done, and your cloud may then have another name and address.",
+				"A new login replaces the current node identity. Remote access is down until the new login is done, and the hostname and URL may change.",
 				"",
-				"Nothing changes if you press Esc.",
+				"Press Esc to keep the current login.",
 			},
 			Word: "yes", Prompt: "Type yes and press Enter:",
 		}

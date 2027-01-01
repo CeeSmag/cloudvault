@@ -4,17 +4,17 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// setupSteps are what a computer needs to be a cloud, in order.
+// setupSteps are what a computer needs to run the service, in order.
 func setupSteps() dashboard.Steps {
-	return dashboard.Steps{ID: "setup", Title: "Set Up", Next: setupNext, Items: []dashboard.Addon{
+	return dashboard.Steps{ID: "setup", Title: "Setup Wizard", Next: setupNext, Items: []dashboard.Addon{
 		passwordOpt,
 		storagefolderOpt,
 		dashboard.Hotkey{Key: "s", Hint: "Start", Item: withRights(startserverOpt)},
 		withRights(bootOpt),
-		withRights(homeOpt), // has no row: the firewall is in the window At Home
-		webinstallOpt,       // nor has this one: it is part of Browser Access
+		withRights(homeOpt), // has no row: the firewall is in the window LAN Access
+		webinstallOpt,       // nor has this one: it is part of Web App
 		withRights(toolsOpt),
-		dashboard.Hotkey{Key: "t", Hint: "Away", Item: tailscalePage()},
+		dashboard.Hotkey{Key: "t", Hint: "Tailscale", Item: tailscalePage()},
 		withRights(awakeOpt),
 	}}
 }
@@ -41,39 +41,39 @@ func setupPage() dashboard.Page {
 	// dashygotui:gap GAPS.md#the-rows-of-a-list-of-steps
 	steps := setupSteps().Addons()
 	step := steps[2:]
-	return dashboard.Page{Title: "Settings", Help: "Everything you can choose for your cloud: the password, the folder, who gets in, how much space it takes, and help when something does not work.", Panels: []dashboard.Panel{
-		{Title: "What It Needs", Badge: setupBadge, Number: 1, Items: []dashboard.Addon{
-			step[0], // [1] the password
-			step[1], // [2] the folder
+	return dashboard.Page{Title: "Settings", Help: "Server configuration: authentication, storage, network access, Tailscale, transcoding, diagnostics and updates.", Panels: []dashboard.Panel{
+		{Title: "Setup", Badge: setupBadge, Number: 1, Items: []dashboard.Addon{
+			step[0], // [1] the master password
+			step[1], // [2] the storage directory
 			storagefolderView,
-			step[2],       // [3] the server
-			step[3],       // [4] start with the PC
+			step[2],       // [3] the service
+			step[3],       // [4] start on boot
 			networkPage(), // [5]
 			step[7],       // [6] Tailscale
 		}},
-		{Title: "Space", Number: 10, Items: []dashboard.Addon{
+		{Title: "Storage", Number: 10, Items: []dashboard.Addon{
 			storagelimitsOpt, // [10]
 			trashdaysOpt,     // [11]
 			trashOpt,         // [12]
 		}},
-		{Title: "Files", Items: []dashboard.Addon{
+		{Title: "Web, Media", Items: []dashboard.Addon{
 			transcodeOpt, // [13]
 			junkOpt,      // [14]
 			webappOpt,    // [15]
 		}},
-		{Title: "Help, Speed", Items: []dashboard.Addon{
+		{Title: "Admin Tools", Items: []dashboard.Addon{
 			stepsWindow(steps[:2]),
-			dashboard.Hotkey{Key: "d", Hint: "Health", Item: diagnosticsPage()}, // [16]
-			dashboard.Hotkey{Key: "u", Hint: "Set up", Item: setupOpt},          // [17]
+			dashboard.Hotkey{Key: "d", Hint: "Diagnostics", Item: diagnosticsPage()}, // [16]
+			dashboard.Hotkey{Key: "u", Hint: "Setup", Item: setupOpt},                // [17]
 			workersOpt, // [18]
 		}},
-		{Title: "This Computer", Number: 25, Items: []dashboard.Addon{
-			step[6],        // [25] the video tools
+		{Title: "Host System", Number: 25, Items: []dashboard.Addon{
+			step[6],        // [25] FFmpeg and Poppler
 			step[8],        // [26] sleep
 			updateOpt(),    // [27]
 			updatecheckOpt, // [28]
 		}},
-		{Title: "Stop or Reset", Number: 97, Items: []dashboard.Addon{
+		{Title: "Maintenance", Number: 97, Items: []dashboard.Addon{
 			stopexitOpt,  // [97]
 			resetOpt,     // [98]
 			uninstallOpt, // [99]

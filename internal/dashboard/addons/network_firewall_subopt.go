@@ -11,31 +11,31 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Firewall: open the port to the home network, or close it. The choice is a value, so what
+// Firewall: allow the port from the LAN, or block it. The choice is a value, so what
 // was chosen is what is done, also when it is tried again, whatever the firewall says by then.
 var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 	ID: "network.firewall", Label: "Firewall",
-	Help: "The guard of this computer. Open lets phones and computers in your home network reach your cloud; closed keeps them out.",
+	Help: "Firewall rule (ufw or firewalld) that allows the HTTP port from your LAN subnet.",
 	Items: []modal.Item{
-		{Label: "Open for your home", Value: "allow", Detail: "Phones and computers at home can connect"},
-		{Label: "Closed", Value: "block", Detail: "CloudVault removes the rules that it made"},
+		{Label: "Allow LAN", Value: "allow", Detail: "Adds an allow rule for the LAN subnet"},
+		{Label: "Block", Value: "block", Detail: "Removes the rules created by CloudVault"},
 	},
 	Status: func(s dashboard.State) dashygotui.Status {
 		switch fw := s.Snap.Service.Firewall; {
 		case fw.OtherNetwork:
-			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Open for another network"}
+			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Rule for other subnet"}
 		case fw.Noted:
-			return dashygotui.Status{Text: "Opened, not checked"}
+			return dashygotui.Status{Text: "Rule not verified"}
 		case fw.Unknown():
 			return dashygotui.Status{Text: "Not checked"}
 		case !fw.Installed:
 			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "None found"}
 		case !fw.Enabled:
-			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Switched off"}
+			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Disabled"}
 		case fw.Blocked():
-			return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Closed"}
+			return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Port blocked"}
 		}
-		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Open for your home"}
+		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Open (LAN)"}
 	},
 	Get: func(s dashboard.State) string {
 		switch fw := s.Snap.Service.Firewall; {
@@ -50,16 +50,16 @@ var networkFirewallSubopt = stdaddons.Pick[dashboard.State]{
 		if choice != "block" || !networkFirewallOurs(c.State()) {
 			return nil
 		}
-		return &modal.Confirm[dashboard.State]{Title: "Close Port " + c.State().Snap.Service.Port + "?", Lines: networkFirewallRules(c.State()), Accept: "Close it"}
+		return &modal.Confirm[dashboard.State]{Title: "Block Port " + c.State().Snap.Service.Port + "?", Lines: networkFirewallRules(c.State()), Accept: "Block port"}
 	},
 	Save: func(ctx context.Context, s dashboard.State, choice string) (string, error) {
 		switch fw, port, ours := s.Snap.Service.Firewall, s.Snap.Service.Port, networkFirewallOurs(s); {
 		case port == "":
-			return "Nobody has looked at the firewall yet. Try again in a moment.", nil
+			return "The firewall state is not loaded yet. Retry in a moment.", nil
 		case !ours && fw.Other != "":
-			return fmt.Sprintf("%s is on, and CloudVault cannot change it: if a phone at home cannot connect, open port %s there.", fw.Other, port), nil
+			return fmt.Sprintf("%s is active, and CloudVault does not support it: if LAN clients cannot connect, allow port %s there.", fw.Other, port), nil
 		case !ours:
-			return "No firewall found that CloudVault can open or close.", nil
+			return "No supported firewall found (ufw, firewalld).", nil
 		case choice == "block":
 			return s.Privileged("firewall", s.Service.BlockPort)(ctx)
 		}
@@ -77,13 +77,13 @@ func networkFirewallOurs(s dashboard.State) bool {
 func networkFirewallRules(s dashboard.State) []string {
 	port := s.Snap.Service.Port
 	lines := []string{
-		"This keeps phones and computers at home out of your cloud. CloudVault removes the rules that it made:",
+		"LAN clients can no longer connect. Removes the rules created by CloudVault:",
 		"",
 	}
 	if s.Snap.Service.Firewall.Unknown() {
-		lines[0] = fmt.Sprintf("This removes the firewall rules that CloudVault made for port %s. Whether others open it is not known. CloudVault knows of its own:", port)
+		lines[0] = fmt.Sprintf("Removes the firewall rules created by CloudVault for port %s. Whether other rules allow this port is unknown. Rules of CloudVault:", port)
 	}
-	others := []string{"", "These rules stay, and so the port stays open: somebody else made them."}
+	others := []string{"", "These rules were not created by CloudVault. They stay, and the port stays open:"}
 	for _, r := range s.Snap.Service.Firewall.Allowed {
 		src := r.Source
 		if r.Anywhere() {
@@ -102,5 +102,5 @@ func networkFirewallRules(s dashboard.State) []string {
 	if len(others) > 2 {
 		lines = append(lines, others...)
 	}
-	return append(lines, "", "On this computer your cloud works as before.")
+	return append(lines, "", "Localhost access is not affected.")
 }

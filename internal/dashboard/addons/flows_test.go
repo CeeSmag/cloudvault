@@ -39,7 +39,7 @@ func TestRestartNeedsNoSudo(t *testing.T) {
 		t.Fatalf("a restart asked for sudo: %q", d.Execs())
 	}
 	requireCalls(t, b, "restart")
-	d.RequireContains("CloudVault restarted.")
+	d.RequireContains("Service restarted.")
 }
 
 func TestPrivilegedAsksForSudoFirst(t *testing.T) {
@@ -59,7 +59,7 @@ func TestPrivilegedAsksForSudoFirst(t *testing.T) {
 	d.Press("s")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b, "start")
-	requireSaid(t, d, "Nothing was changed: the password of this computer was not given, or this account may not use sudo")
+	requireSaid(t, d, "No changes made: the password of this computer was not given, or this account may not use sudo")
 
 	// Credentials cached: no prompt.
 	b.SudoOK = true
@@ -75,7 +75,7 @@ func TestStartWhenRunningDoesNothing(t *testing.T) {
 	d := start(t, b)
 	d.Press("s")
 	requireCalls(t, b)
-	d.RequireContains("Your cloud is on already")
+	d.RequireContains("Service is already running")
 }
 
 func TestJournal(t *testing.T) {
@@ -86,7 +86,7 @@ func TestJournal(t *testing.T) {
 		t.Fatalf("Execs = %q", got)
 	}
 	d.FinishExec(errors.New("signal: interrupt"))
-	d.RequireContains("Back from the log.")
+	d.RequireContains("Journal closed.")
 	d.RequireAbsent("signal: interrupt")
 }
 
@@ -94,11 +94,11 @@ func TestStopAndExit(t *testing.T) {
 	b := fakebackend.New()
 	d := start(t, b)
 	d.Press("ctrl+q")
-	d.RequireContains("Stop CloudVault and Exit?")
+	d.RequireContains("Stop Service and Exit?")
 	d.Press("enter")
 	d.FinishExec(nil) // the sudo password
 	requireCalls(t, b, "stop_for_exit")
-	if !d.Quit() || d.Exit().Reason != "stop" || d.Exit().Message != "CloudVault is stopped." {
+	if !d.Quit() || d.Exit().Reason != "stop" || d.Exit().Message != "Service stopped." {
 		t.Fatalf("quit=%v exit=%+v", d.Quit(), d.Exit())
 	}
 }
@@ -108,13 +108,13 @@ func TestStopAndExitCancelled(t *testing.T) {
 	d := start(t, b)
 	d.Press("ctrl+q", "esc")
 	requireCalls(t, b)
-	d.RequireAbsent("Stop CloudVault and Exit?")
+	d.RequireAbsent("Stop Service and Exit?")
 	if d.Quit() {
 		t.Fatal("a no closes the dashboard")
 	}
 }
 
-// chooseFolder opens Files Folder on a folder that holds only
+// chooseFolder opens Storage Path on a folder that holds only
 // "uploads" and selects that. It returns the folder it started in.
 func chooseFolder(t *testing.T, b *fakebackend.Backend) (d *dashtest.Driver, old string) {
 	t.Helper()
@@ -126,8 +126,8 @@ func chooseFolder(t *testing.T, b *fakebackend.Backend) (d *dashtest.Driver, old
 	d = start(t, b)
 	d.Type("2")
 	d.Press("enter")
-	d.RequireContains("Where Shall the Files Go?")
-	d.Press("enter") // Another folder..., as no disk is the one of now
+	d.RequireContains("Select the Storage Directory")
+	d.Press("enter") // Browse..., as no disk is the one of now
 	d.RequireContains("uploads")
 	d.Press("ctrl+enter")
 	return d, old
@@ -136,7 +136,7 @@ func chooseFolder(t *testing.T, b *fakebackend.Backend) (d *dashtest.Driver, old
 func TestStorageFolderAsksFirst(t *testing.T) {
 	b := fakebackend.New()
 	d, old := chooseFolder(t, b)
-	d.RequireContains("Use This Folder?", "uploads", "are not moved", "Use it")
+	d.RequireContains("Use This Directory?", "uploads", "are not moved", "Use it")
 	requireCalls(t, b)
 	d.Press("enter")
 	requireCalls(t, b, "set_storage_folder "+filepath.Join(old, "uploads"))
@@ -147,11 +147,11 @@ func TestStorageFolderCancelled(t *testing.T) {
 	d, _ := chooseFolder(t, b)
 	d.Press("esc")
 	requireCalls(t, b)
-	d.RequireAbsent("Use This Folder?")
+	d.RequireAbsent("Use This Directory?")
 	d.RequireContains("uploads") // the folders again, to choose another one
 	d.Press("q")
 	requireCalls(t, b)
-	requireRow(t, d, 2, "Files Folder")
+	requireRow(t, d, 2, "Storage Path")
 }
 
 // openLimits chooses an entry of Storage Limits.
@@ -159,7 +159,7 @@ func openLimits(t *testing.T, b *fakebackend.Backend, entry string) *dashtest.Dr
 	t.Helper()
 	d := start(t, b)
 	d.Press("1", "0", "enter")
-	d.RequireContains("No limit", "Set a limit...", "Keep free for the computer...", "now 1 GB")
+	d.RequireContains("No limit", "Set limit...", "Reserved disk space...", "current 1 GB")
 	d.Press(entry, "enter")
 	return d
 }
@@ -177,7 +177,7 @@ func TestStorageLimitOutOfRange(t *testing.T) {
 	d.Type("20GB")
 	d.Press("enter")
 	requireCalls(t, b, "set_storage_limit 100MB", "set_storage_limit 20GB")
-	d.RequireAbsent("Set a limit...")
+	d.RequireAbsent("Set limit...")
 }
 
 func TestStorageLimitThatStopsUploadsAsksFirst(t *testing.T) {
@@ -212,12 +212,12 @@ func TestStorageLimitsOpenOnWhatIsSet(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Settings.StorageLimitMB = 2048 })
 	d := start(t, b)
 	d.Press("1", "0", "enter", "enter")
-	d.RequireContains("A size such as 20GB")
+	d.RequireContains("Size, for example 20GB")
 	requireCalls(t, b)
 }
 
 func TestLittleRoomIsSaid(t *testing.T) {
-	for left, says := range map[int64]string{1 << 30: "[! 1.0 GB left]", 50 << 30: "[1 GB kept free]", -1: "[1 GB kept free]"} {
+	for left, says := range map[int64]string{1 << 30: "[! 1.0 GB free]", 50 << 30: "[1 GB reserved]", -1: "[1 GB reserved]"} {
 		b := fakebackend.New()
 		b.Update(func(s *dashboard.Snapshot) { s.Settings.RoomBytes = left })
 		d := start(t, b)
@@ -247,13 +247,13 @@ func TestTheSystemPanelClaimsNothing(t *testing.T) {
 	})
 	d := start(t, b)
 	d.Press("tab")
-	d.RequireContains("[- Not known]")
+	d.RequireContains("[- Unknown]")
 	d.Press("1", "2", "enter")
-	d.RequireContains("This deletes everything in the trash for good")
+	d.RequireContains("Permanently deletes everything in the trash.")
 	d.Press(letters("delete")...)
 	requireCalls(t, b, "empty_trash")
 	d.Press("tab")
-	d.RequireContains("Cloud     not known", "Disk      not readable")
+	d.RequireContains("Storage   unknown", "Disk      not readable")
 	d.RequireAbsent("0 B free")
 }
 
@@ -264,37 +264,37 @@ func TestStorageLimitBadge(t *testing.T) {
 		s.Service.Pending.StorageLimit = true
 	})
 	d := start(t, b)
-	d.RequireContains("[! Needed for your changes]")
+	d.RequireContains("[! Pending changes]")
 	d.Press("tab")
-	d.RequireContains("[✗ Full]")
+	d.RequireContains("[✗ At limit]")
 	b.Update(func(s *dashboard.Snapshot) { s.Settings.RoomBytes = 1 << 30 })
 	d.Tick()
-	d.RequireContains("[! Restart, then 2 GB, 1 GB kept free]")
+	d.RequireContains("[! Restart required: 2 GB, 1 GB reserved]")
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Pending.StorageLimit = false })
 	d.Tick()
-	d.RequireContains("[2 GB, 1 GB kept free]")
+	d.RequireContains("[2 GB, 1 GB reserved]")
 }
 
 // A saved setting that the running server does not use yet says so on its row, with what
-// was chosen, and on Restart CloudVault.
+// was chosen, and on Restart Service.
 func TestSettingsThatWaitForARestart(t *testing.T) {
 	tests := map[string]struct {
 		pending system.Pending
 		window  []string // the keys that lead to the row
 		row     string
 	}{
-		"trash days":     {system.Pending{TrashDays: true}, nil, `Keep Deleted Files\s+\[! Restart, then 30 days\]`},
-		"junk files":     {system.Pending{Junk: true}, nil, `Hide Junk Files\s+\[! Restart, then On\]`},
-		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Who Can Connect\s+\[! Restart, then Home network\]`},
+		"trash days":     {system.Pending{TrashDays: true}, nil, `Trash Retention\s+\[! Restart required: 30 days\]`},
+		"junk files":     {system.Pending{Junk: true}, nil, `Junk File Filter\s+\[! Restart required: On\]`},
+		"listen address": {system.Pending{Listen: true}, []string{"5", "enter"}, `Listen Address\s+\[! Restart required: 0\.0\.0\.0:8080\]`},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			b := fakebackend.New()
 			d := start(t, b)
-			d.RequireAbsent("Needed for your changes")
+			d.RequireAbsent("Pending changes")
 			b.Update(func(s *dashboard.Snapshot) { s.Service.Pending = tt.pending })
 			d.Tick()
-			d.RequireContains("[! Needed for your changes]")
+			d.RequireContains("[! Pending changes]")
 			d.Press("tab")
 			d.Press(tt.window...)
 			if !regexp.MustCompile(tt.row).MatchString(d.Screen()) {
@@ -320,12 +320,12 @@ func TestSettingsFileDamagedWhileOpen(t *testing.T) {
 	d.RequireAbsent("STALE")
 }
 
-func TestKeepDeletedFiles(t *testing.T) {
+func TestTrashRetention(t *testing.T) {
 	b := fakebackend.New()
 	d := start(t, b)
 	d.Type("11")
 	d.Press("enter")
-	d.RequireContains("Current: 30 days", "also count for what is in the trash already")
+	d.RequireContains("Current: 30 days", "A longer period also applies to files", "already in the trash")
 	b.Fail["set_trash_days"] = errors.New("saved, but not in use yet: Enter tries again")
 	d.Type("365")
 	d.Press("enter")
@@ -341,17 +341,17 @@ func TestTailscaleWindowAndLogin(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Enabled = true })
 	d := start(t, b)
 	d.Press("t")
-	d.RequireContains("Away From Home", "Not logged in", "Remote Access", "Log Out")
+	d.RequireContains("Tailscale", "Not logged in", "Tailscale Node", "Log Out")
 
 	d.Press("2", "enter")
 	requireCalls(t, b, "ts_login")
-	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireContains("Requesting a login URL from Tailscale")
 
 	b.Update(func(s *dashboard.Snapshot) {
 		s.Tailscale.Service.AuthURL = "https://login.example.ts.net/a/123"
 	})
 	d.Tick()
-	d.RequireContains("https://login.example.ts.net/a/123", "then approve this server", "█", "Copy the link")
+	d.RequireContains("https://login.example.ts.net/a/123", "authorize this node", "█", "Copy the link")
 
 	b.Update(func(s *dashboard.Snapshot) {
 		s.Tailscale.LoggedIn, s.Tailscale.Service.LoginName = true, "user@example.com"
@@ -370,10 +370,10 @@ func TestTailscaleLoginGoesOnWhenClosed(t *testing.T) {
 	d.Press("t", "2", "enter", "esc")
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Service.AuthURL = "https://login.example.ts.net/a/123" })
 	d.Tick()
-	d.RequireContains("[! Waits for you]")
+	d.RequireContains("[! Login pending]")
 	d.RequireAbsent("login.example.ts.net")
 	d.Press("2", "enter") // the same link again, and no new one
-	d.RequireContains("https://login.example.ts.net/a/123", "New link")
+	d.RequireContains("https://login.example.ts.net/a/123", "New URL")
 	requireCalls(t, b, "ts_login")
 }
 
@@ -408,7 +408,7 @@ func TestTailscaleLoginOfAServerThatIsAway(t *testing.T) {
 	d.Press("t", "2", "enter")
 	requireCalls(t, b)
 	d.RequireContains("✗ it does not answer")
-	d.RequireAbsent("Getting a login link")
+	d.RequireAbsent("Requesting a login URL")
 }
 
 func TestTailscaleLoginThatTheServerGaveUp(t *testing.T) {
@@ -417,14 +417,14 @@ func TestTailscaleLoginThatTheServerGaveUp(t *testing.T) {
 	d.Press("t", "2", "enter")
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Service.LoginError = "nobody approved it" })
 	d.Tick()
-	d.RequireContains("✗ nobody approved it. Press r to try again.")
+	d.RequireContains("✗ nobody approved it. Press r to retry.")
 	d.Press("esc", "2", "enter") // and the row starts a new one
 	requireCalls(t, b, "ts_login", "ts_login")
 }
 
 // A certificate is there only with https.
 func TestMonitorClaimsNoCertificateWithoutHTTPS(t *testing.T) {
-	for url, says := range map[string]string{"http://cloudvault.example.ts.net": "HTTPS    off", "https://cloudvault.example.ts.net": "with a certificate"} {
+	for url, says := range map[string]string{"http://cloudvault.example.ts.net": "HTTPS    off", "https://cloudvault.example.ts.net": "(TLS certificate)"} {
 		b := fakebackend.New()
 		b.Update(func(s *dashboard.Snapshot) {
 			s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeActive, s.Tailscale.Mesh.ServeURL = true, true, url
@@ -453,8 +453,8 @@ func TestTheNetworkWindowOfThisComputerOnly(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Service.OnNetwork, s.Service.LAN = false, nil })
 	d := start(t, b)
 	d.Press("5", "enter")
-	d.RequireContains("this computer only")
-	d.RequireAbsent("in no home network")
+	d.RequireContains("localhost only")
+	d.RequireAbsent("no LAN interface")
 }
 
 func loggedIn(s *dashboard.Snapshot) {
@@ -479,7 +479,7 @@ func TestTailscaleLoginAgain(t *testing.T) {
 	b := fakebackend.New()
 	d := loginAgain(t, b)
 	d.Tick()
-	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireContains("Requesting a login URL from Tailscale")
 	d.RequireAbsent("Logged in as user@example.com\n", "✓ Logged in as")
 
 	b.Update(func(s *dashboard.Snapshot) {
@@ -487,7 +487,7 @@ func TestTailscaleLoginAgain(t *testing.T) {
 		s.Tailscale.Service.AuthURL = "https://login.example.ts.net/a/123"
 	})
 	d.Tick()
-	d.RequireContains("https://login.example.ts.net/a/123", "New link")
+	d.RequireContains("https://login.example.ts.net/a/123", "New URL")
 	d.Press("r") // a new link, while there is no login yet
 	requireCalls(t, b, "ts_login_again", "ts_login_again")
 
@@ -497,7 +497,7 @@ func TestTailscaleLoginAgain(t *testing.T) {
 	})
 	d.Tick()
 	d.RequireContains("✓ Logged in as user@example.com")
-	d.RequireAbsent("New link")
+	d.RequireAbsent("New URL")
 	d.Press("r", "esc")
 	requireCalls(t, b, "ts_login_again", "ts_login_again")
 }
@@ -511,11 +511,11 @@ func TestTailscaleLoginAgainWhileTheServerDoesNotAnswer(t *testing.T) {
 		s.Tailscale.LoggedIn, s.Tailscale.Err = false, "the CloudVault service did not answer in time"
 	})
 	d.Tick()
-	d.RequireContains("Waiting for your cloud")
+	d.RequireContains("Waiting for the server")
 
 	b.Update(func(s *dashboard.Snapshot) { loggedIn(s); s.Tailscale.Err = "" })
 	d.Tick()
-	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireContains("Requesting a login URL from Tailscale")
 	d.RequireAbsent("✓ Logged in as")
 }
 
@@ -525,10 +525,10 @@ func TestTailscaleLoginAgainFails(t *testing.T) {
 	b.Fail["ts_login_again"] = errors.New("the server is still starting")
 	d := loginAgain(t, b)
 	d.Tick()
-	d.RequireContains("✗ the server is still starting", "Press r to try again")
+	d.RequireContains("✗ the server is still starting", "Press r to retry")
 	delete(b.Fail, "ts_login_again")
 	d.Press("r")
-	d.RequireContains("Getting a login link from Tailscale")
+	d.RequireContains("Requesting a login URL from Tailscale")
 }
 
 func TestDiagnosticsWindow(t *testing.T) {
@@ -538,9 +538,9 @@ func TestDiagnosticsWindow(t *testing.T) {
 	if !b.Wanted {
 		t.Fatal("opening Diagnostics turns its probes on")
 	}
-	d.RequireContains("Health and Logs", "Find the Fault", "[✓ Healthy]", "What Happens Now")
+	d.RequireContains("Diagnostics", "Diagnostic Tools", "[✓ Healthy]", "Live Log")
 	d.Press("2", "enter")
-	d.RequireContains("What Happens Now", "CloudVault started", "something failed")
+	d.RequireContains("Live Log", "CloudVault started", "something failed")
 	if !b.Wanted {
 		t.Fatal("the logs opened over the window keep the probes on")
 	}
@@ -561,7 +561,7 @@ func TestStartsInTheLogs(t *testing.T) {
 		t.Fatal("the Diagnostics window opened at start probes")
 	}
 	d.Tick()
-	d.RequireContains("What Happens Now", "CloudVault started")
+	d.RequireContains("Live Log", "CloudVault started")
 }
 
 func TestResetAllThenNewPasswordAndRestart(t *testing.T) {
@@ -573,7 +573,7 @@ func TestResetAllThenNewPasswordAndRestart(t *testing.T) {
 	d.Press("enter")
 	requireCalls(t, b, "reset_all")
 	waitsAfter(b, "set_password")
-	d.RequireContains("Master Password ┌", "Without one your cloud lets")
+	d.RequireContains("Master Password ┌", "All logins are rejected")
 	d.Press("enter") // on nothing
 	d.RequireContains("needs at least 8 characters")
 	d.RequireAbsent("Nothing was changed")
@@ -597,7 +597,7 @@ func TestUninstall(t *testing.T) {
 			d.Press("enter")
 			d.Type("uninstall")
 			d.Press("enter")
-			d.RequireContains("Keep Your Files?")
+			d.RequireContains("Keep the Storage Directory?")
 			if typed != "" {
 				d.Type(typed)
 			}
@@ -614,7 +614,7 @@ func TestTrashAsksForTheWord(t *testing.T) {
 	d := start(t, b)
 	d.Type("12")
 	d.Press("enter", "enter")
-	d.RequireContains("Empty the Trash?", "2 items")
+	d.RequireContains("Empty Trash?", "2 items")
 	d.Type("nope")
 	d.Press("enter")
 	requireCalls(t, b)
@@ -632,7 +632,7 @@ func TestAnEmptyTrashIsLeftAlone(t *testing.T) {
 	d.Press("tab")
 	d.RequireContains("[- Empty]")
 	d.Press("1", "2", "enter")
-	d.RequireAbsent("Empty the Trash?")
+	d.RequireAbsent("Empty Trash?")
 	d.RequireContains("The trash was empty")
 	requireCalls(t, b)
 }
@@ -642,9 +642,9 @@ func openFirewall(t *testing.T, b *fakebackend.Backend) *dashtest.Driver {
 	t.Helper()
 	d := start(t, b)
 	d.Press("5", "enter", "2", "enter")
-	d.RequireContains("Open for your home [current]", "Closed")
+	d.RequireContains("Allow LAN [current]", "Block")
 	d.Press("2", "enter")
-	d.RequireContains("Close Port 8080?", "192.0.2.0/24")
+	d.RequireContains("Block Port 8080?", "192.0.2.0/24")
 	requireCalls(t, b)
 	return d
 }
@@ -658,7 +658,7 @@ func TestFirewallBlockAsksFirst(t *testing.T) {
 	d.RequireContains("Port blocked.")
 }
 
-// Whatever happens while the question is open, a yes to "Close Port?" opens nothing.
+// Whatever happens while the question is open, a yes to "Block Port?" opens nothing.
 func TestFirewallBlockNeverAllows(t *testing.T) {
 	for name, change := range map[string]func(*system.FirewallState){
 		"in another network by now": func(fw *system.FirewallState) { fw.OtherNetwork = true },
@@ -687,7 +687,7 @@ func TestFirewallBlockAgain(t *testing.T) {
 			b.Fail["block_port"] = errors.New("port 8080 is still open: CloudVault did not make this rule. Remove it yourself with sudo ufw")
 			d := openFirewall(t, b)
 			d.Press("enter")
-			d.RequireContains("port 8080 is still open", "Closed")
+			d.RequireContains("port 8080 is still open", "Block")
 			b.Update(portShut)
 			d.Tick()
 			d.Press(again...)
@@ -697,7 +697,7 @@ func TestFirewallBlockAgain(t *testing.T) {
 			d.Press("esc", "esc")
 			d.Tick()
 			d.Press("5", "enter")
-			d.RequireContains("[✗ Closed]")
+			d.RequireContains("[✗ Port blocked]")
 		})
 	}
 }

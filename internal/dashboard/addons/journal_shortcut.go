@@ -12,9 +12,9 @@ import (
 var journalShortcut = dashboard.Shortcut{
 	Key: "l", Label: "Log", Prio: 30,
 	Run: func(c *dashboard.Ctx) tea.Cmd {
-		c.Flash("Following the log. Ctrl+C brings you back.")
+		c.Flash("Following the journal. Press Ctrl+C to return.")
 		return c.Exec(c.State().Service.JournalCommand(), "journal", func(c *dashboard.Ctx, _ dashygotui.TaskResult) tea.Cmd {
-			c.Flash("Back from the log.")
+			c.Flash("Journal closed.")
 			return nil
 		})
 	},

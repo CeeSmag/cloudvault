@@ -6,11 +6,11 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// tailscalePage is the window Away From Home.
+// tailscalePage is the window Tailscale.
 func tailscalePage() dashboard.Page {
 	return dashboard.Page{ID: "tailscale", Layout: dashygotui.LayoutRows, Row: tailscaleSubpage, Badge: tailscaleBadge, Panels: []dashboard.Panel{
 		{Widget: tailscaleStatusSubwidget},
-		{Title: "Set It Up", Items: []dashboard.Addon{
+		{Title: "Tailscale Settings", Items: []dashboard.Addon{
 			tailscalePowerSubopt,   // [1]
 			tailscaleLoginSubmodal, // [2]
 			tailscaleAuthkeySubopt, // [3]

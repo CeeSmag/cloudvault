@@ -6,9 +6,9 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [6] Away From Home: CloudVault's own Tailscale node.
+// [6] Tailscale: CloudVault's own Tailscale node.
 var tailscaleSubpage = dashboard.Option{
-	Label:  "Away From Home",
-	Help:   "Remote access: reach your files over the internet, through Tailscale, a private network (VPN) between your own devices. Nobody else gets in.",
+	Label:  "Tailscale",
+	Help:   "Remote access through Tailscale, a WireGuard-based VPN. Only devices in your tailnet can connect.",
 	Status: func(s dashboard.State) dashygotui.Status { return s.Step(s.Snap.Setup.Remote) },
 }

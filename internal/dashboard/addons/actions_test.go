@@ -34,11 +34,11 @@ func TestStopAsksFirst(t *testing.T) {
 			d := start(t, b)
 			d.Press(keys...)
 			requireCalls(t, b)
-			d.RequireContains("Stop CloudVault?", "for everybody", "Your files stay as they are", "being uploaded now", "[3] Start CloudVault")
+			d.RequireContains("Stop Service?", "All clients are disconnected", "Stored files are not affected", "active uploads are aborted", "[3] Start Service")
 
 			d.Press("esc")
 			requireCalls(t, b)
-			d.RequireAbsent("Stop CloudVault?")
+			d.RequireAbsent("Stop Service?")
 
 			d.Press("x", "enter")
 			requireCalls(t, b, "stop")
@@ -53,15 +53,15 @@ func TestStopSaysOnASmallTerminalThatTheFilesStay(t *testing.T) {
 		d := start(t, fakebackend.New())
 		d.Resize(40, 12)
 		d.Press(key)
-		d.RequireContains("for everybody", "Your files", "stay as they are")
+		d.RequireContains("All clients are", "Stored files", "not affected")
 	}
 }
 
-// With Start With the PC on, everybody gets in again after a reboot.
+// With Start on Boot enabled, everybody gets in again after a reboot.
 func TestStopAndExitSaysWhatStartsItAgain(t *testing.T) {
 	d := start(t, fakebackend.New())
 	d.Press("ctrl+q")
-	if said := oneLine(d.Screen()); !strings.Contains(said, "until you open CloudVault here again") || !strings.Contains(said, "starts with the PC, that starts it too") {
+	if said := oneLine(d.Screen()); !strings.Contains(said, "until you open CloudVault here again") || !strings.Contains(said, "start on boot is enabled, a reboot starts it too") {
 		t.Errorf("%s", d.Screen())
 	}
 }
@@ -84,8 +84,8 @@ func TestStopWhenStoppedSaysSo(t *testing.T) {
 	d := start(t, b)
 	d.Press("x")
 	requireCalls(t, b)
-	d.RequireContains("Your cloud is off already.")
-	d.RequireAbsent("Stop CloudVault?")
+	d.RequireContains("Service is already stopped.")
+	d.RequireAbsent("Stop Service?")
 }
 
 // A service that runs but does not answer is not stopped.
@@ -94,13 +94,13 @@ func TestStopAsksWhenTheServiceHangs(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Online = false })
 	d := start(t, b)
 	d.Press("x")
-	d.RequireContains("Stop CloudVault?")
+	d.RequireContains("Stop Service?")
 }
 
 func TestStopAsksBeforeTheFirstLook(t *testing.T) {
 	d := startUnknown(t, fakebackend.New())
 	d.Press("x")
-	d.RequireContains("Stop CloudVault?")
+	d.RequireContains("Stop Service?")
 }
 
 // A step that nobody has looked at yet is not done: the key starts the server. As it may have
@@ -110,7 +110,7 @@ func TestStartBeforeTheFirstLook(t *testing.T) {
 	d := startUnknown(t, b)
 	d.Press("s")
 	requireCalls(t, b)
-	d.RequireContains("This will happen:", "Adds a service")
+	d.RequireContains("This will happen:", "Creates a systemd service")
 	d.Press("enter")
 	requireCalls(t, b, "start")
 	d.RequireAbsent("already running")
@@ -119,29 +119,29 @@ func TestStartBeforeTheFirstLook(t *testing.T) {
 // Until the first look has ended nothing is known, so nothing is claimed.
 func TestNothingIsClaimedBeforeTheFirstLook(t *testing.T) {
 	d := startUnknown(t, fakebackend.New())
-	d.RequireContains("CloudVault │ vdev", "Looking...")
-	d.RequireAbsent("Running", "Stopped", "stopped", "Nothing", "to do", "✓", "[✗", "At home", "Browsers are off")
-	d.Press("enter", "f") // on "Looking..." there is nothing to put right
+	d.RequireContains("CloudVault │ vdev", "Loading...")
+	d.RequireAbsent("Running", "Stopped", "stopped", "No issues", "1 issue", "✓", "[✗", "LAN URL", "Web app disabled")
+	d.Press("enter", "f") // on "Loading..." there is nothing to put right
 	d.RequireAbsent("[f]", "nothing has")
 	d.Press("esc", "tab")
 	d.RequireAbsent("ready", "✓", "[✗", "[! ", "Off")
 	requireRow(t, d, 1, "Master Password")
 	d.Press("tab")
-	d.RequireAbsent("Running", "Stopped", "stopped", "not readable", "none", "off", "0.0%", "B/s", "Quiet")
+	d.RequireAbsent("Running", "Stopped", "stopped", "not readable", "none", "off", "0.0%", "B/s", "Idle")
 	d.Press("t")
 	d.RequireAbsent("[✓ On]", "[Off]", "Logged in", "Not logged in", "not set")
 	d.Press("esc", "5", "enter")
-	d.RequireAbsent("found", "in no home network", "[Home network]", "[This PC only]")
+	d.RequireAbsent("found", "no LAN interface", "[0.0.0.0", "[127.0.0.1")
 	d.Press("2", "enter", "1", "enter")
-	d.RequireContains("Nobody has looked at the firewall yet.")
+	d.RequireContains("The firewall state is not loaded yet.")
 	d.Press("esc", "d")
-	d.RequireAbsent("[✓ Nothing]", "Healthy")
+	d.RequireAbsent("[✓ None]", "Healthy")
 	d.Press("3", "enter")
-	d.RequireAbsent("Nothing")
+	d.RequireAbsent("None")
 
 	d = startUnknown(t, fakebackend.New())
 	d.Resize(40, 12)
-	d.RequireContains("Your Cloud", "more") // the other panels are further down
+	d.RequireContains("Server Status", "more") // the other panels are further down
 	d.RequireAbsent("Running", "Stopped")
 }
 

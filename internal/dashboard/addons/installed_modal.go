@@ -13,7 +13,7 @@ func installedModal() func(*dashboard.Ctx) func() {
 	return func(c *dashboard.Ctx) func() {
 		if news := c.State().Installed; news != "" && !said {
 			said = true
-			c.PushModal(&modal.Notice[dashboard.State]{Title: "New Version", Lines: []string{news}})
+			c.PushModal(&modal.Notice[dashboard.State]{Title: "Update Installed", Lines: []string{news}})
 		}
 		return nil
 	}

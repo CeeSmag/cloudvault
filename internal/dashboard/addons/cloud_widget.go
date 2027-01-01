@@ -11,15 +11,15 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Your Cloud: whether it runs, how much room is left, and where it is reached.
+// Server Status: whether the service runs, how much disk space is left, and the URLs of the server.
 // An address is shown only when it works; otherwise the line says why there is none.
 var cloudWidget = dashboard.Widget{
-	Title:     "Your Cloud",
+	Title:     "Server Status",
 	MinHeight: 8,
 	Fields: func(c *dashboard.Ctx) []panel.Field {
 		th, s, state := c.Theme(), c.State().Snap, c.StatusBadge(c.State().Running(c))
 		if err := c.Err(); err != nil {
-			return []panel.Field{{Label: "State", Value: th.Red.Render(err.Error())}}
+			return []panel.Field{{Label: "Service", Value: th.Red.Render(err.Error())}}
 		} else if !c.Ready() {
 			return nil
 		}
@@ -36,25 +36,25 @@ var cloudWidget = dashboard.Widget{
 			}
 			return panel.Field{Label: label, Value: th.Cyan.Render(url)}
 		}
-		off := cmp.Or(when(!svc.Online, "-"), when(svc.Pending.Listen, "after the restart"))
-		only := when(!s.Settings.Webapp || svc.Web == "", "  (VaultDrive only)")
+		off := cmp.Or(when(!svc.Online, "-"), when(svc.Pending.Listen, "pending restart"))
+		only := when(!s.Settings.Webapp || svc.Web == "", "  (API only)")
 		home := strings.Join(svc.LAN, "  ") + only + when(svc.Firewall.Unknown(), "  (firewall not checked)")
 
-		space, files := address("Room", "", "not known"), address("Files", "", "not known")
+		space, files := address("Disk", "", "unknown"), address("Files", "", "unknown")
 		if vault.Ready && room >= 0 {
 			full := 100 * float64(vault.UsedBytes()) / float64(max(vault.UsedBytes()+room, 1))
-			space = panel.Field{Label: "Room", Meter: &full, Value: text.Bytes(room) + " left"}
+			space = panel.Field{Label: "Disk", Meter: &full, Value: text.Bytes(room) + " free"}
 			files = panel.Field{Label: "Files", Value: fmt.Sprintf("%s in %d files", text.Bytes(vault.VaultBytes), vault.FileCount),
 				More: []string{text.Bytes(vault.TrashBytes) + " in the trash"}}
 		}
 		return []panel.Field{
-			{Label: "State", Value: state, More: []string{when(len(c.State().Advice) > 0, th.Amber.Render(fmt.Sprint(len(c.State().Advice), " to do"))), when(svc.Online, "for "+svc.Uptime)}},
+			{Label: "Service", Value: state, More: []string{when(len(c.State().Advice) > 0, th.Amber.Render(fmt.Sprint(len(c.State().Advice), " issue", when(len(c.State().Advice) > 1, "s")))), when(svc.Online, "uptime "+svc.Uptime)}},
 			space,
-			address("At home", home, off, when(!svc.OnNetwork, "only this computer, as you chose"),
-				when(s.Setup.Network.IsWrong() && !svc.Firewall.Unknown(), "closed by the firewall"), when(len(svc.LAN) == 0, "this computer is in no home network")),
-			address("Away", ts.Mesh.ServeURL+only, when(svc.Online && ts.Err != "", "not known"), when(!ts.Enabled, "off"), when(!svc.Online, "-"),
-				when(!ts.LoggedIn, "not logged in"), when(ts.Mesh.ServeURL == "", "no address yet")),
-			address("This PC", svc.Local, off, when(!s.Settings.Webapp, "browsers are switched off, VaultDrive works"), when(svc.Web == "", "the web app is not installed, VaultDrive works")),
+			address("LAN URL", home, off, when(!svc.OnNetwork, "localhost only (listen address)"),
+				when(s.Setup.Network.IsWrong() && !svc.Firewall.Unknown(), "blocked by firewall"), when(len(svc.LAN) == 0, "no LAN interface")),
+			address("Tailscale URL", ts.Mesh.ServeURL+only, when(svc.Online && ts.Err != "", "unknown"), when(!ts.Enabled, "off"), when(!svc.Online, "-"),
+				when(!ts.LoggedIn, "not authenticated"), when(ts.Mesh.ServeURL == "", "no DNS name assigned")),
+			address("Local URL", svc.Local, off, when(!s.Settings.Webapp, "web app disabled, API only (VaultDrive)"), when(svc.Web == "", "web app not installed, API only (VaultDrive)")),
 			files,
 		}
 	},
