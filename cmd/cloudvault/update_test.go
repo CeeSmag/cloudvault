@@ -56,11 +56,11 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	c.says("config set listen_addr "+c.addr, "", 0, "Updated listen_addr")
 	c.says("config set storage_dir "+filepath.Join(c.home, "files"), "", 0, "Updated storage_dir")
 	c.says("config set master_password -", "test-password\n", 0, "Updated master_password")
-	c.says("webapp install", "", 0, "The web app is installed.")
+	c.says("webapp install", "", 0, "Web app installed.")
 	c.boot()
 	c.runs(first, "1.0.0")
 
-	c.says("update --check", "", 1, "github.com does not give it out now (404 Not Found)")
+	c.says("update --check", "", 1, "github.com returned an error (404 Not Found)")
 	g.offer(second, two)
 	c.says("update --check", "", 0, "Update available: "+second+". To install it: cloudvault update.")
 	g.offer(second, two)[9] ^= 1 // the signature
@@ -92,7 +92,7 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	c.says("update --yes", "", 1, "update to "+third+" failed the health check; rolled back to "+second+".", "See the logs: cloudvault logs")
 	c.runs(second, "2.0.0")
 	c.write("how", "dies")
-	c.command = "cloudvault $* | sed '/It is ready/q'" // then the connection breaks, and nobody hears the rest
+	c.command = "cloudvault $* | sed '/Preparation complete/q'" // then the connection breaks, and nobody hears the rest
 	c.says("update --yes", "", 0, "Preparation complete.")
 	c.command = ""
 	c.runs(second, "2.0.0")
