@@ -83,10 +83,10 @@ and leaves.
 Rows that need administrator rights ask for the sudo password first. Settings the server reads when
 it starts restart a running server when saved, or ask first; a row marked `Restart` waits for one.
 
-What takes longer than a moment opens a pop-up by itself, with its steps and a bar. `Esc` hides it and
-the work goes on; `Enter` on the row brings it back. What must not be stopped halfway, such as a start or
-a restart, goes on to its end when you leave or close the terminal. When it fails, the pop-up says why,
-and `r` tries again.
+What takes longer than a moment opens a pop-up by itself, with a bar; an update, a restart and the web
+app show their steps, too. `Esc` hides it and the work goes on; `Enter` on the row brings it back. What
+must not be stopped halfway, such as a start or a restart, goes on to its end when you leave or close the
+terminal. When it fails, the pop-up says why, and `r` tries again.
 
 ## Updates
 
