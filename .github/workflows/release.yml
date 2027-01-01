@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       news:
-        description: What is new, in a few plain words. Put a ; between two points.
+        description: Release notes, short and understandable without the source code. Put a ; between two entries.
         required: true
 
 permissions: {}
@@ -161,8 +161,8 @@ jobs:
           jq -r '.news[] | "- " + .' list.json >../news.md
           cat >>../news.md <<END
 
-          **To install it**, follow the [README](https://github.com/$GITHUB_REPOSITORY#install-and-first-run). \`amd64\` is for ordinary computers, with an Intel or AMD processor, and \`arm64\` for a Raspberry Pi with a 64-bit system.
+          **To install it**, follow the [README](https://github.com/$GITHUB_REPOSITORY#install-and-first-run). Use \`amd64\` for PCs and servers with an Intel or AMD CPU, and \`arm64\` for ARM hosts such as a Raspberry Pi with a 64-bit system.
 
-          **To update**, open CloudVault and press Enter on \`[27]\` New Version, or type \`cloudvault update\`.
+          **To update**, open the dashboard with \`cloudvault\`, type 27 and press Enter, or run \`cloudvault update\`.
           END
           gh release create "v$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "CloudVault $version" --notes-file ../news.md
