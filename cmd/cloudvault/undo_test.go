@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/release"
@@ -50,14 +49,15 @@ func TestTheVersionOfBeforeStartsItself(t *testing.T) {
 	}
 }
 
-// After an update the dashboard goes on as the new program, which is then younger than its process.
+// What 2027.1.1.12 leaves behind is enough for the next version to say that it is installed.
 func TestTheDashboardAfterAnUpdate(t *testing.T) {
 	diskCloud(t)
-	own, err := os.Executable()
-	if err := errors.Join(err, os.Chtimes(own, time.Time{}, time.Now().Add(time.Second)), config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"version":%q}`, config.Version), 0o600)); err != nil {
+	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, config.Version), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := newDashboardDeps(false).Installed; got != "Version "+config.Version+" is installed. Your cloud uses it when it starts next." {
-		t.Errorf("it says %q", got)
+	for _, want := range []string{"Version " + config.Version + " is installed. Your cloud uses it when it starts next.", ""} {
+		if got := newDashboardDeps(false).Installed; got != want {
+			t.Errorf("it says %q, want %q", got, want)
+		}
 	}
 }

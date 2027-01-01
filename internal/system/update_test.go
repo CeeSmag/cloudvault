@@ -414,41 +414,33 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 	}
 }
 
-// The dashboard goes on as the program that it has installed, and that one says so, and only that one.
+// The first dashboard after an update says that the new version is installed, and no other one does.
 func TestANewVersionSaysThatItIsInstalled(t *testing.T) {
-	own, err := os.Executable()
-	if err != nil {
+	uses, off := "Version "+after+" is installed. Your cloud uses it.", "Version "+after+" is installed. Your cloud uses it when it starts next."
+	m := updating(t)
+	says := func(when, want string) {
+		t.Helper()
+		if got := JustInstalled(loadConfig()); got != want {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	says("on a new computer", "")
+	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, after), 0o600); err != nil { // by 2027.1.1.12
 		t.Fatal(err)
 	}
-	for name, tt := range map[string]struct {
-		program time.Duration // how much newer than this process it is
-		change  func(*updated)
-		says    string
-	}{
-		"after an update":             {time.Second, func(*updated) {}, "Version " + after + " is installed. Your cloud uses it."},
-		"the cloud is off":            {time.Second, func(m *updated) { m.pid = 0 }, "Version " + after + " is installed. Your cloud uses it when it starts next."},
-		"the next time":               {-time.Hour, func(*updated) {}, ""},
-		"nobody has looked yet":       {time.Second, func(*updated) { _ = os.Remove(release.FoundPath()) }, ""},
-		"the version of before again": {time.Second, func(*updated) { config.Version = before }, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			m := updating(t)
-			if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
-				t.Fatal(err)
-			}
-			if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"version":%q}`, after), 0o600); err != nil { // look is a stand-in, and notes nothing
-				t.Fatal(err)
-			}
-			config.Version = after
-			if err := os.Chtimes(own, time.Time{}, time.Now().Add(tt.program)); err != nil {
-				t.Fatal(err)
-			}
-			tt.change(m)
-			if says := JustInstalled(loadConfig()); says != tt.says {
-				t.Errorf("it says %q, want %q", says, tt.says)
-			}
-		})
+	says("before the update", "")
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
 	}
+	config.Version = after
+	says("after it", uses)
+	says("the next time", "")
+
+	release.NoteFailed(after) // it did not come to run after all
+	config.Version = before
+	says("the version of before again", "")
+	config.Version, m.pid = after, 0
+	says("installed once more, and the cloud is off", off)
 }
 
 // "cloudvault start" after an update of a cloud that was off. The first start of a bad version

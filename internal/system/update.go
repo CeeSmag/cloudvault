@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -127,20 +126,11 @@ func byHand() string {
 	return "CloudVault is not installed for this account yet. Fetch the new version from github.com/CeeSmag/cloudvault, and start it."
 }
 
-// JustInstalled is what a new version says first in the dashboard that has installed it, and "" for
-// everybody else. That dashboard goes on as the new program, so its process is older than the file
-// that it runs, and nothing has to be handed over.
+// JustInstalled is what a new version says once, in the first dashboard after the update, and "" at
+// any other time.
 func JustInstalled(cfg config.Config) string {
-	program, err := os.Stat("/proc/self/exe")
-	stat, serr := os.ReadFile("/proc/self/stat")
-	var computer syscall.Sysinfo_t
-	if errors.Join(err, serr, syscall.Sysinfo(&computer)) != nil || release.ReadFound().Version != config.Version {
-		return ""
-	}
-	ticks, _ := strconv.Atoi(strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))[19]) // hundredths of a second from its start to ours
-	began := time.Now().Add(time.Duration(ticks)*10*time.Millisecond - time.Duration(computer.Uptime)*time.Second)
 	switch {
-	case !program.ModTime().After(began):
+	case !release.SayInstalled():
 		return ""
 	case serviceVersion(cfg.ListenAddr) == config.Version:
 		return "Version " + config.Version + " is installed. Your cloud uses it."
