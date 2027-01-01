@@ -298,7 +298,10 @@ func replace(program, version string, out io.Writer) (string, error) {
 	}
 	_ = config.SyncDir(filepath.Dir(installed)) // else a power cut finds both as they were
 	cfg, isIn := loadConfig(), "CloudVault "+version+" is installed. "
-	if errors.Is(selfRestart(cfg, out, stepRestart), errNoSelfRestart) { // also when it is off, and stays so
+	switch err := selfRestart(cfg, out, stepRestart); {
+	case errors.Is(err, errNotStopped):
+		return "", errors.New(isIn + "But your cloud did not stop for the restart. If it does not use the new version yet: " + rows.Restart)
+	case errors.Is(err, errNoSelfRestart): // also when it is off, and stays so
 		return isIn + "It is in use when your cloud starts next.", nil
 	}
 	termstyle.Step(out, stepWatch)

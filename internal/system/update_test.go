@@ -414,6 +414,21 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 	}
 }
 
+// A cloud that does not stop has not restarted, and nobody is told that it has.
+func TestAnUpdateOfACloudThatDoesNotStop(t *testing.T) {
+	m, out := updating(t), follow(t)
+	signalProcess = func(int, syscall.Signal) error { return nil }
+	msg, err := (Service{}).InstallUpdate(t.Context(), after)
+	if msg != "" || err == nil || err.Error() != "CloudVault "+after+" is installed. But your cloud did not stop for the restart. If it does not use the new version yet: "+rows.Restart {
+		t.Errorf("%q, %v", msg, err)
+	}
+	if last := out.steps[len(out.steps)-1]; last != "Restart your cloud" {
+		t.Errorf("it ends at the step %q", last)
+	}
+	m.boot()
+	m.is(after)
+}
+
 // The first dashboard after an update says that the new version is installed, and no other one does.
 func TestANewVersionSaysThatItIsInstalled(t *testing.T) {
 	uses, off := "Version "+after+" is installed. Your cloud uses it.", "Version "+after+" is installed. Your cloud uses it when it starts next."

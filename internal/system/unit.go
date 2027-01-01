@@ -313,6 +313,10 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 // sudo restart is the way left.
 var errNoSelfRestart = errors.New("the server cannot restart itself")
 
+// errNotStopped is the errNoSelfRestart of a server that was asked and goes on: it is too old to
+// know the request, or stuck. The sudo restart still works.
+var errNotStopped = fmt.Errorf("%w: it did not stop in time", errNoSelfRestart)
+
 // errNotBack means that a restart has ended without a server.
 var errNotBack = errors.New("CloudVault stopped for the restart and has not come back: nobody can reach it now. " +
 	rows.Diagnostics + " says why; " + rows.Start + " tries again")
@@ -404,8 +408,7 @@ func selfRestart(cfg config.Config, out io.Writer, steps ...string) error {
 	}
 	termstyle.Step(out, steps[0], steps[1:]...)
 	if !waitFor(restartTiming.stopWithin, func() bool { return serviceStatus().PID != st.PID }) {
-		// Too old to know the request, or stuck: the sudo restart still works.
-		return fmt.Errorf("%w: it did not stop within %s", errNoSelfRestart, restartTiming.stopWithin)
+		return errNotStopped
 	}
 	for _, start := range steps[1:] {
 		termstyle.Step(out, start)
