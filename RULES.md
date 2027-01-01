@@ -44,8 +44,9 @@
 - **NEVER** put business logic in HTTP handlers or `cmd/`.
 - **NEVER** leak host paths, internal IPs, OS details, stack traces, or raw errors in HTTP responses (return generic JSON + `request_id`).
 - **NEVER** commit real hostnames, tailnet names, emails, private IPs, or passwords (use `192.0.2.x`, `example.ts.net`, `cloudvault-host`, `user@example.com`, `test-password`; enforced by `gitleaks`).
-- **NEVER** hard-code binary versions, create git branches/worktrees/PRs, or rewrite pushed history.
+- **NEVER** hard-code binary versions, create PRs, create git branches/worktrees for anything but the work of a subagent (section 8), or rewrite pushed history.
 
 ## 8. Git & Build
 - Commit directly on `main` (small, single-concern Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
+- Each subagent works on a new branch of its own, cut from `main`. When it has finished, its work is reviewed and checked, and the branch is merged into `main`.
 - Run `scripts/build.sh` after committing so `./cloudvault` stamps clean `YYYY.M.D.N`. Update `CHANGELOG.md`, `README.md`, and `HANDOFF.md` when user-visible behavior or contracts change.
