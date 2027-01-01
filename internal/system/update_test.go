@@ -332,6 +332,7 @@ func TestAnUpdateGoesBack(t *testing.T) {
 	} {
 		t.Run(serves, func(t *testing.T) {
 			m := updating(t)
+			m.stop() // it reads what is changed here
 			restartTiming.settle = 200 * time.Millisecond
 			m.offer(after, program(after, serves, ""))
 			msg, err := (Service{}).InstallUpdate(t.Context(), after)
