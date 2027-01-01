@@ -146,7 +146,7 @@ func TestFetchLeavesNothingBehind(t *testing.T) {
 				tt.url = page
 			}
 			err := release.Fetch(t.Context(), tt.url, want, to, io.Discard)
-			if err == nil || !strings.Contains(err.Error(), tt.says) || strings.Contains(err.Error(), "https://") {
+			if err == nil || !strings.Contains(err.Error(), tt.says) || strings.ContainsAny(strings.ReplaceAll(err.Error(), "(404 Not Found)", ""), "()") || strings.Contains(err.Error(), "https://") {
 				t.Errorf("it says %v", err)
 			}
 			if got, err := os.ReadFile(to); string(got) != "old" || names(t, dir) != "file" {

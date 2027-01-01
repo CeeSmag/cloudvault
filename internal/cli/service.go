@@ -53,7 +53,10 @@ func cmdRestart(ctx context.Context, args []string, d Deps) int {
 		return code
 	}
 	msg, err := d.RestartService(ctx, scope)
-	return report(d, msg, err)
+	if code = report(d, msg, err); code == ExitOK {
+		sayWebMissing(d)
+	}
+	return code
 }
 
 func cmdReload(ctx context.Context, args []string, d Deps) int {

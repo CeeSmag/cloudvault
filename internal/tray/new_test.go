@@ -49,26 +49,26 @@ func TestTheIconShowsANewVersion(t *testing.T) {
 	ui := &fakeTrayUI{}
 	r.wg.Go(func() { r.pollStatusLoop(ui) })
 	defer r.onExit()
-	shows := func(icon []byte) {
+	shows := func(icon []byte, says string) {
 		t.Helper()
 		want := SystrayIcon(icon)
 		until(t, "there is another icon", func() bool {
 			ui.mu.Lock()
 			defer ui.mu.Unlock()
-			return bytes.Equal(ui.icon, want)
+			return bytes.Equal(ui.icon, want) && ui.tooltip == "CloudVault: server is "+says && ui.status == "● Server is "+says
 		})
 	}
-	shows(trayIconOff)
+	shows(trayIconOff, "stopped")
 	set(false, "2027.1.5.2")
-	shows(trayIconOffNew)
+	shows(trayIconOffNew, "stopped. There is a new version: 2027.1.5.2")
 	set(true, "2027.1.5.2")
-	shows(trayIconOnNew)
+	shows(trayIconOnNew, "running. There is a new version: 2027.1.5.2")
 	set(true, "2027.1.6.1")
-	shows(trayIconOnNew)
+	shows(trayIconOnNew, "running. There is a new version: 2027.1.6.1")
 	set(true, "")
-	shows(trayIconOn)
+	shows(trayIconOn, "running")
 	set(true, "2027.1.6.1") // the same one again
-	shows(trayIconOnNew)
+	shows(trayIconOnNew, "running. There is a new version: 2027.1.6.1")
 	mu.Lock()
 	defer mu.Unlock()
 	if fmt.Sprint(told) != "[2027.1.5.2 2027.1.6.1]" {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -237,7 +238,7 @@ func TestAnUpdateThatDoesNotCome(t *testing.T) {
 				return true
 			}
 		}},
-		"it does not start":     {"version " + after + " does not run on this computer, so nothing was changed: exec format error", func(m *updated) { m.offer(after, []byte("\x7fELF of another computer")) }},
+		"it does not start":     {"version " + after + " does not run on this computer, so nothing was changed: it gives no reason", func(m *updated) { m.offer(after, []byte("\x7fELF of another computer")) }},
 		"it stops at once":      {"does not run on this computer, so nothing was changed: no such library", func(m *updated) { m.offer(after, []byte("#!/bin/sh\necho no such library >&2; exit 1\n")) }},
 		"it is another version": {"does not run on this computer, so nothing was changed: it says that it is " + after + "0", func(m *updated) { m.offer(after, program(after+"0", "well", "")) }},
 		"it cannot go on from here": {"version " + after + " cannot be used here, so nothing was changed: line 3 has a comma too many", func(m *updated) {
@@ -380,6 +381,52 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 	}
 }
 
+// "cloudvault start" after an update of a cloud that was off. The first start of a bad version
+// fails, and the system starts the one before some seconds later: that is waited for, and said.
+func TestStartSaysThatTheVersionOfBeforeIsBack(t *testing.T) {
+	timing := startTiming
+	t.Cleanup(func() { startTiming = timing })
+	startTiming.poll, startTiming.tries = 10*time.Millisecond, 20
+	for serves, want := range map[string]string{
+		"well": "Your cloud is on.",
+		"dies": "Your cloud is on. Version " + after + " did not come to run, so the one before is back.",
+	} {
+		for _, scope := range []ServiceScope{ScopeUser, ScopeSystem} {
+			m := updating(t)
+			m.pid = 0
+			m.offer(after, program(after, serves, ""))
+			if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+				t.Fatal(err)
+			}
+			commands(t)
+			systemd := func(args ...string) error {
+				if !slices.Contains(args, "start") {
+					return nil
+				}
+				var failed error
+				if serves == "dies" {
+					UndoFailedUpdate(InstalledBinaryPath())
+					failed = errors.New("exit status 1")
+				}
+				time.AfterFunc(50*time.Millisecond, func() { m.mu.Lock(); defer m.mu.Unlock(); m.boot() })
+				return failed
+			}
+			runUserSystemctl, runPrivilegedQuiet = systemd, systemd
+			writeExe(t, serviceUnitPath, "[Service]\nExecStart="+viaEnv+InstalledBinaryPath()+" --server\n", time.Now())
+			msg, err := (Service{}).StartWithScope(t.Context(), scope)
+			if msg = strings.Replace(msg, ": http://127.0.0.1:1.", ".", 1); err != nil || msg != want {
+				t.Errorf("%s, %s: %q, %v", serves, scope, msg, err)
+			}
+		}
+	}
+	updating(t).pid = 0
+	commands(t)
+	runUserSystemctl = func(...string) error { return errors.New("exit status 1") }
+	if _, err := (Service{}).StartWithScope(t.Context(), ScopeUser); err == nil || !strings.Contains(err.Error(), "your cloud did not start") {
+		t.Errorf("without an update there is nothing to wait for: %v", err)
+	}
+}
+
 // The disk with the files comes late, for which the service tries again for five minutes. No
 // version can start without it, so that is not the fault of the new one.
 func TestADiskThatComesLateIsNoFailedUpdate(t *testing.T) {
@@ -483,6 +530,14 @@ func TestAPowerCutDuringAnUpdate(t *testing.T) {
 			m.boot()
 			if m.runs != tt.want || m.state != "well" {
 				t.Errorf("%s runs %s", m.runs, m.state)
+			}
+			m.tidy()
+			if failed := release.ReadFound().Failed; failed != "" && tt.want == before { // it can be installed again
+				m.offer(after, program(after, "well", ""))
+				if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+					t.Error(err)
+				}
+				m.is(after)
 			}
 			m.offer("2027.1.6.1", program("2027.1.6.1", "well", ""))
 			if _, err := (Service{}).InstallUpdate(t.Context(), "2027.1.6.1"); err != nil {
@@ -594,8 +649,8 @@ func TestReadUpdate(t *testing.T) {
 	config.Version = before
 	found(after)
 	release.NoteFailed(after)
-	if u := ReadUpdate(cfg); !u.Failed || !strings.Contains(u.Question()[0], "did not work on this computer") || u.helps() != "Did not work here" {
-		t.Errorf("it did not work here: %+v", u)
+	if u := ReadUpdate(cfg); !u.Failed || !strings.HasPrefix(u.Question()[0], "It was installed before, and did not come to run.") || u.helps() != "Install it again" {
+		t.Errorf("it was installed before: %+v", u)
 	}
 	found("2027.1.6.1")
 	release.NoteFailed(after)

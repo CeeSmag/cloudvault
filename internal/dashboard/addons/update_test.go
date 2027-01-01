@@ -94,9 +94,11 @@ func TestTheRowsOfUpdates(t *testing.T) {
 // One that did not work here is not offered as if nothing had happened.
 func TestAVersionThatDidNotWorkHere(t *testing.T) {
 	d := start(t, withNew(func(u *system.Update) { u.Failed = true }))
-	d.RequireContains("! New version "+nextVersion, "Did not work here")
-	d.Press("enter", "f")
-	d.RequireContains("Install "+nextVersion+"?", "and did not work on this")
+	d.RequireContains("! New version "+nextVersion, "Install it again")
+	d.Press("enter")
+	requireSaid(t, d, "It was installed before, and did not come to run.", "the computer went off", "It can be installed again. What is new: Videos")
+	d.Press("f")
+	d.RequireContains("Install "+nextVersion+"?", "It was installed before, and did not come to run")
 }
 
 // The row looks at once when there is nothing to install.
@@ -159,6 +161,18 @@ func TestAnUpdateThatWentBack(t *testing.T) {
 	if d.Quit() {
 		t.Error("the dashboard ends")
 	}
+}
+
+// From My Cloud it ends in the same window, and nothing else stands in front of it or behind it.
+func TestAnUpdateFromMyCloudThatFails(t *testing.T) {
+	b := withNew(nil)
+	b.Fail["install_update"] = errors.New("what came is not the right file and was thrown away; try again later")
+	d := start(t, b)
+	d.Resize(80, 24)
+	d.Press("enter", "f", "enter")
+	d.RequireContains("New Version", "✗ It failed: what came is not the right file", "Try again")
+	d.Press("esc")
+	d.RequireAbsent("It failed", "Why", "[f]")
 }
 
 // Where CloudVault does not install it by itself it says what to do, and Enter does nothing.

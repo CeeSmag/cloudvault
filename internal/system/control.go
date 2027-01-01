@@ -83,10 +83,11 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 		return "", err
 	}
 	if scope == ScopeUser {
-		if err := runUserSystemctl("start", "cloudvault"); err != nil {
+		said, err := startVerified(cfg, scope, run)
+		if err != nil {
 			return "", err
 		}
-		return "Your cloud is on.", nil
+		return "Your cloud is on." + said, nil
 	}
 	out := TaskOutput(ctx)
 	problems := repairInstallation(cfg, run, out)
@@ -99,12 +100,13 @@ func startService(ctx context.Context, scope ServiceScope, run func(...string) e
 			hint = " To have it start with the PC: " + rows.Boot + "."
 		}
 	}
-	if err := startVerified(cfg, scope, run); err != nil {
+	said, err := startVerified(cfg, scope, run)
+	if err != nil {
 		debugf("Service start failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 		return "", err
 	}
 	debugf("Service started in %s (repair_problems=%d)", time.Since(started).Round(time.Millisecond), len(problems))
-	msg := "Your cloud is on: " + config.LocalWebURL(cfg.ListenAddr) + "." + hint
+	msg := "Your cloud is on: " + config.LocalWebURL(cfg.ListenAddr) + "." + said + hint
 	if len(problems) > 0 {
 		msg += " Note: " + problems[0].Error()
 	}

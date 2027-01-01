@@ -28,6 +28,9 @@ var startserverOpt = dashboard.Job{
 			"Adds a service that runs it in the background. It uses port " + svc.Port + " and can be reached from " +
 				map[bool]string{true: "every network this computer is in.", false: "this computer only."}[svc.OnNetwork],
 			"Adds CloudVault to the menu of the desktop, and an icon beside the clock at every login."}
+		if s.Snap.Service.Update.On {
+			changes = append(changes, "Asks github.com once a day whether there is a new version, and tells you. Look for Updates, in Settings, switches that off.")
+		}
 		if svc.AsRoot {
 			changes = append(changes, "You are root, so your cloud runs as root, too. An account of its own is better: log in with that one and start cloudvault there.")
 		}

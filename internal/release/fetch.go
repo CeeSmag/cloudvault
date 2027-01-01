@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"syscall"
 	"time"
 
@@ -56,10 +55,15 @@ func unreached(req *http.Request, err error) error {
 	if _, said := errors.AsType[sentence](err); said {
 		return err
 	}
-	if long, ok := errors.AsType[*url.Error](err); ok {
-		err = long.Err // without the address
+	return sentence(req.URL.Host + " could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again")
+}
+
+// Plain is err without what was done to which file, when it comes from the system.
+func Plain(err error) error {
+	if short, ok := errors.AsType[syscall.Errno](err); ok {
+		return short
 	}
-	return sentence(fmt.Sprintf("%s could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again (%v)", req.URL.Host, err))
+	return err
 }
 
 // explain makes a sentence of err, if it is none. What has no other reason comes from the disk.
@@ -75,7 +79,7 @@ func explain(ctx context.Context, err error) error {
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return errFull
 	}
-	return sentence(fmt.Sprintf("it could not be saved on this computer: %v", err))
+	return sentence(fmt.Sprintf("it could not be saved on this computer: %v", Plain(err)))
 }
 
 // download is what req brings, when that is the file want.

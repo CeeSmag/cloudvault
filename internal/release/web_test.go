@@ -312,7 +312,7 @@ func TestInstallWebWhereItMayNot(t *testing.T) {
 		t.Skip("root may write everywhere")
 	}
 	err := release.InstallWeb(t.Context(), io.Discard)
-	if err == nil || strings.Count(err.Error(), "it could not be saved on this computer: ") != 1 || !strings.Contains(err.Error(), "permission denied") || len(g.Asked()) != 0 {
+	if err == nil || err.Error() != "it could not be saved on this computer: permission denied" || len(g.Asked()) != 0 {
 		t.Errorf("it says %v, and asked for %q", err, g.Asked())
 	}
 }

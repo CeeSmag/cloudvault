@@ -9,8 +9,17 @@ import (
 	"strings"
 	"syscall"
 
+	"cloudvault/internal/release"
+	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 )
+
+// sayWebMissing says that browsers find nothing yet, where they are let in.
+func sayWebMissing(d Deps) {
+	if d.LoadConfig().WebappEnabled && release.InstalledWeb() == "" {
+		fmt.Fprintln(d.Stdout, "Browsers need the web app, which is not installed: "+rows.Plain(rows.Webapp))
+	}
+}
 
 func cmdWebapp(ctx context.Context, args []string, d Deps) int {
 	do := map[string]func(context.Context) (string, error){"install": d.InstallWebapp, "remove": d.RemoveWebapp}[strings.Join(args, " ")]

@@ -62,7 +62,7 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 			"Your cloud runs now, but nothing starts it again when this computer has been off."}},
 		// nothing is wrong, so it comes last
 		{svc.Update.Told() != "", Advice{false, "New version " + svc.Update.New, svc.Update.helps(), "update",
-			"What is new: " + strings.Join(svc.Update.News, " ")}},
+			map[bool]string{true: notRun + " "}[svc.Update.Failed] + "What is new: " + strings.Join(svc.Update.News, " ")}},
 	} {
 		if a.when {
 			out = append(out, a.Advice)
@@ -75,7 +75,7 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 func (u Update) helps() string {
 	switch {
 	case u.Failed:
-		return "Did not work here"
+		return "Install it again"
 	case u.ByHand != "":
 		return "See what to do"
 	}

@@ -69,3 +69,27 @@ func TestWebappCommand(t *testing.T) {
 	d.InstallWebapp = func(context.Context) (string, error) { return "", errors.New("no luck; try " + rows.Start) }
 	run("webapp install", "Error: no luck; try cloudvault start", cli.ExitError)
 }
+
+// Who installs or restarts CloudVault at a command line hears that browsers find nothing yet.
+func TestInstallAndRestartNameTheMissingWebApp(t *testing.T) {
+	g, cfg := fakegithub.New(t), config.DefaultConfig()
+	d, out, _ := testDeps(t, cfg, &fakeLocalClient{})
+	g.OfferWeb(t, "1.0.0", map[string]string{"index.html": "x"})
+	says := func(want bool) {
+		t.Helper()
+		for _, command := range []string{"install", "restart"} {
+			out.Reset()
+			if code := cli.Run(t.Context(), []string{command}, d); code != cli.ExitOK || strings.Contains(out.String(), "Browsers need the web app, which is not installed: cloudvault webapp install\n") != want {
+				t.Errorf("%s = %d %s", command, code, out)
+			}
+		}
+	}
+	says(true)
+	cfg.WebappEnabled = false
+	says(false)
+	cfg.WebappEnabled = true
+	if err := release.InstallWeb(t.Context(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	says(false)
+}

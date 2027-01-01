@@ -46,6 +46,7 @@ func cmdInstall(_ context.Context, args []string, d Deps) int {
 		fmt.Fprintf(d.Stderr, "Error: %v\n", err)
 		return ExitError
 	}
+	sayWebMissing(d)
 	return ExitOK
 }
 

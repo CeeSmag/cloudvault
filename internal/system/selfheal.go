@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
 	"cloudvault/internal/termstyle"
 	"cloudvault/internal/tray"
@@ -521,10 +522,10 @@ func repairAndResume(cfg config.Config, run func(...string) error, out io.Writer
 			clearResumeMarker()
 		} else {
 			fmt.Fprintln(out, "Starting the CloudVault service...")
-			if err := startVerified(cfg, scope, run); err != nil {
+			if said, err := startVerified(cfg, scope, run); err != nil {
 				problems = append(problems, err)
 			} else {
-				paintf(out, termstyle.Green, "✓ CloudVault is running again")
+				paintf(out, termstyle.Green, "✓ CloudVault is running again.%s", said)
 				clearResumeMarker()
 			}
 		}
@@ -548,23 +549,32 @@ var startTiming = struct {
 
 // startVerified starts the service and confirms it is running and answering,
 // instead of assuming success. With Type=notify, the first check succeeds immediately.
-func startVerified(cfg config.Config, scope ServiceScope, run func(...string) error) error {
+// After an update the first start may fail, and the version of before comes some seconds
+// later: that is waited for, and said.
+func startVerified(cfg config.Config, scope ServiceScope, run func(...string) error) (said string, err error) {
 	if err := CheckStorageFolder(cfg); err != nil {
-		return err
+		return "", err
 	}
+	before, tries := kept(), startTiming.tries
 	if err := scope.systemctl(run, "start"); err != nil {
-		return fmt.Errorf("your cloud did not start: %w", err)
+		if !fileExists(beside("tried")) {
+			return "", fmt.Errorf("your cloud did not start: %w", err)
+		}
+		tries *= 3
 	}
-	for i := range startTiming.tries {
+	for i := range tries {
 		if serviceOnline(cfg.ListenAddr) {
-			return nil
+			if now, _ := os.Stat(InstalledBinaryPath()); os.SameFile(before, now) {
+				said = " Version " + release.ReadFound().Failed + " did not come to run, so the one before is back."
+			}
+			return said, nil
 		}
 		if scope.is("is-failed") {
 			break
 		}
-		if i+1 < startTiming.tries {
+		if i+1 < tries {
 			time.Sleep(startTiming.poll)
 		}
 	}
-	return errServiceNotStarted
+	return "", errServiceNotStarted
 }

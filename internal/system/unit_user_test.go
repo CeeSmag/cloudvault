@@ -145,7 +145,9 @@ func userUnit(t *testing.T) (ran *[]string) {
 func TestEveryActionKnowsTheUserService(t *testing.T) {
 	savedConfig(t)
 	sys := installFakeSystem(t)
-	user := userUnit(t)
+	user, online := userUnit(t), serviceOnline
+	t.Cleanup(func() { serviceOnline = online })
+	serviceOnline = func(string) bool { return len(*user) == 1 }
 	if _, err := (Service{}).Start(t.Context()); err != nil || !slices.Contains(*user, "start cloudvault") {
 		t.Fatalf("Start = %v %v", err, *user)
 	}

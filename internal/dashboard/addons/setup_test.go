@@ -102,7 +102,7 @@ func answerQuestions(t *testing.T, d *dashtest.Driver) {
 func TestANewComputerIsSetUp(t *testing.T) {
 	b := newComputer()
 	d := setupWindow(t, b, 80, 60)
-	requireSaid(t, d, "Master Password", "asks you", "Copies the program to a place of its own", "adds the command cloudvault with its manual", "Adds CloudVault to the menu of the desktop, and an icon beside the clock",
+	requireSaid(t, d, "Master Password", "asks you", "Copies the program to a place of its own", "adds the command cloudvault with its manual", "Adds CloudVault to the menu of the desktop, and an icon beside the clock", "Asks github.com once a day whether there is a new version", "Look for Updates, in Settings, switches that off",
 		"Opens port 8080 in the firewall (ufw), only for the home network", "Installs ffmpeg and poppler-utils with apt-get", "Left out: Away From Home, Stay Awake")
 	requireCalls(t, b)
 	answerQuestions(t, d)

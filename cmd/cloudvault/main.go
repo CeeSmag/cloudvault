@@ -359,8 +359,8 @@ func runDashboardMode(opts cliOptions, cfg *config.Config) {
 		return
 	}
 	if info.Reason == "update" { // go on with the new version
-		err = syscall.Exec(system.InstalledBinaryPath(), []string{"cloudvault"}, os.Environ())
-		info.Message += fmt.Sprintf(" Open it again: cloudvault (%v)", err)
+		_ = syscall.Exec(system.InstalledBinaryPath(), []string{"cloudvault"}, os.Environ())
+		info.Message += " Open it again: cloudvault"
 	}
 	for _, line := range []string{info.Message, system.CommandHint()} {
 		if line != "" {

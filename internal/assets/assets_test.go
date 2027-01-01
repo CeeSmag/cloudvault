@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -23,9 +24,10 @@ func TestManPageAndDocsCopyMatch(t *testing.T) {
 }
 
 func TestIconAndDesktopEntry(t *testing.T) {
-	svg := IconSVG()
-	if !bytes.Contains(svg, []byte("<svg")) {
-		t.Fatal("IconSVG missing <svg tag")
+	// CloudVault has one logo: that of the icon beside the clock, without its dot.
+	tray, err := os.ReadFile("../tray/trayicons/tray-on.svg")
+	if svg := regexp.MustCompile(` *<circle.*\n`).ReplaceAll(tray, nil); err != nil || !bytes.Equal(svg, IconSVG()) || bytes.Equal(svg, tray) {
+		t.Errorf("the logo is another one than that beside the clock: %v", err)
 	}
 	entry := string(DesktopEntry("/home/user/.local/bin/cloudvault"))
 	for _, want := range []string{

@@ -70,8 +70,16 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	c.says("update --yes", "", 1, "what came is not the right file")
 	c.runs(first, "1.0.0")
 
+	// A good version, and the computer goes off in its first seconds. It can be installed again.
 	g.offer(second, two)
-	c.says("update", "n\n", 0, "It is faster.", "Nothing was changed.")
+	c.halt()
+	installed := filepath.Join(c.home, ".local/lib/cloudvault/cloudvault")
+	if err := errors.Join(os.Rename(installed, installed+".tried"), os.WriteFile(installed, two, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	c.boot()
+	c.runs(first, "1.0.0")
+	c.says("update", "n\n", 0, "It was installed before, and did not come to run. That can also be because the computer went off at that moment.", "It is faster.", "Nothing was changed.")
 	c.says("update", "y\n", 0, "Downloading from github.com", "CloudVault "+second+" is installed. Your cloud has restarted and uses it.")
 	c.runs(second, "2.0.0")
 	c.says("version", "", 0, "cloudvault "+second+" ")
@@ -88,15 +96,19 @@ func TestAnUpdateOfTheRealProgram(t *testing.T) {
 	c.says("update --yes", "", 0, "It is ready.")
 	c.command = ""
 	c.runs(second, "2.0.0")
-	c.says("update", "", 0, "This version was installed before, and did not work on this computer.")
+	c.says("update", "", 0, "It was installed before, and did not come to run.")
 
-	// The computer goes off when the broken one is in its place, and nobody is there afterwards.
+	// The cloud is off when the broken one is installed, and nobody looks after the start.
 	c.halt()
-	installed := filepath.Join(c.home, ".local/lib/cloudvault/cloudvault")
-	if err := errors.Join(os.Rename(installed, installed+".old"), os.WriteFile(installed, broken, 0o755)); err != nil {
-		t.Fatal(err)
-	}
-	c.boot()
+	c.says("update --yes", "", 0, "CloudVault "+third+" is installed. It is in use when your cloud starts next.")
+	c.again = 5 * time.Second
+	go func() {
+		for _, err := os.Stat(filepath.Join(c.home, "start")); err != nil && t.Context().Err() == nil; time.Sleep(50 * time.Millisecond) {
+			_, err = os.Stat(filepath.Join(c.home, "start"))
+		}
+		c.boot()
+	}()
+	c.says("start", "", 0, "Your cloud is on. Version "+third+" did not come to run, so the one before is back.")
 	c.runs(second, "2.0.0")
 }
 
@@ -265,6 +277,7 @@ type computer struct {
 	command    string // what the shell runs in place of cloudvault
 	env        []string
 	off        func()
+	again      time.Duration // RestartSec
 }
 
 func newComputer(t *testing.T, g *releases, program []byte) *computer {
@@ -273,12 +286,12 @@ func newComputer(t *testing.T, g *releases, program []byte) *computer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &computer{t: t, home: t.TempDir(), addr: ln.Addr().String(), off: func() {}}
+	c := &computer{t: t, home: t.TempDir(), addr: ln.Addr().String(), off: func() {}, again: 300 * time.Millisecond}
 	_ = ln.Close()
 	installed := filepath.Join(c.home, ".local/lib/cloudvault/cloudvault")
 	c.write(".local/lib/cloudvault/cloudvault", string(program))
 	c.write(".config/systemd/user/cloudvault.service", "[Service]\nExecStart=/usr/bin/env "+installed+" --server\n")
-	c.write("bin/systemctl", "#!/bin/sh\ncase \"$*\" in\n*show*) cat \"$HOME/unit\" ;;\n*is-active*) grep -q ActiveState=active \"$HOME/unit\" ;;\n*) echo \"systemctl $*\" >&2; exit 1 ;;\nesac\n")
+	c.write("bin/systemctl", "#!/bin/sh\ncase \"$*\" in\n*show*) cat \"$HOME/unit\" ;;\n*is-active*) grep -q ActiveState=active \"$HOME/unit\" ;;\n*start*) touch \"$HOME/start\"; sleep 2; grep -q ActiveState=active \"$HOME/unit\" ;; # the first start has ended, or serves\n*) echo \"systemctl $*\" >&2; exit 1 ;;\nesac\n")
 	c.write("bin/sudo", "#!/bin/sh\necho 'it asks for the password' >&2; exit 1\n")
 	c.write("unit", "ActiveState=inactive\nMainPID=0\n")
 	c.write(".local/bin/x", "")
@@ -339,7 +352,7 @@ func (c *computer) boot() {
 			if cmd.ProcessState.ExitCode() == 0 {
 				return
 			}
-			time.Sleep(300 * time.Millisecond) // RestartSec
+			time.Sleep(c.again)
 		}
 	})
 }

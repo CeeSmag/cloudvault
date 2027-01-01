@@ -231,10 +231,11 @@ func TestStartUsesTheUserService(t *testing.T) {
 	if err := os.WriteFile(UserServiceUnitPath(), []byte("[Service]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	prev := runUserSystemctl
+	prev, online := runUserSystemctl, serviceOnline
 	var user []string
+	serviceOnline = func(string) bool { return len(user) > 0 }
 	runUserSystemctl = func(args ...string) error { user = append(user, strings.Join(args, " ")); return nil }
-	t.Cleanup(func() { runUserSystemctl = prev; _ = os.Remove(UserServiceUnitPath()) })
+	t.Cleanup(func() { runUserSystemctl, serviceOnline = prev, online; _ = os.Remove(UserServiceUnitPath()) })
 	if _, err := (Service{}).Start(t.Context()); err != nil || !slices.Contains(user, "start cloudvault") || len(sys.cmds) > 0 {
 		t.Fatalf("Start = %v, user %v, system %v", err, user, sys.cmds)
 	}

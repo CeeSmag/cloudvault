@@ -42,7 +42,7 @@ type Update struct {
 	News   []string  // what is new in it
 	Size   string    // how large it is
 	ByHand string    // what to do where CloudVault does not install it by itself, "" where it does
-	Failed bool      // it did not work here
+	Failed bool      // it was installed, and the version of before came back
 	On     bool      // the server looks every day, and the owner is told
 	Looked time.Time // when somebody has looked last
 }
@@ -55,11 +55,14 @@ func (u Update) Told() string {
 	return u.New
 }
 
+// notRun is all that is known of a version that Failed: from a power cut nobody can tell it.
+const notRun = "It was installed before, and did not come to run. That can also be because the computer went off at that moment. It can be installed again."
+
 // Question is what the owner reads before a yes. Where it cannot be installed it says why.
 func (u Update) Question() []string {
 	var lines []string
 	if u.Failed {
-		lines = []string{"This version was installed before, and did not work on this computer.", ""}
+		lines = []string{notRun, ""}
 	}
 	lines = append(lines, "What is new:")
 	for _, news := range u.News {
@@ -175,7 +178,7 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 	dir := beside("new")
 	defer os.RemoveAll(dir)
 	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o755)); err != nil {
-		return "", fmt.Errorf("nothing was changed: %w", err)
+		return "", fmt.Errorf("nothing was changed: %w", release.Plain(err))
 	}
 	program := filepath.Join(dir, "cloudvault")
 	short, enough := context.WithTimeout(ctx, fetchLimit)
@@ -234,13 +237,10 @@ func runNew(ctx context.Context, limit time.Duration, out io.Writer, program str
 	case short.Err() != nil:
 		return errors.New("it takes too long")
 	}
-	if text := strings.TrimSpace(why.String()); err != nil && text != "" {
-		return errors.New(strings.TrimPrefix(text, "Error: "))
+	if err != nil {
+		return errors.New(cmp.Or(strings.TrimPrefix(strings.TrimSpace(why.String()), "Error: "), "it gives no reason"))
 	}
-	if path, ok := errors.AsType[*fs.PathError](err); ok {
-		return path.Err
-	}
-	return err
+	return nil
 }
 
 // Prepare is what a new version does while the one before still runs: it says whether it could
@@ -268,7 +268,7 @@ func replace(program, version string, out io.Writer) (string, error) {
 	}
 	if err != nil {
 		_ = os.Remove(old)
-		return "", fmt.Errorf("the new version could not be put in its place, so nothing was changed: %w", err)
+		return "", fmt.Errorf("the new version could not be put in its place, so nothing was changed: %w", release.Plain(err))
 	}
 	_ = config.SyncDir(filepath.Dir(installed)) // else a power cut finds both as they were
 	cfg, isIn := loadConfig(), "CloudVault "+version+" is installed. "
@@ -301,6 +301,16 @@ func replace(program, version string, out io.Writer) (string, error) {
 		return "", fmt.Errorf("version %s did not work on this computer, so %s is back and runs. Your files are as they were. %s says why", version, runs, rows.Diagnostics)
 	}
 	return "", fmt.Errorf("version %s did not work on this computer, and the one before does not answer yet: nobody can reach your cloud now. %s tries again", version, rows.Start)
+}
+
+// kept is the program of before, as long as it is not known whether the new one works, or nil.
+func kept() os.FileInfo {
+	for _, ext := range []string{"old", "tried"} {
+		if old, err := os.Stat(beside(ext)); err == nil {
+			return old
+		}
+	}
+	return nil
 }
 
 // goBack puts the program of before in its place again, unless the new one has done so itself.
@@ -360,7 +370,7 @@ func FinishUpdate(ctx context.Context, exe string) {
 		return
 	}
 	defer unlock()
-	_ = os.Remove(beside("old"))
+	_, _ = os.Remove(beside("old")), os.RemoveAll(beside("new")) // the second is what a power cut has left
 	if release.InstalledWeb() == release.Web.Version {
 		_ = release.InstallWeb(ctx, io.Discard) // it is there, so this only removes the others
 	}

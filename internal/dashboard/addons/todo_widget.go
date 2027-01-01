@@ -34,7 +34,10 @@ var todoWidget = dashboard.Widget{
 			if a.Row == "" {
 				return nil
 			}
-			return []dashboard.Shortcut{{Key: "f", Label: a.Do, Run: func(c *dashboard.Ctx) tea.Cmd { return c.RunRow(a.Row) }}}
+			return []dashboard.Shortcut{{Key: "f", Label: a.Do, Run: func(c *dashboard.Ctx) tea.Cmd {
+				c.CloseModal() // a row that fails shows why in a window of its own, but not behind another one
+				return c.RunRow(a.Row)
+			}}}
 		},
 	},
 }

@@ -321,13 +321,12 @@ func (r *trayRunner) pollStatusLoop(ui trayUI) {
 
 func (r *trayRunner) applyStatus(ui trayUI, online bool, version string) {
 	ui.setIcon(r.pix[trayState{online, version != ""}])
-	if online {
-		ui.setTooltip("CloudVault: server is running")
-		ui.setStatusTitle("● Server is running")
-		return
+	says := map[bool]string{true: "running", false: "stopped"}[online]
+	if version != "" {
+		says += ". There is a new version: " + version // which is the yellow dot
 	}
-	ui.setTooltip("CloudVault: server is stopped")
-	ui.setStatusTitle("● Server is stopped")
+	ui.setTooltip("CloudVault: server is " + says)
+	ui.setStatusTitle("● Server is " + says)
 }
 
 // SystrayIcon converts an 8-bit PNG into a 16-bit premultiplication-safe
