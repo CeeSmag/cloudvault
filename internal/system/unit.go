@@ -116,9 +116,11 @@ func resolveTargetUser() (*user.User, error) {
 		return nil, fmt.Errorf("unable to detect current user: %w", err)
 	}
 	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-		if u, err := user.Lookup(sudoUser); err == nil && u != nil {
-			return u, nil
+		u, err := user.Lookup(sudoUser)
+		if err != nil {
+			return nil, fmt.Errorf("this computer does not say who %s is. Start CloudVault without sudo: %w", sudoUser, err)
 		}
+		return u, nil
 	}
 	return currentUser, nil
 }
@@ -131,7 +133,7 @@ func buildServiceUnitParams(currentUser *user.User, realExe string) ServiceUnitP
 	if workDir == "" || workDir == "/home" {
 		workDir = "/home/" + currentUser.Username
 	}
-	groupName := currentUser.Username
+	groupName := currentUser.Gid // an account that is not in /etc/passwd may have no group of its name
 	if g, err := user.LookupGroupId(currentUser.Gid); err == nil && g.Name != "" {
 		groupName = g.Name
 	}

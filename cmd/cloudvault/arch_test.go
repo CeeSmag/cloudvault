@@ -33,6 +33,7 @@ var innerDomainPrefixes = []string{
 	"internal/assets",
 	"internal/termstyle",
 	"internal/rows",
+	"internal/release",
 }
 
 // outerAdapterPrefixes are outer adapter packages per RULES.md §1.

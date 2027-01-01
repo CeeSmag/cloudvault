@@ -1,0 +1,317 @@
+package release
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// throwAwayKey is a key for one test, and its public half as keys.pem has it.
+func throwAwayKey(t *testing.T) (ed25519.PrivateKey, []byte) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return private, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
+func goodList() List {
+	hash := strings.Repeat("ab", 32)
+	return List{
+		Version: "2027.1.5.2", Commit: "5bc6545", Date: "2027-01-05", News: []string{"The first one."},
+		Files: map[string]File{
+			"linux-amd64": {"cloudvault-linux-amd64", 47, hash},
+			"linux-arm64": {"cloudvault-linux-arm64", 45, hash},
+		},
+	}
+}
+
+func marshal(t *testing.T, l List) []byte {
+	t.Helper()
+	data, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestOnlyASignedListIsOpened(t *testing.T) {
+	private, public := throwAwayKey(t)
+	second, secondPublic := throwAwayKey(t)
+	stranger, _ := throwAwayKey(t)
+	standIn := []byte("Stand-in: no key yet.\n")
+	both := append(append(bytes.Clone(standIn), public...), secondPublic...)
+	list := marshal(t, goodList())
+	signature := ed25519.Sign(private, list)
+
+	for name, signed := range map[string][]byte{"the key": signature, "the second key": ed25519.Sign(second, list)} {
+		if l, err := open(both, list, signed); err != nil || l.Version != "2027.1.5.2" || l.News[0] != "The first one." || l.Files["linux-arm64"].Size != 45 {
+			t.Errorf("signed with %s: %+v, %v", name, l, err)
+		}
+	}
+	for i := range list {
+		changed := bytes.Clone(list)
+		changed[i] ^= 1
+		if _, err := open(both, changed, signature); err == nil {
+			t.Fatalf("byte %d of the list was changed, and it is opened", i)
+		}
+	}
+	wrong := bytes.Clone(signature)
+	wrong[9] ^= 1
+	for name, tc := range map[string]struct{ keys, signature []byte }{
+		"a wrong signature":                 {both, wrong},
+		"no signature":                      {both, nil},
+		"half a signature":                  {both, signature[:32]},
+		"a key that nobody knows":           {both, ed25519.Sign(stranger, list)},
+		"a key that is known no longer":     {secondPublic, signature},
+		"the stand-in in place of a key":    {standIn, signature},
+		"no key at all":                     {nil, signature},
+		"a key that is none, in its place":  {bytes.Replace(public, []byte("MCow"), []byte("MCox"), 1), signature},
+		"the signature with something more": {both, append(bytes.Clone(signature), 0)},
+	} {
+		if l, err := open(tc.keys, list, tc.signature); err == nil || l.Version != "" {
+			t.Errorf("%s: opened: %+v", name, l)
+		}
+	}
+}
+
+func TestASignedListHasToBeComplete(t *testing.T) {
+	private, public := throwAwayKey(t)
+	other := "linux-arm64"
+	if Computer == other {
+		other = "linux-amd64"
+	}
+	for name, spoil := range map[string]func(*List){
+		"no version":                   func(l *List) { l.Version = "" },
+		"a version of a developer":     func(l *List) { l.Version = "0.0.0-dev" },
+		"a version not committed":      func(l *List) { l.Version += "-dirty" },
+		"no files":                     func(l *List) { l.Files = nil },
+		"none for this computer":       func(l *List) { delete(l.Files, Computer) },
+		"a file of another computer":   func(l *List) { l.Files[Computer] = l.Files[other] },
+		"a file without a size":        func(l *List) { l.Files[other] = File{"cloudvault-" + other, 0, strings.Repeat("ab", 32)} },
+		"a file without a fingerprint": func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, ""} },
+		"half a fingerprint":           func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("ab", 16)} },
+		"a fingerprint that is none":   func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("zz", 32)} },
+	} {
+		l := goodList()
+		spoil(&l)
+		list := marshal(t, l)
+		if l, err := open(public, list, ed25519.Sign(private, list)); err == nil || l.Version != "" {
+			t.Errorf("%s: opened: %+v", name, l)
+		}
+	}
+	if _, err := open(public, []byte("{"), ed25519.Sign(private, []byte("{"))); err == nil {
+		t.Error("what is no list is opened")
+	}
+	l := goodList() // one day there may be one kind of computer less
+	delete(l.Files, other)
+	list := marshal(t, l)
+	if _, err := open(public, list, ed25519.Sign(private, list)); err != nil {
+		t.Errorf("everything for this computer is there: %v", err)
+	}
+}
+
+func TestNewer(t *testing.T) {
+	for _, tc := range []struct {
+		than, version string
+		want          bool
+	}{
+		{"2027.1.5.2", "2027.1.5.3", true},
+		{"2027.1.5.9", "2027.1.5.10", true},
+		{"2027.1.31.14", "2027.2.1.1", true},
+		{"2026.12.31.14", "2027.1.1.1", true},
+		{"2027.1.5.2", "2027.1.5.2", false},
+		{"2027.1.5.10", "2027.1.5.9", false},
+		{"2027.1.1.1", "2026.12.31.14", false},
+		{"0.0.0-dev", "2027.1.5.2", false},
+		{"2027.1.5.1-dirty", "2027.1.5.2", false},
+		{"2027.1.5.1", "2027.1.5.2-dirty", false},
+		{"2027.1.5.1", "0.0.0-dev", false},
+		{"", "2027.1.5.2", false},
+		{"2027.1.5.1", "", false},
+		{"2027.1.5.1", "2027.1.6", false},
+		{"2027.1.5.1", "2027.1.5.1.1", false},
+		{"2027.1.5.1", "2027.01.6.1", false},
+		{"2027.1.5.1", "2027.1.+6.1", false},
+		{"2027.1.5.1", "2027.1.6.-1", false},
+		{"0.0.0.0", "2027.1.5.2", false},
+		{"2027.1.5.1", "2027.1.6.1\n", false},
+		{"2027.1.5.1", "99999999999999999999.1.1.1", false},
+	} {
+		if got := Newer(tc.than, tc.version); got != tc.want {
+			t.Errorf("Newer(%q, %q) = %v", tc.than, tc.version, got)
+		}
+	}
+}
+
+// What scripts/release.sh makes and signs is what this package opens, and nothing it says or
+// leaves behind has the private half of the key.
+func TestTheScriptMakesASignedList(t *testing.T) {
+	for _, tool := range []string{"bash", "git", "jq", "openssl"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	repo, out := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	keysFile, keyFile := filepath.Join(repo, "internal/release/keys.pem"), filepath.Join(home, "release.key")
+	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		"GIT_COMMITTER_DATE=2027-01-05T08:00:00Z")
+	run := func(more string, args ...string) (string, error) {
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir, cmd.Env = repo, append(env[:len(env):len(env)], more)
+		said, err := cmd.CombinedOutput()
+		return string(said), err
+	}
+	must := func(more string, args ...string) string {
+		t.Helper()
+		said, err := run(more, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, said)
+		}
+		return said
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{"scripts", "internal/release"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"scripts/release.sh", "scripts/version.sh", "internal/release/keys.pem"} {
+		write(filepath.Join(repo, f), string(read(filepath.Join("../..", f))))
+	}
+	write(keysFile, "Stand-in: no key yet.\n")
+	write(filepath.Join(out, "cloudvault-linux-amd64"), "a program")
+	write(filepath.Join(out, "cloudvault-linux-arm64"), "a smaller one")
+	commit := func() {
+		t.Helper()
+		must("", "git", "add", ".")
+		must("", "git", "commit", "-q", "-m", "c")
+	}
+	must("", "git", "init", "-q", "-b", "main")
+	commit()
+
+	news := ` Says "hello" & $HOME; ;Knows ümlauts `
+	if said, err := run("", "bash", "scripts/release.sh", "list", out, news); err == nil {
+		t.Errorf("a list without a key that could sign it: %s", said)
+	}
+	said := must("", "bash", "scripts/release.sh", "key", keyFile)
+	commit()
+	private := string(read(keyFile))
+	if fi, err := os.Stat(keyFile); err != nil || fi.Mode().Perm() != 0o600 || !strings.Contains(private, "PRIVATE KEY") {
+		t.Fatalf("the key: %v, %v", fi.Mode(), err)
+	}
+	if said2, err := run("", "bash", "scripts/release.sh", "key", keyFile); err == nil || string(read(keyFile)) != private {
+		t.Errorf("a key that is there was made anew: %s", said2)
+	}
+	if said, err := run("", "bash", "scripts/release.sh", "key", filepath.Join(repo, "release.key")); err == nil {
+		t.Errorf("the key lies in the repository, where it would be published: %s", said)
+	}
+
+	said += must("", "bash", "scripts/release.sh", "list", out, news)
+	said += must("RELEASE_KEY="+private, "bash", "scripts/release.sh", "sign", out)
+	list, signature := read(filepath.Join(out, "release.json")), read(filepath.Join(out, "release.json.sig"))
+	l, err := open(read(keysFile), list, signature)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, list)
+	}
+	head := strings.TrimSpace(must("", "git", "rev-parse", "HEAD"))
+	if l.Version != "2027.1.5.2" || l.Date != "2027-01-05" || l.Commit != head || strings.Join(l.News, "|") != `Says "hello" & $HOME|Knows ümlauts` {
+		t.Errorf("the list: %s", list)
+	}
+	hash := sha256.Sum256([]byte("a smaller one"))
+	if l.Files["linux-arm64"] != (File{"cloudvault-linux-arm64", 13, hex.EncodeToString(hash[:])}) {
+		t.Errorf("the file for arm64: %+v", l.Files)
+	}
+	for line := range strings.Lines(private) {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "---") && strings.Contains(said+string(list)+string(read(keysFile)), line) {
+			t.Error("the private half of the key was told")
+		}
+	}
+
+	// A key that no CloudVault knows signs nothing, and neither is a list made of what is not committed.
+	strangers := filepath.Join(home, "stranger.key")
+	must("", "openssl", "genpkey", "-algorithm", "ed25519", "-out", strangers)
+	for _, key := range []string{"", "nonsense", string(read(strangers))} {
+		if said, err := run("RELEASE_KEY="+key, "bash", "scripts/release.sh", "sign", out); err == nil {
+			t.Errorf("signed with a key that is not in keys.pem: %s", said)
+		}
+	}
+	write(filepath.Join(repo, "new.txt"), "not committed")
+	if said, err := run("", "bash", "scripts/release.sh", "list", out, news); err == nil {
+		t.Errorf("a list of what is not committed: %s", said)
+	}
+}
+
+// Every key in the code is one: a line that is lost would go unnoticed until the next release.
+// There is one in use and a spare; a third would be one that should be gone.
+func TestTheKeysInTheCode(t *testing.T) {
+	if begun, usable := bytes.Count(keys, []byte("BEGIN")), len(known(keys)); begun != usable || usable > 2 {
+		t.Errorf("%d keys in keys.pem, of which %d can be used, and there may be two", begun, usable)
+	}
+	list := marshal(t, goodList())
+	private, _ := throwAwayKey(t)
+	if _, err := Open(list, ed25519.Sign(private, list)); err == nil {
+		t.Error("a key that nobody knows opens a list")
+	}
+}
+
+// For .github/workflows/release.yml, before anything is published: this CloudVault opens the
+// list with the keys it has, and the files are the ones in the list.
+func TestTheReleaseThatIsBeingMade(t *testing.T) {
+	dir := os.Getenv("CLOUDVAULT_RELEASE_DIR")
+	if dir == "" {
+		t.Skip("CLOUDVAULT_RELEASE_DIR is not set")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	list, err := root.ReadFile("release.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := root.ReadFile("release.json.sig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(list, signature)
+	if err != nil || len(l.Files) != 2 || len(l.News) == 0 {
+		t.Fatalf("%v\n%s", err, list)
+	}
+	for _, f := range l.Files {
+		data, err := root.ReadFile(f.Name)
+		if hash := sha256.Sum256(data); err != nil || int64(len(data)) != f.Size || hex.EncodeToString(hash[:]) != f.SHA256 {
+			t.Errorf("%s is not the file in the list: %v", f.Name, err)
+		}
+	}
+}

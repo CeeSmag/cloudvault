@@ -6,6 +6,18 @@ self-installer. VaultDrive is its desktop client.
 
 ## Install and first run
 
+<!-- FIRST RELEASE: this is true only once there is one. Then take away this line and the one that ends the comment.
+Fetch the finished program, for ordinary computers and for a Raspberry Pi with a 64-bit system, and start it:
+
+```bash
+curl -fLo cloudvault "https://github.com/CeeSmag/cloudvault/releases/latest/download/cloudvault-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+chmod +x cloudvault
+./cloudvault
+```
+
+Afterwards the command is:
+FIRST RELEASE: end -->
+
 ```bash
 cloudvault
 ```
@@ -128,7 +140,8 @@ a text editor. The full API, for VaultDrive and other clients, is in
 
 Go (version in `go.mod`) and Node.js 20+. `scripts/build.sh` builds the web app and the binary into
 `./cloudvault`. The commands, tests and project map are in [`CLAUDE.md`](CLAUDE.md), and the rules
-every change follows in [`RULES.md`](RULES.md). What comes later is in [`ROADMAP.md`](ROADMAP.md).
+every change follows in [`RULES.md`](RULES.md). How a release is made is in
+[`docs/releasing.md`](docs/releasing.md). What comes later is in [`ROADMAP.md`](ROADMAP.md).
 
 ## License
 

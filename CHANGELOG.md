@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows
   - `[26]` Stay Awake keeps the computer from going to sleep.
   - Files Folder offers the disks of this computer with their free room, and makes a folder on one that only root may write on.
   - The firewall is opened and closed in firewalld too, not only in ufw. Uninstalling closes it again.
+- **Finished programs, built on GitHub** for ordinary computers and small ones (arm64), as one file that runs on every Linux and is signed ([`docs/releasing.md`](docs/releasing.md)).
 - Scripts set the password with `cloudvault config set master_password -`, which reads it from standard input.
 
 ### Fixed
@@ -50,6 +51,7 @@ All notable changes to this project are documented here. The format follows
 - Who Can Connect refuses addresses the server cannot listen on and ports that another program uses, and public addresses are not shown as at home.
 - Replacing the Tailscale login no longer shows the old one as done, and `r` no longer throws the new one away. A login that nobody approved in time leaves no link behind that would still work.
 - Switching the web app off also reaches a server that still listens on its old address.
+- An account that is kept by a company or by systemd-homed, and not in `/etc/passwd`, gets a service that starts; with `sudo`, CloudVault is no longer set up for root in its place.
 - Uninstalling no longer says that files were deleted when their disk is not connected, and removes nothing when the password is refused or the service cannot be removed. The folder it deletes is the one that was named in the question, whatever the settings say by then.
 - An uninstall leaves the command, the menu entry and Stay Awake to the CloudVault of another account on this computer.
 - Files at Once offers no more than can be used: on a computer with two cores and a hard disk it offered three.

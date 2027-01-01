@@ -71,6 +71,10 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
   run the installed copy `~/.local/lib/cloudvault/cloudvault`, never the repo build. Opening the
   dashboard installs a newer build there, fixes a wrong `ExecStart` and broken command links, and
   restarts what needs it. `~/.local/bin/cloudvault` links to the repo build on purpose.
+- **Releases** (`internal/release`, `scripts/release.sh`, `.github/workflows/release.yml`,
+  `docs/releasing.md`): `release.json` lists the files of a version and is signed with Ed25519;
+  `release.Open` takes only what a key in `keys.pem` has signed. The private keys are the owner's:
+  never ask for one, and make none but throw-away ones in tests.
 - **Tailscale** (`internal/tailscale`): the hostname is always `cloudvault[-suffix]`; VaultDrive
   finds servers by that prefix.
 - **Web app** (`web/src`): Vue 3, Pinia, vue-router, Tailwind 4. `api/client.ts` is the only API
