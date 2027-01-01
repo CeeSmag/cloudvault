@@ -5,8 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2027.1.1.14] - 2027-01-01
+
 ### Added
-- **Progress pop-up**: tasks that take longer than a moment, such as an update or the installation of FFmpeg, open a pop-up with a progress bar. An update, a restart and the installation of the web app also show their steps. Esc hides it while the task continues in the background, and the result stays until you press Enter. Settings that restart the service show the progress in their own window.
+- **Progress pop-up**: tasks that take longer than a moment, such as an update or the installation of FFmpeg, open a pop-up with a progress bar. An update, a restart and the installation of the web app also show their steps. Esc closes it while the task continues in the background, and the result stays until you press Enter. Settings that restart the service show the progress in their own window.
 - After an update the new version reports once that it is installed, and whether the service is already running it.
 
 ### Changed

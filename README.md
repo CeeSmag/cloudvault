@@ -85,7 +85,7 @@ startup restart a running service when saved, or ask first; rows with a pending 
 `Restart required`.
 
 Tasks that take longer than a moment open a pop-up with a progress bar; an update, a restart and the
-installation of the web app also show their steps. `Esc` hides it while the task continues in the
+installation of the web app also show their steps. `Esc` closes it while the task continues in the
 background; `Enter` on the row shows it again. Tasks that cannot be canceled, such as a start or a restart,
 run to completion even when you quit or close the terminal. When a task fails, the pop-up shows the error,
 and `r` retries it.
