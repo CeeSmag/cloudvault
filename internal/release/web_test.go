@@ -77,6 +77,25 @@ func TestInstallWeb(t *testing.T) {
 	}
 }
 
+// What was fetched for the next CloudVault is not for this one, before and after it goes back.
+func TestTheWebAppOfTheNextCloudVaultIsNotThatOfThisOne(t *testing.T) {
+	g := fakegithub.New(t)
+	home(t, t.TempDir())
+	for _, version := range []string{"1.9.0", "1.10.0", "2.0.0"} {
+		g.OfferWeb(t, version, webapp(version))
+		if err := release.FetchWeb(t.Context(), io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if got := release.InstalledWeb(); got != version {
+			t.Errorf("%s wants its own, and there is %q", version, got)
+		}
+	}
+	g.OfferWeb(t, "1.9.1", webapp("x")) // the one that runs, and never got its own
+	if got := release.InstalledWeb(); got != "1.9.0" {
+		t.Errorf("there is %q", got)
+	}
+}
+
 func TestRemoveWebWithoutAFolder(t *testing.T) {
 	home(t, t.TempDir())
 	if err := release.RemoveWeb(t.Context()); err != nil {

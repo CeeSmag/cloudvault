@@ -8,3 +8,17 @@ func SetPatience(d time.Duration) (undo func()) {
 	patience = d
 	return func() { patience = prev }
 }
+
+// SetKeys has this package know the keys in text, and no others.
+func SetKeys(text []byte) (undo func()) {
+	prev := keys
+	keys = text
+	return func() { keys = prev }
+}
+
+// What list_test.go has.
+var (
+	ThrowAwayKey = throwAwayKey
+	GoodList     = goodList
+	Signed       = signed
+)

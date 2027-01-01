@@ -78,6 +78,7 @@ func savedDashboard(t *testing.T, change func(*config.Config)) (*dashtest.Driver
 		}
 		snap.Settings, snap.Tailscale = system.Settings{}.ReadSettings(*now), tailscale.Read(ctx, *now)
 		snap.Service.Listen, snap.Service.OnNetwork, snap.Service.StorageDir, snap.Service.Web = now.ListenAddr, system.ListensOnNetwork(now.ListenAddr), now.StorageDir, release.InstalledWeb()
+		snap.Service.Update = system.ReadUpdate(*now)
 		snap.Setup = system.ReadSetup(*now, snap.Service, system.RemoteStatus{Connected: true, ServeActive: true}, false)
 		return snap, nil
 	}
@@ -124,6 +125,7 @@ func TestEveryChangeShowsInItsRow(t *testing.T) {
 		"SetWebapp":           {page: settings, row: 15, keys: "1 5 enter 2 enter"},
 		"InstallWebapp":       {page: settings, row: 15, keys: "1 5 enter enter", before: func(*config.Config) { _ = os.RemoveAll(release.WebDir("")) }},
 		"RemoveWebapp":        {page: settings, row: 15, keys: "1 5 enter 3 enter"},
+		"SetUpdateCheck":      {page: settings, row: 28, keys: "2 8 enter 2 enter"},
 		"SetWorkers":          {page: settings, row: 18, keys: "1 8 enter 2 enter"},
 		"InstallTools":        {page: settings, row: 25, keys: "2 5 enter enter", does: func(s *dashboard.Snapshot) { s.Service.Tools.Missing = nil }},
 		"KeepAwake":           {page: settings, row: 26, keys: "2 6 enter enter", does: func(s *dashboard.Snapshot) { s.Service.Awake = true }},
@@ -164,7 +166,7 @@ func TestEveryChangeShowsInItsRow(t *testing.T) {
 
 	// These save nothing: they do something once, or another test has them.
 	for _, name := range []string{"Start", "Stop", "StopForExit", "Restart", "OpenWeb", "AllowPort", "EmptyTrash", "ResetAll",
-		"Login", "LoginAgain", "OpenLoginLink", "Forget", "ReplaceAuthKey", "ExportReport"} {
+		"LookForUpdate", "InstallUpdate", "Login", "LoginAgain", "OpenLoginLink", "Forget", "ReplaceAuthKey", "ExportReport"} {
 		list[name] = change{}
 	}
 	requireListed[dashboard.Settings](t, list)

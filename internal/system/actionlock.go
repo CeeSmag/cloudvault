@@ -19,8 +19,8 @@ import (
 // errBusy refuses an action while another one is under way.
 var errBusy = errors.New("CloudVault is still busy with another action; try again in a moment")
 
-// lockLimit outlasts the slowest action, a restart that ends up with sudo.
-const lockLimit = 90 * time.Second
+// lockLimit outlasts the slowest action, an update that goes back to the version before.
+const lockLimit = 3 * time.Minute
 
 // alone runs action while nothing else acts on the service.
 func (s Service) alone(ctx context.Context, action func(context.Context) (string, error)) (string, error) {

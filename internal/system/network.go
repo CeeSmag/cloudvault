@@ -140,8 +140,10 @@ var runningListenAddr = func() string {
 }
 
 func portHolder(addr string) string {
-	if anothersPort(ListenPort(addr)) && cloudVaultAnswers(addr) {
-		return "CloudVault of another account on this computer"
+	if anothersPort(ListenPort(addr)) {
+		if _, answers := cloudVaultAnswers(addr); answers {
+			return "CloudVault of another account on this computer"
+		}
 	}
 	return "another program"
 }

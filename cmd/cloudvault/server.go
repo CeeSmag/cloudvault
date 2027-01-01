@@ -116,6 +116,11 @@ func runServer(cfg *config.Config) int {
 		os.Exit(map[bool]int{false: 1, true: restartExitCode}[restarting.Load()])
 	})
 
+	wg.Go(func() {
+		system.FinishUpdate(runCtx, system.CurrentExecutable())
+		system.LookForUpdates(runCtx)
+	})
+
 	sdNotify(sdNotifyReady + "\n" + sdNotifyStatusLine("Serving "+config.FormatListenAddr(cfg.ListenAddr)))
 
 	serveErr := httpServer.Serve(ln)

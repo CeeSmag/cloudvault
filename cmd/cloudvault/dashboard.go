@@ -18,11 +18,6 @@ import (
 // newDashboardDeps wires the terminal dashboard to the live system adapters. fresh says that
 // CloudVault was not set up yet when the program was started.
 func newDashboardDeps(fresh bool) dashboard.Deps {
-	system.DebugLog = func(format string, args ...any) {
-		if diag.IsVerboseDebug() {
-			diag.LogDebug("SYSTEM", format, args...)
-		}
-	}
 	apiClient := localapi.NewClient(localapi.WithDebugLog(func(format string, args ...any) {
 		if diag.IsVerboseDebug() {
 			diag.LogDebug("IPC", format, args...)

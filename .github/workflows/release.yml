@@ -81,11 +81,11 @@ jobs:
           NEWS: ${{ inputs.news }}
         run: |
           scripts/release.sh list "$RUNNER_TEMP/release" "$NEWS"
-          { echo '```json'; cat "$RUNNER_TEMP/release/release.json"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          { echo '```json'; cat "$RUNNER_TEMP/release/list.json"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: list
-          path: ${{ runner.temp }}/release/release.json
+          path: ${{ runner.temp }}/release/list.json
           if-no-files-found: error
 
   # The only job that sees the key. It waits for the owner (environment "release") and runs
@@ -110,8 +110,8 @@ jobs:
         run: scripts/release.sh sign "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signature
-          path: ${{ runner.temp }}/release/release.json.sig
+          name: signed-list
+          path: ${{ runner.temp }}/release/release.txt
           if-no-files-found: error
 
   # The tests run the code of other people's libraries, so this job may write nothing.
@@ -157,6 +157,6 @@ jobs:
           names="$(scripts/release.sh check "$RUNNER_TEMP/release")"
           mapfile -t files <<<"$names"
           cd "$RUNNER_TEMP/release"
-          version="$(jq -r .version release.json)"
-          jq -r '.news[] | "- " + .' release.json >../news.md
+          version="$(jq -r .version list.json)"
+          jq -r '.news[] | "- " + .' list.json >../news.md
           gh release create "v$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "CloudVault $version" --notes-file ../news.md

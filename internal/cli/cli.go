@@ -67,6 +67,15 @@ type Deps struct {
 	InstallBinary    func(scope system.ServiceScope, out io.Writer) error
 	InstallWebapp    func(ctx context.Context) (string, error)
 	RemoveWebapp     func(ctx context.Context) (string, error)
+	ReadUpdate       func() system.Update
+	Updates          Updates
+}
+
+// Updates looks for a new version and installs it.
+type Updates interface {
+	LookForUpdate(ctx context.Context) (string, error)
+	InstallUpdate(ctx context.Context, version string) (string, error)
+	Prepare(ctx context.Context) error
 }
 
 // DefaultDeps returns production CLI dependencies wired to the local machine.
@@ -99,6 +108,8 @@ func DefaultDeps() Deps {
 		InstallBinary:    system.InstallCommand,
 		InstallWebapp:    system.Settings{}.InstallWebapp,
 		RemoveWebapp:     system.Settings{}.RemoveWebapp,
+		ReadUpdate:       func() system.Update { return system.ReadUpdate(*config.LoadConfig()) },
+		Updates:          svc,
 	}
 }
 
@@ -156,6 +167,7 @@ func commandSpecs() []commandSpec {
 		{name: "logs", summary: "Inspect recent server logs or follow journald", usage: "cloudvault logs [-n N] [--level LVL] [--category CAT] [-f] [--json]", run: cmdLogs},
 		{name: "tailscale", summary: "Inspect or control embedded Tailscale remote access", usage: "cloudvault tailscale <status|url|enable|disable|https>", run: cmdTailscale},
 		{name: "webapp", summary: "Install the web app, which lets browsers in, or remove it", usage: "cloudvault webapp <install|remove>", run: cmdWebapp},
+		{name: "update", summary: "Install a new version, after a question, or only look for one", usage: "cloudvault update [--check | --yes]", run: cmdUpdate},
 		{name: "config", summary: "Inspect or update saved CloudVault configuration", usage: "cloudvault config <path|show|get|set> [...]", run: cmdConfig},
 		{name: "completion", summary: "Print shell completion script (bash|zsh|fish)", usage: "cloudvault completion <bash|zsh|fish>", run: cmdCompletion},
 		{name: "install", summary: "Install binary, man page, icon, and shell completions", usage: "cloudvault install [--user|--system] [--no-prompt]", run: cmdInstall},

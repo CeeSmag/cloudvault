@@ -27,6 +27,7 @@ func TestConfigSetTellsTheRunningServer(t *testing.T) {
 		"trash_ttl_days":     {"365", now, true, false},
 		"webapp_enabled":     {"false", now, true, false},
 		"ignore_os_junk":     {"false", now, true, false},
+		"update_check":       {"false", now, true, false},
 		"storage_limit_mb":   {"4096", now, true, false},
 		"disk_reserve_mb":    {"2048", now, true, false},
 		"hardware_accel":     {"cpu", now, true, false},

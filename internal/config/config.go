@@ -143,6 +143,8 @@ type Config struct {
 	// WebappEnabled controls whether the web app is served.
 	// When false, web requests return 404 while API and sync clients (VaultDrive) work normally.
 	WebappEnabled bool `json:"webapp_enabled"`
+	// UpdateCheck has the server look once a day for a new version, and the owner told of it.
+	UpdateCheck bool `json:"update_check"`
 	// Hardware acceleration mode for video transcoding: "auto" (default),
 	// "cpu", "nvidia-dgpu", "amd-dgpu", "amd-igpu", "intel-dgpu", "intel-igpu",
 	// or legacy "nvidia", "amd", "intel", "nvenc", "vaapi", "qsv".
@@ -409,6 +411,7 @@ func DefaultConfig() *Config {
 		TailscaleHTTPS:    true,
 		IgnoreOSJunk:      true, // hide desktop junk (Thumbs.db, .DS_Store, ...) and drop it on upload
 		WebappEnabled:     true, // web application enabled by default
+		UpdateCheck:       true,
 		HardwareAccel:     HWAccelAuto,
 		UploadWorkers:     DefaultUploadWorkers(),
 		RescanMinutes:     DefaultRescanMinutes,

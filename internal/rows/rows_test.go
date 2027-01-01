@@ -6,7 +6,7 @@ import (
 )
 
 func TestPlain(t *testing.T) {
-	names := []string{Password, Folder, Start, Boot, Listen, Firewall, Login, Restart, Webapp, Diagnostics}
+	names := []string{Password, Folder, Start, Boot, Listen, Firewall, Login, Restart, Webapp, Update, Diagnostics}
 	for _, n := range names {
 		got := Plain("First: " + n + ". Then: " + n)
 		first, then, ok := strings.Cut(strings.TrimPrefix(got, "First: "), ". Then: ")

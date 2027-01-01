@@ -18,7 +18,7 @@ var todoWidget = dashboard.Widget{
 		Key:   func(a dashboard.Advice) string { return a.Row },
 		Empty: "Nothing that CloudVault knows of.",
 		Columns: []dashygotui.Column[dashboard.Advice]{
-			{Title: "What is wrong", Status: func(a dashboard.Advice) dashygotui.Status {
+			{Title: "What", Status: func(a dashboard.Advice) dashygotui.Status {
 				switch {
 				case a.Row == "": // before the first look
 					return dashygotui.Status{Text: a.What}

@@ -132,12 +132,13 @@ func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, 
 			_, _ = io.WriteString(w, "install-bin:"+string(scope)+"\n")
 			return nil
 		},
+		ReadUpdate: func() system.Update { return system.Update{} },
 	}
 	return d, &out, &errOut
 }
 
 func TestIsSubcommandAndHelp(t *testing.T) {
-	for _, cmd := range []string{"status", "start", "stop", "restart", "reload", "service", "doctor", "logs", "tailscale", "webapp", "config", "completion", "install", "version", "help"} {
+	for _, cmd := range []string{"status", "start", "stop", "restart", "reload", "service", "doctor", "logs", "tailscale", "webapp", "update", "config", "completion", "install", "version", "help"} {
 		if !cli.IsSubcommand(cmd) {
 			t.Errorf("IsSubcommand(%q) = false, want true", cmd)
 		}

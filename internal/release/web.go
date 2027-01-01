@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"cloudvault/internal/config"
@@ -55,7 +54,8 @@ func OpenWeb(version, name string) (*os.File, error) {
 }
 
 // InstalledWeb is the version of the web app that is installed, "" for none: the one that this
-// CloudVault wants or, until that is there, the one of the CloudVault before.
+// CloudVault wants or, until that is there, the oldest: a newer one may have been fetched for the
+// CloudVault that is to take the place of this one.
 func InstalledWeb() string {
 	has := func(version string) bool {
 		page, err := OpenWeb(version, "index.html")
@@ -64,18 +64,31 @@ func InstalledWeb() string {
 	if has(Web.Version) {
 		return Web.Version
 	}
+	oldest, least := "", [3]int{}
 	entries, _ := os.ReadDir(WebDir("")) // one that cannot be read has none
-	for _, e := range slices.Backward(entries) {
-		if !strings.HasPrefix(e.Name(), ".") && has(e.Name()) { // else it is being made, or removed
-			return e.Name()
+	for _, e := range entries {
+		var n [3]int
+		_, err := fmt.Sscanf(e.Name(), "%d.%d.%d", &n[0], &n[1], &n[2]) // else it is being made, or removed
+		if err == nil && has(e.Name()) && (oldest == "" || slices.Compare(n[:], least[:]) < 0) {
+			oldest, least = e.Name(), n
 		}
 	}
-	return ""
+	return oldest
 }
 
 // InstallWeb fetches the web app that this CloudVault wants, unless it is there. A server finds
 // the one of before until the new one is there as a whole. An error is a sentence for the user.
 func InstallWeb(ctx context.Context, progress io.Writer) error {
+	err := FetchWeb(ctx, progress)
+	if err == nil {
+		_ = keepWeb(ctx, Web.Version) // what cannot be removed is in nobody's way
+	}
+	return err
+}
+
+// FetchWeb is InstallWeb for a CloudVault that is not in its place yet: the web app of the one
+// before stays beside it.
+func FetchWeb(ctx context.Context, progress io.Writer) error {
 	if err := os.MkdirAll(WebDir(""), 0o755); err != nil {
 		return explain(ctx, err)
 	}
@@ -84,13 +97,10 @@ func InstallWeb(ctx context.Context, progress io.Writer) error {
 		return explain(ctx, err)
 	}
 	defer unlock()
-	if InstalledWeb() != Web.Version {
-		if err := putWeb(ctx, progress); err != nil {
-			return explain(ctx, err)
-		}
+	if InstalledWeb() == Web.Version {
+		return nil
 	}
-	_ = keepWeb(Web.Version) // what cannot be removed is in nobody's way
-	return nil
+	return explain(ctx, putWeb(ctx, progress))
 }
 
 func putWeb(ctx context.Context, progress io.Writer) error {
@@ -154,20 +164,18 @@ func unpack(archive, dir string) error {
 }
 
 // RemoveWeb removes the web app. An error is a sentence for the user.
-func RemoveWeb(ctx context.Context) error {
+func RemoveWeb(ctx context.Context) error { return explain(ctx, keepWeb(ctx, "")) }
+
+// keepWeb removes every web app but the version, also what a power cut has left of one.
+func keepWeb(ctx context.Context, version string) error {
 	unlock, err := fsatomic.LockDir(ctx, WebDir(""))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // there was never one
 	}
 	if err != nil {
-		return explain(ctx, err)
+		return err
 	}
 	defer unlock()
-	return explain(ctx, keepWeb(""))
-}
-
-// keepWeb removes every web app but the version, also what a power cut has left of one.
-func keepWeb(version string) error {
 	entries, err := os.ReadDir(WebDir(""))
 	for _, e := range entries {
 		if e.Name() != version && own(e.Name()) {

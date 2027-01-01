@@ -53,6 +53,7 @@ func redactedConfigMap(cfg *config.Config) map[string]any {
 		"tailscale_https":     cfg.TailscaleHTTPS,
 		"ignore_os_junk":      cfg.IgnoreOSJunk,
 		"webapp_enabled":      cfg.WebappEnabled,
+		"update_check":        cfg.UpdateCheck,
 		"hardware_accel":      cfg.HardwareAccel,
 		"upload_workers":      cfg.UploadWorkers,
 		"upload_workers_mode": cfg.UploadWorkersMode,
@@ -213,7 +214,7 @@ func buildStringMutator(key, val string) (func(*config.Config), bool, error) {
 
 func buildBoolMutator(key, val string) (func(*config.Config), bool, error) {
 	switch key {
-	case "debug", "ignore_os_junk", "webapp_enabled", "tailscale_enabled", "tailscale_https":
+	case "debug", "ignore_os_junk", "webapp_enabled", "update_check", "tailscale_enabled", "tailscale_https":
 		b, err := strconv.ParseBool(val)
 		if err != nil {
 			return nil, true, fmt.Errorf("%s expects a boolean (true/false): %w", key, err)
@@ -233,6 +234,8 @@ func applyBoolKey(key string, b bool) func(*config.Config) {
 			c.IgnoreOSJunk = b
 		case "webapp_enabled":
 			c.WebappEnabled = b
+		case "update_check":
+			c.UpdateCheck = b
 		case "tailscale_enabled":
 			c.TailscaleEnabled = b
 		case "tailscale_https":

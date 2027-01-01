@@ -1,11 +1,11 @@
-// Package release knows what a version of CloudVault consists of, and tells a right one from a
-// wrong one.
 package release
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -20,6 +20,9 @@ import (
 // Computer is the kind of computer this is, as a List names it.
 const Computer = runtime.GOOS + "-" + runtime.GOARCH
 
+// maxProgram is how large a program can be; one has some 40 MB.
+const maxProgram = 200 << 20
+
 // keys are the public halves of the keys that sign a release. scripts/release.sh adds one.
 //
 //go:embed keys.pem
@@ -27,22 +30,42 @@ var keys []byte
 
 // List is what a release says of itself. scripts/release.sh writes it.
 type List struct {
-	Version string          `json:"version"`
-	Commit  string          `json:"commit"`
-	Date    string          `json:"date"` // 2027-01-05
-	News    []string        `json:"news"`
-	Files   map[string]File `json:"files"` // by the kind of computer
+	Version string   `json:"version"`
+	News    []string `json:"news"`
+	Files   Files    `json:"files"`
+}
+
+// Files are the programs of a version, by the kind of computer.
+type Files map[string]File
+
+// UnmarshalJSON reads only the one for this computer: a later version may say the others in a
+// way that nobody has thought of yet.
+func (f *Files) UnmarshalJSON(data []byte) error {
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(data, &all); err != nil || all[Computer] == nil {
+		return err
+	}
+	var mine File
+	err := json.Unmarshal(all[Computer], &mine)
+	*f = Files{Computer: mine}
+	return err
 }
 
 // ErrNotSigned is what Open says of a list that may come from anybody.
 var ErrNotSigned = errors.New("the new version cannot be trusted: it is not signed with a key that this CloudVault knows")
 
-// Open reads a list that one of the keys has signed, and in which all is there that this
-// computer needs. Whether the version is newer than this one, Newer says.
-func Open(list, signature []byte) (List, error) { return open(keys, list, signature) }
+// Open reads a release.txt: on its first line signatures in base64, with spaces between them,
+// and after that the list, in which all is there that this computer needs. One of them has to be
+// of a key that this CloudVault knows; the others may be of any kind. Whether the version is
+// newer than this one, Newer says.
+func Open(text []byte) (List, error) { return open(keys, text) }
 
-func open(keys, list, signature []byte) (List, error) {
-	if !slices.ContainsFunc(known(keys), func(key ed25519.PublicKey) bool { return ed25519.Verify(key, list, signature) }) {
+func open(keys, text []byte) (List, error) {
+	first, list, _ := bytes.Cut(text, []byte("\n"))
+	if !slices.ContainsFunc(strings.Fields(string(first)), func(word string) bool {
+		signature, err := base64.StdEncoding.DecodeString(word)
+		return err == nil && slices.ContainsFunc(known(keys), func(key ed25519.PublicKey) bool { return ed25519.Verify(key, list, signature) })
+	}) {
 		return List{}, ErrNotSigned
 	}
 	var l List
@@ -52,11 +75,11 @@ func open(keys, list, signature []byte) (List, error) {
 	if numbers(l.Version) == nil {
 		return List{}, fmt.Errorf("the new version has no right number: %q", l.Version)
 	}
-	f, ok := l.Files[Computer] // a later version may name others, which are nothing to this computer
+	f, ok := l.Files[Computer]
 	if !ok {
 		return List{}, fmt.Errorf("there is no version %s for this kind of computer (%s)", l.Version, Computer)
 	}
-	if hash, err := hex.DecodeString(f.SHA256); err != nil || len(hash) != 32 || f.Size <= 0 || f.Size > 1<<30 || f.Name != "cloudvault-"+Computer {
+	if hash, err := hex.DecodeString(f.SHA256); err != nil || len(hash) != 32 || f.Size <= 0 || f.Size > maxProgram || f.Name != "cloudvault-"+Computer {
 		return List{}, fmt.Errorf("version %s does not say all about its file for this computer", l.Version)
 	}
 	return l, nil
@@ -79,6 +102,9 @@ func Newer(than, version string) bool {
 	a, b := numbers(than), numbers(version)
 	return a != nil && b != nil && slices.Compare(a, b) < 0
 }
+
+// Numbered says whether version is one that others can be newer than.
+func Numbered(version string) bool { return numbers(version) != nil }
 
 // numbers are the four of a version, or nil.
 func numbers(version string) (n []int) {

@@ -34,6 +34,10 @@ func stoppedMachine(m *machine) {
 	m.remote = RemoteStatus{Err: "not running"}
 }
 
+func newVersion(m *machine) {
+	m.svc.Update = Update{New: "2027.12.31.14", News: []string{"It is faster."}, On: true}
+}
+
 // Each line of the list: when it is there, how urgent it is and where it leads.
 // "" is a machine about which nothing is said.
 func TestAdvice(t *testing.T) {
@@ -106,6 +110,12 @@ func TestAdvice(t *testing.T) {
 		"the web app of before":           {func(m *machine) { m.svc.Web = "0.1" }, "Web app of another version", "webapp", false, "goes on"},
 		"no web app, and nobody wants it": {change: func(m *machine) { m.svc.Web, m.cfg.WebappEnabled = "", false }},
 		"no web app, and it is stopped":   {func(m *machine) { stoppedMachine(m); m.svc.Web = "" }, "Your cloud is stopped", "start", true, ""},
+
+		"a new version":                    {newVersion, "New version 2027.12.31.14", "update", false, "What is new: It is faster."},
+		"a new version, and a power cut":   {func(m *machine) { newVersion(m); m.svc.Unit.Enabled = false }, "Stays off after a power cut; New version 2027.12.31.14", "boot", false, ""},
+		"a new version, and it is stopped": {func(m *machine) { newVersion(m); stoppedMachine(m) }, "Your cloud is stopped; New version 2027.12.31.14", "start", true, ""},
+		"a new version for nobody":         {change: func(m *machine) { newVersion(m); m.svc.Update.On = false }},
+		"a new version from a package":     {func(m *machine) { newVersion(m); m.svc.Update.ByHand = "x" }, "New version 2027.12.31.14", "update", false, ""},
 
 		"urgent before not urgent": {func(m *machine) { m.set.RoomBytes, m.svc.Firewall.Allowed = 4*gb, nil },
 			"Closed to your home network; Nearly full: 4.0 GB left", "network.firewall", true, ""},

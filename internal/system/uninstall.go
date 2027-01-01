@@ -17,6 +17,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/release"
 	"cloudvault/internal/termstyle"
+	"cloudvault/internal/tray"
 )
 
 // Uninstall removes CloudVault, its service, links, settings and any extra
@@ -176,6 +177,8 @@ func settingsFiles(extra ...string) []string {
 	add(resumeMarkerPath())
 	add(legacyResumeMarkerPath())
 	add(config.ServedFoldersPath())
+	add(release.FoundPath())
+	add(tray.ToldPath())
 	for _, p := range extra {
 		add(p)
 	}

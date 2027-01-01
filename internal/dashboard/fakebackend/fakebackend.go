@@ -144,6 +144,13 @@ func (b *Backend) KeepAwake(_ context.Context, on bool) (string, error) {
 	return b.do("keep_awake", strconv.FormatBool(on), "Sleep is changed.")
 }
 
+func (b *Backend) LookForUpdate(context.Context) (string, error) {
+	return b.do("look_for_update", "", "There is no newer version than yours.")
+}
+func (b *Backend) InstallUpdate(_ context.Context, version string) (string, error) {
+	return b.do("install_update", version, "CloudVault "+version+" is installed.")
+}
+
 // SudoReady answers SudoOK.
 func (b *Backend) SudoReady() bool {
 	b.mu.Lock()
@@ -238,6 +245,9 @@ func (b *Backend) InstallWebapp(context.Context) (string, error) {
 func (b *Backend) RemoveWebapp(context.Context) (string, error) {
 	return b.do("remove_webapp", "", "The web app is removed.")
 }
+func (b *Backend) SetUpdateCheck(_ context.Context, v string) (string, error) {
+	return b.do("set_update_check", v, "Looking for updates saved.")
+}
 func (b *Backend) SetWorkers(_ context.Context, v string) (string, error) {
 	return b.do("set_workers", v, "Upload workers set.")
 }
@@ -290,6 +300,7 @@ func Typical() dashboard.Snapshot {
 			StorageDir: "/home/user/CloudVault",
 			Installed:  true,
 			Web:        release.Web.Version,
+			Update:     system.Update{Now: "2027.1.1.1", On: true},
 			NeedsSudo: map[string]bool{system.ActStart: true, system.ActStop: true, system.ActBoot: true,
 				system.ActFirewall: true, system.ActStopForExit: true, system.ActFolder: true, system.ActTools: true, system.ActAwake: true},
 		},

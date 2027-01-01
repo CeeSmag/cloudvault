@@ -33,7 +33,7 @@ just e2e                         # browser tests of ../cloudvault-web against ./
 
 ## Where things are
 
-- **Modes & CLI** (`cmd/cloudvault/`, `internal/cli/`): no args opens the dashboard, on a new computer in the window that sets it up (`system.NotSetUp`, `addons/setup_map.go`); `serve` / `--server` (or `--password`) runs the server with systemd `sd_notify` (`READY=1`, `WATCHDOG=1`, `RELOADING=1`, `STATUS=`), `SIGHUP` live config reload, and a `0600` `$XDG_RUNTIME_DIR/cloudvault/control.sock` Unix control socket (`SO_PEERCRED` + HMAC Bearer); `--tray`; `--install`; and operational subcommands (`status`, `start`, `stop`, `restart`, `reload`, `service`, `doctor`, `logs`, `tailscale`, `config`, `completion`, `install`, `version`, `help`). Flags override `~/.config/couldvault-config.json` (the "could" spelling is the real name), where the password is an Argon2id hash.
+- **Modes & CLI** (`cmd/cloudvault/`, `internal/cli/`): no args opens the dashboard, on a new computer in the window that sets it up (`system.NotSetUp`, `addons/setup_map.go`); `serve` / `--server` (or `--password`) runs the server with systemd `sd_notify` (`READY=1`, `WATCHDOG=1`, `RELOADING=1`, `STATUS=`), `SIGHUP` live config reload, and a `0600` `$XDG_RUNTIME_DIR/cloudvault/control.sock` Unix control socket (`SO_PEERCRED` + HMAC Bearer); `--tray`; `--install`; and operational subcommands (`status`, `start`, `stop`, `restart`, `reload`, `service`, `doctor`, `logs`, `tailscale`, `webapp`, `update`, `config`, `completion`, `install`, `version`, `help`). Flags override `~/.config/couldvault-config.json` (the "could" spelling is the real name), where the password is an Argon2id hash.
 - **Linux Assets & Term Style** (`internal/assets/`, `internal/termstyle/`, `internal/config/xdg.go`): embeds `cloudvault(1)` (`docs/cloudvault.1`), `cloudvault.svg`, `.desktop` entry, and Bash/Zsh/Fish completions; honors `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`, and `NO_COLOR`. Systemd supports both system-wide `/etc/systemd/system/cloudvault.service` (default) and rootless `--user` units.
 - **API** (`internal/api`, contract in `docs/client-api.md`; `ping_features_test.go` keeps its
   feature table in step with the code): `/api/fs/*` and `/files/*` need a session and resolve every
@@ -67,9 +67,17 @@ just e2e                         # browser tests of ../cloudvault-web against ./
   dashboard installs a newer build there, fixes a wrong `ExecStart` and broken command links, and
   restarts what needs it. `~/.local/bin/cloudvault` links to the repo build on purpose.
 - **Releases** (`internal/release`, `scripts/release.sh`, `.github/workflows/release.yml`,
-  `docs/releasing.md`): `release.json` lists the files of a version and is signed with Ed25519;
+  `docs/releasing.md`): `release.txt` lists the files of a version, under its Ed25519 signature;
   `release.Open` takes only what a key in `keys.pem` has signed. The private keys are the owner's:
   never ask for one, and make none but throw-away ones in tests.
+- **Updates** (`internal/system/update.go`, `internal/release/look.go`): only the server's daily look and
+  a look that the owner asks for go to GitHub; everybody else reads `release.FoundPath()`. The new
+  program gets ready by itself (`cloudvault update --prepare`), so what it needs is its own affair. The
+  version before has to be able to go on with every file that the new one writes while it starts.
+- **Never change**, since every installed CloudVault relies on it: `version` in `/api/ping` without a login;
+  `cloudvault.old` and `.tried` and what they mean; `--server` in the service file; what `cloudvault version`
+  prints, and `update --prepare`; version numbers of this form that always rise; the form of `release.txt`, the
+  names of the files in it, and where they are (`latest/download/`, `download/v<version>/`).
 - **Tailscale** (`internal/tailscale`): the hostname is always `cloudvault[-suffix]`; VaultDrive
   finds servers by that prefix.
 - **Web app** (`internal/release/web.go`, `internal/api/spa.go`): `release.Web` names the one version

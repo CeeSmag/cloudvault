@@ -80,6 +80,8 @@ jobs:
         run: scripts/qa-coverage.sh
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
       - run: go build -trimpath -o cloudvault ./cmd/cloudvault
+      - name: Update one real build to the next, and back from a broken one
+        run: CLOUDVAULT_UPDATE_TEST=1 GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" go test -count=1 -run TestAnUpdateOfTheRealProgram ./cmd/cloudvault
       - uses: actions/upload-artifact@v4
         with:
           name: go-coverage

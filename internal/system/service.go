@@ -104,22 +104,24 @@ var onlineProbeClient = &http.Client{
 // CloudVaultOnline reports whether the CloudVault of this account answers at its listen
 // address; the URL is returned too.
 func CloudVaultOnline(addr string) (bool, string) {
-	return cloudVaultAnswers(addr) && !anothersPort(ListenPort(addr)), "http://" + config.DialListenAddr(addr) + "/"
+	_, answers := cloudVaultAnswers(addr)
+	return answers && !anothersPort(ListenPort(addr)), "http://" + config.DialListenAddr(addr) + "/"
 }
 
 // cloudVaultAnswers tells a CloudVault from another program. Every version with a ping names
-// itself there.
-func cloudVaultAnswers(addr string) bool {
+// itself there, and says which one it is.
+func cloudVaultAnswers(addr string) (version string, answers bool) {
 	resp, err := onlineProbeClient.Get("http://" + config.DialListenAddr(addr) + "/api/ping")
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer resp.Body.Close()
 	var ping struct {
-		App string `json:"app"`
+		App     string `json:"app"`
+		Version string `json:"version"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ping)
-	return err == nil && ping.App == "cloudvault"
+	return ping.Version, err == nil && ping.App == "cloudvault"
 }
 
 // procNet has the tables of who listens where (a variable for tests).

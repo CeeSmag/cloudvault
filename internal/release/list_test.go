@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -33,7 +34,7 @@ func throwAwayKey(t *testing.T) (ed25519.PrivateKey, []byte) {
 func goodList() List {
 	hash := strings.Repeat("ab", 32)
 	return List{
-		Version: "2027.1.5.2", Commit: "5bc6545", Date: "2027-01-05", News: []string{"The first one."},
+		Version: "2027.1.5.2", News: []string{"The first one."},
 		Files: map[string]File{
 			"linux-amd64": {"cloudvault-linux-amd64", 47, hash},
 			"linux-arm64": {"cloudvault-linux-arm64", 45, hash},
@@ -50,6 +51,11 @@ func marshal(t *testing.T, l List) []byte {
 	return data
 }
 
+// signed is a release.txt.
+func signed(list, signature []byte) []byte {
+	return append([]byte(base64.StdEncoding.EncodeToString(signature)+"\n"), list...)
+}
+
 func TestOnlyASignedListIsOpened(t *testing.T) {
 	private, public := throwAwayKey(t)
 	second, secondPublic := throwAwayKey(t)
@@ -59,16 +65,16 @@ func TestOnlyASignedListIsOpened(t *testing.T) {
 	list := marshal(t, goodList())
 	signature := ed25519.Sign(private, list)
 
-	for name, signed := range map[string][]byte{"the key": signature, "the second key": ed25519.Sign(second, list)} {
-		if l, err := open(both, list, signed); err != nil || l.Version != "2027.1.5.2" || l.News[0] != "The first one." || l.Files["linux-arm64"].Size != 45 {
+	for name, by := range map[string][]byte{"the key": signature, "the second key": ed25519.Sign(second, list)} {
+		if l, err := open(both, signed(list, by)); err != nil || l.Version != "2027.1.5.2" || l.News[0] != "The first one." || l.Files[Computer] != goodList().Files[Computer] {
 			t.Errorf("signed with %s: %+v, %v", name, l, err)
 		}
 	}
-	for i := range list {
-		changed := bytes.Clone(list)
+	for i := range signed(list, signature) {
+		changed := signed(list, signature)
 		changed[i] ^= 1
-		if _, err := open(both, changed, signature); err == nil {
-			t.Fatalf("byte %d of the list was changed, and it is opened", i)
+		if _, err := open(both, changed); err == nil {
+			t.Fatalf("byte %d was changed, and it is opened", i)
 		}
 	}
 	wrong := bytes.Clone(signature)
@@ -84,7 +90,22 @@ func TestOnlyASignedListIsOpened(t *testing.T) {
 		"a key that is none, in its place":  {bytes.Replace(public, []byte("MCow"), []byte("MCox"), 1), signature},
 		"the signature with something more": {both, append(bytes.Clone(signature), 0)},
 	} {
-		if l, err := open(tc.keys, list, tc.signature); err == nil || l.Version != "" {
+		if l, err := open(tc.keys, signed(list, tc.signature)); err == nil || l.Version != "" {
+			t.Errorf("%s: opened: %+v", name, l)
+		}
+	}
+	// There may be several signatures, for other keys or of kinds that nobody has thought of yet.
+	right, unknown := base64.StdEncoding.EncodeToString(signature), base64.StdEncoding.EncodeToString(ed25519.Sign(stranger, list))
+	for line, want := range map[string]bool{
+		right + " " + unknown: true, unknown + " " + right: true, "mldsa:abc *  " + right + " ": true,
+		unknown + " " + unknown: false, "mldsa:abc *": false, right + "," + unknown: false,
+	} {
+		if l, err := open(both, append([]byte(line+"\n"), list...)); (err == nil) != want || (l.Version != "") != want {
+			t.Errorf("%s: %+v, %v", line, l, err)
+		}
+	}
+	for name, text := range map[string][]byte{"nothing": nil, "a list alone": list, "a line alone": signed(nil, signature), "a page of GitHub": []byte("<!DOCTYPE html>\n<html>\n")} {
+		if l, err := open(both, text); err == nil || l.Version != "" {
 			t.Errorf("%s: opened: %+v", name, l)
 		}
 	}
@@ -97,14 +118,16 @@ func TestASignedListHasToBeComplete(t *testing.T) {
 		other = "linux-amd64"
 	}
 	for name, spoil := range map[string]func(*List){
-		"no version":                   func(l *List) { l.Version = "" },
-		"a version of a developer":     func(l *List) { l.Version = "0.0.0-dev" },
-		"a version not committed":      func(l *List) { l.Version += "-dirty" },
-		"no files":                     func(l *List) { l.Files = nil },
-		"none for this computer":       func(l *List) { delete(l.Files, Computer) },
-		"a file of another computer":   func(l *List) { l.Files[Computer] = l.Files[other] },
-		"a file without a size":        func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 0, strings.Repeat("ab", 32)} },
-		"a file that nobody can hold":  func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 1 << 62, strings.Repeat("ab", 32)} },
+		"no version":                 func(l *List) { l.Version = "" },
+		"a version of a developer":   func(l *List) { l.Version = "0.0.0-dev" },
+		"a version not committed":    func(l *List) { l.Version += "-dirty" },
+		"no files":                   func(l *List) { l.Files = nil },
+		"none for this computer":     func(l *List) { delete(l.Files, Computer) },
+		"a file of another computer": func(l *List) { l.Files[Computer] = l.Files[other] },
+		"a file without a size":      func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 0, strings.Repeat("ab", 32)} },
+		"a file that nobody can hold": func(l *List) {
+			l.Files[Computer] = File{"cloudvault-" + Computer, maxProgram + 1, strings.Repeat("ab", 32)}
+		},
 		"a file without a fingerprint": func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, ""} },
 		"half a fingerprint":           func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("ab", 16)} },
 		"a fingerprint that is none":   func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("zz", 32)} },
@@ -112,11 +135,11 @@ func TestASignedListHasToBeComplete(t *testing.T) {
 		l := goodList()
 		spoil(&l)
 		list := marshal(t, l)
-		if l, err := open(public, list, ed25519.Sign(private, list)); err == nil || l.Version != "" {
+		if l, err := open(public, signed(list, ed25519.Sign(private, list))); err == nil || l.Version != "" {
 			t.Errorf("%s: opened: %+v", name, l)
 		}
 	}
-	if _, err := open(public, []byte("{"), ed25519.Sign(private, []byte("{"))); err == nil {
+	if _, err := open(public, signed([]byte("{"), ed25519.Sign(private, []byte("{")))); err == nil {
 		t.Error("what is no list is opened")
 	}
 }
@@ -125,12 +148,15 @@ func TestASignedListHasToBeComplete(t *testing.T) {
 // others is nothing to it, or it could never be updated.
 func TestAListOfALaterVersionIsOpened(t *testing.T) {
 	private, public := throwAwayKey(t)
-	l := goodList()
-	hash := strings.Repeat("ab", 32)
-	l.Files = map[string]File{Computer: l.Files[Computer], "web": {"cloudvault-web.zip", 3, hash}, "linux-riscv64": {"cloudvault-linux-riscv64", 0, "sha3-" + hash}}
-	list := bytes.Replace(marshal(t, l), []byte(`{"version"`), []byte(`{"since":"2027.1.1.1","version"`), 1)
-	if got, err := open(public, list, ed25519.Sign(private, list)); err != nil || got.Files[Computer] != l.Files[Computer] {
-		t.Errorf("everything for this computer is there: %+v, %v", got, err)
+	for what, by := range map[string]string{
+		`{"version"`: `{"since":"2027.1.1.1","version"`,
+		`"files":{`:  `"files":{"web":["1.0.0","cloudvault-web.zip"],"linux-riscv64":{"name":7,"size":"47"},"all":null,`,
+		`"size":`:    `"packed":{"xz":3},"size":`,
+	} {
+		list := []byte(strings.Replace(string(marshal(t, goodList())), what, by, 1))
+		if got, err := open(public, signed(list, ed25519.Sign(private, list))); err != nil || got.Files[Computer] != goodList().Files[Computer] {
+			t.Errorf("everything for this computer is there: %+v, %v\n%s", got, err, list)
+		}
 	}
 }
 
@@ -253,18 +279,17 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 
 	said += must("", "bash", "scripts/release.sh", "list", out, news)
 	said += must("RELEASE_KEY="+private, "bash", "scripts/release.sh", "sign", out)
-	list, signature := read(filepath.Join(out, "release.json")), read(filepath.Join(out, "release.json.sig"))
-	l, err := open(read(keysFile), list, signature)
+	list := read(filepath.Join(out, "release.txt"))
+	l, err := open(read(keysFile), list)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, list)
 	}
-	head := strings.TrimSpace(must("", "git", "rev-parse", "HEAD"))
-	if l.Version != "2027.1.5.2" || l.Date != "2027-01-05" || l.Commit != head || strings.Join(l.News, "|") != `Says "hello" & $HOME|Knows ümlauts` {
+	if l.Version != "2027.1.5.2" || strings.Join(l.News, "|") != `Says "hello" & $HOME|Knows ümlauts` {
 		t.Errorf("the list: %s", list)
 	}
 	hash := sha256.Sum256([]byte("a smaller one"))
-	if l.Files["linux-arm64"] != (File{"cloudvault-linux-arm64", 13, hex.EncodeToString(hash[:])}) {
-		t.Errorf("the file for arm64: %+v", l.Files)
+	if all := everyFile(t, list); len(all) != 2 || all["linux-arm64"] != (File{"cloudvault-linux-arm64", 13, hex.EncodeToString(hash[:])}) {
+		t.Errorf("the files: %+v", all)
 	}
 	for line := range strings.Lines(private) {
 		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "---") && strings.Contains(said+string(list)+string(read(keysFile)), line) {
@@ -275,11 +300,11 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 	// What may be published is what the signed list names, and nothing that lies beside it.
 	publish := func() (string, error) { return run("", "bash", "scripts/release.sh", "check", out) }
 	write(filepath.Join(out, "something-else"), "x")
-	const names = "cloudvault-linux-amd64\ncloudvault-linux-arm64\nrelease.json\nrelease.json.sig\n"
+	const names = "cloudvault-linux-amd64\ncloudvault-linux-arm64\nrelease.txt\n"
 	if said, err := publish(); err != nil || said != names {
 		t.Errorf("to be published: %q, %v", said, err)
 	}
-	for _, name := range []string{"cloudvault-linux-arm64", "release.json", "release.json.sig"} {
+	for _, name := range []string{"cloudvault-linux-arm64", "release.txt"} {
 		right := string(read(filepath.Join(out, name)))
 		write(filepath.Join(out, name), right+" ")
 		if said, err := publish(); err == nil || strings.Contains(said, "amd64\n") {
@@ -287,6 +312,16 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 		}
 		write(filepath.Join(out, name), right)
 	}
+	write(filepath.Join(out, "release.txt"), "A"+string(list))
+	if said, err := publish(); err == nil {
+		t.Errorf("the signature was changed, and it is published: %s", said)
+	}
+	line, rest, _ := strings.Cut(string(list), "\n")
+	write(filepath.Join(out, "release.txt"), "mldsa:abc * "+line+"\n"+rest)
+	if said, err := publish(); err != nil || said != names {
+		t.Errorf("one of several signatures is right: %q, %v", said, err)
+	}
+	write(filepath.Join(out, "release.txt"), string(list))
 	spare := filepath.Join(home, "spare.key")
 	must("", "bash", "scripts/release.sh", "key", spare)
 	must("RELEASE_KEY="+string(read(spare)), "bash", "scripts/release.sh", "sign", out)
@@ -308,6 +343,17 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 	}
 }
 
+// everyFile is what a release.txt says of all kinds of computer.
+func everyFile(t *testing.T, text []byte) map[string]File {
+	t.Helper()
+	var l struct{ Files map[string]File }
+	_, list, _ := bytes.Cut(text, []byte("\n"))
+	if err := json.Unmarshal(list, &l); err != nil {
+		t.Fatal(err)
+	}
+	return l.Files
+}
+
 // Every key in the code is one: a line that is lost would go unnoticed until the next release.
 // There is one in use and a spare; a third would be one that should be gone.
 func TestTheKeysInTheCode(t *testing.T) {
@@ -316,7 +362,7 @@ func TestTheKeysInTheCode(t *testing.T) {
 	}
 	list := marshal(t, goodList())
 	private, _ := throwAwayKey(t)
-	if _, err := Open(list, ed25519.Sign(private, list)); err == nil {
+	if _, err := Open(signed(list, ed25519.Sign(private, list))); err == nil {
 		t.Error("a key that nobody knows opens a list")
 	}
 }
@@ -333,19 +379,16 @@ func TestTheReleaseThatIsBeingMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	list, err := root.ReadFile("release.json")
+	list, err := root.ReadFile("release.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := root.ReadFile("release.json.sig")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := Open(list, signature)
-	if err != nil || len(l.Files) != 2 || len(l.News) == 0 {
+	l, err := Open(list)
+	all := everyFile(t, list)
+	if err != nil || len(all) != 2 || len(l.News) == 0 {
 		t.Fatalf("%v\n%s", err, list)
 	}
-	for _, f := range l.Files {
+	for _, f := range all {
 		data, err := root.ReadFile(f.Name)
 		if hash := sha256.Sum256(data); err != nil || int64(len(data)) != f.Size || hex.EncodeToString(hash[:]) != f.SHA256 {
 			t.Errorf("%s is not the file in the list: %v", f.Name, err)

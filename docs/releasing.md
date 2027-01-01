@@ -54,6 +54,17 @@ Never send a key to anybody, by mail or in a chat, and paste it nowhere else. No
 
 If a step turns red, nothing was published. Its text says why.
 
+Within a day every CloudVault that runs tells its owner. It installs nothing before they say yes, and goes back to the
+version before when the new one does not start on their computer. So a new version must not write the settings, or
+anything else, in a way that the version before does not understand. Where that is needed, first make a release that
+understands both, and with the next one write the new way.
+
+The system gives a start 30 seconds, and ends it then. A new version that needs longer for its first one, to convert
+something say, is taken for one that does not work. Let it answer first, and do such work while it runs.
+
+Every CloudVault that was ever installed has to understand `release.txt`. So `news` stays a list of plain texts, and
+what is there keeps its form. Something new gets a name of its own at the top: older versions pass over it.
+
 ## Taking one back
 
 **Releases**, the version, the pencil (**Edit**), tick **Set as a pre-release**, **Update release**. From then on
@@ -79,8 +90,10 @@ make a new release soon.
 4. Make a release. Whoever installs it no longer trusts the old key.
 
 A CloudVault that has missed two such changes, because nobody has updated it for long, knows neither of the two keys of
-now. It says that the new version cannot be trusted, and goes on working as it is. Its owner has to fetch CloudVault once
-by hand, as in the README. So change a key only when you have to.
+now. It says that the new version cannot be trusted, and goes on working as it is. Its owner can fetch CloudVault once by
+hand, as in the README. Or a release is signed with an older key as well: there may be several signatures on the first line
+of `release.txt`, with spaces between them, and one that a CloudVault knows is enough for it. `scripts/release.sh` writes
+only one until somebody needs more. So keep an old key that nobody has stolen, and change a key only when you have to.
 
 ## What the signature does not protect against
 

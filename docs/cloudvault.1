@@ -58,6 +58,14 @@ Install the web app, which lets browsers in, or remove it and switch browsers of
 this CloudVault, and used only when its SHA-256 fingerprint is the right one. A running
 server needs no restart.
 .TP
+.B update [\-\-check | \-\-yes]
+Look for a new version on github.com, say what is new in it, and install it after a question. The
+service is restarted; when the new version does not answer, the one before comes back.
+.B \-\-check
+only looks, and
+.B \-\-yes
+does not ask.
+.TP
 .B config path | show [\-\-json] | get <key> | set <key> <value>
 Inspect or modify CloudVault configuration. Sensitive fields (master password hash and
 Tailscale auth key) are always redacted by
@@ -174,7 +182,11 @@ Server HMAC session signing secret (mode 0600).
 Embedded Tailscale node state directory (mode 0700).
 .TP
 .I ~/.local/lib/cloudvault/cloudvault
-Installed service binary copy.
+Installed service binary copy. During an update the one before is kept beside it, as
+\fIcloudvault.old\fR.
+.TP
+.I ~/.local/state/cloudvault/update.json
+The newest version, as the daily look has found it (switched off with \fBupdate_check\fR).
 .TP
 .I ~/.local/share/cloudvault/web/
 The web app, when it is installed.

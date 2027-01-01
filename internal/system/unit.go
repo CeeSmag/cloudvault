@@ -28,6 +28,14 @@ import (
 var (
 	serviceStatus = CloudVaultServiceStatus
 	serviceOnline = func(addr string) bool { online, _ := CloudVaultOnline(addr); return online }
+	// serviceVersion is the version of the CloudVault of this account that answers, "" for none.
+	serviceVersion = func(addr string) string {
+		version, _ := cloudVaultAnswers(addr)
+		if anothersPort(ListenPort(addr)) {
+			return ""
+		}
+		return version
+	}
 	signalProcess = func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
 	// serverPIDs lists standalone `cloudvault --server` or `serve` processes of the current user.
 	serverPIDs = func() []int {
@@ -374,7 +382,9 @@ var restartTiming = struct {
 	stopWithin time.Duration
 	// upWithin covers systemd's RestartSec (5 s) and the start-up.
 	upWithin time.Duration
-}{poll: 250 * time.Millisecond, stopWithin: 25 * time.Second, upWithin: 30 * time.Second}
+	// settle is how long a new version has to serve before the one of before goes.
+	settle time.Duration
+}{poll: 250 * time.Millisecond, stopWithin: 25 * time.Second, upWithin: 30 * time.Second, settle: 10 * time.Second}
 
 // canSelfRestart reports whether the running service can be asked to
 // restart itself, so no sudo is needed.

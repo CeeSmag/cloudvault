@@ -87,6 +87,13 @@ func (g *GitHub) Offer(path string, data []byte) release.File {
 	return release.File{Name: path[strings.LastIndex(path, "/")+1:], Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
 }
 
+// Take takes the file at path away.
+func (g *GitHub) Take(path string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.files, path)
+}
+
 // OfferWeb puts the web app version on its release page, and has CloudVault want it.
 func (g *GitHub) OfferWeb(t testing.TB, version string, files map[string]string) {
 	t.Helper()

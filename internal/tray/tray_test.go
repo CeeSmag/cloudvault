@@ -252,13 +252,15 @@ type fakeTrayUI struct {
 	mu      sync.Mutex
 	tooltip string
 	status  string
+	icon    []byte
 	icons   int
 	quits   int
 }
 
-func (f *fakeTrayUI) setIcon([]byte) {
+func (f *fakeTrayUI) setIcon(icon []byte) {
 	f.mu.Lock()
 	f.icons++
+	f.icon = icon
 	f.mu.Unlock()
 }
 func (f *fakeTrayUI) setTooltip(tip string) {

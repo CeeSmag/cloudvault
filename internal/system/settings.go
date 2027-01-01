@@ -348,6 +348,21 @@ func (s Settings) RemoveWebapp(ctx context.Context) (string, error) {
 	return "The web app is removed, and browsers are switched off. VaultDrive goes on working.", nil
 }
 
+// SetUpdateCheck switches the daily look for a new version "on" or "off".
+func (Settings) SetUpdateCheck(_ context.Context, value string) (string, error) {
+	on, err := parseOnOff(value)
+	if err != nil {
+		return "", err
+	}
+	if err := updateSettings(func(c *config.Config) { c.UpdateCheck = on }); err != nil {
+		return "", err
+	}
+	if on {
+		return "On: your cloud looks once a day, and tells you when there is a new version.", nil
+	}
+	return "Off: nobody looks, and you are told nothing. " + rows.Update + " looks when you open it.", nil
+}
+
 // SetTrashDays saves how many days a deleted file stays in the trash, and tells
 // a running server, which uses them from then on without a restart.
 func (s Settings) SetTrashDays(ctx context.Context, value string) (string, error) {

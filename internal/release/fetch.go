@@ -1,5 +1,6 @@
-// Package release is about the files that CloudVault fetches: each comes over https, and is
-// used only when its fingerprint is the right one.
+// Package release is about what CloudVault fetches: which versions there are, the program and
+// the web app. Each comes over https, and is used only when it is the right one: a list is
+// signed, and names the fingerprint of the files.
 package release
 
 import (
@@ -44,13 +45,21 @@ func Fetch(ctx context.Context, address string, want File, to string, progress i
 	data, err := download(req, want, progress)
 	if err == nil {
 		err = fsatomic.WriteFileAtomic(to, data, 0o644)
-	} else if _, said := errors.AsType[sentence](err); !said {
-		if long, ok := errors.AsType[*url.Error](err); ok {
-			err = long.Err // without the address
-		}
-		err = sentence(fmt.Sprintf("%s could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again (%v)", req.URL.Host, err))
+	} else {
+		err = unreached(req, err)
 	}
 	return explain(ctx, err)
+}
+
+// unreached makes a sentence of err, why nothing has come of req, if it is none.
+func unreached(req *http.Request, err error) error {
+	if _, said := errors.AsType[sentence](err); said {
+		return err
+	}
+	if long, ok := errors.AsType[*url.Error](err); ok {
+		err = long.Err // without the address
+	}
+	return sentence(fmt.Sprintf("%s could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again (%v)", req.URL.Host, err))
 }
 
 // explain makes a sentence of err, if it is none. What has no other reason comes from the disk.
@@ -76,18 +85,11 @@ func download(req *http.Request, want File, progress io.Writer) ([]byte, error) 
 	silence := time.AfterFunc(patience, giveUp)
 	defer silence.Stop()
 
-	client := http.Client{CheckRedirect: onlyHTTPS}
-	if err := onlyHTTPS(req, nil); err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req.WithContext(ctx))
+	resp, err := ask(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, sentence(fmt.Sprintf("%s does not give it out now (%s); try again later", req.URL.Host, resp.Status))
-	}
 	data := make([]byte, want.Size) // and not a byte more, whatever comes
 	done := int64(0)
 	shown, _ := progress.(interface{ Progress(done, total int64) }) // not everybody shows it
@@ -104,6 +106,20 @@ func download(req *http.Request, want File, progress io.Writer) ([]byte, error) 
 		return nil, errWrong
 	}
 	return data, nil
+}
+
+// ask is the answer to req, whose Body is to be closed.
+func ask(req *http.Request) (*http.Response, error) {
+	client := http.Client{CheckRedirect: onlyHTTPS}
+	if err := onlyHTTPS(req, nil); err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err == nil && resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close() // nothing in it is wanted
+		return nil, sentence(fmt.Sprintf("%s does not give it out now (%s); try again later", req.URL.Host, resp.Status))
+	}
+	return resp, err
 }
 
 // onlyHTTPS is the CheckRedirect of a client. GitHub sends everybody on to its file server.

@@ -26,6 +26,10 @@ All notable changes to this project are documented here. The format follows
   - The server notices without a restart. Until the web app is there, browsers get a page that says where to install it, and My Cloud says so, too; after an update the one of before goes on. VaultDrive works all the time.
   - `cloudvault status` and `cloudvault doctor` say how it stands. Reset All Settings keeps it, and an uninstall removes it.
   - A service that is installed anew knows a data folder that you have moved with `XDG_DATA_HOME`. If you have, run `cloudvault service install` once.
+- **CloudVault says when there is a new version, and installs it when you say yes**: What To Do on My Cloud, the top line of the dashboard, a yellow dot on the icon beside the clock with one notification for each version, and `cloudvault update --check` say it. `[27]` New Version and `cloudvault update` say what is new and how large it is, and install it with the web app that goes with it. That needs no password, and only a version with the right signature is taken.
+  - When the new version does not start, or does not go on answering, the one before comes back by itself, also when the computer went off in the middle, and My Cloud says that it did not work here.
+  - The server looks once a day and sends nothing about you. `[28]` Look for Updates (`update_check`) switches it off.
+  - A CloudVault from a package of the system, or built from its source, says only that there is a new version, and what to do.
 - Scripts set the password with `cloudvault config set master_password -`, which reads it from standard input.
 
 ### Fixed

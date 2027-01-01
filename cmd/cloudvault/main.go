@@ -50,6 +50,11 @@ func main() {
 	config.WarnLogger = func(format string, args ...any) {
 		diag.LogWarn("CONFIG", format, args...)
 	}
+	system.DebugLog = func(format string, args ...any) {
+		if diag.IsVerboseDebug() {
+			diag.LogDebug("SYSTEM", format, args...)
+		}
+	}
 
 	serveSubcommand := false
 	if len(os.Args) > 1 {
@@ -83,6 +88,13 @@ var geteuid = os.Geteuid
 // run does what opts ask for and returns the exit code. Nothing begins with a
 // settings file that cannot be used.
 func run(opts cliOptions, errOut io.Writer) int {
+	if opts.forceServer && system.UndoFailedUpdate(system.CurrentExecutable()) {
+		fmt.Fprintf(errOut, "CloudVault %s did not start the last time, so the version before it is back, and starts now.\n", config.Version)
+		// It is this process, for systemd too. "serve" is --server, and has been taken out of os.Args.
+		err := syscall.Exec(system.InstalledBinaryPath(), append([]string{os.Args[0], "--server"}, os.Args[1:]...), os.Environ())
+		fmt.Fprintf(errOut, "Error: %v.\n", err)
+		return 1
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(errOut, "Error: %v.\n", err)
@@ -309,6 +321,7 @@ func runTrayMode(cfg *config.Config) {
 				diag.LogDebug("TRAY", format, args...)
 			}
 		},
+		NewVersion: func() string { return system.ReadUpdate(*config.LoadConfig()).Told() },
 	})
 }
 
@@ -344,6 +357,10 @@ func runDashboardMode(opts cliOptions, cfg *config.Config) {
 		extra := []string{auth.SessionKeyPath(), tailscale.DefaultStateDir()}
 		system.Uninstall(*config.LoadConfig(), info.Message, extra, os.Stdout)
 		return
+	}
+	if info.Reason == "update" { // go on with the new version
+		err = syscall.Exec(system.InstalledBinaryPath(), []string{"cloudvault"}, os.Environ())
+		info.Message += fmt.Sprintf(" Open it again: cloudvault (%v)", err)
 	}
 	for _, line := range []string{info.Message, system.CommandHint()} {
 		if line != "" {

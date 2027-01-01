@@ -11,7 +11,7 @@ _cloudvault_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local cmds="status start stop restart reload doctor logs tailscale webapp config service completion install serve version help"
+    local cmds="status start stop restart reload doctor logs tailscale webapp update config service completion install serve version help"
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "${cmds} --dashboard --server --tray --install --no-install --debug --logs --version --help" -- "${cur}") )
         return
@@ -39,13 +39,16 @@ _cloudvault_completions() {
         webapp)
             COMPREPLY=( $(compgen -W "install remove" -- "${cur}") )
             ;;
+        update)
+            COMPREPLY=( $(compgen -W "--check --yes --help" -- "${cur}") )
+            ;;
         config)
             if [[ ${COMP_CWORD} -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "path show get set" -- "${cur}") )
             elif [[ "${COMP_WORDS[2]}" == "show" ]]; then
                 COMPREPLY=( $(compgen -W "--json" -- "${cur}") )
             elif [[ "${COMP_WORDS[2]}" == "get" || "${COMP_WORDS[2]}" == "set" ]] && [[ ${COMP_CWORD} -eq 3 ]]; then
-                COMPREPLY=( $(compgen -W "listen_addr storage_dir trash_dir trash_ttl_days storage_limit_mb disk_reserve_mb debug ignore_os_junk webapp_enabled hardware_accel upload_workers upload_workers_mode rescan_minutes tailscale_enabled tailscale_https tailscale_hostname" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "listen_addr storage_dir trash_dir trash_ttl_days storage_limit_mb disk_reserve_mb debug ignore_os_junk webapp_enabled update_check hardware_accel upload_workers upload_workers_mode rescan_minutes tailscale_enabled tailscale_https tailscale_hostname" -- "${cur}") )
             fi
             ;;
         service)
@@ -88,6 +91,7 @@ _cloudvault() {
         'logs:Show recent application logs'
         'tailscale:Inspect or manage embedded Tailscale'
         'webapp:Install or remove the web app'
+        'update:Install a new version, or look for one'
         'config:Inspect or update configuration'
         'service:Manage the systemd service unit'
         'completion:Print shell completion script'
@@ -122,6 +126,9 @@ _cloudvault() {
                 webapp)
                     _values 'webapp subcommand' install remove
                     ;;
+                update)
+                    _arguments '--check[Only look for a new version]' '--yes[Do not ask]'
+                    ;;
                 config)
                     _values 'config subcommand' path show get set
                     ;;
@@ -143,7 +150,7 @@ _cloudvault "$@"
 `
 
 const fishCompletion = `# fish completion for cloudvault
-set -l cmds status start stop restart reload doctor logs tailscale webapp config service completion install serve version help
+set -l cmds status start stop restart reload doctor logs tailscale webapp update config service completion install serve version help
 
 complete -c cloudvault -f
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a status -d "Show service, storage, and Tailscale status"
@@ -155,6 +162,7 @@ complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a doctor -d "
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a logs -d "Show recent application logs"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a tailscale -d "Inspect or manage embedded Tailscale"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a webapp -d "Install or remove the web app"
+complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a update -d "Install a new version, or look for one"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a config -d "Inspect or update configuration"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a service -d "Manage the systemd service unit"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a completion -d "Print shell completion script"
@@ -164,6 +172,8 @@ complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a version -d 
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a help -d "Show usage help"
 
 complete -c cloudvault -n "__fish_seen_subcommand_from status doctor version" -l json -d "Output JSON"
+complete -c cloudvault -n "__fish_seen_subcommand_from update" -l check -d "Only look for a new version"
+complete -c cloudvault -n "__fish_seen_subcommand_from update" -l yes -d "Do not ask"
 complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l user -d "User scope (no sudo)"
 complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l system -d "System scope"
 complete -c cloudvault -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"

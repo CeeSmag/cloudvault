@@ -60,6 +60,7 @@ type ServiceState struct {
 	Tools     Tools
 	Web       string // the version of the web app that is there, "" for none
 	Awake     bool   // CloudVault keeps this computer from going to sleep
+	Update    Update // whether there is a new version
 }
 
 // Pending marks the restart-applied settings whose saved value differs from
@@ -75,6 +76,7 @@ type Pending struct {
 	StorageDir   bool
 	Listen       bool
 	Password     bool
+	Program      bool // another version is installed than the one that runs
 	Locked       bool // all of them were reset, and the server lets nobody in
 }
 
@@ -115,6 +117,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		Tools:          readTools(),
 		Web:            release.InstalledWeb(),
 		Awake:          fileExists(awakePath),
+		Update:         ReadUpdate(cfg),
 		NeedsSudo: map[string]bool{
 			ActStart: sudo, ActStop: sudo, ActBoot: sudo, ActFirewall: true, ActStopForExit: sudo,
 			ActRestart: sudo && !canSelfRestart(unit), ActFolder: true, ActTools: true, ActAwake: true,
@@ -135,6 +138,9 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		case errors.Is(err, localapi.ErrLocked):
 			st.Online, st.Pending.Locked = true, true
 		}
+	}
+	if waitsForRestart(unit.PID) {
+		st.Pending.Program, st.Update.New = true, "" // it is there already
 	}
 	st.Uptime = processUptime(unit.PID, st.Online || unit.Active, unit.ActiveEnter)
 	return st

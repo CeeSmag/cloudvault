@@ -26,4 +26,7 @@ Only the latest commit on the default branch is supported.
   server-identifying headers, directory listings or source maps are served.
 - The web app is downloaded over https from the releases of `cloudvault-web`. Its version, size and SHA-256
   fingerprint are written into CloudVault: no other file is installed, whoever offers it.
+- A new version is installed only when its list is signed with a key that the running version knows, is
+  newer than that, and the program has the fingerprint in the list. Before it replaces anything it has to
+  run, and the version before is kept until the new one answers.
 - Cross-origin requests are not allowed (no CORS headers are emitted).

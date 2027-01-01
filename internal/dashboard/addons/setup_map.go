@@ -68,8 +68,10 @@ func setupPage() dashboard.Page {
 			workersOpt, // [18]
 		}},
 		{Title: "This Computer", Number: 25, Items: []dashboard.Addon{
-			step[6], // [25] the video tools
-			step[8], // [26] sleep
+			step[6],        // [25] the video tools
+			step[8],        // [26] sleep
+			updateOpt(),    // [27]
+			updatecheckOpt, // [28]
 		}},
 		{Title: "Stop or Reset", Number: 97, Items: []dashboard.Addon{
 			stopexitOpt,  // [97]

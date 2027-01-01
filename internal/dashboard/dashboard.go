@@ -8,6 +8,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -100,6 +101,8 @@ type Service interface {
 	SetListen(context.Context, string) (string, error)
 	InstallTools(context.Context, system.Tools) (string, error)
 	KeepAwake(ctx context.Context, on bool) (string, error)
+	LookForUpdate(context.Context) (string, error)
+	InstallUpdate(ctx context.Context, version string) (string, error)
 	SudoReady() bool
 	SudoCommand() *exec.Cmd
 	JournalCommand() *exec.Cmd
@@ -138,6 +141,7 @@ type Settings interface {
 	SetWebapp(context.Context, string) (string, error)
 	InstallWebapp(context.Context) (string, error)
 	RemoveWebapp(context.Context) (string, error)
+	SetUpdateCheck(context.Context, string) (string, error)
 	SetWorkers(context.Context, string) (string, error)
 	SetTrashDays(context.Context, string) (string, error)
 	EmptyTrash(context.Context) (string, error)
@@ -216,18 +220,23 @@ func poll(deps Deps) func(context.Context) (State, error) {
 	}
 }
 
-// header is the top line: whether the cloud runs, host, version and clock.
+// header is the top line: whether the cloud runs, host, version and clock. A new version stands
+// beside the one of now, and at 80 columns the host makes room for it.
 func header(version string) func(*Ctx) []panel.Segment {
 	if version == "" {
 		version = "dev"
 	}
 	return func(c *Ctx) []panel.Segment {
-		th := c.Theme()
+		th, u, prio := c.Theme(), c.State().Snap.Service.Update, 40
+		versions := th.Muted.Render("v" + cmp.Or(u.Now, version))
+		if u.Told() != "" {
+			versions, prio = versions+th.Muted.Render(", ")+th.Amber.Render("new: "+u.New), 85
+		}
 		return slices.DeleteFunc([]panel.Segment{
 			{Text: th.White.Render("CloudVault"), Prio: 100},
 			{Text: c.StatusBadge(c.State().Running(c)), Prio: 90},
 			{Text: th.Cyan.Render(c.State().Snap.Host.Hostname), Prio: 60},
-			{Text: th.Muted.Render("v" + version), Prio: 40},
+			{Text: versions, Prio: prio},
 			{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
 		}, func(s panel.Segment) bool { return text.Width(s.Text) == 0 }) // not known yet
 	}

@@ -35,6 +35,7 @@ var (
 	serviceUnitPath   = "/etc/systemd/system/cloudvault.service"
 	systemCommandLink = "/usr/local/bin/cloudvault"
 	packagedUnitPath  = "/usr/lib/systemd/user/cloudvault.service" // of the Arch package
+	packagedCommand   = "/usr/bin/cloudvault"
 )
 
 // Tray hooks (variables so tests never start, stop or install a real tray).

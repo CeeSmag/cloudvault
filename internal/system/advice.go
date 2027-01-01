@@ -60,12 +60,26 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 			"It was made for another CloudVault than this one, and goes on until the new one is there."}},
 		{running(svc.Unit.Active && setup.Boot.IsTodo()), Advice{false, "Stays off after a power cut", "Start it with the PC", "boot",
 			"Your cloud runs now, but nothing starts it again when this computer has been off."}},
+		// nothing is wrong, so it comes last
+		{svc.Update.Told() != "", Advice{false, "New version " + svc.Update.New, svc.Update.helps(), "update",
+			"What is new: " + strings.Join(svc.Update.News, " ")}},
 	} {
 		if a.when {
 			out = append(out, a.Advice)
 		}
 	}
 	return out
+}
+
+// helps is what helps where there is a new version.
+func (u Update) helps() string {
+	switch {
+	case u.Failed:
+		return "Did not work here"
+	case u.ByHand != "":
+		return "See what to do"
+	}
+	return "Install it"
 }
 
 // makeRoom is what helps when there is little room left, and which row leads there.
@@ -96,8 +110,8 @@ func readTroubles(svc ServiceState, setup Setup) troubles {
 
 // names are the settings that wait.
 func (p Pending) names() (out []string) {
-	names := []string{"files folder", "who can connect", "storage limits", "how long deleted files are kept", "videos", "junk files", "browser access", "files at once", "master password", "everything, as it was reset"}
-	for i, waits := range []bool{p.StorageDir, p.Listen, p.StorageLimit || p.DiskReserve, p.TrashDays, p.Transcode, p.Junk, p.Webapp, p.Workers, p.Password, p.Locked} {
+	names := []string{"files folder", "who can connect", "storage limits", "how long deleted files are kept", "videos", "junk files", "browser access", "files at once", "master password", "the new version", "everything, as it was reset"}
+	for i, waits := range []bool{p.StorageDir, p.Listen, p.StorageLimit || p.DiskReserve, p.TrashDays, p.Transcode, p.Junk, p.Webapp, p.Workers, p.Password, p.Program, p.Locked} {
 		if waits {
 			out = append(out, names[i])
 		}

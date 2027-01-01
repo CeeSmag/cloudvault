@@ -21,6 +21,7 @@ const (
 	Login       = "{row:tailscale.login}"
 	Restart     = "{row:restart}"
 	Webapp      = "{row:webapp}"
+	Update      = "{row:update}"
 	Diagnostics = "{row:diagnostics}"
 )
 
@@ -36,6 +37,7 @@ var plain = map[string]string{
 	"tailscale.login":  "Away From Home in the dashboard",
 	"restart":          "cloudvault restart",
 	"webapp":           "cloudvault webapp install",
+	"update":           "cloudvault update",
 	"diagnostics":      "cloudvault logs",
 }
 

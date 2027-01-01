@@ -18,7 +18,7 @@ chmod +x cloudvault
 
 This very first download is protected by the https of GitHub alone, and not by our signature: that one
 CloudVault itself checks, from the first update on. To compare the fingerprint, `sha256sum cloudvault`
-has to show the `sha256` that [release.json](https://github.com/CeeSmag/cloudvault/releases/latest/download/release.json)
+has to show the `sha256` that [release.txt](https://github.com/CeeSmag/cloudvault/releases/latest/download/release.txt)
 names for your kind of computer.
 
 Afterwards the command is:
@@ -64,7 +64,8 @@ Known limits:
      Hide Junk Files, `[15]` Browser Access (installs the web app, switches browsers on and off, and
      removes it), `[16]` Health and Logs (`d`), `[17]` Set Up or Check
      (the window Set Up, which also shows whether all of it still works; `u`), `[18]` Files at Once,
-     `[25]` Video Tools, `[26]` Stay Awake.
+     `[25]` Video Tools, `[26]` Stay Awake, `[27]` New Version (what is new, and installs it), `[28]`
+     Look for Updates.
    - `[97]` Stop CloudVault and Exit (`Ctrl+Q`), `[98]` Reset All Settings, `[99]` Uninstall
      CloudVault.
 3. **Monitor**: how hard the computer works, remote access, and graphs of the remote traffic and the
@@ -82,6 +83,20 @@ Rows that need administrator rights ask for the sudo password first. Settings th
 it starts restart a running server when saved, or ask first; a row marked `Restart` waits for one. What
 must not be stopped halfway, such as a start or a restart, goes on to its end when you leave or close
 the terminal. When it fails, the dashboard says why, and `r` tries again.
+
+## Updates
+
+- Once a day the server asks github.com whether there is a new version. My Cloud, the top line and
+  a yellow dot on the icon beside the clock then say so, and the desktop shows one notification for each
+  version. Nothing is sent about you or your computer, but github.com sees its internet address.
+  `[28]` Look for Updates, or `cloudvault config set update_check false`, switches this off.
+- `[27]` New Version, or `cloudvault update`, says what is new and asks before it installs. Your cloud is
+  gone for some seconds then. No password is needed, and a cloud that is off stays off.
+- Only a version that is signed with the key of this project is taken, never an older one. When the new
+  one does not start, or stops answering at once, the one before comes back by itself, also after a power
+  cut. The icon beside the clock uses the new version from the next login on.
+- A CloudVault that came with a package of the system, or that you built from its source, is not replaced:
+  it says that there is a new version, and what to do.
 
 ## Remote access and the local network
 
@@ -107,6 +122,7 @@ edits it; you rarely need to.
 | `trash_ttl_days` | `30` | days before the trash is emptied |
 | `ignore_os_junk` | `true` | hide `Thumbs.db`, `.DS_Store` and `._*`, and drop them on upload |
 | `webapp_enabled` | `true` | let browsers in (the API and VaultDrive work either way) |
+| `update_check` | `true` | look for a new version once a day, and tell you |
 | `tailscale_enabled` | `false` | run the Tailscale node |
 
 Flags override the file:
@@ -131,6 +147,7 @@ cloudvault doctor [--json]            # Live or offline storage, FFmpeg, and har
 cloudvault logs [-n 50] [-f] [--json] # Inspect server logs or follow systemd journal
 cloudvault tailscale status|url|...   # Control embedded Tailscale remote access
 cloudvault webapp install|remove      # Install the web app, which lets browsers in, or remove it
+cloudvault update [--check|--yes]     # Install a new version after a question, or only look for one
 cloudvault config show|get|set|path   # Inspect or update config (secrets are always redacted)
 cloudvault completion bash|zsh|fish   # Print shell completions
 man cloudvault                        # Full cloudvault(1) manual page

@@ -10,12 +10,15 @@ import (
 	"image/png"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"fyne.io/systray"
 	"github.com/godbus/dbus/v5"
+
+	"cloudvault/internal/config"
 )
 
 //go:embed trayicons/tray-on.png
@@ -23,6 +26,14 @@ var trayIconOn []byte
 
 //go:embed trayicons/tray-off.png
 var trayIconOff []byte
+
+// The two with a yellow dot, for a new version.
+//
+//go:embed trayicons/tray-on-new.png
+var trayIconOnNew []byte
+
+//go:embed trayicons/tray-off-new.png
+var trayIconOffNew []byte
 
 const (
 	trayBusName      = "io.cloudvault.Tray"
@@ -37,6 +48,7 @@ type Callbacks struct {
 	LaunchDash  func()
 	LaunchWeb   func()
 	LogDebug    func(format string, args ...any)
+	NewVersion  func() string // the one that waits to be installed, "" for none
 }
 
 // trayUI abstracts systray operations so the polling and menu state machine
@@ -61,21 +73,27 @@ func (u *systrayUI) quit()                       { systray.Quit() }
 // ownership for a single Run invocation (zero mutable package globals).
 type trayRunner struct {
 	cb           Callbacks
-	pixOn        []byte
-	pixOff       []byte
+	pix          map[trayState][]byte // by whether it is online, and whether there is a new version
 	pollInterval time.Duration
+	notify       func(version string) error // shows a notification
+	told         string                     // the version of the last one
 
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
+// trayState is what the icon shows.
+type trayState struct{ online, isNew bool }
+
 func newTrayRunner(parent context.Context, cb Callbacks) *trayRunner {
 	ctx, cancel := context.WithCancel(parent)
 	return &trayRunner{
-		cb:           cb,
-		pixOn:        SystrayIcon(trayIconOn),
-		pixOff:       SystrayIcon(trayIconOff),
+		cb: cb,
+		pix: map[trayState][]byte{
+			{true, false}: SystrayIcon(trayIconOn), {false, false}: SystrayIcon(trayIconOff),
+			{true, true}: SystrayIcon(trayIconOnNew), {false, true}: SystrayIcon(trayIconOffNew),
+		},
 		pollInterval: trayPollInterval,
 		ctx:          ctx,
 		cancel:       cancel,
@@ -102,6 +120,7 @@ func Run(cb Callbacks) {
 	defer releaseTrayBus(conn)
 
 	r := newTrayRunner(sigCtx, cb)
+	r.notify = func(version string) error { return notify(sigCtx, conn, version) }
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -116,6 +135,37 @@ func Run(cb Callbacks) {
 		r.onExit()
 		close(done)
 	})
+}
+
+// notify has the desktop show that there is a new version.
+func notify(ctx context.Context, conn *dbus.Conn, version string) error {
+	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	return conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(ctx, "org.freedesktop.Notifications.Notify", 0,
+		"CloudVault", uint32(0), "cloudvault", "CloudVault "+version, "There is a new version. The dashboard says what is new.",
+		[]string{}, map[string]dbus.Variant{}, int32(-1)).Err
+}
+
+// ToldPath is the note of the version that a notification was shown for.
+func ToldPath() string { return filepath.Join(config.StateDir(), "update-told") }
+
+// tell shows a notification for version, one for each, also when the icon comes and goes. Where
+// nobody shows any, it tries again only at the next login.
+func (r *trayRunner) tell(version string) {
+	if version == "" || version == r.told {
+		return
+	}
+	r.told = version
+	if told, _ := os.ReadFile(ToldPath()); string(told) == version {
+		return
+	}
+	err := r.notify(version)
+	if err == nil {
+		err = config.WriteFileAtomic(ToldPath(), []byte(version), 0o600)
+	}
+	if err != nil {
+		r.logDebug("No notification of version %s: %v", version, err)
+	}
 }
 
 // TrayUnavailableReason checks whether a desktop tray can be registered right
@@ -184,7 +234,7 @@ func waitForWatcher(ctx context.Context, wait, interval time.Duration, hasOwner 
 
 func (r *trayRunner) onReady() {
 	systray.SetTitle("CloudVault")
-	systray.SetIcon(r.pixOff)
+	systray.SetIcon(r.pix[trayState{}])
 	systray.SetTooltip("CloudVault: checking…")
 
 	status := systray.AddMenuItem("Checking server…", "")
@@ -242,7 +292,7 @@ func (r *trayRunner) pollStatusLoop(ui trayUI) {
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 
-	last := false
+	last, lastVersion := false, ""
 	for tick := 0; ; tick++ {
 		online := false
 		if r.cb.CheckStatus != nil {
@@ -252,10 +302,15 @@ func (r *trayRunner) pollStatusLoop(ui trayUI) {
 			}
 			online = ok
 		}
-		if tick < 3 || tick%10 == 0 || online != last {
-			last = online
-			r.applyStatus(ui, online)
+		version := ""
+		if r.cb.NewVersion != nil {
+			version = r.cb.NewVersion()
 		}
+		if tick < 3 || tick%10 == 0 || online != last || version != lastVersion {
+			last, lastVersion = online, version
+			r.applyStatus(ui, online, version)
+		}
+		r.tell(version)
 		select {
 		case <-r.ctx.Done():
 			return
@@ -264,14 +319,13 @@ func (r *trayRunner) pollStatusLoop(ui trayUI) {
 	}
 }
 
-func (r *trayRunner) applyStatus(ui trayUI, online bool) {
+func (r *trayRunner) applyStatus(ui trayUI, online bool, version string) {
+	ui.setIcon(r.pix[trayState{online, version != ""}])
 	if online {
-		ui.setIcon(r.pixOn)
 		ui.setTooltip("CloudVault: server is running")
 		ui.setStatusTitle("● Server is running")
 		return
 	}
-	ui.setIcon(r.pixOff)
 	ui.setTooltip("CloudVault: server is stopped")
 	ui.setStatusTitle("● Server is stopped")
 }

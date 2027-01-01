@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/media"
+	"cloudvault/internal/release"
 )
 
 // testHome is the temporary home every test runs in.
@@ -80,6 +82,10 @@ func stubSystem(dir string) {
 	enableUserLinger = func() error { return errBlocked("loginctl enable-linger") }
 	serviceStatus = func() ServiceStatus { return ServiceStatus{UptimeStr: "Inactive"} }
 	serviceOnline = func(string) bool { return false }
+	serviceVersion = func(string) string { return "" }
+	look = func(context.Context) (release.List, error) {
+		return release.List{}, errBlocked("looking for a new version")
+	}
 	signalProcess = func(pid int, sig syscall.Signal) error { return errBlocked("signal", sig, pid) }
 	serverPIDs = func() []int { return nil }
 	listenProbe = func(network, addr string) (net.Listener, error) {
@@ -103,9 +109,10 @@ func stubSystem(dir string) {
 	launchPause = func(time.Duration) {}
 	stopSettle = 0
 	startTiming.poll, startTiming.tries = time.Millisecond, 2
-	restartTiming.poll, restartTiming.stopWithin, restartTiming.upWithin = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	restartTiming.poll, restartTiming.stopWithin, restartTiming.upWithin, restartTiming.settle = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 0
 	serviceUnitPath = filepath.Join(dir, "etc", "cloudvault.service")
 	packagedUnitPath = filepath.Join(dir, "etc", "packaged.service")
+	packagedCommand = filepath.Join(dir, "usr-bin", "cloudvault")
 	systemCommandLink = filepath.Join(dir, "usr-local-bin", "cloudvault")
 	awakePath = filepath.Join(dir, "etc", "sleep.conf.d", "60-cloudvault.conf")
 	mountsPath = filepath.Join(dir, "etc", "mounts")
