@@ -24,7 +24,7 @@ func readConfigFile(path string, cfg *Config) (found bool, err error) {
 		err = understand(data, cfg)
 	}
 	if err != nil {
-		return true, fmt.Errorf("the settings file %s cannot be used: %w. Nothing was changed: correct the file, then try again", path, err)
+		return true, fmt.Errorf("invalid configuration file %s: %w. No changes made: correct the file, then retry", path, err)
 	}
 	return true, nil
 }
@@ -44,13 +44,13 @@ func understand(data []byte, cfg *Config) error {
 	var kind *json.UnmarshalTypeError
 	switch text := bytes.TrimSpace(data); {
 	case len(text) == 0:
-		return errors.New("it is empty")
+		return errors.New("the file is empty")
 	case errors.As(err, &syntax):
-		return fmt.Errorf("line %d, or the one before it, has a comma, a quote or a bracket too many or too few (%w)", lineAt(data, syntax.Offset), err)
+		return fmt.Errorf("JSON syntax error in line %d or the line before it: a comma, quote or bracket is missing or unexpected (%w)", lineAt(data, syntax.Offset), err)
 	case text[0] != '{':
-		return errors.New("it does not begin with a {, as settings do")
+		return errors.New("the file does not start with {")
 	case errors.As(err, &kind):
-		return fmt.Errorf("line %d: %s has %s where %s belongs", lineAt(data, kind.Offset), kind.Field, kindWords(kind.Value), kindWords(kind.Type.Kind().String()))
+		return fmt.Errorf("line %d: %s is %s, expected %s", lineAt(data, kind.Offset), kind.Field, kindWords(kind.Value), kindWords(kind.Type.Kind().String()))
 	case err != nil:
 		return err
 	}
@@ -66,11 +66,11 @@ func lineAt(data []byte, offset int64) int {
 func kindWords(kind string) string {
 	switch {
 	case kind == "string":
-		return "a text in quotes"
+		return "a quoted string"
 	case kind == "bool":
 		return "true or false"
 	case strings.HasPrefix(kind, "int"):
-		return "a whole number"
+		return "an integer"
 	}
 	return "a " + kind // a number 1.5, an array, an object
 }

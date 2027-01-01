@@ -1,6 +1,6 @@
 package diag
 
-// The dashboard's window Health and Logs: the server's health report, its
+// The dashboard's window Diagnostics: the server's health report, its
 // journal, the debug switch and the text report written to the home folder.
 // Probing costs a request per refresh, so a Center only probes while the
 // window is open (Want).
@@ -37,7 +37,7 @@ func (l JournalLine) IsWarn() bool { return l.Level == LevelWarn }
 // IsInfo reports whether the line is informational.
 func (l JournalLine) IsInfo() bool { return l.Level == LevelInfo }
 
-// Snapshot is what the window Health and Logs shows.
+// Snapshot is what the window Diagnostics shows.
 type Snapshot struct {
 	Ready   bool // a probe ran since the window opened
 	Report  DoctorReport
@@ -49,7 +49,7 @@ type Snapshot struct {
 	Debug         bool
 }
 
-// Center runs the probes of the window Health and Logs. Its zero value is ready to use
+// Center runs the probes of the window Diagnostics. Its zero value is ready to use
 // and it is safe for concurrent use.
 type Center struct {
 	API   *localapi.Client
@@ -234,9 +234,9 @@ func (c *Center) ToggleDebug(ctx context.Context) (string, error) {
 	// and reads the saved setting when it starts.
 	_ = c.client().SetDebug(ctx, cfg, on)
 	if on {
-		return "The detailed log is on.", nil
+		return "Debug logging enabled.", nil
 	}
-	return "The detailed log is off.", nil
+	return "Debug logging disabled.", nil
 }
 
 // ExportReport writes the full diagnostic report to the home folder.
@@ -248,7 +248,7 @@ func (c *Center) ExportReport(ctx context.Context) (string, error) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return "", fmt.Errorf("writing the diagnostic report: %w", err)
 	}
-	return "In your home folder: " + name, nil
+	return "Saved to the home directory: " + name, nil
 }
 
 // GenerateDiagnosticReport writes a health report as plain text.

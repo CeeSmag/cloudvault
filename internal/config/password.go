@@ -27,7 +27,7 @@ const (
 // One that is in use already stays valid, whatever its length.
 func CheckNewPassword(password string) error {
 	if utf8.RuneCountInString(password) < minPasswordChars {
-		return fmt.Errorf("the password needs at least %d characters", minPasswordChars)
+		return fmt.Errorf("the password must have at least %d characters", minPasswordChars)
 	}
 	return nil
 }

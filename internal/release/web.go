@@ -16,6 +16,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/fsatomic"
+	"cloudvault/internal/termstyle"
 )
 
 // Web is the web app that this CloudVault was tested with. It fetches this one and no other.
@@ -106,7 +107,7 @@ func FetchWeb(ctx context.Context, progress io.Writer) error {
 func putWeb(ctx context.Context, progress io.Writer) error {
 	place := WebDir(Web.Version)
 	if _, err := os.Lstat(place); err == nil && !own(Web.Version) {
-		return sentence("CloudVault did not make this folder, and needs its place; move it away, then try again: " + place)
+		return sentence("this directory was not created by CloudVault and blocks the installation; move it, then retry: " + place)
 	}
 	work, err := os.MkdirTemp(WebDir(""), ".new-*")
 	if err != nil {
@@ -118,9 +119,11 @@ func putWeb(ctx context.Context, progress io.Writer) error {
 	}
 	archive, unpacked := filepath.Join(work, Web.Name), filepath.Join(work, "web")
 	address := fmt.Sprintf("https://github.com/CeeSmag/cloudvault-web/releases/download/v%s/%s", Web.Version, Web.Name)
+	termstyle.Step(progress, "Download the web app", "Install the web app")
 	if err := Fetch(ctx, address, Web.File, archive, progress); err != nil {
 		return err
 	}
+	termstyle.Step(progress, "Install the web app")
 	if err := unpack(archive, unpacked); err != nil {
 		return err
 	}

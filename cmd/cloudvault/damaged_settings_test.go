@@ -36,7 +36,7 @@ func TestDamagedSettings_TheProgramDoesNotBegin(t *testing.T) {
 	diskCloud(t)
 	damageSettings(t)
 	var said strings.Builder
-	if code := run(cliOptions{forceServer: true}, &said); code != 1 || !strings.Contains(said.String(), "the settings file "+config.ConfigFilePath()+" cannot be used") {
+	if code := run(cliOptions{forceServer: true}, &said); code != 1 || !strings.Contains(said.String(), "invalid configuration file "+config.ConfigFilePath()) {
 		t.Errorf("run = %d, %q", code, said.String())
 	}
 }
@@ -45,10 +45,10 @@ func TestDamagedSettings_TheProgramDoesNotBegin(t *testing.T) {
 func TestDamagedSettings_AreSaidEverywhere(t *testing.T) {
 	diskCloud(t)
 	damageSettings(t)
-	if _, err := newDashboardDeps(false).Read(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot be used") {
+	if _, err := newDashboardDeps(false).Read(t.Context()); err == nil || !strings.Contains(err.Error(), "invalid configuration file") {
 		t.Errorf("the dashboard reads: %v", err)
 	}
-	if err := cli.DefaultDeps().CheckConfig(); err == nil || !strings.Contains(err.Error(), "cannot be used") {
+	if err := cli.DefaultDeps().CheckConfig(); err == nil || !strings.Contains(err.Error(), "invalid configuration file") {
 		t.Errorf("the command line checks: %v", err)
 	}
 }
@@ -70,7 +70,7 @@ func TestDamagedSettings_AreNoNewMachine(t *testing.T) {
 }
 
 // Where a server has run, a missing settings file is no new machine either. It
-// is one after Reset All Settings and after an uninstall, which delete the note.
+// is one after Reset Configuration and after an uninstall, which delete the note.
 func TestMissingSettings_AreANewMachineOnlyAfterAReset(t *testing.T) {
 	cfg, _ := diskCloud(t)
 	mustServe(t, cfg)
@@ -78,7 +78,7 @@ func TestMissingSettings_AreANewMachineOnlyAfterAReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said strings.Builder
-	if code := run(cliOptions{forceServer: true}, &said); code != 1 || !strings.Contains(said.String(), config.ConfigFilePath()+" has gone") {
+	if code := run(cliOptions{forceServer: true}, &said); code != 1 || !strings.Contains(said.String(), config.ConfigFilePath()+" is missing") {
 		t.Errorf("run = %d, %q", code, said.String())
 	}
 

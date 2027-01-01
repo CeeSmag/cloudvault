@@ -6,6 +6,7 @@ package system
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -126,7 +127,7 @@ func resolveTargetUser() (*user.User, error) {
 	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
 		u, err := user.Lookup(sudoUser)
 		if err != nil {
-			return nil, fmt.Errorf("this computer does not say who %s is. Start CloudVault without sudo: %w", sudoUser, err)
+			return nil, fmt.Errorf("user lookup failed for %s. Run CloudVault without sudo: %w", sudoUser, err)
 		}
 		return u, nil
 	}
@@ -222,7 +223,7 @@ func finalizeUnitInstall(tmpFile, userHome, realExe string, currentUser *user.Us
 		gid, _ = strconv.Atoi(currentUser.Gid)
 	}
 	if err := installTrayAutostart(userHome, realExe, uid, gid); err != nil {
-		paintf(out, termstyle.Yellow, "Warning: could not add the tray to your login: %v", err)
+		paintf(out, termstyle.Yellow, "Warning: could not add the tray autostart entry: %v", err)
 	} else if os.Geteuid() != 0 {
 		startTrayNow(realExe)
 	}
@@ -246,7 +247,7 @@ func installService(cfg config.Config, run func(...string) error, out io.Writer)
 		if err := markResume(); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "CloudVault starts as soon as you have chosen its password in the dashboard.")
+		fmt.Fprintln(out, "The service starts as soon as the master password is set in the dashboard.")
 	}
 	if err := run(enable...); err != nil {
 		return fmt.Errorf("enabling the service: %w", err)
@@ -285,9 +286,9 @@ func stopStrayServers() {
 func setBoot(cfg config.Config, run func(...string) error, on bool) (string, error) {
 	if !on {
 		if err := ScopeSystem.systemctl(run, "disable"); err != nil {
-			return "", fmt.Errorf("could not disable the startup service: %w", err)
+			return "", fmt.Errorf("could not disable start on boot: %w", err)
 		}
-		return "Off: somebody has to start your cloud by hand after a reboot.", nil
+		return "Disabled: start the service manually after a reboot.", nil
 	}
 	if !systemService() {
 		if err := installUnit(cfg, run, io.Discard); err != nil {
@@ -295,9 +296,9 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 		}
 	}
 	if err := run("systemctl", "enable", "cloudvault"); err != nil {
-		return "", fmt.Errorf("could not enable the startup service: %w", err)
+		return "", fmt.Errorf("could not enable start on boot: %w", err)
 	}
-	return "On: your cloud starts by itself when this computer does.", nil
+	return "Enabled: the service starts at boot.", nil
 }
 
 // Restarting the server without sudo. The service runs as the same user as
@@ -312,20 +313,24 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 // sudo restart is the way left.
 var errNoSelfRestart = errors.New("the server cannot restart itself")
 
+// errNotStopped is the errNoSelfRestart of a server that was asked and goes on: it is too old to
+// know the request, or stuck. The sudo restart still works.
+var errNotStopped = fmt.Errorf("%w: the process did not stop in time", errNoSelfRestart)
+
 // errNotBack means that a restart has ended without a server.
-var errNotBack = errors.New("CloudVault stopped for the restart and has not come back: nobody can reach it now. " +
-	rows.Diagnostics + " says why; " + rows.Start + " tries again")
+var errNotBack = errors.New("Service stopped but did not start again. The server is offline. " +
+	"See the logs: " + rows.Diagnostics + ". To start it: " + rows.Start)
 
 // restartServer has the server start again with the saved settings: it asks it
 // to, or uses systemctl through run when it cannot. A server that could not start again is
 // left running.
-func restartServer(cfg config.Config, scope ServiceScope, run func(...string) error) error {
+func restartServer(ctx context.Context, cfg config.Config, scope ServiceScope, run func(...string) error) error {
 	if err := startProblem(cfg); err != nil {
-		return fmt.Errorf("CloudVault was not stopped, because it could not start again: %w", err)
+		return fmt.Errorf("service not restarted, because it could not start again: %w", err)
 	}
 	ran, err := serviceOnline(cfg.ListenAddr), errNoSelfRestart
 	if scope == DetectServiceScope() { // the one that serviceStatus speaks of
-		err = selfRestart(cfg)
+		err = selfRestart(cfg, TaskOutput(ctx), "Stop the service", "Start the service")
 	}
 	if !errors.Is(err, errNoSelfRestart) {
 		return err
@@ -337,7 +342,7 @@ func restartServer(cfg config.Config, scope ServiceScope, run func(...string) er
 	case ran && !serviceOnline(cfg.ListenAddr):
 		return fmt.Errorf("%w (%w)", errNotBack, err)
 	}
-	return fmt.Errorf("your cloud did not restart: %w", err)
+	return fmt.Errorf("service failed to restart: %w", err)
 }
 
 // startProblem says why a server would refuse to start with the saved settings,
@@ -347,10 +352,10 @@ func startProblem(cfg config.Config) error {
 		return err
 	}
 	if cfg.MasterPassword == "" {
-		return errors.New("there is no master password. Set one first: " + rows.Password)
+		return errors.New("the master password is not set. Set it first: " + rows.Password)
 	}
-	if what := storageProblem(cfg.StorageDir); what == "not a folder" || what == "cannot be read" {
-		return fmt.Errorf("the folder for your files is no use (%s). Choose another one (%s): %s", what, rows.Folder, cfg.StorageDir)
+	if what := storageProblem(cfg.StorageDir); what == "not a directory" || what == "not readable" {
+		return fmt.Errorf("the storage directory cannot be used (%s). Select another one (%s): %s", what, rows.Folder, cfg.StorageDir)
 	}
 	st, err := openStorage(cfg) // as the server will
 	if err != nil {
@@ -391,8 +396,9 @@ var restartTiming = struct {
 func canSelfRestart(st ServiceStatus) bool { return st.Active && st.PID > 0 }
 
 // selfRestart asks the running service to restart itself and waits until a new
-// process answers. errNoSelfRestart means nothing happened.
-func selfRestart(cfg config.Config) error {
+// process answers. errNoSelfRestart means nothing happened. out is told of it by the
+// names in steps: one for all of it, or one for the stop and one for the start.
+func selfRestart(cfg config.Config, out io.Writer, steps ...string) error {
 	st := serviceStatus()
 	if !canSelfRestart(st) {
 		return errNoSelfRestart
@@ -400,9 +406,13 @@ func selfRestart(cfg config.Config) error {
 	if err := signalProcess(st.PID, syscall.SIGUSR1); err != nil {
 		return fmt.Errorf("%w: %w", errNoSelfRestart, err)
 	}
+	termstyle.Step(out, steps[0], steps[1:]...)
+	fmt.Fprintln(out, "This can take up to 60 seconds.")
 	if !waitFor(restartTiming.stopWithin, func() bool { return serviceStatus().PID != st.PID }) {
-		// Too old to know the request, or stuck: the sudo restart still works.
-		return fmt.Errorf("%w: it did not stop within %s", errNoSelfRestart, restartTiming.stopWithin)
+		return errNotStopped
+	}
+	for _, start := range steps[1:] {
+		termstyle.Step(out, start)
 	}
 	if !waitFor(restartTiming.upWithin, func() bool { return serviceOnline(cfg.ListenAddr) }) {
 		return errNotBack

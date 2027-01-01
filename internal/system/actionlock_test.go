@@ -173,7 +173,7 @@ func TestASettingWaitsForTheActionUnderWay(t *testing.T) {
 		var msg string
 		var err error
 		ended := make(chan struct{})
-		go func() { defer close(ended); msg, err = applyByRestart(cfg, "Saved.") }()
+		go func() { defer close(ended); msg, err = applyByRestart(t.Context(), cfg, "Saved.") }()
 		synctest.Wait()
 		if got := ran.take(); len(got) != 0 {
 			t.Fatalf("commands while another action runs: %q", got)
@@ -181,7 +181,7 @@ func TestASettingWaitsForTheActionUnderWay(t *testing.T) {
 		online.Store(true)
 		done()
 		<-ended
-		if got := ran.take(); err != nil || !strings.Contains(msg, "has restarted and uses it") || !slices.Equal(got, []string{"systemctl restart cloudvault"}) {
+		if got := ran.take(); err != nil || !strings.Contains(msg, "Applied: the service has restarted") || !slices.Equal(got, []string{"systemctl restart cloudvault"}) {
 			t.Fatalf("%q %v, commands %q", msg, err, got)
 		}
 	})
@@ -195,7 +195,7 @@ func TestWaitingEnds(t *testing.T) {
 		if _, err := (Service{Wait: true}).Stop(t.Context()); !errors.Is(err, errBusy) {
 			t.Fatalf("an action that never ends: %v", err)
 		}
-		if _, err := applyByRestart(loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. It is saved but not in use yet") {
+		if _, err := applyByRestart(t.Context(), loadConfig(), "Limit set."); err == nil || !strings.Contains(err.Error(), "Limit set. Saved but not applied") {
 			t.Fatalf("a setting whose restart never gets its turn: %v", err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -322,7 +322,7 @@ func TestLaunchLeavesAnActionUnderWayAlone(t *testing.T) {
 	if sys.ran("systemctl start cloudvault") {
 		t.Errorf("started while another action was under way: %v", sys.cmds)
 	}
-	if !strings.Contains(out.String(), "busy") || !hasResumeMarker() {
+	if !strings.Contains(out.String(), "another action is still in progress") || !hasResumeMarker() {
 		t.Errorf("it is not said, or forgotten: %s", out.String())
 	}
 	LaunchChecks(cfg, &out)
@@ -382,7 +382,7 @@ func TestTheCommandLineAsksForThePassword(t *testing.T) {
 		}
 	}
 	runPrivileged = func(...string) error { return errors.New("exit status 1") }
-	if _, err := line.StopWithScope(t.Context(), ScopeSystem); err == nil || !strings.Contains(err.Error(), "was not given, or this account may not use sudo") {
+	if _, err := line.StopWithScope(t.Context(), ScopeSystem); err == nil || !strings.Contains(err.Error(), "sudo authentication failed, or this user is not in the sudoers list") {
 		t.Errorf("refused: %v", err)
 	}
 }

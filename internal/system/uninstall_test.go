@@ -102,7 +102,7 @@ func TestUninstallRemovesEmbeddedTailscaleOnly(t *testing.T) {
 	if !strings.Contains(out.String(), "CloudVault was uninstalled") {
 		t.Fatalf("missing success line: %s", out.String())
 	}
-	if !strings.Contains(out.String(), "ffmpeg") || !strings.Contains(out.String(), "stay installed") {
+	if !strings.Contains(out.String(), "FFmpeg") || !strings.Contains(out.String(), "not removed") {
 		t.Errorf("nothing is said of the video tools: %s", out.String())
 	}
 }
@@ -120,7 +120,7 @@ func TestUninstallWithARefusedPasswordRemovesNothing(t *testing.T) {
 	runPrivileged = func(...string) error { return errors.New("3 incorrect password attempts") }
 	var out strings.Builder
 	Uninstall(cfg, cfg.StorageDir, nil, &out)
-	if said := strings.TrimSpace(out.String()); said != "Nothing was removed: the password of this computer was not given, or this account may not use sudo" {
+	if said := strings.TrimSpace(out.String()); said != "Nothing was removed: sudo authentication failed, or this user is not in the sudoers list" {
 		t.Errorf("it says: %s", said)
 	}
 	for _, path := range []string{photo, serviceUnitPath, config.ConfigFilePath()} {
@@ -170,13 +170,13 @@ func TestUninstallSaysThatThePortStaysOpen(t *testing.T) {
 	var out strings.Builder
 	f.fails = "--remove-rich-rule"
 	Uninstall(loadConfig(), "", nil, &out)
-	if !strings.Contains(out.String(), "The firewall may still be open: ") || !strings.Contains(out.String(), "not running") || len(readOpened()) == 0 {
+	if !strings.Contains(out.String(), "The firewall may still allow the port: ") || !strings.Contains(out.String(), "not running") || len(readOpened()) == 0 {
 		t.Errorf("noted %v, and it says\n%s", readOpened(), out.String())
 	}
 	f.fails = ""
 	out.Reset()
 	Uninstall(loadConfig(), "", nil, &out)
-	if len(f.saved["home"]) > 0 || fileExists(openedPath()) || strings.Contains(out.String(), "may still be open") {
+	if len(f.saved["home"]) > 0 || fileExists(openedPath()) || strings.Contains(out.String(), "may still allow the port") {
 		t.Errorf("rules %v, noted %v, and it says\n%s", f.saved, readOpened(), out.String())
 	}
 }
@@ -188,7 +188,7 @@ func TestUninstallDeletesAFolderOnADiskOfRoot(t *testing.T) {
 	disk := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(disk, 0o700) })
 	folder := filepath.Join(disk, "CloudVault")
-	for want, refused := range map[string]error{"✓ Storage folder deleted": nil, "Your files are deleted. The empty folder is still there": errors.New("exit status 1")} {
+	for want, refused := range map[string]error{"✓ Storage directory deleted": nil, "The stored files are deleted. The empty directory could not be removed": errors.New("exit status 1")} {
 		if err := errors.Join(os.Chmod(disk, 0o700), os.MkdirAll(folder, 0o755), os.WriteFile(filepath.Join(folder, "photo.jpg"), []byte("x"), 0o600), os.Chmod(disk, 0o500)); err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func TestUninstallThatCannotDeleteTheFiles(t *testing.T) {
 	}
 	var out strings.Builder
 	uninstall(config.Config{StorageDir: folder}, true, nil, runPrivileged, &out)
-	if got := ran.take(); !strings.Contains(out.String(), "Could not delete") || strings.Contains(out.String(), "Your files are deleted") || slices.Contains(got, "rmdir "+folder) {
+	if got := ran.take(); !strings.Contains(out.String(), "Could not delete") || strings.Contains(out.String(), "The stored files are deleted") || slices.Contains(got, "rmdir "+folder) {
 		t.Errorf("ran %q, and it says\n%s", got, out.String())
 	}
 }

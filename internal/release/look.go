@@ -21,6 +21,7 @@ const (
 type Found struct {
 	Looked time.Time `json:"looked"`
 	Failed string    `json:"failed"` // the version that did not work here
+	Said   string    `json:"said"`   // the version that has said that it is installed, or did not have to
 	List
 }
 
@@ -62,6 +63,9 @@ func Look(ctx context.Context) (List, error) {
 		return List{}, err
 	}
 	found := ReadFound()
+	if found.Looked.IsZero() { // this is the first version here, and comes after none
+		found.Said = config.Version
+	}
 	found.Looked, found.List = time.Now(), l
 	return l, explain(ctx, found.note())
 }
@@ -77,8 +81,19 @@ func (f Found) note() error {
 // NoteFailed notes that version did not work on this computer.
 func NoteFailed(version string) {
 	found := ReadFound()
-	found.Failed = version
+	found.Failed, found.Said = version, ""
 	_ = found.note() // else it is offered as if it were not known
+}
+
+// SayInstalled reports whether this version has come after another one and has not said so yet,
+// and notes that it says so now.
+func SayInstalled() bool {
+	found := ReadFound()
+	if found.Version != config.Version || found.Said == config.Version {
+		return false
+	}
+	found.Said = config.Version
+	return found.note() == nil // else it would say it again each time
 }
 
 // Size says how large the program is.

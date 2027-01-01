@@ -164,7 +164,7 @@ func TestInstallWebWhereSomethingIsInTheWay(t *testing.T) {
 	g.OfferWeb(t, "1.0.0", webapp("one"))
 	put(t, web, "1.0.0/index.html")
 	err := release.InstallWeb(t.Context(), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "CloudVault did not make this folder") || !strings.Contains(err.Error(), filepath.Join(web, "1.0.0")) || len(g.Asked()) != 0 || names(t, web) != "1.0.0" {
+	if err == nil || !strings.Contains(err.Error(), "this directory was not created by CloudVault") || !strings.Contains(err.Error(), filepath.Join(web, "1.0.0")) || len(g.Asked()) != 0 || names(t, web) != "1.0.0" {
 		t.Errorf("it says %v, asked for %q, and there is %s", err, g.Asked(), names(t, web))
 	}
 }
@@ -207,7 +207,7 @@ func TestInstallWebRefusesAnArchive(t *testing.T) {
 			install(t)
 			g.OfferWeb(t, "2.0.0", files)
 			err := release.InstallWeb(t.Context(), io.Discard)
-			if err == nil || !strings.Contains(err.Error(), "is not the right file") || release.InstalledWeb() != "1.0.0" || names(t, web) != "1.0.0" {
+			if err == nil || !strings.Contains(err.Error(), "failed verification") || release.InstalledWeb() != "1.0.0" || names(t, web) != "1.0.0" {
 				t.Errorf("it says %v, and in the folder there is %s", err, names(t, web))
 			}
 			if left, _ := filepath.Glob(filepath.Join(dir, "*evil*")); len(left) > 0 {
@@ -249,7 +249,7 @@ func TestWaitingForTheOtherCanBeStopped(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer stop()
 	for name, do := range map[string]func() error{"install": func() error { return release.InstallWeb(ctx, io.Discard) }, "remove": func() error { return release.RemoveWeb(ctx) }} {
-		if err := do(); fmt.Sprint(err) != "it was stopped, and nothing was changed" {
+		if err := do(); fmt.Sprint(err) != "canceled, no changes made" {
 			t.Errorf("%s says %v", name, err)
 		}
 	}
@@ -312,7 +312,7 @@ func TestInstallWebWhereItMayNot(t *testing.T) {
 		t.Skip("root may write everywhere")
 	}
 	err := release.InstallWeb(t.Context(), io.Discard)
-	if err == nil || err.Error() != "it could not be saved on this computer: permission denied" || len(g.Asked()) != 0 {
+	if err == nil || err.Error() != "could not write the file to disk: permission denied" || len(g.Asked()) != 0 {
 		t.Errorf("it says %v, and asked for %q", err, g.Asked())
 	}
 }
@@ -327,7 +327,7 @@ func TestInstallWebWithAFullDisk(t *testing.T) {
 	install(t)
 	g.OfferWeb(t, "2.0.0", map[string]string{"index.html": strings.Repeat("a", 1<<20)}) // 1 KB as an archive
 	err := release.InstallWeb(t.Context(), io.Discard)
-	if fmt.Sprint(err) != "the disk is full; make room on it, then try again" || release.InstalledWeb() != "1.0.0" || names(t, web) != "1.0.0" {
+	if fmt.Sprint(err) != "disk full; free disk space, then retry" || release.InstalledWeb() != "1.0.0" || names(t, web) != "1.0.0" {
 		t.Errorf("it says %v, and in the folder there is %s", err, names(t, web))
 	}
 }

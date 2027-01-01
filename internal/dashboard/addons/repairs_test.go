@@ -12,18 +12,18 @@ import (
 
 var errFake = errors.New("open user.rules: permission denied")
 
-const goneText = "The folder with your files is not there. Connect its disk and start again, or choose a folder ({row:folder}). The files are not lost, they are on that disk: /mnt/photos/vault"
+const goneText = "The storage directory was not found. Mount its disk and start again, or select another one ({row:folder}). The files are not lost, they are on that disk: /mnt/photos/vault"
 
 func diskMissing(s *dashboard.Snapshot) {
 	stopped(s)
-	s.Service.StorageGone, s.Service.StorageProblem = goneText, "no folder"
+	s.Service.StorageGone, s.Service.StorageProblem = goneText, "not found"
 	s.Service.NeedsSudo[system.ActStart] = false
-	s.Setup.Storage = system.Step{State: system.StepWrong, Detail: "No folder"}
+	s.Setup.Storage = system.Step{State: system.StepWrong, Detail: "Not found"}
 	s.Setup.Server = s.Setup.Storage
 }
 
 func TestMissingDiskIsExplained(t *testing.T) {
-	explained := []string{"Connect its disk", "not lost", "/mnt/photos/vault"}
+	explained := []string{"disk and start again", "not lost", "/mnt/photos/vault"}
 	b := fakebackend.New()
 	b.Update(diskMissing)
 	b.Fail["start"] = errors.New(goneText) // which is what the service does, before it touches anything
@@ -31,14 +31,14 @@ func TestMissingDiskIsExplained(t *testing.T) {
 	d.Resize(80, 24)
 
 	d.Press("s")
-	d.RequireContains(append(explained, "choose a folder ([2] Files Folder")...)
+	d.RequireContains(append(explained, "select another one ([2] Storage", "Path). The files")...) // in two lines
 	d.Press("esc")
 
 	d.Type("2")
 	d.Press("enter")
-	d.RequireContains(append(explained, "choose a folder below")...)
+	d.RequireContains(append(explained, "select another one below")...)
 	d.Press("esc")
-	d.RequireContains("Files Folder")
+	d.RequireContains("Storage Path")
 	d.RequireAbsent("not lost")
 }
 
@@ -58,12 +58,12 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 	}{
 		"not readable": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, ReadErr: errFake}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
-			row: "[? Not checked]", window: []string{"[? Not checked]", "[Not checked]", "only the administrator can read"}, opens: true,
+			row: "[? Not checked]", window: []string{"[? Not checked]", "[Not checked]", "root privileges required"}, opens: true,
 		},
 		"other network": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, OtherNetwork: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "198.51.100.0/24", Comment: "cloudvault"}}},
-			step:     system.Step{State: system.StepWrong, Detail: "Other network"},
-			row:      "[! Other network]", window: []string{"[! Other network]", "[! Open for another network]", "198.51.100.0/24, not for the network of today"}, opens: true,
+			step:     system.Step{State: system.StepWrong, Detail: "Rule for other subnet"},
+			row:      "[! Rule for other subnet]", window: []string{"│ [! Rule for other subnet] │", "Firewall       [! Rule for other subnet]", "198.51.100.0/24, not the current subnet"}, opens: true,
 		},
 		"firewalld": {
 			firewall: system.FirewallState{Other: "firewalld"}, step: system.Step{State: system.StepUnknown, Detail: "Not checked"},
@@ -74,13 +74,13 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 			row: "[? Not checked]", window: []string{"[? Not checked]", "nftables"},
 		},
 		"firewalld, opened by CloudVault": {
-			firewall: system.FirewallState{Other: "firewalld", Noted: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}}}, step: system.Step{State: system.StepUnknown, Detail: "Opened, not checked"},
-			row: "[? Opened, not checked]", window: []string{"[? Opened, not checked]", "[Opened, not checked]", "port 8080 opened in firewalld for 192.0.2.0/24, not checked"},
+			firewall: system.FirewallState{Other: "firewalld", Noted: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}}}, step: system.Step{State: system.StepUnknown, Detail: "Rule not verified"},
+			row: "[? Rule not verified]", window: []string{"[? Rule not verified]", "[Rule not verified]", "port 8080 allowed in firewalld from 192.0.2.0/24, not verified"},
 		},
 		"somebody else's rule": {
 			firewall: system.FirewallState{Installed: true, Enabled: true, Allowed: []system.FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24", Comment: "cloudvault"}, foreign}},
 			step:     system.Step{State: system.StepDone, Detail: "Open"},
-			row:      "[✓ Open]", window: []string{"[✓ Open for your home]"},
+			row:      "[✓ Open]", window: []string{"[✓ Open (LAN)]"},
 		},
 	}
 	for name, tc := range tests {
@@ -96,7 +96,7 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 			d.RequireContains(tc.window...)
 			d.Press("2", "enter")
 			if tc.firewall.Noted {
-				d.RequireContains("Open for your home [current]")
+				d.RequireContains("Allow LAN [current]")
 			}
 			if tc.opens {
 				d.Press("1", "enter")
@@ -106,18 +106,18 @@ func TestFirewallRowsSayWhatIsKnown(t *testing.T) {
 			d.Press("2", "enter")
 			switch {
 			case tc.firewall.Noted:
-				requireSaid(t, d, "Whether others open it is not known", "allow 8080/tcp from 192.0.2.0/24")
+				requireSaid(t, d, "Whether other rules allow this port is unknown", "allow 8080/tcp from 192.0.2.0/24")
 				d.Press("enter")
 				requireCalls(t, b, "block_port")
 			case tc.firewall.Installed:
 				screen := oneLine(d.Screen())
-				goes, stays, _ := strings.Cut(screen, "These rules stay")
+				goes, stays, _ := strings.Cut(screen, "These rules were not created by CloudVault")
 				if !strings.Contains(goes, "allow 8080/tcp from 192.0.2.0/24") || strings.Contains(goes, "made by hand") || !strings.Contains(stays, "made by hand") {
 					t.Fatalf("the question does not tell our rules from others:\n%s", d.Screen())
 				}
 			default:
 				requireCalls(t, b)
-				d.RequireContains("nftables is on")
+				d.RequireContains("nftables is active")
 			}
 		})
 	}

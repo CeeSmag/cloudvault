@@ -17,7 +17,7 @@ import (
 	"cloudvault/internal/system"
 )
 
-// Reset All Settings while the server runs. The server locks itself until it is started again
+// Reset Configuration while the server runs. The server locks itself until it is started again
 // with the new settings: the setup, which asks for them, has to see that it still has to be.
 func TestAResetServerWaitsForItsRestart(t *testing.T) {
 	home, work := t.TempDir(), t.TempDir()
@@ -81,7 +81,7 @@ func TestAResetServerWaitsForItsRestart(t *testing.T) {
 		t.Errorf("the step of the server is done (%q), waits: %+v. It answers: %v", setup.Server.Detail, svc.Pending, answer)
 	}
 	if advice := system.ReadAdvice(svc, system.SettingsState{RoomBytes: -1}, setup); len(advice) == 0 || advice[0].Row != "restart" || !strings.Contains(advice[0].Why, "reset") {
-		t.Errorf("nobody gets in, and My Cloud says %+v", advice)
+		t.Errorf("nobody gets in, and the Overview page says %+v", advice)
 	}
 }
 

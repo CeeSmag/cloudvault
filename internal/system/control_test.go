@@ -151,7 +151,7 @@ func TestSettingsSaveAndRefuse(t *testing.T) {
 	if msg, err := s.SetPassword(t.Context(), "8 letter"); err != nil || msg == "" {
 		t.Fatalf("password: %q %v", msg, err)
 	}
-	if msg, err := s.SetTranscode(t.Context(), "nvenc"); err != nil || !strings.Contains(msg, "from the next start") {
+	if msg, err := s.SetTranscode(t.Context(), "nvenc"); err != nil || !strings.Contains(msg, "on the next start") {
 		t.Fatalf("transcode: %q %v", msg, err)
 	}
 	got := config.LoadConfig()
@@ -166,14 +166,14 @@ func TestSettingsJunkFilter(t *testing.T) {
 	if !config.LoadConfig().IgnoreOSJunk {
 		t.Fatal("the junk file filter must be ON by default")
 	}
-	if msg, err := s.SetJunk(t.Context(), "on"); err != nil || !strings.Contains(msg, "on already") {
+	if msg, err := s.SetJunk(t.Context(), "on"); err != nil || !strings.Contains(msg, "already on") {
 		t.Fatalf("choosing the current value changes nothing: %q %v", msg, err)
 	}
 	msg, err := s.SetJunk(t.Context(), "off")
-	if err != nil || !strings.Contains(msg, "Off") || config.LoadConfig().IgnoreOSJunk {
+	if err != nil || !strings.Contains(msg, "Junk file filter disabled") || config.LoadConfig().IgnoreOSJunk {
 		t.Fatalf("off: %q %v", msg, err)
 	}
-	if !strings.Contains(msg, "from the next start") {
+	if !strings.Contains(msg, "on the next start") {
 		t.Fatalf("a stopped server is not restarted: %q", msg)
 	}
 	if _, err := s.SetJunk(t.Context(), "maybe"); err == nil || config.LoadConfig().IgnoreOSJunk {
@@ -184,7 +184,7 @@ func TestSettingsJunkFilter(t *testing.T) {
 func TestSettingsWebappWhileStopped(t *testing.T) {
 	savedConfig(t)
 	msg, err := (Settings{}).SetWebapp(t.Context(), "off")
-	if err != nil || !strings.Contains(msg, "Off") || config.LoadConfig().WebappEnabled {
+	if err != nil || !strings.Contains(msg, "Web app disabled") || config.LoadConfig().WebappEnabled {
 		t.Fatalf("off: %q %v", msg, err)
 	}
 }
@@ -196,9 +196,11 @@ func TestApplyByRestart(t *testing.T) {
 	installFakeSystem(t)
 	fakeService(t, 4242, false, true, nil)
 	serviceOnline = func(string) bool { return true }
-	if msg, err := applyByRestart(cfg, "Saved."); err != nil || !strings.Contains(msg, "has restarted and uses it") {
+	out := follow(t)
+	if msg, err := applyByRestart(t.Context(), cfg, "Saved."); err != nil || !strings.Contains(msg, "Applied: the service has restarted") {
 		t.Fatalf("success: %q %v", msg, err)
 	}
+	out.requireSteps("Stop the service > Start the service", "Start the service")
 
 	// The server stops when asked but never answers again.
 	var signalled atomic.Bool
@@ -210,8 +212,8 @@ func TestApplyByRestart(t *testing.T) {
 	}
 	signalProcess = func(int, syscall.Signal) error { signalled.Store(true); return nil }
 	serviceOnline = func(string) bool { return !signalled.Load() }
-	_, err := applyByRestart(cfg, "Saved.")
-	for _, want := range []string{"It is saved", "has not come back", rows.Diagnostics, rows.Start} {
+	_, err := applyByRestart(t.Context(), cfg, "Saved.")
+	for _, want := range []string{"Saved", "did not start again", rows.Diagnostics, rows.Start} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("failed restart: %v does not say %q", err, want)
 		}
@@ -248,7 +250,7 @@ func TestASettingLeavesAServerThatCouldNotStartAgain(t *testing.T) {
 	prev := serviceOnline
 	serviceOnline = func(string) bool { return signals.Load() == 0 } // it runs until it is asked to restart
 	t.Cleanup(func() { serviceOnline = prev })
-	_, err := applyByRestart(cfg, "Upload workers set to 4.")
+	_, err := applyByRestart(t.Context(), cfg, "Upload workers set to 4.")
 	if err == nil {
 		t.Fatal("it cannot have worked")
 	}
@@ -282,21 +284,21 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 			if err := os.WriteFile(config.ConfigFilePath(), []byte(`{"listen_addr": `), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "", "cannot be used: line 1"},
+		}, "", ": JSON syntax error in line 1"},
 		"settings unreadable": {func(t *testing.T) {
 			if err := errors.Join(os.Remove(config.ConfigFilePath()), os.Mkdir(config.ConfigFilePath(), 0o700)); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Remove(config.ConfigFilePath()) })
-		}, "", "cannot be used"},
-		"no password": {func(t *testing.T) { save(t, func(c *config.Config) { c.MasterPassword = "" }) }, "", "no master password"},
+		}, "", "invalid configuration file"},
+		"no password": {func(t *testing.T) { save(t, func(c *config.Config) { c.MasterPassword = "" }) }, "", "the master password is not set"},
 		"a file for a folder": {func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "file")
 			if err := os.WriteFile(file, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			save(t, func(c *config.Config) { c.StorageDir = file })
-		}, "", "not a folder"},
+		}, "", "not a directory"},
 		"a trash that cannot be made": {func(t *testing.T) { // its disk is away, and the place is the system's
 			media := filepath.Join(t.TempDir(), "media")
 			if err := os.Mkdir(media, 0o555); err != nil {
@@ -304,10 +306,10 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 			}
 			save(t, func(c *config.Config) { c.TrashDir = filepath.Join(media, "disk", "trash") })
 		}, "", "failed to create trash dir"},
-		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "another program has port"},
+		"another program's port":  {listen(other.Addr().String()), "127.0.0.1:1", "in use by another process"},
 		"its own port":            {listen(other.Addr().String()), other.Addr().String(), ""},
 		"a port nobody speaks of": {listen(other.Addr().String()), "", ""},
-		"no address of this PC":   {listen("192.0.2.1:9"), "192.0.2.1:9", "not an address of this computer"},
+		"no address of this PC":   {listen("192.0.2.1:9"), "192.0.2.1:9", "not an IP address of this host"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -325,7 +327,7 @@ func TestRestartLooksForWhatWouldKeepTheServerFromStarting(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tt.why) || !strings.Contains(err.Error(), "was not stopped") || signals.Load() != 0 {
+			if err == nil || !strings.Contains(err.Error(), tt.why) || !strings.Contains(err.Error(), "service not restarted") || signals.Load() != 0 {
 				t.Fatalf("restart: %v, %d signals", err, signals.Load())
 			}
 		})
@@ -364,10 +366,10 @@ func TestSettingsStorageLimits(t *testing.T) {
 	if got := config.LoadConfig(); got.StorageLimitMB != 0 || got.DiskReserveMB != config.DefaultDiskReserveMB {
 		t.Fatalf("refused values were saved: limit %d reserve %d", got.StorageLimitMB, got.DiskReserveMB)
 	}
-	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "Nothing has changed") {
+	if msg, err := s.SetStorageLimit(t.Context(), "0"); err != nil || !strings.Contains(msg, "Unchanged") {
 		t.Fatalf("no limit is the saved value: %q %v", msg, err)
 	}
-	if msg, err := s.SetDiskReserve(t.Context(), "1GB"); err != nil || !strings.Contains(msg, "Nothing has changed") {
+	if msg, err := s.SetDiskReserve(t.Context(), "1GB"); err != nil || !strings.Contains(msg, "Unchanged") {
 		t.Fatalf("1 GB is the saved reserve: %q %v", msg, err)
 	}
 
@@ -390,7 +392,7 @@ func TestSettingsStorageLimits(t *testing.T) {
 		t.Fatalf("a reserve that leaves enough: %q", w)
 	}
 	s.Vault = &VaultMeter{dir: loadConfig().StorageDir, last: Vault{Ready: true, VaultBytes: 3 << 30}, at: time.Now()}
-	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "2GB"); !strings.Contains(w, "already holds 3.0 GB, more than 2 GB") {
+	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "2GB"); !strings.Contains(w, "already uses 3.0 GB, more than 2 GB") {
 		t.Fatalf("a limit below what is stored: %q", w)
 	}
 	if w := s.ReadSettings(loadConfig()).LimitWarning(false, "100MB"); w != "" {
@@ -437,7 +439,7 @@ func TestStorageProblem(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for in, want := range map[string]string{"": "not set", dir: "", dir + "/missing": "folder missing", file: "not a folder"} {
+	for in, want := range map[string]string{"": "not set", dir: "", dir + "/missing": "missing", file: "not a directory"} {
 		if got := storageProblem(in); got != want {
 			t.Errorf("storageProblem(%q) = %q, want %q", in, got, want)
 		}

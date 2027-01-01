@@ -42,7 +42,7 @@ func notedRules(port string) (rules []FirewallRule) {
 func writeOpened(opened map[string][]string) error {
 	data, _ := json.Marshal(opened) // only strings: it cannot fail
 	if err := config.WriteFileAtomic(openedPath(), data, 0o600); err != nil {
-		return fmt.Errorf("could not note what is opened in the firewall: %w", err)
+		return fmt.Errorf("could not save the list of firewall rules: %w", err)
 	}
 	return nil
 }
@@ -56,7 +56,7 @@ func changeFirewall(port, subnet string, open bool, run func(...string) error) e
 		if firewalld {
 			var err error
 			if home, err = homeZones(); err != nil {
-				return fmt.Errorf("firewalld does not say which zone is that of your home network: %w", err)
+				return fmt.Errorf("could not read the firewalld zone of the LAN interface: %w", err)
 			}
 		}
 		opened[key] = slices.Compact(slices.Sorted(slices.Values(append(home, opened[key]...))))
@@ -93,7 +93,7 @@ func changeUfw(port, subnet string, open bool, run func(...string) error) error 
 		args = slices.Insert(args, 1, "delete")
 	}
 	if err := run(args...); err != nil {
-		return fmt.Errorf("the firewall did not %s for %s: %w", map[bool]string{true: "open", false: "close"}[open], subnet, err)
+		return fmt.Errorf("ufw could not %s the rule for %s: %w", map[bool]string{true: "add", false: "delete"}[open], subnet, err)
 	}
 	return nil
 }
@@ -105,7 +105,7 @@ func changeFirewalld(zones []string, port, subnet string, open bool, run func(..
 	for _, zone := range zones {
 		for _, when := range [][]string{{"firewall-cmd", "--permanent"}, {"firewall-cmd"}} {
 			if err := run(append(when, "--zone="+zone, verb+fmt.Sprintf(firewalldRule, subnet, port))...); err != nil {
-				return fmt.Errorf("firewalld refused it: %w", err)
+				return fmt.Errorf("firewalld rejected the rule: %w", err)
 			}
 		}
 	}

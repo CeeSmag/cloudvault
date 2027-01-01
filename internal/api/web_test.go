@@ -47,7 +47,7 @@ func newcomer(t *testing.T) (http.Handler, string) {
 func TestTheWebAppComesAndGoes(t *testing.T) {
 	g := fakegithub.New(t)
 	h, none := newcomer(t)
-	if !strings.Contains(none, "The web app is not installed") || !strings.Contains(none, "Browser Access") {
+	if !strings.Contains(none, "The web app is not installed") || !strings.Contains(none, "<b>Web App</b>") {
 		t.Fatalf("the page does not say what to do: %s", none)
 	}
 	step := func(what, page string, status map[string]int) {

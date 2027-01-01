@@ -269,7 +269,7 @@ func ListensOnNetwork(listenAddr string) bool {
 	return ip != nil && !ip.IsLoopback() || ip == nil && host != "localhost"
 }
 
-var ErrNoLAN = errors.New("this computer is in no home network (WiFi or cable)")
+var ErrNoLAN = errors.New("no LAN interface found (Wi-Fi or Ethernet)")
 
 func validPortNumber(port string) bool {
 	p, err := strconv.Atoi(port)
@@ -288,7 +288,7 @@ func firewallRules(port string) ([]FirewallRule, error) {
 	})
 	data, err := runPrivilegedOutput(append([]string{"cat"}, paths...)...)
 	if err != nil {
-		return nil, fmt.Errorf("reading the rules of ufw: %w", err)
+		return nil, fmt.Errorf("reading the ufw rules: %w", err)
 	}
 	return parseUFWRules(data, port), nil
 }
@@ -304,7 +304,7 @@ func FirewallAllowPort(port string) (allowed []string, err error) {
 		return nil, ErrNoLAN
 	}
 	if fw := ReadFirewall(port); fw.Ours() == "" && fw.Other != "" {
-		return nil, fmt.Errorf("%s is on, and CloudVault cannot change it: if a phone at home cannot connect, open port %s there", fw.Other, port)
+		return nil, fmt.Errorf("%s is active, and CloudVault does not support it: if LAN clients cannot connect, allow port %s there", fw.Other, port)
 	}
 	defer invalidateFirewallCache()
 	rules, err := firewallRules(port)
@@ -322,7 +322,7 @@ func FirewallAllowPort(port string) (allowed []string, err error) {
 		allowed = append(allowed, s)
 	}
 	if len(allowed) == 0 {
-		return nil, fmt.Errorf("a rule that CloudVault did not make shuts port %s. Remove that first with sudo ufw", port)
+		return nil, fmt.Errorf("a firewall rule that was not created by CloudVault blocks port %s. Delete that rule first with sudo ufw", port)
 	}
 	return allowed, nil
 }
@@ -361,7 +361,7 @@ func FirewallBlockPort(port string, run func(...string) error) (removed []string
 		}
 	}
 	if err == nil && len(left) > 0 {
-		err = fmt.Errorf("port %s is still open for %s: CloudVault did not make these rules and leaves them. Remove them yourself with sudo ufw", port, strings.Join(left, "; "))
+		err = fmt.Errorf("port %s is still allowed for %s: these rules were not created by CloudVault and are kept. Delete them with sudo ufw", port, strings.Join(left, "; "))
 	}
 	return removed, err
 }

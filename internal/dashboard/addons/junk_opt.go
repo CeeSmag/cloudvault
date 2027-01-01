@@ -8,14 +8,14 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [14] Hide Junk Files.
+// [14] Junk File Filter.
 var junkOpt = stdaddons.Pick[dashboard.State]{
-	ID: "junk", Label: "Hide Junk Files",
-	Help: "Windows and Mac leave small helper files in every folder, such as Thumbs.db and .DS_Store. On keeps them out of your cloud. " +
-		"What is stored already is never deleted. Saving restarts your cloud.",
+	ID: "junk", Label: "Junk File Filter",
+	Help: "Hides system metadata files such as Thumbs.db and .DS_Store, and skips them on upload. " +
+		"Files already stored are not deleted. Saving restarts the service.",
 	Items: []modal.Item{
-		{Label: "On (recommended)", Value: "on", Detail: "Junk files are hidden, and left out when they are uploaded"},
-		{Label: "Off", Value: "off", Detail: "Every file is kept and shown"},
+		{Label: "On (recommended)", Value: "on", Detail: "Junk files are hidden and skipped on upload"},
+		{Label: "Off", Value: "off", Detail: "All files are stored and listed"},
 	},
 	Status: func(s dashboard.State) dashygotui.Status {
 		return s.OnOff(s.Snap.Settings.Junk, s.Snap.Service.Pending.Junk)

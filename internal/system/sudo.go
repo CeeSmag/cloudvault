@@ -82,7 +82,7 @@ func detached(cmd *exec.Cmd) *exec.Cmd {
 
 // sudoPrompt is what sudo asks with when the dashboard needs the password. %p is whose it is:
 // on openSUSE that of root.
-const sudoPrompt = "CloudVault needs administrator rights (sudo) for this action.\nPassword for %p: "
+const sudoPrompt = "CloudVault needs root privileges (sudo) for this action.\nPassword for %p: "
 
 // SudoCommand is `sudo -v`: run in the terminal, it asks for the password once
 // and caches the credentials for the privileged action that follows.
@@ -91,10 +91,10 @@ func SudoCommand() *exec.Cmd {
 }
 
 // ErrNoRights is that sudo -v has failed. It does not tell which of the two it was.
-var ErrNoRights = errors.New("the password of this computer was not given, or this account may not use sudo")
+var ErrNoRights = errors.New("sudo authentication failed, or this user is not in the sudoers list")
 
-var errAsksAgain = errors.New("this computer wants its password again, which cannot be typed here. If it asks for it every time, " +
-	"use a terminal: cloudvault start and cloudvault service boot on do the same there, and ask each time")
+var errAsksAgain = errors.New("sudo requires the password again, which cannot be entered here. If sudo does not cache credentials on this host, " +
+	"use a terminal: cloudvault start and cloudvault service boot on do the same there")
 
 // sudoError turns a failed command's output into a one-line error.
 func sudoError(err error, out []byte) error {
@@ -102,7 +102,7 @@ func sudoError(err error, out []byte) error {
 		return nil
 	}
 	if errors.Is(err, exec.ErrNotFound) && geteuid() != 0 {
-		return errors.New("sudo is not installed, and CloudVault needs it to change this computer: install it first")
+		return errors.New("sudo is not installed, but CloudVault needs it for changes to this host: install it first")
 	}
 	lines := strings.Split(strings.TrimSpace(string(bytes.TrimSpace(out))), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])

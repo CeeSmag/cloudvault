@@ -9,8 +9,8 @@ import (
 // The two storage settings.
 //
 // storage_limit_mb caps what the storage folder may hold (its files and its
-// trash). 0 is "Max Storage": no cap of its own, the folder may grow until
-// the disk's free space is down to the reserve.
+// trash). 0 is no limit: the folder may grow until the disk's free
+// space is down to the reserve.
 //
 // disk_reserve_mb is the free disk space CloudVault never fills, so a full
 // storage folder cannot take the machine down with it.
@@ -35,7 +35,7 @@ func (c *Config) NormalizeStorage() []string {
 	var warnings []string
 	switch {
 	case c.StorageLimitMB < 0:
-		warnings = append(warnings, fmt.Sprintf("storage_limit_mb %d is negative; using Max Storage (0)", c.StorageLimitMB))
+		warnings = append(warnings, fmt.Sprintf("storage_limit_mb %d is negative; using 0 (no limit)", c.StorageLimitMB))
 		c.StorageLimitMB = 0
 	case c.StorageLimitMB > 0 && c.StorageLimitMB < MinStorageMB:
 		warnings = append(warnings, fmt.Sprintf("storage_limit_mb %d is below the %d MB minimum; using %d", c.StorageLimitMB, MinStorageMB, MinStorageMB))
@@ -84,7 +84,7 @@ func decodeStorageSizes(data []byte, c *Config) error {
 			}
 		}
 		line := lineAt(data, int64(bytes.Index(data, []byte(`"`+key+`"`)))+1)
-		return fmt.Errorf("line %d: %s has %s, which is not a size, such as 2048 or \"2GB\"", line, key, msg)
+		return fmt.Errorf("line %d: %s is %s, expected a size such as 2048 or \"2GB\"", line, key, msg)
 	}
 	if err := read("storage_limit_mb", raw.StorageLimitMB, &c.StorageLimitMB); err != nil {
 		return err
@@ -104,7 +104,7 @@ type SpaceFacts struct {
 func rangeError(what string, value, hi int64, why string) error {
 	switch {
 	case hi < MinStorageMB:
-		return fmt.Errorf("no %s fits right now: %s", what, why)
+		return fmt.Errorf("no %s is possible: %s", what, why)
 	case value < MinStorageMB:
 		return fmt.Errorf("the %s cannot be lower than %s", what, FormatMB(MinStorageMB))
 	}
@@ -129,11 +129,11 @@ func CheckStorageLimit(limitMB, reserveMB int64, f SpaceFacts) error {
 	if limitMB >= MinStorageMB && limitMB <= hi {
 		return nil
 	}
-	reason := fmt.Sprintf("%s free on the disk", FormatMB(max(f.FreeBytes, 0)/bytesPerMB))
+	reason := fmt.Sprintf("%s free disk space", FormatMB(max(f.FreeBytes, 0)/bytesPerMB))
 	if f.UsedBytes > 0 {
-		reason += fmt.Sprintf(" + %s already stored", FormatMB(f.UsedBytes/bytesPerMB))
+		reason += fmt.Sprintf(" + %s used", FormatMB(f.UsedBytes/bytesPerMB))
 	}
-	reason += fmt.Sprintf(" − %s reserve", FormatMB(reserveMB))
+	reason += fmt.Sprintf(" − %s reserved", FormatMB(reserveMB))
 	return rangeError("storage limit", limitMB, hi, reason)
 }
 
@@ -150,5 +150,5 @@ func CheckReserve(reserveMB int64, f SpaceFacts) error {
 	if reserveMB >= MinStorageMB && reserveMB <= hi {
 		return nil
 	}
-	return rangeError("reserve", reserveMB, hi, FormatMB(hi)+" free on the disk")
+	return rangeError("reserved disk space", reserveMB, hi, FormatMB(hi)+" free disk space")
 }

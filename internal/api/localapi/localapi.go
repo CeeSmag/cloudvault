@@ -26,19 +26,19 @@ import (
 
 // ErrServiceDown means nothing answers on the listen address: the service is
 // not running.
-var ErrServiceDown = errors.New("your cloud is off. Start it first: " + rows.Start)
+var ErrServiceDown = errors.New("the service is stopped. Start it first: " + rows.Start)
 
 // ErrStalePassword means the running service refused the dashboard's password:
 // it still runs with an older master password.
-var ErrStalePassword = errors.New("your cloud still uses the old password. Restart it: " + rows.Restart)
+var ErrStalePassword = errors.New("the service still uses the old master password. Restart it: " + rows.Restart)
 
 // ErrLocked means that all settings were reset while the service ran: it refuses everybody
 // until it starts again.
-var ErrLocked = errors.New("your cloud was reset and lets nobody in. Restart it: " + rows.Restart)
+var ErrLocked = errors.New("the configuration was reset, and the service rejects all logins. Restart it: " + rows.Restart)
 
 // ErrNeedsRestart means the running service is an older one, which reads this
 // setting only when it starts.
-var ErrNeedsRestart = errors.New("your cloud reads this setting only when it starts")
+var ErrNeedsRestart = errors.New("the running service reads this setting only at startup")
 
 const (
 	tokenLifetime       = 5 * time.Minute
@@ -230,7 +230,7 @@ func (c *Client) Call(ctx context.Context, cfg config.Config, method, path strin
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	_, _ = io.CopyN(io.Discard, resp.Body, 4096) // drain small residual bytes for keep-alive reuse
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("reading the service's answer: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("reading the response of the service: %w", err)
 	}
 	c.logDebug("%s %s -> %d (%s)", method, path, resp.StatusCode, time.Since(started).Round(time.Millisecond))
 
@@ -289,9 +289,9 @@ func classifyTransportErr(err error) error {
 	case errors.Is(err, syscall.ECONNREFUSED), errors.As(err, &opErr) && opErr.Op == "dial":
 		return ErrServiceDown
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("your cloud did not answer in time")
+		return errors.New("the service did not respond in time")
 	default:
-		return fmt.Errorf("your cloud could not be reached: %w", err)
+		return fmt.Errorf("the service is not reachable: %w", err)
 	}
 }
 
@@ -307,7 +307,7 @@ func classifyHTTPError(statusCode int, statusText string, data []byte) error {
 	case e.Error != "":
 		return errors.New(e.Error)
 	default:
-		return fmt.Errorf("the service answered %s", statusText)
+		return fmt.Errorf("the service returned HTTP %s", statusText)
 	}
 }
 
@@ -366,7 +366,7 @@ func (c *Client) GetTailscale(ctx context.Context, cfg config.Config) (Tailscale
 	}
 	var st TailscaleStatus
 	if err := json.Unmarshal(data, &st); err != nil {
-		return TailscaleStatus{}, fmt.Errorf("unexpected answer from the service: %w", err)
+		return TailscaleStatus{}, fmt.Errorf("unexpected response from the service: %w", err)
 	}
 	return st, nil
 }
@@ -464,9 +464,9 @@ func (c *Client) ResetAll(ctx context.Context, cfg config.Config) error {
 func FormatApplyStatus(err error) string {
 	switch {
 	case err == nil:
-		return "It is in use now."
+		return "Applied."
 	case errors.Is(err, ErrServiceDown):
-		return "It is in use from the next start."
+		return "Applied on the next start."
 	}
-	return "It is saved but not in use yet: " + err.Error()
+	return "Saved but not applied: " + err.Error()
 }

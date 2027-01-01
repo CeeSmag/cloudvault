@@ -22,7 +22,7 @@ var (
 
 // Place is a folder that the files could be kept in.
 type Place struct {
-	Name      string // "Disk photos" or "Your home folder"
+	Name      string // "Disk photos" or "Home directory"
 	Path      string // the folder CloudVault would use there
 	FreeBytes int64
 	AsksRoot  bool // the disk is root's: see MakeStorageFolder
@@ -67,7 +67,7 @@ func StoragePlaces() (places []Place) {
 		places = append(places, Place{Name: "Disk " + filepath.Base(m[1]), Path: path, FreeBytes: free, AsksRoot: !there && !mayWrite(m[1])})
 	}
 	slices.SortStableFunc(places, func(a, b Place) int { return cmp.Compare(b.FreeBytes, a.FreeBytes) })
-	return append(places, Place{Name: "Your home folder", Path: config.DefaultStorageDir(home), FreeBytes: freeBytes(home)})
+	return append(places, Place{Name: "Home directory", Path: config.DefaultStorageDir(home), FreeBytes: freeBytes(home)})
 }
 
 func mayWrite(path string) bool { return syscall.Access(path, 2) == nil } // W_OK
@@ -83,7 +83,7 @@ func (s Settings) MakeStorageFolder(ctx context.Context, path string) (string, e
 		return "", err
 	}
 	if err := runPrivilegedQuiet("install", "-d", "-m", "0755", "-o", me.Uid, "-g", me.Gid, path); err != nil {
-		return "", fmt.Errorf("could not make %s; has the disk to be mounted for your account? %w", path, err)
+		return "", fmt.Errorf("could not create %s; check that the disk is mounted with write permission for your user: %w", path, err)
 	}
 	return s.SetStorageFolder(ctx, path)
 }

@@ -95,7 +95,7 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if _, err := s.SetStorageLimit(ctx, "bad"); err == nil {
 		t.Fatal("expected bad limit error")
 	}
-	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "Nothing has changed") {
+	if msg, err := s.SetStorageLimit(ctx, "0"); err != nil || !strings.Contains(msg, "Unchanged") {
 		t.Fatalf("SetStorageLimit(0) = (%q, %v)", msg, err)
 	}
 	if _, err := s.SetDiskReserve(ctx, "100MB"); err == nil {
@@ -112,33 +112,33 @@ func TestSettings_FullActionMatrix(t *testing.T) {
 	if msg, err := s.SetTranscode(ctx, "auto"); err != nil || !strings.Contains(msg, "already") {
 		t.Fatalf("SetTranscode(auto) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetTranscode(ctx, "cpu"); err != nil || !strings.Contains(msg, "CPU converts") {
+	if msg, err := s.SetTranscode(ctx, "cpu"); err != nil || !strings.Contains(msg, "encoder: CPU") {
 		t.Fatalf("SetTranscode(cpu) = (%q, %v)", msg, err)
 	}
 
 	if _, err := s.SetJunk(ctx, "maybe"); err == nil {
 		t.Fatal("expected invalid junk value error")
 	}
-	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "on already") {
+	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "already on") {
 		t.Fatalf("SetJunk(on) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetJunk(ctx, "off"); err != nil || !strings.Contains(msg, "Off: ") {
+	if msg, err := s.SetJunk(ctx, "off"); err != nil || !strings.Contains(msg, "Junk file filter disabled") {
 		t.Fatalf("SetJunk(off) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "On: ") {
+	if msg, err := s.SetJunk(ctx, "on"); err != nil || !strings.Contains(msg, "Junk file filter enabled") {
 		t.Fatalf("SetJunk(on again) = (%q, %v)", msg, err)
 	}
 
 	if _, err := s.SetWebapp(ctx, "maybe"); err == nil {
 		t.Fatal("expected invalid webapp error")
 	}
-	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "on already") {
+	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "already on") {
 		t.Fatalf("SetWebapp(on) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetWebapp(ctx, "off"); err != nil || !strings.Contains(msg, "Off: ") {
+	if msg, err := s.SetWebapp(ctx, "off"); err != nil || !strings.Contains(msg, "Web app disabled") {
 		t.Fatalf("SetWebapp(off) = (%q, %v)", msg, err)
 	}
-	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "On: ") {
+	if msg, err := s.SetWebapp(ctx, "on"); err != nil || !strings.Contains(msg, "Web app enabled") {
 		t.Fatalf("SetWebapp(on again) = (%q, %v)", msg, err)
 	}
 

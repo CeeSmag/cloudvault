@@ -17,7 +17,7 @@ import (
 )
 
 // errBusy refuses an action while another one is under way.
-var errBusy = errors.New("CloudVault is still busy with another action; try again in a moment")
+var errBusy = errors.New("another action is still in progress; retry in a moment")
 
 // lockLimit outlasts the slowest action, an update that goes back to the version before.
 const lockLimit = 3 * time.Minute

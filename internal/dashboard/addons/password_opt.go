@@ -15,8 +15,8 @@ import (
 // [1] Master Password, typed twice.
 var passwordOpt = stdaddons.Text[dashboard.State]{
 	ID: "password", Label: "Master Password",
-	Help: "The one password that opens your cloud, in the browser and in VaultDrive, at least 8 characters. Without one your cloud lets nobody in. " +
-		"There are no separate users: share it only with people who may see, change and delete all of your files.",
+	Help: "Password for the web app and the API (VaultDrive), at least 8 characters. All logins are rejected until it is set. " +
+		"CloudVault has a single account: everyone with this password has full read, write and delete access.",
 	Secret: true, Repeat: true,
 	AllowEmpty: true, // nothing typed is refused by Validate, and does not close with "Nothing was changed."
 	Status:     func(s dashboard.State) dashygotui.Status { return s.Step(s.Snap.Setup.Password) },

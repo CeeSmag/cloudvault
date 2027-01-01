@@ -19,7 +19,7 @@ func bootOff(s *dashboard.Snapshot) {
 }
 
 func portShut(s *dashboard.Snapshot) {
-	s.Service.Firewall.Allowed, s.Setup.Network = nil, system.Step{State: system.StepWrong, Detail: "Firewall blocks 8080"}
+	s.Service.Firewall.Allowed, s.Setup.Network = nil, system.Step{State: system.StepWrong, Detail: "Port blocked"}
 }
 
 func letters(word string) []string { return append(strings.Split(word, ""), "enter") }
@@ -64,6 +64,7 @@ func TestNoJobIsStoppedHalfway(t *testing.T) {
 				}
 				b.During = nil
 				d.Advance(3 * time.Second)
+				d.Press("esc") // the pop-up, where it has opened
 				if job.window {
 					d.Press("q") // out of the window first
 				}
@@ -76,7 +77,7 @@ func TestNoJobIsStoppedHalfway(t *testing.T) {
 			}
 			d.Press(job.keys...)
 			d.Press(job.answer...)
-			if !strings.Contains(seen, "must not be stopped") {
+			if !strings.Contains(seen, "cannot be canceled") {
 				t.Errorf("nobody was told to wait:\n%s", seen)
 			}
 			requireCalls(t, b, call)
@@ -95,7 +96,7 @@ func TestAFailedJobSaysWhy(t *testing.T) {
 			if d.Quit() {
 				t.Fatal("the dashboard closed")
 			}
-			d.RequireContains("It failed: no luck today; use", "[8] Restart CloudVault", "Try again")
+			d.RequireContains("Failed: no luck today; use", "[8] Restart Service", "Try again")
 			requireCalls(t, b, call)
 
 			delete(b.Fail, call)
@@ -116,8 +117,8 @@ func TestARefusedPasswordIsNoFailure(t *testing.T) {
 	d.Press("x", "enter")
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b)
-	requireSaid(t, d, "Nothing was changed: the password of this computer was not given, or")
-	d.RequireAbsent("It failed", "failed]")
+	requireSaid(t, d, "No changes made: sudo authentication failed, or")
+	d.RequireAbsent("Failed:", "failed]")
 }
 
 // What needs no rights asks for none.
@@ -129,7 +130,7 @@ func TestNoPasswordForNothing(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Firewall = system.FirewallState{} })
 	d.Tick()
 	d.Press("5", "enter", "2", "enter", "2", "enter")
-	d.RequireContains("No firewall found that CloudVault can open or close.")
+	d.RequireContains("No supported firewall found (ufw, firewalld).")
 	if got := d.Execs(); len(got) != 0 {
 		t.Errorf("asked for a password: %q", got)
 	}
@@ -146,7 +147,7 @@ func TestTurningOffStartAtBoot(t *testing.T) {
 	requireCalls(t, b)
 	d.FinishExec(nil) // and sudo need not remember it: SudoOK stays false
 	requireCalls(t, b, "boot_off")
-	d.RequireContains("Startup service OFF.")
+	d.RequireContains("Disabled: start the service manually after a reboot.")
 }
 
 // Every row that a message can name is there, under that name.
@@ -169,9 +170,9 @@ func TestTheRemoteAccessWindowNamesRows(t *testing.T) {
 	d.Press("t", "2", "enter") // the login is open when the server goes away
 	b.Update(func(s *dashboard.Snapshot) { s.Tailscale.Err = "not running; start it first: " + rows.Start })
 	d.Tick()
-	d.RequireContains("Waiting for your cloud", "[3] Start CloudVault")
+	d.RequireContains("Waiting for the server", "[3] Start Service")
 	d.RequireAbsent("{row:")
 	d.Press("esc")
-	d.RequireContains("Login", "start it first:", "[3] Start CloudVault")
+	d.RequireContains("Login", "start it first:", "[3] Start Service")
 	d.RequireAbsent("{row:")
 }

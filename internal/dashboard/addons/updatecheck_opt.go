@@ -8,13 +8,13 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [28] Look for Updates.
+// [28] Update Check.
 var updatecheckOpt = stdaddons.Pick[dashboard.State]{
-	ID: "updatecheck", Label: "Look for Updates",
-	Help: "Whether your cloud asks github.com once a day if there is a new version. It sends nothing about you or this computer; github.com sees the internet address, as every website does.",
+	ID: "updatecheck", Label: "Update Check",
+	Help: "Checks the GitHub releases once every 24 hours. No data is sent; GitHub sees only the public IP address.",
 	Items: []modal.Item{
-		{Label: "On (recommended)", Value: "on", Detail: "You are told of a new one, and asked before it is installed"},
-		{Label: "Off", Value: "off", Detail: "You are told nothing. New Version looks when you open it"},
+		{Label: "On (recommended)", Value: "on", Detail: "Notifies about new releases; installs only after confirmation"},
+		{Label: "Off", Value: "off", Detail: "No automatic check. Open Update to check manually"},
 	},
 	Status: func(s dashboard.State) dashygotui.Status { return s.OnOff(s.Snap.Service.Update.On, false) },
 	Get:    func(s dashboard.State) string { return s.Word(s.Snap.Service.Update.On) },

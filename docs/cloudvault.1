@@ -11,8 +11,8 @@ cloudvault \- self-hosted personal cloud storage, web file manager, and terminal
 .B CloudVault
 is a single-binary, Linux-only self-hosted file manager combining an HTTP/REST API, an
 interactive terminal dashboard (TUI), an embedded Tailscale mesh node (tsnet), a desktop system
-tray icon, and a self-repairing systemd service installer. It installs its web app for browsers
-when you want it.
+tray icon, and a self-repairing systemd service installer. The web app for browsers is an
+optional download.
 .PP
 Running
 .B cloudvault
@@ -54,17 +54,18 @@ Print recent application logs from the running daemon or journald.
 Inspect or control the embedded Tailscale (tsnet) mesh node.
 .TP
 .B webapp install | remove
-Install the web app, which lets browsers in, or remove it and switch browsers off. It is downloaded over https from github.com, in the one version that goes with
-this CloudVault, and used only when its SHA-256 fingerprint is the right one. A running
-server needs no restart.
+Install and enable the web app, or remove and disable it. It is downloaded over HTTPS from
+github.com, in the one version that this CloudVault version is pinned to, and installed only
+when its SHA-256 checksum matches. A running server needs no restart.
 .TP
 .B update [\-\-check | \-\-yes]
-Look for a new version on github.com, say what is new in it, and install it after a question. The
-service is restarted; when the new version does not answer, the one before comes back.
+Check the GitHub releases for an update, show its release notes, and install it after
+confirmation. The service is restarted; if the health check fails, CloudVault rolls back to the
+previous version.
 .B \-\-check
-only looks, and
+only checks, and
 .B \-\-yes
-does not ask.
+installs without confirmation.
 .TP
 .B config path | show [\-\-json] | get <key> | set <key> <value>
 Inspect or modify CloudVault configuration. Sensitive fields (master password hash and
@@ -106,7 +107,7 @@ Run the desktop system tray status icon.
 The same as \fBcloudvault install\fR.
 .TP
 .B \-\-no-install
-Kept for scripts: nothing is installed without a question any more.
+No effect, accepted for compatibility with scripts.
 .TP
 .B \-\-password \fIPASSWORD\fR
 Override master password for this run.
@@ -121,13 +122,13 @@ Override root storage directory.
 Override trash directory (default: \fI<dir>/.trash\fR).
 .TP
 .B \-\-storage-limit \fISIZE\fR
-Cap storage folder usage (e.g., \fB20GB\fR, \fB500MB\fR, or \fB0\fR for no limit).
+Maximum size of the storage directory (e.g., \fB20GB\fR, \fB500MB\fR, or \fB0\fR for no limit).
 .TP
 .B \-\-disk-reserve \fISIZE\fR
-Free disk space reserved for the host OS (minimum \fB500MB\fR).
+Reserved disk space that CloudVault never uses (minimum \fB500MB\fR).
 .TP
 .B \-\-webapp[=true|false]
-Let browsers in or keep them out while keeping \fB/api/*\fR active.
+Enable or disable the web app; \fB/api/*\fR stays available.
 .TP
 .B \-\-ignore-os-junk[=true|false]
 Hide and ignore OS metadata junk files (\fB.DS_Store\fR, \fBThumbs.db\fR, etc.).
@@ -182,17 +183,17 @@ Server HMAC session signing secret (mode 0600).
 Embedded Tailscale node state directory (mode 0700).
 .TP
 .I ~/.local/lib/cloudvault/cloudvault
-Installed service binary copy. During an update the one before is kept beside it, as
+Installed service binary. During an update the previous version is kept beside it as
 \fIcloudvault.old\fR.
 .TP
 .I ~/.local/state/cloudvault/update.json
-The newest version, as the daily look has found it (switched off with \fBupdate_check\fR).
+The latest release, as found by the daily update check (turned off with \fBupdate_check\fR).
 .TP
 .I ~/.local/state/cloudvault/logged-out.json
-Which logins were ended by logging out, until they expire (fingerprints only, mode 0600).
+Sessions revoked by logging out, until they expire (SHA-256 hashes only, mode 0600).
 .TP
 .I ~/.local/share/cloudvault/web/
-The web app, when it is installed.
+The installed web app.
 .TP
 .I ~/.config/systemd/user/cloudvault.service
 Rootless systemd user service unit (when installed with \fB\-\-user\fR).
@@ -223,10 +224,10 @@ cloudvault status \-\-json
 # Run health diagnostics
 cloudvault doctor
 
-# Change a setting; a running server is told at once
+# Change a setting; it is applied to a running server at once
 cloudvault config set debug true
 
-# Have a running server read a settings file that was edited by hand
+# Have a running server reload a configuration file that was edited by hand
 cloudvault reload
 
 # Install rootless user systemd service (no sudo required)

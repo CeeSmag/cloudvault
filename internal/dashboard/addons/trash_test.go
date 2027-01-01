@@ -55,5 +55,5 @@ func TestWhatWasJustDeletedIsNotEmptiedUnasked(t *testing.T) {
 	if n, err := st.TrashCount(); n != 1 || err != nil {
 		t.Errorf("%d files are left in the trash (%v), and nobody was asked", n, err)
 	}
-	d.RequireContains("The trash was empty when it was last measured.")
+	d.RequireContains("The trash was empty at the last measurement.")
 }

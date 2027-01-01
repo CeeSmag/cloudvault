@@ -26,10 +26,10 @@ type sentence string
 func (s sentence) Error() string { return string(s) }
 
 const (
-	errStopped = sentence("it was stopped, and nothing was changed")
-	errUnsafe  = sentence("nothing was fetched, because the way there leads over an address without https")
-	errWrong   = sentence("what came is not the right file and was thrown away; try again later")
-	errFull    = sentence("the disk is full; make room on it, then try again")
+	errStopped = sentence("canceled, no changes made")
+	errUnsafe  = sentence("download refused: the URL or a redirect does not use HTTPS")
+	errWrong   = sentence("the downloaded file failed verification and was discarded; retry later")
+	errFull    = sentence("disk full; free disk space, then retry")
 )
 
 // Fetch puts the file want, which is at address, in the place to. Until all of it has come and
@@ -38,9 +38,9 @@ const (
 func Fetch(ctx context.Context, address string, want File, to string, progress io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return fmt.Errorf("reading the address of the file: %w", err)
+		return fmt.Errorf("parsing the download URL: %w", err)
 	}
-	fmt.Fprintf(progress, "Downloading from %s (%s)\n", req.URL.Host, megabytes(want.Size))
+	fmt.Fprintf(progress, "From %s (%s)\n", req.URL.Host, megabytes(want.Size))
 	data, err := download(req, want, progress)
 	if err == nil {
 		err = fsatomic.WriteFileAtomic(to, data, 0o644)
@@ -55,7 +55,7 @@ func unreached(req *http.Request, err error) error {
 	if _, said := errors.AsType[sentence](err); said {
 		return err
 	}
-	return sentence(req.URL.Host + " could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again")
+	return sentence(req.URL.Host + " is not reachable, or the connection was interrupted; check the network connection and the system clock, then retry")
 }
 
 // Plain is err without what was done to which file, when it comes from the system.
@@ -79,7 +79,7 @@ func explain(ctx context.Context, err error) error {
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return errFull
 	}
-	return sentence(fmt.Sprintf("it could not be saved on this computer: %v", Plain(err)))
+	return sentence(fmt.Sprintf("could not write the file to disk: %v", Plain(err)))
 }
 
 // download is what req brings, when that is the file want.
@@ -121,7 +121,7 @@ func ask(req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req)
 	if err == nil && resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close() // nothing in it is wanted
-		return nil, sentence(fmt.Sprintf("%s does not give it out now (%s); try again later", req.URL.Host, resp.Status))
+		return nil, sentence(fmt.Sprintf("%s returned an error (%s); retry later", req.URL.Host, resp.Status))
 	}
 	return resp, err
 }
@@ -132,7 +132,7 @@ func onlyHTTPS(req *http.Request, via []*http.Request) error {
 	case req.URL.Scheme != "https":
 		return errUnsafe
 	case len(via) >= 10:
-		return errors.New("it leads on and on")
+		return errors.New("too many redirects")
 	}
 	return nil
 }

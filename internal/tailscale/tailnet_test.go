@@ -59,7 +59,7 @@ func TestTheAddressIsTheOneThatIsServed(t *testing.T) {
 	}
 }
 
-// Somebody switches HTTPS on in the account, as What To Do says: that is enough.
+// Somebody switches HTTPS on in the account, as Action Required says: that is enough.
 func TestTheAddressComesWithTheCertificate(t *testing.T) {
 	t.Parallel()
 	m, control := NewTailnetManager(t, "example.ts.net")

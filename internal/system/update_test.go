@@ -179,28 +179,49 @@ func (m *updated) tidy() {
 	}
 }
 
+// followed is what somebody hears who follows some work.
+type followed struct {
+	logs.Output
+	t     *testing.T
+	steps []string // each with those that are to come, as it was said
+}
+
+func (f *followed) Step(name string, next ...string) {
+	fmt.Fprintln(&f.Output, name)
+	f.steps = append(f.steps, strings.Join(append([]string{name}, next...), " > "))
+}
+
+func (f *followed) requireSteps(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.steps, want) {
+		f.t.Errorf("the steps are %q, want %q", f.steps, want)
+	}
+}
+
+// follow follows whatever is done until the end of the test.
+func follow(t *testing.T) *followed {
+	t.Helper()
+	f, prev := &followed{t: t}, TaskOutput
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return f }
+	return f
+}
+
 func TestAnUpdate(t *testing.T) {
 	m := updating(t)
 	const script = "#!/bin/sh\nXDG_CONFIG_HOME=/srv/settings exec cloudvault\n"
 	writeExe(t, userCommandLink(), script, time.Now()) // the command is one of the user's own
-	var out logs.Output
-	prev, signal := TaskOutput, signalProcess
-	t.Cleanup(func() { TaskOutput = prev })
-	TaskOutput = func(context.Context) io.Writer { return &out }
-	signalProcess = func(pid int, sig syscall.Signal) error {
-		if pct, known := out.Percent(); known {
-			t.Errorf("while the cloud restarts the row stays at %v%%", pct)
-		}
-		return signal(pid, sig)
-	}
+	out := follow(t)
 	msg, err := (Service{}).InstallUpdate(t.Context(), after)
-	if err != nil || msg != "CloudVault "+after+" is installed. Your cloud has restarted and uses it." || fmt.Sprint(m.signals) != "[user defined signal 1]" {
+	if err != nil || msg != "CloudVault "+after+" is installed. The service has restarted and is running it." || fmt.Sprint(m.signals) != "[user defined signal 1]" {
 		t.Errorf("%q, %v, signals %v", msg, err, m.signals)
 	}
 	m.is(after)
-	if got := strings.Join(out.Lines(), "\n"); got != "Downloading from github.com (0.0 MB)\nready\nRestarting your cloud, which takes up to a minute..." {
+	if got := strings.Join(out.Lines(), "\n"); got != "Download version "+after+"\nFrom github.com (0.0 MB)\nVerify the new binary\nready\nRestart the service\nThis can take up to 60 seconds.\nRun health check" {
 		t.Errorf("meanwhile it says %q", got)
 	}
+	out.requireSteps("Download version "+after+" > Verify the new binary > Restart the service > Run health check",
+		"Verify the new binary", "Restart the service", "Run health check")
 	if got, err := os.ReadFile(userCommandLink()); string(got) != script {
 		t.Errorf("the command of the user is %q, %v", got, err)
 	}
@@ -215,12 +236,12 @@ func TestAnUpdateThatDoesNotCome(t *testing.T) {
 		"a wrong signature": {release.ErrNotSigned.Error(), func(*updated) {
 			look = func(context.Context) (release.List, error) { return release.List{}, release.ErrNotSigned }
 		}},
-		"an older version by now": {"the newest version is 2026.12.1.1 now, and not " + after + ". Nothing was changed: look at it again", func(m *updated) { m.offer("2026.12.1.1", program("2026.12.1.1", "well", "")) }},
-		"a newer version by now":  {"the newest version is 2027.1.6.1 now, and not " + after, func(m *updated) { m.offer("2027.1.6.1", program("2027.1.6.1", "well", "")) }},
-		"one that was agreed to and is older by now": {"version 2027.1.6.1 is installed already. If your cloud does not use it yet: " + rows.Restart, func(*updated) {
+		"an older version by now": {"the latest release is now 2026.12.1.1, not " + after + ". No changes made: check for updates again", func(m *updated) { m.offer("2026.12.1.1", program("2026.12.1.1", "well", "")) }},
+		"a newer version by now":  {"the latest release is now 2027.1.6.1, not " + after, func(m *updated) { m.offer("2027.1.6.1", program("2027.1.6.1", "well", "")) }},
+		"one that was agreed to and is older by now": {"version 2027.1.6.1 is already installed. If the service does not run it yet: " + rows.Restart, func(*updated) {
 			writeExe(t, InstalledBinaryPath(), string(program("2027.1.6.1", "well", "")), time.Now())
 		}},
-		"it comes a little at a time": {"the download took too long, so nothing was changed", func(m *updated) {
+		"it comes a little at a time": {"download timed out, no changes made", func(m *updated) {
 			prev := fetchLimit
 			t.Cleanup(func() { fetchLimit = prev })
 			fetchLimit = 200 * time.Millisecond
@@ -233,10 +254,10 @@ func TestAnUpdateThatDoesNotCome(t *testing.T) {
 				return r.Host != "github.com"
 			}
 		}},
-		"another program": {"what came is not the right file", func(m *updated) {
+		"another program": {"the downloaded file failed verification", func(m *updated) {
 			m.g.Offer("/CeeSmag/cloudvault/releases/download/v"+after+"/cloudvault-"+release.Computer, []byte(strings.Replace(string(program(after, "well", "echo ready")), "ready", "READY", 1)))
 		}},
-		"the network goes away": {"github.com could not be reached, or the connection broke off", func(m *updated) {
+		"the network goes away": {"github.com is not reachable, or the connection was interrupted", func(m *updated) {
 			m.g.Answer = func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Host == "github.com" {
 					return false
@@ -246,13 +267,13 @@ func TestAnUpdateThatDoesNotCome(t *testing.T) {
 				return true
 			}
 		}},
-		"it does not start":     {"version " + after + " does not run on this computer, so nothing was changed: it gives no reason", func(m *updated) { m.offer(after, []byte("\x7fELF of another computer")) }},
-		"it stops at once":      {"does not run on this computer, so nothing was changed: no such library", func(m *updated) { m.offer(after, []byte("#!/bin/sh\necho no such library >&2; exit 1\n")) }},
-		"it is another version": {"does not run on this computer, so nothing was changed: it says that it is " + after + "0", func(m *updated) { m.offer(after, program(after+"0", "well", "")) }},
-		"it cannot go on from here": {"version " + after + " cannot be used here, so nothing was changed: line 3 has a comma too many", func(m *updated) {
+		"it does not start":     {"version " + after + " failed binary verification on this host, no changes made: no error message", func(m *updated) { m.offer(after, []byte("\x7fELF of another computer")) }},
+		"it stops at once":      {"failed binary verification on this host, no changes made: no such library", func(m *updated) { m.offer(after, []byte("#!/bin/sh\necho no such library >&2; exit 1\n")) }},
+		"it is another version": {"failed binary verification on this host, no changes made: it reports version " + after + "0", func(m *updated) { m.offer(after, program(after+"0", "well", "")) }},
+		"it cannot go on from here": {"version " + after + " failed its preparation, no changes made: line 3 has a comma too many", func(m *updated) {
 			m.offer(after, program(after, "well", "echo 'Error: line 3 has a comma too many' >&2; exit 1"))
 		}},
-		"another update is under way": {"another update is under way already", func(*updated) {
+		"another update is under way": {"another update is already in progress", func(*updated) {
 			t.Cleanup(updates(t))
 		}},
 	} {
@@ -282,7 +303,7 @@ func TestAnUpdateCanBeStopped(t *testing.T) {
 	prev := TaskOutput
 	t.Cleanup(func() { TaskOutput = prev })
 	TaskOutput = func(context.Context) io.Writer { time.AfterFunc(50*time.Millisecond, stop); return io.Discard }
-	if _, err := (Service{}).InstallUpdate(ctx, after); err == nil || !strings.Contains(err.Error(), "stopped") {
+	if _, err := (Service{}).InstallUpdate(ctx, after); err == nil || !strings.Contains(err.Error(), "canceled") {
 		t.Error(err)
 	}
 	m.is(before)
@@ -307,7 +328,7 @@ func TestTwoUpdatesAtOnce(t *testing.T) {
 	go func() { _, err := (Service{}).InstallUpdate(t.Context(), after); first <- err }()
 	<-comes
 	m.g.Answer = nil
-	if _, err := (Service{Wait: true}).InstallUpdate(t.Context(), after); err == nil || !strings.Contains(err.Error(), "another update is under way already") {
+	if _, err := (Service{Wait: true}).InstallUpdate(t.Context(), after); err == nil || !strings.Contains(err.Error(), "another update is already in progress") {
 		t.Errorf("the second: %v", err)
 	}
 	close(let)
@@ -332,7 +353,7 @@ func TestASlowUpdate(t *testing.T) {
 // A new version that does not go on serving is gone by itself, the one before runs, and it is
 // known what did not work.
 func TestAnUpdateGoesBack(t *testing.T) {
-	const says = "version " + after + " did not work on this computer, so " + before + " is back and runs. Your files are as they were. " + rows.Diagnostics + " says why"
+	const says = "update to " + after + " failed the health check; rolled back to " + before + ". Stored files are unchanged. See the logs: " + rows.Diagnostics
 	for serves, signals := range map[string]string{
 		"dies":    "[user defined signal 1]",
 		"hangs":   "[user defined signal 1 killed]",
@@ -359,7 +380,7 @@ func TestAnUpdateGoesBack(t *testing.T) {
 		m.offer(after, program(after, "hangs", ""))
 		writeExe(t, InstalledBinaryPath(), string(program(before, "hangs", "")), time.Now())
 		_, err := (Service{}).InstallUpdate(t.Context(), after)
-		if err == nil || !strings.Contains(err.Error(), "the one before does not answer yet: nobody can reach your cloud now. "+rows.Start+" tries again") {
+		if err == nil || !strings.Contains(err.Error(), "the previous version does not respond yet: the server is offline. To start it: "+rows.Start) {
 			t.Error(err)
 		}
 		m.state = "well"
@@ -379,14 +400,83 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 			m.offer(after, program(after, serves, ""))
 			writeExe(t, beside("tried"), "", time.Now()) // of an update that a power cut has ended
 			set(m)
+			out := follow(t)
 			msg, err := (Service{}).InstallUpdate(t.Context(), after)
-			if err != nil || msg != "CloudVault "+after+" is installed. It is in use when your cloud starts next." || len(m.signals) > 0 || release.ReadFound().Failed != "" {
+			if err != nil || msg != "CloudVault "+after+" is installed. The service uses it from the next start." || len(m.signals) > 0 || release.ReadFound().Failed != "" {
 				t.Errorf("%s: %q, %v, signals %v", name, msg, err, m.signals)
+			}
+			if said := strings.Join(out.Lines(), " "); strings.Contains(said, "Restart") || strings.Contains(said, "See") || name == "off" && strings.Contains(out.steps[0], "Restart") {
+				t.Errorf("%s: nothing is restarted, and it says %q, %q", name, said, out.steps)
 			}
 			m.boot()
 			m.is(want)
 		}
 	}
+}
+
+// The share of the download ends with it: a row that stays at 100% while the cloud restarts looks stuck.
+func TestTheDownloadEndsWithItsStep(t *testing.T) {
+	updating(t)
+	var out logs.Output
+	prev, signal := TaskOutput, signalProcess
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return &out }
+	signalProcess = func(pid int, sig syscall.Signal) error {
+		if pct, known := out.Percent(); known {
+			t.Errorf("while the cloud restarts it is at %v%%", pct)
+		}
+		return signal(pid, sig)
+	}
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	if names, at := out.Steps(); len(names) != 4 || at != 3 {
+		t.Errorf("the steps are %q, and it ends at %d", names, at)
+	}
+}
+
+// A cloud that does not stop has not restarted, and nobody is told that it has.
+func TestAnUpdateOfACloudThatDoesNotStop(t *testing.T) {
+	m, out := updating(t), follow(t)
+	signalProcess = func(int, syscall.Signal) error { return nil }
+	msg, err := (Service{}).InstallUpdate(t.Context(), after)
+	if msg != "" || err == nil || err.Error() != "CloudVault "+after+" is installed. But the service did not stop for the restart. If it still runs the previous version: "+rows.Restart {
+		t.Errorf("%q, %v", msg, err)
+	}
+	if last := out.steps[len(out.steps)-1]; last != "Restart the service" {
+		t.Errorf("it ends at the step %q", last)
+	}
+	m.boot()
+	m.is(after)
+}
+
+// The first dashboard after an update says that the new version is installed, and no other one does.
+func TestANewVersionSaysThatItIsInstalled(t *testing.T) {
+	uses, off := "Version "+after+" is installed and the service is running it.", "Version "+after+" is installed. The service uses it from the next start."
+	m := updating(t)
+	says := func(when, want string) {
+		t.Helper()
+		if got := JustInstalled(loadConfig()); got != want {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	says("on a new computer", "")
+	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, after), 0o600); err != nil { // by 2027.1.1.12
+		t.Fatal(err)
+	}
+	says("before the update", "")
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	config.Version = after
+	says("after it", uses)
+	says("the next time", "")
+
+	release.NoteFailed(after) // it did not come to run after all
+	config.Version = before
+	says("the version of before again", "")
+	config.Version, m.pid = after, 0
+	says("installed once more, and the cloud is off", off)
 }
 
 // "cloudvault start" after an update of a cloud that was off. The first start of a bad version
@@ -396,8 +486,8 @@ func TestStartSaysThatTheVersionOfBeforeIsBack(t *testing.T) {
 	t.Cleanup(func() { startTiming = timing })
 	startTiming.poll, startTiming.tries = 10*time.Millisecond, 20
 	for serves, want := range map[string]string{
-		"well": "Your cloud is on.",
-		"dies": "Your cloud is on. Version " + after + " did not come to run, so the one before is back.",
+		"well": "Service started.",
+		"dies": "Service started. Version " + after + " failed to start; rolled back to the previous version.",
 	} {
 		for _, scope := range []ServiceScope{ScopeUser, ScopeSystem} {
 			m := updating(t)
@@ -430,7 +520,7 @@ func TestStartSaysThatTheVersionOfBeforeIsBack(t *testing.T) {
 	updating(t).pid = 0
 	commands(t)
 	runUserSystemctl = func(...string) error { return errors.New("exit status 1") }
-	if _, err := (Service{}).StartWithScope(t.Context(), ScopeUser); err == nil || !strings.Contains(err.Error(), "your cloud did not start") {
+	if _, err := (Service{}).StartWithScope(t.Context(), ScopeUser); err == nil || !strings.Contains(err.Error(), "service failed to start") {
 		t.Errorf("without an update there is nothing to wait for: %v", err)
 	}
 }
@@ -610,7 +700,7 @@ func TestPrepareLooksAtTheSettings(t *testing.T) {
 	if err := os.WriteFile(config.LoadConfig().StorageDir, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := (Service{}).Prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "the folder for your files is no use") {
+	if err := (Service{}).Prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "the storage directory cannot be used") {
 		t.Error(err)
 	}
 	m.pid = 0
@@ -657,12 +747,12 @@ func TestReadUpdate(t *testing.T) {
 	config.Version = before
 	found(after)
 	release.NoteFailed(after)
-	if u := ReadUpdate(cfg); !u.Failed || !strings.HasPrefix(u.Question()[0], "It was installed before, and did not come to run.") || u.helps() != "Install it again" {
+	if u := ReadUpdate(cfg); !u.Failed || !strings.HasPrefix(u.Question()[0], "This version was installed before and failed to start.") || u.helps() != "Retry the update" {
 		t.Errorf("it was installed before: %+v", u)
 	}
 	found("2027.1.6.1")
 	release.NoteFailed(after)
-	if u := ReadUpdate(cfg); u.Failed || u.helps() != "Install it" {
+	if u := ReadUpdate(cfg); u.Failed || u.helps() != "Install update" {
 		t.Errorf("a newer one has done nothing wrong: %+v", u)
 	}
 	cfg.UpdateCheck = false
@@ -690,27 +780,27 @@ func TestUpdatesByHand(t *testing.T) {
 			writeExe(t, filepath.Join(dir, "cloudvault"), "x", time.Now())
 			writeExe(t, filepath.Join(dir, ".git", "HEAD"), "x", time.Now())
 			link(t, userCommandLink(), filepath.Join(dir, "cloudvault"))
-		}, "was built from its source"},
-		"a build with changes":   {func(*testing.T) { config.Version = before + "-dirty" }, "was built from its source"},
-		"a build of a developer": {func(*testing.T) { config.Version = "0.0.0-dev" }, "was built from its source"},
+		}, "was built from source"},
+		"a build with changes":   {func(*testing.T) { config.Version = before + "-dirty" }, "was built from source"},
+		"a build of a developer": {func(*testing.T) { config.Version = "0.0.0-dev" }, "was built from source"},
 		"a package": {func(t *testing.T) {
 			writeExe(t, packagedCommand, "x", time.Now())
 			if err := os.Chmod(packagedCommand, 0o555); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Remove(packagedCommand) })
-		}, "came with a package"},
+		}, "was installed by the package manager"},
 		"with sudo": {func(t *testing.T) {
 			t.Setenv("SUDO_USER", "user")
 			prev := geteuid
 			t.Cleanup(func() { geteuid = prev })
 			geteuid = func() int { return 0 }
 		}, "without sudo"},
-		"not installed": {func(*testing.T) { _ = os.RemoveAll(filepath.Dir(InstalledBinaryPath())) }, "is not installed for this account yet"},
+		"not installed": {func(*testing.T) { _ = os.RemoveAll(filepath.Dir(InstalledBinaryPath())) }, "is not installed for this user yet"},
 		"that of another account": {func(t *testing.T) {
 			_ = os.RemoveAll(filepath.Dir(InstalledBinaryPath()))
 			writeExe(t, serviceUnitPath, "[Service]\nUser=somebody\n", time.Now())
-		}, "the service on this computer is that of the account somebody"},
+		}, "the system service on this host belongs to user somebody"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := updating(t)
@@ -772,7 +862,7 @@ func TestANewVersionThatWaitsForTheRestart(t *testing.T) {
 	if err := os.Rename(program, InstalledBinaryPath()); err != nil {
 		t.Fatal(err)
 	}
-	says(true, "", "is in use after a restart: "+rows.Restart)
+	says(true, "", "Restart required: "+rows.Restart)
 	writeExe(t, serviceUnitPath, "[Service]\nExecStart=/usr/bin/cloudvault --server\n", time.Now()) // that is another program anyway
 	says(false, after, "To install it: "+rows.Update)
 }
@@ -802,11 +892,11 @@ func TestLookForUpdate(t *testing.T) {
 			t.Errorf("%q, %v", msg, err)
 		}
 	}
-	says("There is a new version, " + after + ". To install it: " + rows.Update + ".")
+	says("Update available: " + after + ". To install it: " + rows.Update + ".")
 	m.runs = after
-	says("There is no newer version than yours, " + after + ".")
+	says("CloudVault is up to date: " + after + ".")
 	m.pid, config.Version = 0, before+"-dirty"
-	says("There is a new version, " + after + ". This CloudVault was built from its source on this computer. Get the source of the new version, and build it as you did before.")
+	says("Update available: " + after + ". This binary was built from source on this host. Get the source of the new release and build it again.")
 	look = func(context.Context) (release.List, error) { return release.List{}, release.ErrNotSigned }
 	if msg, err := (Service{}).LookForUpdate(t.Context()); msg != "" || !errors.Is(err, release.ErrNotSigned) {
 		t.Errorf("%q, %v", msg, err)

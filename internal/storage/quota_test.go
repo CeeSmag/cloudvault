@@ -61,14 +61,14 @@ func TestRoomIsTheSmallerBound(t *testing.T) {
 		t.Fatalf("Room = %d, %v; want the limit minus what is stored", left, why)
 	}
 
-	// Max Storage: only the disk counts.
+	// No limit: only the disk counts.
 	fakeDisk(t, 2000*mib, nil)
 	st2, _ := quotaStorage(t, 0, 500)
 	fakeDisk(t, 2000*mib, nil)
 	st2.RefreshUsage()
 	left, why = st2.Room()
 	if left != 1500*mib || !errors.Is(why, storage.ErrReserveExhausted) {
-		t.Fatalf("Max Storage Room = %d, %v; want free minus reserve", left, why)
+		t.Fatalf("Room without a limit = %d, %v; want free minus reserve", left, why)
 	}
 
 	// A disk with less room than the limit binds instead.
@@ -294,6 +294,6 @@ func TestStatsReportTheLimit(t *testing.T) {
 
 	st2, _ := quotaStorage(t, 0, 0)
 	if stats, _ = st2.Stats(); stats.StorageMode != "max" || stats.StorageLimitBytes != 0 {
-		t.Fatalf("Max Storage stats: %+v", stats)
+		t.Fatalf("stats without a limit: %+v", stats)
 	}
 }

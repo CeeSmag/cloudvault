@@ -109,7 +109,7 @@ func CheckFolder(value string) error {
 	dir := strings.TrimSuffix(resolveCanonicalPath(config.ResolveStorageDir(value)), "/") + "/"
 	for _, own := range []string{config.ConfigDir(), config.DataDir(), config.StateDir(), filepath.Dir(InstalledBinaryPath())} {
 		if real := resolveCanonicalPath(own) + "/"; strings.HasPrefix(dir, real) || strings.HasPrefix(real, dir) {
-			return fmt.Errorf("CloudVault keeps its own settings and data in %s, so no files can be kept there or around it. Choose another folder", own)
+			return fmt.Errorf("%s is reserved for the configuration and data of CloudVault, so neither it nor a parent directory can store files. Select another directory", own)
 		}
 	}
 	return nil
@@ -123,14 +123,14 @@ func UseStorageFolder(value string, update func(func(*config.Config)) error) (di
 	dir = config.ResolveStorageDir(value)
 	trash := filepath.Join(dir, ".trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {
-		return "", fmt.Errorf("your files cannot be kept in %s (%w). Choose another folder", dir, err)
+		return "", fmt.Errorf("cannot use %s as the storage directory (%w). Select another directory", dir, err)
 	}
 	if err := update(func(c *config.Config) { c.StorageDir, c.TrashDir = dir, trash }); err != nil {
 		return "", fmt.Errorf("could not save the settings: %w", err)
 	}
 	// The user has seen this folder: it is the right one from now on, whatever is in it.
 	if err := (storage.Served{Path: config.ServedFoldersPath()}).Remember(dir); err != nil {
-		return "", fmt.Errorf("the folder is saved, but your cloud may refuse it: %w", err)
+		return "", fmt.Errorf("the storage directory is saved, but the server may reject it: %w", err)
 	}
 	return dir, nil
 }
@@ -143,7 +143,7 @@ func LeftInTrash(old, trash string) string {
 	if len(items) == 0 || old == config.ResolveStorageDir(trash) {
 		return ""
 	}
-	return fmt.Sprintf(" %d deleted file(s) stay in the old trash, where CloudVault neither shows nor removes them: %s.", len(items), old)
+	return fmt.Sprintf(" %d deleted file(s) remain in the previous trash directory and are no longer listed or purged: %s.", len(items), old)
 }
 
 // openStorage opens the storage folder the way the server does.

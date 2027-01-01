@@ -10,11 +10,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"cloudvault/internal/config"
 	"cloudvault/internal/release"
 	"cloudvault/internal/release/fakegithub"
 )
@@ -86,17 +88,54 @@ func TestLook(t *testing.T) {
 	}
 }
 
+// A version says once that it is installed, when it has come after another one.
+func TestSayInstalled(t *testing.T) {
+	_, offer := signer(t)
+	prev := config.Version
+	t.Cleanup(func() { config.Version = prev })
+	for _, step := range []struct {
+		when, runs, newest string
+		want               bool
+	}{
+		{"on a new computer", "2027.1.4.1", "", false},
+		{"and when somebody has looked there", "2027.1.4.1", "2027.1.4.1", false},
+		{"before an update", "2027.1.4.1", "2027.1.5.2", false},
+		{"after it", "2027.1.5.2", "", true},
+		{"the next time", "2027.1.5.2", "", false},
+		{"and when somebody has looked again", "2027.1.5.2", "2027.1.5.2", false},
+	} {
+		if config.Version = step.runs; step.newest != "" {
+			offer(step.newest)
+			if _, err := release.Look(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := release.SayInstalled(); got != step.want {
+			t.Errorf("%s: %v", step.when, got)
+		}
+	}
+	if os.Geteuid() == 0 {
+		return // root writes everywhere
+	}
+	release.NoteFailed("2027.1.5.2") // so that it would have to
+	dir := filepath.Dir(release.FoundPath())
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Chmod(dir, 0o500); err != nil || release.SayInstalled() {
+		t.Errorf("it cannot be noted, so it would be said each time (%v)", err)
+	}
+}
+
 // What is wrong is said in a sentence, and what was found before stays.
 func TestLookInVain(t *testing.T) {
 	for name, tt := range map[string]struct {
 		says  string
 		wrong func(t *testing.T, g *fakegithub.GitHub, text []byte)
 	}{
-		"another list": {"it is not signed", func(_ *testing.T, g *fakegithub.GitHub, text []byte) {
+		"another list": {"the release is not signed", func(_ *testing.T, g *fakegithub.GitHub, text []byte) {
 			g.Offer(latest, bytes.Replace(text, []byte("The first"), []byte("The worst"), 1))
 		}},
-		"no release": {"does not give it out now (404 Not Found)", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) { g.Take(latest) }},
-		"without end": {"it is not signed", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"no release": {"returned an error (404 Not Found)", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) { g.Take(latest) }},
+		"without end": {"the release is not signed", func(_ *testing.T, g *fakegithub.GitHub, _ []byte) {
 			g.Answer = func(w http.ResponseWriter, r *http.Request) bool {
 				for err := error(nil); err == nil && r.Host != "github.com"; {
 					_, err = w.Write(make([]byte, 1<<16))
@@ -104,7 +143,7 @@ func TestLookInVain(t *testing.T) {
 				return r.Host != "github.com"
 			}
 		}},
-		"a little at a time": {"github.com could not be reached", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"a little at a time": {"github.com is not reachable", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
 			t.Cleanup(release.SetPatience(200 * time.Millisecond))
 			g.Answer = func(w http.ResponseWriter, r *http.Request) bool {
 				for err := error(nil); err == nil && r.Host != "github.com"; time.Sleep(20 * time.Millisecond) {
@@ -114,10 +153,10 @@ func TestLookInVain(t *testing.T) {
 				return r.Host != "github.com"
 			}
 		}},
-		"no internet": {"github.com could not be reached", func(*testing.T, *fakegithub.GitHub, []byte) {
+		"no internet": {"github.com is not reachable", func(*testing.T, *fakegithub.GitHub, []byte) {
 			http.DefaultTransport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrUnexpectedEOF }}
 		}},
-		"no answer": {"github.com could not be reached", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
+		"no answer": {"github.com is not reachable", func(t *testing.T, g *fakegithub.GitHub, _ []byte) {
 			t.Cleanup(release.SetPatience(100 * time.Millisecond))
 			g.Answer = func(_ http.ResponseWriter, r *http.Request) bool { <-r.Context().Done(); return true }
 		}},
@@ -146,7 +185,7 @@ func TestLookCanBeStopped(t *testing.T) {
 	offer("2027.1.5.2")
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	if _, err := release.Look(ctx); fmt.Sprint(err) != "it was stopped, and nothing was changed" {
+	if _, err := release.Look(ctx); fmt.Sprint(err) != "canceled, no changes made" {
 		t.Error(err)
 	}
 }

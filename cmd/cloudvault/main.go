@@ -89,7 +89,7 @@ var geteuid = os.Geteuid
 // settings file that cannot be used.
 func run(opts cliOptions, errOut io.Writer) int {
 	if opts.forceServer && system.UndoFailedUpdate(system.CurrentExecutable()) {
-		fmt.Fprintf(errOut, "CloudVault %s did not start the last time, so the version before it is back, and starts now.\n", config.Version)
+		fmt.Fprintf(errOut, "CloudVault %s failed its last start. Rolled back to the previous version, which starts now.\n", config.Version)
 		// It is this process, for systemd too. "serve" is --server, and has been taken out of os.Args.
 		err := syscall.Exec(system.InstalledBinaryPath(), append([]string{os.Args[0], "--server"}, os.Args[1:]...), os.Environ())
 		fmt.Fprintf(errOut, "Error: %v.\n", err)
@@ -121,7 +121,7 @@ func run(opts cliOptions, errOut io.Writer) int {
 
 	if opts.forceDashboard || (!opts.forceServer && !flagPasswordProvided) {
 		if geteuid() == 0 && os.Getenv("SUDO_USER") != "" { // its settings would be in the home of root
-			fmt.Fprintln(errOut, "Start CloudVault without sudo: it asks for the password of this computer itself when it needs it.")
+			fmt.Fprintln(errOut, "Run CloudVault without sudo: it asks for the sudo password when it needs root privileges.")
 			return 1
 		}
 		runDashboardMode(opts, cfg)
@@ -159,7 +159,7 @@ func parseFlags() cliOptions {
 
 	flag.StringVar(&masterPassword, "password", "", "Master password for web access")
 	flag.StringVar(&listenAddr, "addr", "", "Network address and listening port")
-	flag.StringVar(&rootDir, "dir", "", "Root directory path where files are hosted")
+	flag.StringVar(&rootDir, "dir", "", "Storage directory path")
 	flag.StringVar(&trashDirPath, "trash-dir", "", "Trash directory path (default: <dir>/.trash)")
 	// Older service units and scripts may still pass a flag that no longer
 	// does anything; accepting and ignoring it keeps them starting.
@@ -167,8 +167,8 @@ func parseFlags() cliOptions {
 	for _, name := range retiredFlags {
 		flag.String(name, "", "")
 	}
-	flag.StringVar(&storageLimitArg, "storage-limit", "", "Most the storage folder may hold, e.g. 20GB or 500MB (0 = no limit: the free disk space minus the reserve; at least 500MB otherwise)")
-	flag.StringVar(&diskReserveArg, "disk-reserve", "", "Free disk space that is never used, e.g. 1GB (at least 500MB)")
+	flag.StringVar(&storageLimitArg, "storage-limit", "", "Maximum size of the storage directory, e.g. 20GB or 500MB (0 = no limit: the free disk space minus the reserved disk space; minimum 500MB otherwise)")
+	flag.StringVar(&diskReserveArg, "disk-reserve", "", "Reserved disk space that CloudVault never uses, e.g. 1GB (minimum 500MB)")
 	flag.BoolVar(&forceDashboard, "dashboard", false, "Open interactive terminal dashboard")
 	flag.BoolVar(&forceServer, "server", false, "Run server directly in headless/daemon mode")
 	flag.BoolVar(&forceDebug, "debug", false, "Enable verbose debug and diagnostic logging (opens live logs directly in dashboard mode)")
@@ -176,8 +176,8 @@ func parseFlags() cliOptions {
 	flag.BoolVar(&forceLiveLogs, "live-debug", false, "Open interactive dashboard directly into live debug logs")
 	flag.BoolVar(&forceLiveLogs, "live-logs", false, "Open interactive dashboard directly into live debug logs")
 	flag.BoolVar(&forceLiveLogs, "logs", false, "Open interactive dashboard directly into live debug logs")
-	flag.BoolVar(&forceInstall, "install", false, "Install or update the command cloudvault, as cloudvault install does")
-	flag.BoolVar(&noInstall, "no-install", false, "Kept for scripts: nothing is installed without a question any more")
+	flag.BoolVar(&forceInstall, "install", false, "Install or update the cloudvault command, same as: cloudvault install")
+	flag.BoolVar(&noInstall, "no-install", false, "No effect, accepted for compatibility with scripts")
 	flag.BoolVar(&forceTray, "tray", false, "Show the server status icon in the desktop system tray")
 	flag.BoolVar(&showVersion, "version", false, "Print version and commit and exit")
 	flag.BoolVar(&flagIgnoreOSJunk, "ignore-os-junk", true, "Hide OS metadata junk files like Thumbs.db and .DS_Store and drop them on upload for this run (--ignore-os-junk=false turns it off); without the flag the saved setting is used, on by default")
@@ -248,7 +248,7 @@ func applyFolderFlags(cfg *config.Config, opts cliOptions) {
 		cfg.TrashDir = opts.trashDirPath
 	}
 	if left := system.LeftInTrash(saved, cfg.TrashDir); left != "" {
-		log.Printf("Warning:%s Use --trash-dir to go on with it.", left)
+		log.Printf("Warning:%s To keep using it, set --trash-dir.", left)
 	}
 }
 

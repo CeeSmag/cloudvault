@@ -142,7 +142,7 @@ func notify(ctx context.Context, conn *dbus.Conn, version string) error {
 	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
 	return conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(ctx, "org.freedesktop.Notifications.Notify", 0,
-		"CloudVault", uint32(0), "cloudvault", "CloudVault "+version, "There is a new version. The dashboard says what is new.",
+		"CloudVault", uint32(0), "cloudvault", "CloudVault "+version, "Update available. See the release notes in the dashboard.",
 		[]string{}, map[string]dbus.Variant{}, int32(-1)).Err
 }
 
@@ -323,7 +323,7 @@ func (r *trayRunner) applyStatus(ui trayUI, online bool, version string) {
 	ui.setIcon(r.pix[trayState{online, version != ""}])
 	says := map[bool]string{true: "running", false: "stopped"}[online]
 	if version != "" {
-		says += ". There is a new version: " + version // which is the yellow dot
+		says += ". Update available: " + version // which is the yellow dot
 	}
 	ui.setTooltip("CloudVault: server is " + says)
 	ui.setStatusTitle("● Server is " + says)

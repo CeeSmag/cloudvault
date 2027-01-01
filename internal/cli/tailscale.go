@@ -83,7 +83,7 @@ func cmdTailscaleURL(ctx context.Context, args []string, d Deps) int {
 		return report(d, "", err)
 	}
 	if !st.Connected || st.ServeURL == "" {
-		fmt.Fprintln(d.Stderr, "No address leads here from outside: remote access is off or not logged in, or the Tailscale account gives out no certificate for https.")
+		fmt.Fprintln(d.Stderr, "No Tailscale URL: Tailscale is disabled or not authenticated, or the tailnet issues no TLS certificates.")
 		return ExitError
 	}
 	fmt.Fprintln(d.Stdout, st.ServeURL)

@@ -112,20 +112,20 @@ func (b *Backend) do(name, arg, msg string) (string, error) {
 func (b *Backend) Start(context.Context) (string, error) { return b.do("start", "", "Started.") }
 func (b *Backend) Stop(context.Context) (string, error)  { return b.do("stop", "", "Stopped.") }
 func (b *Backend) StopForExit(context.Context) (string, error) {
-	return b.do("stop_for_exit", "", "CloudVault is stopped.")
+	return b.do("stop_for_exit", "", "Service stopped.")
 }
 func (b *Backend) Restart(context.Context) (string, error) {
-	return b.do("restart", "", "CloudVault restarted.")
+	return b.do("restart", "", "Service restarted.")
 }
 func (b *Backend) SetBoot(_ context.Context, on bool) (string, error) {
 	if on {
-		return b.do("boot_on", "", "Startup service ON.")
+		return b.do("boot_on", "", "Enabled: the service starts at boot.")
 	}
-	return b.do("boot_off", "", "Startup service OFF.")
+	return b.do("boot_off", "", "Disabled: start the service manually after a reboot.")
 }
 func (b *Backend) OpenWeb(context.Context) (string, error) { return b.do("open_web", "", "Opened.") }
 func (b *Backend) OpenLoginLink(context.Context) (string, error) {
-	return b.do("open_login_link", "", "Opened the login link.")
+	return b.do("open_login_link", "", "Opened the login URL.")
 }
 func (b *Backend) AllowPort(context.Context) (string, error) {
 	return b.do("allow_port", "", "Port allowed.")
@@ -138,14 +138,14 @@ func (b *Backend) SetListen(_ context.Context, v string) (string, error) {
 }
 
 func (b *Backend) InstallTools(_ context.Context, t system.Tools) (string, error) {
-	return b.do("install_tools", strings.Join(t.Packages, " "), "The video tools are installed.")
+	return b.do("install_tools", strings.Join(t.Packages, " "), "FFmpeg and Poppler are installed.")
 }
 func (b *Backend) KeepAwake(_ context.Context, on bool) (string, error) {
-	return b.do("keep_awake", strconv.FormatBool(on), "Sleep is changed.")
+	return b.do("keep_awake", strconv.FormatBool(on), "System sleep changed.")
 }
 
 func (b *Backend) LookForUpdate(context.Context) (string, error) {
-	return b.do("look_for_update", "", "There is no newer version than yours.")
+	return b.do("look_for_update", "", "CloudVault is up to date.")
 }
 func (b *Backend) InstallUpdate(_ context.Context, version string) (string, error) {
 	return b.do("install_update", version, "CloudVault "+version+" is installed.")
@@ -204,10 +204,10 @@ func (b *Backend) Want(on bool) {
 	b.Wanted = b.wants > 0
 }
 func (b *Backend) ToggleDebug(context.Context) (string, error) {
-	return b.do("debug", "", "Verbose debug mode enabled.")
+	return b.do("debug", "", "Debug logging enabled.")
 }
 func (b *Backend) ExportReport(context.Context) (string, error) {
-	return b.do("report", "", "Diagnostic report saved to ~/report.txt (10 bytes).")
+	return b.do("report", "", "Diagnostics report saved to ~/report.txt (10 bytes).")
 }
 
 // Settings.
@@ -219,19 +219,19 @@ func (b *Backend) SetStorageFolder(_ context.Context, v string) (string, error) 
 	return b.do("set_storage_folder", v, "Storage directory set.")
 }
 func (b *Backend) MakeStorageFolder(_ context.Context, v string) (string, error) {
-	return b.do("make_storage_folder", v, "Storage directory made and set.")
+	return b.do("make_storage_folder", v, "Storage directory created and set.")
 }
 
 // StoragePlaces are Places.
 func (b *Backend) StoragePlaces() []system.Place { return b.Places }
 func (b *Backend) SetStorageLimit(_ context.Context, v string) (string, error) {
-	return b.do("set_storage_limit", v, "Storage limit set. The server restarted and uses it now.")
+	return b.do("set_storage_limit", v, "Storage limit set. Service restarted.")
 }
 func (b *Backend) SetDiskReserve(_ context.Context, v string) (string, error) {
-	return b.do("set_disk_reserve", v, "Reserve set.")
+	return b.do("set_disk_reserve", v, "Reserved disk space set.")
 }
 func (b *Backend) SetTranscode(_ context.Context, v string) (string, error) {
-	return b.do("set_transcode", v, "Video transcoding set.")
+	return b.do("set_transcode", v, "Transcoding set.")
 }
 func (b *Backend) SetJunk(_ context.Context, v string) (string, error) {
 	return b.do("set_junk", v, "Junk file filter saved.")
@@ -246,26 +246,26 @@ func (b *Backend) RemoveWebapp(context.Context) (string, error) {
 	return b.do("remove_webapp", "", "The web app is removed.")
 }
 func (b *Backend) SetUpdateCheck(_ context.Context, v string) (string, error) {
-	return b.do("set_update_check", v, "Looking for updates saved.")
+	return b.do("set_update_check", v, "Update check saved.")
 }
 func (b *Backend) SetWorkers(_ context.Context, v string) (string, error) {
 	return b.do("set_workers", v, "Upload workers set.")
 }
 func (b *Backend) SetTrashDays(_ context.Context, v string) (string, error) {
-	return b.do("set_trash_days", v, "Keep Deleted Files set to "+v+" days. The server uses it now.")
+	return b.do("set_trash_days", v, "Trash retention set to "+v+" days.")
 }
 func (b *Backend) EmptyTrash(context.Context) (string, error) {
-	return b.do("empty_trash", "", "Trash emptied: 2 items deleted for good.")
+	return b.do("empty_trash", "", "Trash emptied: 2 items permanently deleted.")
 }
 func (b *Backend) ResetAll(context.Context) (string, error) {
-	return b.do("reset_all", "", "All settings were reset.")
+	return b.do("reset_all", "", "Configuration reset.")
 }
 
 // TranscodeChoices are an integrated GPU and the CPU.
 func (b *Backend) TranscodeChoices() []system.TranscodeChoice {
 	return []system.TranscodeChoice{
-		{ID: "amd-igpu", Name: "AMD iGPU", Detail: "The built-in graphics of AMD (VAAPI)"},
-		{ID: "cpu", Name: "CPU", Detail: "The processor: works everywhere, but slower (libx264)"},
+		{ID: "amd-igpu", Name: "AMD iGPU", Detail: "AMD integrated GPU, hardware encoder (VAAPI)"},
+		{ID: "cpu", Name: "CPU", Detail: "Software encoder (libx264), slower than a GPU"},
 	}
 }
 
@@ -281,7 +281,7 @@ func Typical() dashboard.Snapshot {
 		Web:      system.Step{State: system.StepDone, Detail: "Installed"},
 		Tools:    system.Step{State: system.StepDone, Detail: "Installed"},
 		Remote:   system.Step{State: system.StepOptional, Detail: "Off"},
-		Awake:    system.Step{State: system.StepOptional, Detail: "Sleeps"},
+		Awake:    system.Step{State: system.StepOptional, Detail: "Off"},
 	}
 	return dashboard.Snapshot{
 		Host: system.Host{

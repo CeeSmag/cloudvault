@@ -27,6 +27,7 @@ import (
 	"cloudvault/internal/fsatomic"
 	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
+	"cloudvault/internal/termstyle"
 )
 
 // look asks for the newest version (a variable so that no test asks GitHub).
@@ -34,6 +35,13 @@ var look = release.Look
 
 // fetchLimit is how long the download may take as a whole: in the dashboard nobody can stop it.
 var fetchLimit = time.Hour
+
+// The steps of an update after the download.
+const (
+	stepTry     = "Verify the new binary"
+	stepRestart = "Restart the service"
+	stepWatch   = "Run health check"
+)
 
 // Update is what is known of a new version.
 type Update struct {
@@ -56,7 +64,7 @@ func (u Update) Told() string {
 }
 
 // notRun is all that is known of a version that Failed: from a power cut nobody can tell it.
-const notRun = "It was installed before, and did not come to run. That can also be because the computer went off at that moment. It can be installed again."
+const notRun = "This version was installed before and failed to start. A power loss during the update can also be the cause. You can install it again."
 
 // Question is what the owner reads before a yes. Where it cannot be installed it says why.
 func (u Update) Question() []string {
@@ -64,16 +72,16 @@ func (u Update) Question() []string {
 	if u.Failed {
 		lines = []string{notRun, ""}
 	}
-	lines = append(lines, "What is new:")
+	lines = append(lines, "Release notes:")
 	for _, news := range u.News {
 		lines = append(lines, "- "+news)
 	}
 	if u.ByHand != "" {
 		return append(lines, "", u.ByHand)
 	}
-	return append(lines, "", "It is "+u.Size+", and a little more when it goes with another web app. It comes from github.com.",
-		"", "When your cloud runs, it is gone for some seconds then, and what is being uploaded or watched is cut off. Your files and settings stay as they are. "+
-			"If the new version does not answer after its start, "+u.Now+" comes back by itself.")
+	return append(lines, "", "Download: "+u.Size+" from github.com, plus the web app if its version changes.",
+		"", "A running service restarts: a few seconds of downtime, active uploads and streams are interrupted. Files and configuration are kept. "+
+			"If the health check fails, CloudVault rolls back to "+u.Now+" automatically.")
 }
 
 // ReadUpdate reads what was found last, and asks nobody.
@@ -97,25 +105,37 @@ func ReadUpdate(cfg config.Config) Update {
 // somebody else's to replace, or would be replaced again by what it came from.
 func byHand() string {
 	if geteuid() == 0 && os.Getenv("SUDO_USER") != "" { // the files would be root's
-		return "Start CloudVault without sudo to install it."
+		return "Run CloudVault without sudo to install it."
 	}
 	for _, command := range []string{CurrentExecutable(), userCommandLink(), systemCommandLink, packagedCommand} {
 		program, err := filepath.EvalSymlinks(command)
 		switch {
 		case err != nil: // there is none
 		case inWorkspace(program), !release.Numbered(config.Version):
-			return "This CloudVault was built from its source on this computer. Get the source of the new version, and build it as you did before."
+			return "This binary was built from source on this host. Get the source of the new release and build it again."
 		case syscall.Access(program, 2) != nil: // W_OK
-			return "This CloudVault came with a package of this system, or was installed for everybody on this computer. Update it in the same way."
+			return "This binary was installed by the package manager or system-wide. Update it in the same way."
 		}
 	}
 	switch err := othersService(); {
 	case fileExists(InstalledBinaryPath()):
 		return ""
 	case err != nil:
-		return "Not possible from here: " + err.Error() + "."
+		return "Update not possible: " + err.Error() + "."
 	}
-	return "CloudVault is not installed for this account yet. Fetch the new version from github.com/CeeSmag/cloudvault, and start it."
+	return "CloudVault is not installed for this user yet. Download the new release from github.com/CeeSmag/cloudvault and run it."
+}
+
+// JustInstalled is what a new version says once, in the first dashboard after the update, and "" at
+// any other time.
+func JustInstalled(cfg config.Config) string {
+	switch {
+	case !release.SayInstalled():
+		return ""
+	case serviceVersion(cfg.ListenAddr) == config.Version:
+		return "Version " + config.Version + " is installed and the service is running it."
+	}
+	return "Version " + config.Version + " is installed. The service uses it from the next start."
 }
 
 // LookForUpdate asks for the newest version at once.
@@ -125,13 +145,13 @@ func (Service) LookForUpdate(ctx context.Context) (string, error) {
 	}
 	switch u := ReadUpdate(loadConfig()); {
 	case waitsForRestart(serviceStatus().PID):
-		return "A new version is installed already, and is in use after a restart: " + rows.Restart + ".", nil
+		return "An update is already installed. Restart required: " + rows.Restart + ".", nil
 	case u.New == "":
-		return "There is no newer version than yours, " + u.Now + ".", nil
+		return "CloudVault is up to date: " + u.Now + ".", nil
 	case u.ByHand != "":
-		return "There is a new version, " + u.New + ". " + u.ByHand, nil
+		return "Update available: " + u.New + ". " + u.ByHand, nil
 	default:
-		return "There is a new version, " + u.New + ". To install it: " + rows.Update + ".", nil
+		return "Update available: " + u.New + ". To install it: " + rows.Update + ".", nil
 	}
 }
 
@@ -147,7 +167,7 @@ func LookForUpdates(ctx context.Context) {
 			continue
 		}
 		l, err := look(ctx)
-		debugf("Looked for a new version: the newest is %q (%v)", l.Version, err)
+		debugf("Update check: the latest release is %q (%v)", l.Version, err)
 	}
 }
 
@@ -161,41 +181,44 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 	defer stop()
 	unlock, err := fsatomic.LockDir(moment, filepath.Dir(InstalledBinaryPath()))
 	if err != nil {
-		return "", errors.New("another update is under way already. Wait for its end, and look again")
+		return "", errors.New("another update is already in progress. Retry when it has finished")
 	}
 	defer unlock()
+	out, next := TaskOutput(ctx), []string{stepTry}
+	if canSelfRestart(serviceStatus()) {
+		next = append(next, stepRestart, stepWatch)
+	}
+	termstyle.Step(out, "Download version "+version, next...)
 	list, err := look(ctx) // what was found before may have been taken back
 	switch {
 	case err != nil:
 		return "", err
 	case list.Version != version:
-		return "", fmt.Errorf("the newest version is %s now, and not %s. Nothing was changed: look at it again", list.Version, version)
+		return "", fmt.Errorf("the latest release is now %s, not %s. No changes made: check for updates again", list.Version, version)
 	}
 	is, _ := versionOf(ctx, InstalledBinaryPath())                    // it may be newer than this program
 	if is = cmp.Or(is, config.Version); !release.Newer(is, version) { // an old list is signed as well
-		return "", fmt.Errorf("version %s is installed already. If your cloud does not use it yet: %s", is, rows.Restart)
+		return "", fmt.Errorf("version %s is already installed. If the service does not run it yet: %s", is, rows.Restart)
 	}
 	dir := beside("new")
 	defer os.RemoveAll(dir)
 	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o755)); err != nil {
-		return "", fmt.Errorf("nothing was changed: %w", release.Plain(err))
+		return "", fmt.Errorf("no changes made: %w", release.Plain(err))
 	}
 	program := filepath.Join(dir, "cloudvault")
 	short, enough := context.WithTimeout(ctx, fetchLimit)
 	defer enough()
-	switch err := list.FetchProgram(short, program, TaskOutput(ctx)); {
+	switch err := list.FetchProgram(short, program, out); {
 	case err != nil && short.Err() != nil && ctx.Err() == nil:
-		return "", errors.New("the download took too long, so nothing was changed; try again with a faster connection")
+		return "", errors.New("download timed out, no changes made; retry with a faster connection")
 	case err != nil:
 		return "", err
 	}
-	if out, ok := TaskOutput(ctx).(interface{ Progress(done, total int64) }); ok {
-		out.Progress(0, 0) // nobody knows how long the rest takes, and at 100% it looks stuck
-	}
+	termstyle.Step(out, stepTry)
 	if err := tryOut(ctx, program, version); err != nil {
 		return "", err
 	}
-	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(ctx context.Context) (string, error) { return replace(program, version, TaskOutput(ctx)) })
+	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(context.Context) (string, error) { return replace(program, version, out) })
 }
 
 // beside is the path of what an update needs next to the installed program.
@@ -205,13 +228,13 @@ func beside(ext string) string { return InstalledBinaryPath() + "." + ext }
 func tryOut(ctx context.Context, program, version string) error {
 	is, err := versionOf(ctx, program)
 	if err == nil && is != version {
-		err = errors.New("it says that it is " + is)
+		err = errors.New("it reports version " + is)
 	}
 	if err != nil {
-		return fmt.Errorf("version %s does not run on this computer, so nothing was changed: %w", version, err)
+		return fmt.Errorf("version %s failed binary verification on this host, no changes made: %w", version, err)
 	}
 	if err := runNew(ctx, 15*time.Minute, TaskOutput(ctx), program, "update", "--prepare"); err != nil {
-		return fmt.Errorf("version %s cannot be used here, so nothing was changed: %w", version, err)
+		return fmt.Errorf("version %s failed its preparation, no changes made: %w", version, err)
 	}
 	return nil
 }
@@ -236,12 +259,12 @@ func runNew(ctx context.Context, limit time.Duration, out io.Writer, program str
 	err := cmd.Run()
 	switch {
 	case ctx.Err() != nil:
-		return errors.New("it was stopped")
+		return errors.New("canceled")
 	case short.Err() != nil:
-		return errors.New("it takes too long")
+		return errors.New("timed out")
 	}
 	if err != nil {
-		return errors.New(cmp.Or(strings.TrimPrefix(strings.TrimSpace(why.String()), "Error: "), "it gives no reason"))
+		return errors.New(cmp.Or(strings.TrimPrefix(strings.TrimSpace(why.String()), "Error: "), "no error message"))
 	}
 	return nil
 }
@@ -271,16 +294,17 @@ func replace(program, version string, out io.Writer) (string, error) {
 	}
 	if err != nil {
 		_ = os.Remove(old)
-		return "", fmt.Errorf("the new version could not be put in its place, so nothing was changed: %w", release.Plain(err))
+		return "", fmt.Errorf("could not replace the installed binary, no changes made: %w", release.Plain(err))
 	}
 	_ = config.SyncDir(filepath.Dir(installed)) // else a power cut finds both as they were
 	cfg, isIn := loadConfig(), "CloudVault "+version+" is installed. "
-	if canSelfRestart(serviceStatus()) {
-		fmt.Fprintln(out, "Restarting your cloud, which takes up to a minute...")
+	switch err := selfRestart(cfg, out, stepRestart); {
+	case errors.Is(err, errNotStopped):
+		return "", errors.New(isIn + "But the service did not stop for the restart. If it still runs the previous version: " + rows.Restart)
+	case errors.Is(err, errNoSelfRestart): // also when it is off, and stays so
+		return isIn + "The service uses it from the next start.", nil
 	}
-	if errors.Is(selfRestart(cfg), errNoSelfRestart) { // also when it is off, and stays so
-		return isIn + "It is in use when your cloud starts next.", nil
-	}
+	termstyle.Step(out, stepWatch)
 	pid, runs := 0, ""
 	answers := func() bool {
 		pid, runs = serviceStatus().PID, serviceVersion(cfg.ListenAddr)
@@ -290,20 +314,20 @@ func replace(program, version string, out io.Writer) (string, error) {
 	if first := pid; runs == version {
 		time.Sleep(restartTiming.settle)
 		if answers() && pid == first && runs == version {
-			return isIn + "Your cloud has restarted and uses it.", nil
+			return isIn + "The service has restarted and is running it.", nil
 		}
 	}
 
-	fmt.Fprintln(out, "It does not go on answering. The version of before comes back...")
+	fmt.Fprintln(out, "Health check failed. Rolling back...")
 	release.NoteFailed(version)
 	err = goBack()
 	if pid > 0 && (runs == "" || runs == version) {
 		_ = signalProcess(pid, syscall.SIGKILL) // the system starts the one of before in its place
 	}
 	if err == nil && waitFor(restartTiming.upWithin, func() bool { return answers() && runs != version }) {
-		return "", fmt.Errorf("version %s did not work on this computer, so %s is back and runs. Your files are as they were. %s says why", version, runs, rows.Diagnostics)
+		return "", fmt.Errorf("update to %s failed the health check; rolled back to %s. Stored files are unchanged. See the logs: %s", version, runs, rows.Diagnostics)
 	}
-	return "", fmt.Errorf("version %s did not work on this computer, and the one before does not answer yet: nobody can reach your cloud now. %s tries again", version, rows.Start)
+	return "", fmt.Errorf("update to %s failed the health check, and the previous version does not respond yet: the server is offline. To start it: %s", version, rows.Start)
 }
 
 // kept is the program of before, as long as it is not known whether the new one works, or nil.

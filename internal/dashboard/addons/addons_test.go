@@ -85,17 +85,17 @@ func TestMapIsValid(t *testing.T) {
 
 func TestNumbersAndTabs(t *testing.T) {
 	d := start(t, fakebackend.New())
-	d.RequireContains("Your Cloud", "What To Do")
-	for n, label := range map[int]string{7: "Open in the Browser", 8: "Restart CloudVault", 9: "Stop CloudVault"} {
+	d.RequireContains("Server Status", "Action Required")
+	for n, label := range map[int]string{7: "Open Web App", 8: "Restart Service", 9: "Stop Service"} {
 		requireRow(t, d, n, label)
 	}
 	d.Press("tab")
 	for n, label := range map[int]string{
-		1: "Master Password", 2: "Files Folder", 3: "Start CloudVault", 4: "Start With the PC",
-		5: "At Home", 6: "Away From Home",
-		10: "Storage Limits", 11: "Keep Deleted Files", 12: "Trash", 13: "Video Playback", 14: "Hide Junk Files",
-		15: "Browser Access", 16: "Health and Logs", 17: "Set Up or Check", 18: "Files at Once", 25: "Video Tools", 26: "Stay Awake", 27: "New Version", 28: "Look for Updates",
-		97: "Stop CloudVault and Exit", 98: "Reset All Settings", 99: "Uninstall CloudVault",
+		1: "Master Password", 2: "Storage Path", 3: "Start Service", 4: "Start on Boot",
+		5: "LAN Access", 6: "Tailscale",
+		10: "Storage Limits", 11: "Trash Retention", 12: "Empty Trash", 13: "Transcoding", 14: "Junk File Filter",
+		15: "Web App", 16: "Diagnostics", 17: "Setup Wizard", 18: "Upload Workers", 25: "FFmpeg Tools", 26: "Disable Sleep", 27: "Update", 28: "Update Check",
+		97: "Stop Service and Exit", 98: "Reset Configuration", 99: "Uninstall CloudVault",
 	} {
 		requireRow(t, d, n, label)
 	}
@@ -103,10 +103,10 @@ func TestNumbersAndTabs(t *testing.T) {
 	small := start(t, fakebackend.New())
 	small.Press("tab")
 	small.Resize(80, 24)
-	small.RequireContains("[6] Away", "[17] Set Up or Check", "[28] Look for Updates", "[99] Uninstall") // without scrolling
+	small.RequireContains("[6] Tailscale", "[17] Setup Wizard", "[28] Update Check", "[99] Uninstall") // without scrolling
 	small.RequireAbsent("rows 1-")
 	d.Press("tab")
-	d.RequireContains("This Computer", "Away From Home", "Remote Traffic", "Disk Traffic")
+	d.RequireContains("System", "Tailscale", "Tailscale I/O", "Disk I/O")
 	d.Press("tab")
 	for n, label := range map[int]string{19: "Section Gap", 20: "Color Theme", 21: "Refresh Rate", 22: "Display Mode", 23: "Background", 24: "Transparent Background"} {
 		requireRow(t, d, n, label)

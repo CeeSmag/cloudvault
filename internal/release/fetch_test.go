@@ -47,7 +47,7 @@ func TestFetch(t *testing.T) {
 	if got, err := os.ReadFile(to); err != nil || !bytes.Equal(got, data) || names(t, dir) != "file" {
 		t.Errorf("%d bytes, %v, and in the folder there is %s", len(got), err, names(t, dir))
 	}
-	if pct, _ := out.Percent(); strings.Join(out.Lines(), "\n") != "Downloading from github.com (1.0 MB)" || pct != 100 {
+	if pct, _ := out.Percent(); strings.Join(out.Lines(), "\n") != "From github.com (1.0 MB)" || pct != 100 {
 		t.Errorf("a job shows %q and %.0f%%", out.Lines(), pct)
 	}
 }
@@ -93,7 +93,7 @@ func TestFetchLeavesNothingBehind(t *testing.T) {
 			}
 		}
 	}
-	const unreachable, wrong, unsafe = "github.com could not be reached, or the connection broke off; look at the internet connection and the clock of this computer, then try again", "is not the right file", "without https"
+	const unreachable, wrong, unsafe = "github.com is not reachable, or the connection was interrupted; check the network connection and the system clock, then retry", "failed verification", "does not use HTTPS"
 	for name, tt := range map[string]struct {
 		url    string
 		before func(*testing.T, *fakegithub.GitHub)
@@ -107,7 +107,7 @@ func TestFetchLeavesNothingBehind(t *testing.T) {
 		})},
 		"half of it":      {says: unreachable, before: answer(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data[:len(data)/2]) })},
 		"nothing in it":   {says: unreachable, before: answer(func(http.ResponseWriter, *http.Request) {})},
-		"no such release": {says: "github.com does not give it out now (404 Not Found); try again later", before: answer(http.NotFound)},
+		"no such release": {says: "github.com returned an error (404 Not Found); retry later", before: answer(http.NotFound)},
 		"no answer":       {says: unreachable, before: answer(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })},
 		"it hangs halfway": {says: unreachable, before: answer(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(data[:len(data)/2])
@@ -165,7 +165,7 @@ func TestFetchCanBeStopped(t *testing.T) {
 		return true
 	}
 	err := release.Fetch(ctx, page, release.File{Size: 5}, filepath.Join(dir, "file"), io.Discard)
-	if fmt.Sprint(err) != "it was stopped, and nothing was changed" || names(t, dir) != "" {
+	if fmt.Sprint(err) != "canceled, no changes made" || names(t, dir) != "" {
 		t.Errorf("it says %v, and in the folder there is %s", err, names(t, dir))
 	}
 }
@@ -197,7 +197,7 @@ func TestFetchWithAFullDisk(t *testing.T) {
 	g := fakegithub.New(t)
 	want := g.Offer("/someone/something/releases/download/v1/file.bin", make([]byte, 1<<20))
 	err := release.Fetch(t.Context(), page, want, filepath.Join(disk, "file"), io.Discard)
-	if fmt.Sprint(err) != "the disk is full; make room on it, then try again" || names(t, disk) != "" {
+	if fmt.Sprint(err) != "disk full; free disk space, then retry" || names(t, disk) != "" {
 		t.Errorf("it says %v, and on the disk there is %s", err, names(t, disk))
 	}
 }

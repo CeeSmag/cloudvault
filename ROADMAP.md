@@ -16,10 +16,10 @@ begun.
 ## Smaller things
 
 - The player in the browser shows why a video cannot be converted; the server says it already.
-- The day on which the login for remote access runs out, before it does.
+- The expiry date of the Tailscale node key, before it expires.
 - `cloudvault doctor` names the video formats that ffmpeg cannot read.
 - A service of an account of its own (`--user`) starts only when that person logs in: to start it with the
   computer (`loginctl enable-linger`) can need the administrator.
 - `cloudvault status` and `start` with `sudo` look into the home of root, and not into yours.
-- After a reset, Away From Home counts as in order though it is off.
+- After a reset, `[6]` Tailscale counts as in order though it is off.
 - Uninstalling the CloudVault of an account that may not use `sudo`, when another account has one too.

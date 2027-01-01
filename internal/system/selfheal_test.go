@@ -21,7 +21,8 @@ import (
 // default one with a password.
 func freshConfig(t *testing.T) config.Config {
 	t.Helper()
-	if err := os.RemoveAll(filepath.Join(testHome, ".config")); err != nil {
+	// The settings of the test before, and what it has noted, such as that the next start is to start the cloud.
+	if err := errors.Join(os.RemoveAll(filepath.Join(testHome, ".config")), os.RemoveAll(filepath.Join(testHome, ".local", "state"))); err != nil {
 		t.Fatal(err)
 	}
 	cfg := *config.DefaultConfig()
@@ -221,7 +222,7 @@ func TestInstallCommandForTheUser(t *testing.T) {
 	if !fileExists(filepath.Join(config.ManDir(false), "cloudvault.1")) {
 		t.Error("the manual is missing")
 	}
-	const unfound = "does not find the command cloudvault. Log in again, or type "
+	const unfound = "is not in the PATH of this shell. Log in again, or run "
 	if !strings.Contains(out.String(), unfound) {
 		t.Errorf("no terminal finds it, and nothing says so: %q", out.String())
 	}
@@ -355,7 +356,7 @@ func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 	if _, err := os.Stat(resumeMarkerPath()); !os.IsNotExist(err) {
 		t.Fatal("marker must be removed once the service runs")
 	}
-	if !strings.Contains(out.String(), "running again") {
+	if !strings.Contains(out.String(), "Service started") {
 		t.Fatalf("output: %s", out.String())
 	}
 
@@ -376,7 +377,7 @@ func TestLaunchResumesAfterCtrlQ(t *testing.T) {
 	if _, err := os.Stat(resumeMarkerPath()); err != nil {
 		t.Fatal("a failed start must keep the marker")
 	}
-	if !strings.Contains(out.String(), "your cloud did not start") {
+	if !strings.Contains(out.String(), "service failed to start") {
 		t.Fatalf("failure not reported: %s", out.String())
 	}
 	if err := os.Remove(resumeMarkerPath()); err != nil {
@@ -429,7 +430,7 @@ func TestRepairRestartsOnlyItsOwnService(t *testing.T) {
 	sys.cmds, cfg.MasterPassword = nil, ""
 	writeExe(t, InstalledBinaryPath(), "old", time.Now().Add(-time.Hour))
 	problems := repairInstallation(cfg, runPrivilegedQuiet, &out)
-	if sys.ran("systemctl try-restart") || !strings.Contains(fmt.Sprint(problems), "old version goes on running") {
+	if sys.ran("systemctl try-restart") || !strings.Contains(fmt.Sprint(problems), "previous version keeps running") {
 		t.Fatalf("a server that could not start again was stopped: %v, %v", problems, sys.cmds)
 	}
 	cfg.MasterPassword = "test-password"

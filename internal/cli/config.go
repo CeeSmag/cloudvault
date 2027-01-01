@@ -114,7 +114,7 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 	case key == "master_password" && val == "-":
 		line, _ := bufio.NewReader(io.LimitReader(d.Stdin, 4096)).ReadString('\n') // what is too short is refused below
 		if val = strings.TrimRight(line, "\r\n"); len(val) == 4096 {
-			fmt.Fprintln(d.Stderr, "Error: a master password has less than 4096 bytes, and ends with the line.")
+			fmt.Fprintln(d.Stderr, "Error: the master password must be a single line shorter than 4096 bytes.")
 			return ExitUsage
 		}
 	case key == "master_password" || key == "tailscale_auth_key":
@@ -156,19 +156,19 @@ func cmdConfigSet(ctx context.Context, args []string, d Deps) int {
 func tellServer(ctx context.Context, key string, d Deps) (string, error) {
 	cfg := d.LoadConfig()
 	if online, _ := d.ServiceOnline(cfg.ListenAddr); !online && !d.ServiceStatus().Active {
-		return "It applies when the server starts.", nil
+		return "Applied on the next start of the server.", nil
 	}
 	var err error
 	switch key {
 	case "master_password", "listen_addr", "storage_dir", "trash_dir", "rescan_minutes": // read only when it starts
-		return "The running server uses it after a restart: cloudvault restart", nil
+		return "Restart required: cloudvault restart.", nil
 	case "tailscale_enabled", "tailscale_hostname", "tailscale_https": // a reload leaves the node alone
 		_, err = d.LocalAPI.UpdateTailscale(ctx, *cfg, localapi.TailscaleUpdate{
 			Enabled: &cfg.TailscaleEnabled, Hostname: &cfg.TailscaleHostname, HTTPS: &cfg.TailscaleHTTPS})
 	default:
 		_, err = d.ReloadService(ctx)
 	}
-	return "The running server uses it now.", err
+	return "Applied to the running server.", err
 }
 
 func buildConfigMutator(key, val string) (func(*config.Config), error) {

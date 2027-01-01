@@ -112,7 +112,7 @@ func runServer(cfg *config.Config) int {
 		}
 		cleanupResources()
 	}, func() {
-		log.Printf("CloudVault did not stop within %s and is cut off", limit())
+		log.Printf("CloudVault did not stop within %s: forcing the shutdown", limit())
 		os.Exit(map[bool]int{false: 1, true: restartExitCode}[restarting.Load()])
 	})
 
@@ -143,7 +143,7 @@ func teardownServerResources(store *storage.Storage, server *api.Server, tsMgr *
 	store.WakeJournalWaiters()
 	if served := system.ServedFolders(*config.LoadConfig()); served.Check(store.RootDir(), store.TrashDir()) == nil {
 		if err := served.Remember(store.RootDir()); err != nil { // whether it holds files by now
-			diag.LogWarn("SYSTEM", "The storage folder was not noted again: %v", err)
+			diag.LogWarn("SYSTEM", "Could not update the record of the storage directory: %v", err)
 		}
 	}
 	if tsMgr != nil {
@@ -174,7 +174,7 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 		return nil, nil, fmt.Errorf("failed to initialize auth manager: %w", err)
 	}
 	if err := authMgr.KeepRevoked(config.LoggedOutPath()); err != nil {
-		diag.LogWarn("AUTH", "The note of the logins that were ended cannot be read, so these count again until they expire. A new password ends every login: %v", err)
+		diag.LogWarn("AUTH", "Could not read the list of revoked sessions: they are valid again until they expire. A new master password revokes all sessions: %v", err)
 	}
 	tsMgr := newTailscaleManager()
 	tuneWorkers(cfg)
@@ -271,15 +271,15 @@ func initServerStorage(cfg *config.Config) (*storage.Storage, int, error) {
 	if err := store.OpenIndex(storage.IndexOptions{
 		Logf: func(format string, args ...any) { diag.LogInfo("SYSTEM", format, args...) },
 	}); err != nil {
-		diag.LogWarn("SYSTEM", "Item IDs are off this run: %v", err)
+		diag.LogWarn("SYSTEM", "Item IDs are disabled until the next start: %v", err)
 	}
 	if _, err := os.Stat(config.ConfigFilePath()); errors.Is(err, os.ErrNotExist) { // the note below says that there are settings
 		if err := config.Update(func(*config.Config) {}); err != nil {
-			diag.LogWarn("SYSTEM", "The settings were not saved: %v", err)
+			diag.LogWarn("SYSTEM", "Could not save the configuration: %v", err)
 		}
 	}
 	if err := errors.Join(served.Remember(cfg.StorageDir), served.Remember(cfg.TrashDir)); err != nil { // after the index: it gives the folder its vault ID
-		diag.LogWarn("SYSTEM", "A missing disk will not be noticed at the next start: %v", err)
+		diag.LogWarn("SYSTEM", "Could not save the record of the storage directory, so the next start does not detect a missing disk: %v", err)
 	}
 
 	return store, ttlDays, nil
@@ -331,7 +331,7 @@ func logServerStartupBanner(cfg *config.Config, store *storage.Storage, ttlDays 
 	log.Printf("  Storage:    %s                                    ", cfg.StorageDir)
 	log.Printf("  Trash:      %s (%d-day TTL)                       ", cfg.TrashDir, ttlDays)
 	log.Printf("  Limit:      %s                                    ", store.DescribeLimit())
-	log.Printf("  Reserve:    %s kept free on the disk              ", store.DescribeReserve())
+	log.Printf("  Reserve:    %s of disk space                      ", store.DescribeReserve())
 	log.Printf("  Debug Mode: %v                                    ", diag.IsVerboseDebug())
 	log.Printf("====================================================")
 
@@ -358,7 +358,7 @@ func watchServerShutdown(ctx context.Context, httpServer, ctrlServer *http.Serve
 			}
 		}
 		if err := httpServer.Shutdown(drainCtx); err != nil {
-			diag.LogWarn("SYSTEM", "Requests still running after %s were cut off: %v", httpShutdownTimeout, err)
+			diag.LogWarn("SYSTEM", "Requests still running after %s were aborted: %v", httpShutdownTimeout, err)
 		}
 		if cleanup != nil {
 			cleanup()
@@ -456,7 +456,7 @@ func watchReloadRequests(ctx context.Context, wg *sync.WaitGroup, server *api.Se
 func reloadSettings(server *api.Server) {
 	fresh, err := config.Reload()
 	if err != nil {
-		diag.LogError("SYSTEM", err, "Settings not reloaded; the server goes on with those it has")
+		diag.LogError("SYSTEM", err, "Configuration not reloaded; the server keeps its current configuration")
 		return
 	}
 	tuneWorkers(fresh)

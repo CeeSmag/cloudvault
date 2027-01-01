@@ -51,7 +51,7 @@ func TestWebappCommand(t *testing.T) {
 	}
 
 	fc.doctor = diag.DoctorReport{OverallStatus: "HEALTHY"}
-	run("doctor", "[WARN] Web App                Not installed\n         error: cloudvault webapp install helps", cli.ExitError)
+	run("doctor", "[WARN] Web App                Not installed\n         error: To fix it: cloudvault webapp install", cli.ExitError)
 	run("status", "Web app:    Not installed", cli.ExitOK)
 	version("")
 	run("webapp install", "It is there.", cli.ExitOK)
@@ -79,7 +79,7 @@ func TestInstallAndRestartNameTheMissingWebApp(t *testing.T) {
 		t.Helper()
 		for _, command := range []string{"install", "restart"} {
 			out.Reset()
-			if code := cli.Run(t.Context(), []string{command}, d); code != cli.ExitOK || strings.Contains(out.String(), "Browsers need the web app, which is not installed: cloudvault webapp install\n") != want {
+			if code := cli.Run(t.Context(), []string{command}, d); code != cli.ExitOK || strings.Contains(out.String(), "The web app is not installed. To install it: cloudvault webapp install\n") != want {
 				t.Errorf("%s = %d %s", command, code, out)
 			}
 		}

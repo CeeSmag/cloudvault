@@ -38,8 +38,8 @@ func webAt(version string, on bool) *fakebackend.Backend {
 const oldWeb = "0.1"
 
 // Row [15] says how it stands and offers what fits, each with one number and Enter.
-func TestBrowserAccess(t *testing.T) {
-	const install, update, on, off, remove = "Install the web app", "Install the new web app", "On (recommended)", "[2] Off", "Remove the web app"
+func TestWebAppChoices(t *testing.T) {
+	const install, update, on, off, remove = "Install the web app", "Update the web app", "On (recommended)", "[2] Off", "Remove the web app"
 	for name, tt := range map[string]struct {
 		version string
 		on      bool
@@ -60,7 +60,7 @@ func TestBrowserAccess(t *testing.T) {
 				b := webAt(tt.version, tt.on)
 				d := start(t, b)
 				d.Press("tab")
-				if screen := oneLine(d.Screen()); !strings.Contains(screen, "Browser Access "+tt.says) {
+				if screen := oneLine(d.Screen()); !strings.Contains(screen, "Web App "+tt.says) {
 					t.Fatalf("no %q in\n%s", tt.says, d.Screen())
 				}
 				d.Type("15")
@@ -97,17 +97,17 @@ func TestADownloadThatFails(t *testing.T) {
 	}
 }
 
-// My Cloud says that it is missing, leads there, and does not show an address that nobody can use.
-func TestMyCloudSaysThatTheWebAppIsMissing(t *testing.T) {
+// The overview says that it is missing, leads there, and does not show an address that nobody can use.
+func TestTheOverviewSaysThatTheWebAppIsMissing(t *testing.T) {
 	d, b := startWith(t, func(c *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 		c.WebappEnabled, s.Service.Web = true, ""
 	})
-	d.RequireContains("Web app not installed", "Install it", "the web app is not installed, VaultDrive works", "[- Web app not installed]", "http://192.0.2.10:8080  (VaultDrive only)")
+	d.RequireContains("Web app not installed", "Install web app", "web app not installed, API only (VaultDrive)", "[- Web app not installed]", "http://192.0.2.10:8080  (API only)")
 	d.RequireAbsent("http://127.0.0.1:8080")
 	d.Press("enter")
-	requireSaid(t, d, "Browsers find only a page that says so")
+	requireSaid(t, d, "Browsers only get a placeholder page")
 	d.Press("f")
-	d.RequireContains("Browser Access", "Downloads it from "+release.WebSource())
+	d.RequireContains("Web App", "Downloads it from "+release.WebSource())
 	d.Press("enter")
 	requireCalls(t, b, "install_webapp")
 }
@@ -116,7 +116,7 @@ func TestMyCloudSaysThatTheWebAppIsMissing(t *testing.T) {
 func TestTheStepOfTheWebApp(t *testing.T) {
 	b := newComputer()
 	d := setupWindow(t, b, 80, 60)
-	requireSaid(t, d, "5. Let Phones at Home In", "6. Web App", "Downloads it from "+release.WebSource()+", so that phones and computers can open your files in a browser.", "7. Video Tools")
+	requireSaid(t, d, "5. Open LAN Firewall Port", "6. Web App", "Downloads it from "+release.WebSource()+" and serves it over HTTP(S) to browsers.", "7. FFmpeg Tools")
 	b.SudoOK = true
 	for range 6 {
 		d.Press("down")
