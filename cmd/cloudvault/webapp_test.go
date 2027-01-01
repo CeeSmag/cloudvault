@@ -136,7 +136,7 @@ func TestTheWholeWayOfTheWebApp(t *testing.T) {
 	d.RequireContains("Web App", "Downloads it from github.com")
 	d.Press("enter")
 	d.Tick()
-	d.RequireContains("Web app installed.", "Local URL  http://127.0.0.1:")
+	d.RequireContains("Web app installed.", "Local URL     http://127.0.0.1:")
 	d.Press("esc")
 	page("then", http.StatusOK, "the first one")
 	if status, body := get("/assets/app.js"); status != http.StatusOK || body != "x" {
