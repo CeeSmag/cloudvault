@@ -407,6 +407,7 @@ func selfRestart(cfg config.Config, out io.Writer, steps ...string) error {
 		return fmt.Errorf("%w: %w", errNoSelfRestart, err)
 	}
 	termstyle.Step(out, steps[0], steps[1:]...)
+	fmt.Fprintln(out, "This takes up to a minute.")
 	if !waitFor(restartTiming.stopWithin, func() bool { return serviceStatus().PID != st.PID }) {
 		return errNotStopped
 	}

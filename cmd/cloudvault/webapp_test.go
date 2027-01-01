@@ -154,7 +154,7 @@ func TestTheWholeWayOfTheWebApp(t *testing.T) {
 	command("webapp install", "Error: github.com does not give it out now (418 I'm a teapot); try again later", cli.ExitError)
 	page("after a download that failed", http.StatusOK, "the first one")
 	g.Answer = answer
-	command("webapp install", "Download the web app\nFrom github.com (0.0 MB)\nInstall the web app\nThe web app is installed.", cli.ExitOK)
+	command("webapp install", "Download the web app...\nFrom github.com (0.0 MB)\nInstall the web app...\nThe web app is installed.", cli.ExitOK)
 	page("after the command", http.StatusOK, "the second one")
 
 	// Off and on reach the server at once, and so does the end.

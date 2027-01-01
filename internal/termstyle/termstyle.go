@@ -63,5 +63,5 @@ func Step(w io.Writer, name string, next ...string) {
 		steps.Step(name, next...)
 		return
 	}
-	fmt.Fprintln(w, name)
+	fmt.Fprintf(w, "%s...\n", name)
 }

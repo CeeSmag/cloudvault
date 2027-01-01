@@ -217,7 +217,7 @@ func TestAnUpdate(t *testing.T) {
 		t.Errorf("%q, %v, signals %v", msg, err, m.signals)
 	}
 	m.is(after)
-	if got := strings.Join(out.Lines(), "\n"); got != "Download version "+after+"\nFrom github.com (0.0 MB)\nCheck that it runs on this computer\nready\nRestart your cloud\nSee whether it works" {
+	if got := strings.Join(out.Lines(), "\n"); got != "Download version "+after+"\nFrom github.com (0.0 MB)\nCheck that it runs on this computer\nready\nRestart your cloud\nThis takes up to a minute.\nSee whether it works" {
 		t.Errorf("meanwhile it says %q", got)
 	}
 	out.requireSteps("Download version "+after+" > Check that it runs on this computer > Restart your cloud > See whether it works",
