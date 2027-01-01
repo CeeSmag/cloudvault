@@ -267,7 +267,7 @@ func TestSleepIsSaidAndNotTurnedRound(t *testing.T) {
 	b.Fail["keep_awake"] = errors.New("no luck")
 	b.During = nil
 	d.Press("enter")
-	d.RequireContains("It failed: no luck")
+	d.RequireContains("Failed: no luck")
 	b.Update(func(s *dashboard.Snapshot) { s.Setup.Awake = done("On") }) // by somebody else
 	delete(b.Fail, "keep_awake")
 	d.Tick()

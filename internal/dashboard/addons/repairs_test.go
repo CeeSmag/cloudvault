@@ -23,7 +23,7 @@ func diskMissing(s *dashboard.Snapshot) {
 }
 
 func TestMissingDiskIsExplained(t *testing.T) {
-	explained := []string{"its disk and start again", "not lost", "/mnt/photos/vault"}
+	explained := []string{"disk and start again", "not lost", "/mnt/photos/vault"}
 	b := fakebackend.New()
 	b.Update(diskMissing)
 	b.Fail["start"] = errors.New(goneText) // which is what the service does, before it touches anything
@@ -31,7 +31,7 @@ func TestMissingDiskIsExplained(t *testing.T) {
 	d.Resize(80, 24)
 
 	d.Press("s")
-	d.RequireContains(append(explained, "select another one ([2]", "Storage Path). The files")...) // in two lines
+	d.RequireContains(append(explained, "select another one ([2] Storage", "Path). The files")...) // in two lines
 	d.Press("esc")
 
 	d.Type("2")

@@ -77,7 +77,7 @@ func TestNoJobIsStoppedHalfway(t *testing.T) {
 			}
 			d.Press(job.keys...)
 			d.Press(job.answer...)
-			if !strings.Contains(seen, "must not be stopped") {
+			if !strings.Contains(seen, "cannot be canceled") {
 				t.Errorf("nobody was told to wait:\n%s", seen)
 			}
 			requireCalls(t, b, call)
@@ -96,7 +96,7 @@ func TestAFailedJobSaysWhy(t *testing.T) {
 			if d.Quit() {
 				t.Fatal("the dashboard closed")
 			}
-			d.RequireContains("It failed: no luck today; use", "[8] Restart Service", "Try again")
+			d.RequireContains("Failed: no luck today; use", "[8] Restart Service", "Try again")
 			requireCalls(t, b, call)
 
 			delete(b.Fail, call)
@@ -118,7 +118,7 @@ func TestARefusedPasswordIsNoFailure(t *testing.T) {
 	d.FinishExec(errors.New("exit status 1"))
 	requireCalls(t, b)
 	requireSaid(t, d, "No changes made: sudo authentication failed, or")
-	d.RequireAbsent("It failed", "failed]")
+	d.RequireAbsent("Failed:", "failed]")
 }
 
 // What needs no rights asks for none.
