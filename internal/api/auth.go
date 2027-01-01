@@ -89,7 +89,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if tok := auth.ExtractRequestToken(r); tok != "" {
-		s.authMgr.RevokeToken(tok, s.masterPassword())
+		if err := s.authMgr.RevokeToken(tok, s.masterPassword()); err != nil {
+			diag.LogWarn("AUTH", "A login has ended, but that could not be noted, so after a restart it counts again until it expires: %v", err)
+		}
 	}
 	if diag.IsVerboseDebug() {
 		diag.LogDebug("AUTH", "Logout completed for %s [request_id=%s]", auth.ClientIP(r), RequestID(r))

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - The README says how to fetch and start CloudVault, and the page of each release which file is for which computer.
 
+### Fixed
+- **Logged out stays logged out**: a login that you ended by logging out counted again after a restart or an update of CloudVault, until 7 days after it began. Your browser forgets it, so that mattered only if somebody had copied it. Logins that you ended before this update may still count until then; a new password ends them all.
+
 ## [2027.1.1.6] - 2027-01-01
 
 The first version to download.

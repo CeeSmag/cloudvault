@@ -179,6 +179,7 @@ func settingsFiles(extra ...string) []string {
 	add(config.ServedFoldersPath())
 	add(release.FoundPath())
 	add(tray.ToldPath())
+	add(config.LoggedOutPath())
 	for _, p := range extra {
 		add(p)
 	}

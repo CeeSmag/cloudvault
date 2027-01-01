@@ -173,6 +173,9 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 	if err := authMgr.Init(); err != nil {
 		return nil, nil, fmt.Errorf("failed to initialize auth manager: %w", err)
 	}
+	if err := authMgr.KeepRevoked(config.LoggedOutPath()); err != nil {
+		diag.LogWarn("AUTH", "The note of the logins that were ended cannot be read, so these count again until they expire. A new password ends every login: %v", err)
+	}
 	tsMgr := newTailscaleManager()
 
 	if config.NormalizeUploadWorkersMode(cfg.UploadWorkersMode) == config.UploadWorkersModeAuto {

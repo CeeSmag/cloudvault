@@ -146,7 +146,7 @@ Authorization: Bearer <token>
 ```
 
 ### Sign-Out (`POST /api/logout`)
-Clears the session cookie on the client side:
+Ends the session whose token is sent along, and clears the session cookie. The token is refused from then on, also after a restart of the server:
 ```http
 POST /api/logout HTTP/1.1
 ```

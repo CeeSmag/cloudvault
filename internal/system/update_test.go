@@ -769,13 +769,14 @@ func TestANewVersionThatWaitsForTheRestart(t *testing.T) {
 	says(false, after, "To install it: "+rows.Update)
 }
 
-func TestUninstallRemovesWhatUpdatesHaveNoted(t *testing.T) {
+func TestUninstallRemovesWhatWasNoted(t *testing.T) {
 	updating(t)
 	commands(t)
 	writeExe(t, release.FoundPath(), "{}", time.Now())
 	writeExe(t, tray.ToldPath(), after, time.Now())
+	writeExe(t, config.LoggedOutPath(), "{}", time.Now())
 	Uninstall(loadConfig(), "", nil, io.Discard)
-	if fileExists(release.FoundPath()) || fileExists(tray.ToldPath()) || fileExists(filepath.Dir(InstalledBinaryPath())) {
+	if fileExists(release.FoundPath()) || fileExists(tray.ToldPath()) || fileExists(config.LoggedOutPath()) || fileExists(filepath.Dir(InstalledBinaryPath())) {
 		t.Error("something is left")
 	}
 }

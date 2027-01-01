@@ -8,8 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -74,6 +77,19 @@ func (dk *derivedKey) sumHMAC(msg []byte, dst *[sha256.Size]byte) []byte {
 	return out
 }
 
+// fingerprint is the SHA-256 of a token: it tells the token again, and nobody can log in with it.
+type fingerprint [sha256.Size]byte
+
+func (f fingerprint) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, f[:]), nil }
+
+func (f *fingerprint) UnmarshalText(text []byte) error {
+	if len(text) != hex.EncodedLen(len(f)) {
+		return hex.ErrLength
+	}
+	_, err := hex.Decode(f[:], text)
+	return err
+}
+
 // Manager handles session secrets, token issuance, revocation, and login rate-limiting.
 type Manager struct {
 	secret           []byte
@@ -87,9 +103,10 @@ type Manager struct {
 	failedTokens     map[[32]byte]time.Time
 	lastTokenPrune   time.Time
 	revokedMu        sync.Mutex
-	revokedTokens    map[[32]byte]int64
-	lastRevokedPrune time.Time
+	revokedTokens    map[fingerprint]int64
 	revokedCount     atomic.Int64
+	revokedSaveMu    sync.Mutex // a check of a token waits for revokedMu only, never for the disk
+	revokedTokenFile string
 	inFlightMu       sync.Mutex
 	inFlightLogins   map[string]int
 }
@@ -103,7 +120,7 @@ func NewManager() *Manager {
 		secret:         secret,
 		failedLogins:   make(map[string][]time.Time),
 		failedTokens:   make(map[[32]byte]time.Time),
-		revokedTokens:  make(map[[32]byte]int64),
+		revokedTokens:  make(map[fingerprint]int64),
 		inFlightLogins: make(map[string]int),
 	}
 }
@@ -459,38 +476,57 @@ func (m *Manager) effectiveKey(masterPassword string) *derivedKey {
 	return dk
 }
 
-// RevokeToken invalidates a session token until its expiration time.
+// KeepRevoked takes the revoked tokens from the file at path, and from now on RevokeToken writes
+// them there. After an error those that could not be read count again until they expire.
+func (m *Manager) KeepRevoked(path string) error {
+	m.revokedMu.Lock()
+	defer m.revokedMu.Unlock()
+	m.revokedTokenFile = path
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var kept map[fingerprint]int64
+	if err == nil {
+		err = json.Unmarshal(data, &kept)
+	}
+	maps.Copy(m.revokedTokens, kept)
+	m.dropExpiredLocked()
+	return err
+}
+
+func (m *Manager) dropExpiredLocked() {
+	now := time.Now().Unix()
+	maps.DeleteFunc(m.revokedTokens, func(_ fingerprint, expires int64) bool { return expires < now })
+	m.revokedCount.Store(int64(len(m.revokedTokens)))
+}
+
+// RevokeToken invalidates a session token until its expiration time. After an error it does so
+// only until the next start.
 // Only a token this server signed (under masterPassword) and that has not
 // expired is remembered: /api/logout is public, so an unverified token would
 // let anyone grow the revocation list with made-up far-future expiries.
-func (m *Manager) RevokeToken(token string, masterPassword ...string) {
-	if token == "" {
-		return
-	}
+func (m *Manager) RevokeToken(token string, masterPassword ...string) error {
 	status, expiresMs := m.CheckSessionToken(token, masterPassword...)
 	if status != TokenValid {
-		return
+		return nil
 	}
 	var rawBuf [256]byte
 	raw, ok := decodeTokenStrict(token, rawBuf[:])
 	if !ok {
-		return
+		return nil
 	}
-	expires := expiresMs / 1000
-	now := time.Now().Unix()
-	h := sha256.Sum256(raw)
+	m.revokedSaveMu.Lock()
+	defer m.revokedSaveMu.Unlock()
 	m.revokedMu.Lock()
-	if now-m.lastRevokedPrune.Unix() >= int64(pruneInterval.Seconds()) || len(m.revokedTokens) > 0 {
-		m.lastRevokedPrune = time.Unix(now, 0)
-		for k, exp := range m.revokedTokens {
-			if exp < now {
-				delete(m.revokedTokens, k)
-			}
-		}
-	}
-	m.revokedTokens[h] = expires
-	m.revokedCount.Store(int64(len(m.revokedTokens)))
+	m.revokedTokens[sha256.Sum256(raw)] = expiresMs / 1000
+	m.dropExpiredLocked()
+	data, err := json.Marshal(m.revokedTokens)
 	m.revokedMu.Unlock()
+	if err != nil || m.revokedTokenFile == "" {
+		return err
+	}
+	return config.WriteFileAtomic(m.revokedTokenFile, data, 0o600)
 }
 
 func (m *Manager) isRevokedRaw(raw []byte) bool {

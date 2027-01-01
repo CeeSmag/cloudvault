@@ -13,6 +13,10 @@ Only the latest commit on the default branch is supported.
 - One master password protects the web app and the API. Sessions are HMAC-SHA256
   signed, `HttpOnly`, `SameSite=Lax` cookies (`Secure` over HTTPS); failed
   logins are rate limited per client.
+- Logging out ends the session on the server, also after a restart. What is noted for it is a
+  SHA-256 fingerprint and when the session expires; nobody can log in with that. If the note cannot be
+  written or read, the log says so, and sessions that were ended may count again until they expire, at
+  most 7 days after the login. A new password ends every session.
 - Every `/api/fs/*` and `/files/*` endpoint requires authentication. All file
   paths are resolved inside the storage root; `..`, NUL bytes and symlinks
   that escape the root are rejected.

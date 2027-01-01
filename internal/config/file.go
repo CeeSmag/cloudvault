@@ -79,6 +79,9 @@ func kindWords(kind string) string {
 // uninstall and a reset delete it with the settings.
 func ServedFoldersPath() string { return filepath.Join(StateDir(), "served-folders.json") }
 
+// LoggedOutPath is the note of the logins that were ended before they expired.
+func LoggedOutPath() string { return filepath.Join(StateDir(), "logged-out.json") }
+
 // neverServed reports whether no server has run here, as far as is known.
 func neverServed() bool {
 	_, err := os.Lstat(ServedFoldersPath())
