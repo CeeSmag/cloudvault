@@ -414,6 +414,27 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 	}
 }
 
+// The share of the download ends with it: a row that stays at 100% while the cloud restarts looks stuck.
+func TestTheDownloadEndsWithItsStep(t *testing.T) {
+	updating(t)
+	var out logs.Output
+	prev, signal := TaskOutput, signalProcess
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return &out }
+	signalProcess = func(pid int, sig syscall.Signal) error {
+		if pct, known := out.Percent(); known {
+			t.Errorf("while the cloud restarts it is at %v%%", pct)
+		}
+		return signal(pid, sig)
+	}
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	if names, at := out.Steps(); len(names) != 4 || at != 3 {
+		t.Errorf("the steps are %q, and it ends at %d", names, at)
+	}
+}
+
 // A cloud that does not stop has not restarted, and nobody is told that it has.
 func TestAnUpdateOfACloudThatDoesNotStop(t *testing.T) {
 	m, out := updating(t), follow(t)

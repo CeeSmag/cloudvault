@@ -152,7 +152,7 @@ func TestAnUpdateThatWentBack(t *testing.T) {
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter", "enter")
-	d.RequireContains("It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Health and Logs says why")
+	requireSaid(t, d, "It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Health and Logs says why")
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Update.New = "2027.1.6.1" })
 	d.Tick()
 	d.Press("r")
