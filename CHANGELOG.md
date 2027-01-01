@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Logged out stays logged out**: a login that you ended by logging out counted again after a restart or an update of CloudVault, until 7 days after it began. Your browser forgets it, so that mattered only if somebody had copied it. Logins that you ended before this update may still count until then; a new password ends them all.
 - **Changes that waited for a restart for ever**: with Files at Once on Automatic, My Cloud said "Changes wait for a restart" on many computers, and went on saying it after the restart. It was the number that CloudVault finds for this computer, which nobody had changed. Files at Once (`[18]`) now shows that number, and it stays in use when another setting is changed with `cloudvault config set`. `cloudvault config set upload_workers 2` switches Automatic off, as choosing a number in the dashboard does.
+- **An update no longer looks stuck**: after the download New Version (`[27]`) went on saying 100% until your cloud had restarted with the new version. Now only the time runs on there, and Enter says what it is doing.
 
 ## [2027.1.1.6] - 2027-01-01
 

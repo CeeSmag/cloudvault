@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/CeeSmag/dashygotui/logs"
+
 	"cloudvault/internal/config"
 	"cloudvault/internal/fsatomic"
 	"cloudvault/internal/release"
@@ -181,17 +183,23 @@ func TestAnUpdate(t *testing.T) {
 	m := updating(t)
 	const script = "#!/bin/sh\nXDG_CONFIG_HOME=/srv/settings exec cloudvault\n"
 	writeExe(t, userCommandLink(), script, time.Now()) // the command is one of the user's own
-	var out strings.Builder
-	prev := TaskOutput
+	var out logs.Output
+	prev, signal := TaskOutput, signalProcess
 	t.Cleanup(func() { TaskOutput = prev })
 	TaskOutput = func(context.Context) io.Writer { return &out }
+	signalProcess = func(pid int, sig syscall.Signal) error {
+		if pct, known := out.Percent(); known {
+			t.Errorf("while the cloud restarts the row stays at %v%%", pct)
+		}
+		return signal(pid, sig)
+	}
 	msg, err := (Service{}).InstallUpdate(t.Context(), after)
 	if err != nil || msg != "CloudVault "+after+" is installed. Your cloud has restarted and uses it." || fmt.Sprint(m.signals) != "[user defined signal 1]" {
 		t.Errorf("%q, %v, signals %v", msg, err, m.signals)
 	}
 	m.is(after)
-	if out.String() != "Downloading from github.com (0.0 MB)\nready\nRestarting your cloud, which takes up to a minute...\n" {
-		t.Errorf("meanwhile it says %q", out.String())
+	if got := strings.Join(out.Lines(), "\n"); got != "Downloading from github.com (0.0 MB)\nready\nRestarting your cloud, which takes up to a minute..." {
+		t.Errorf("meanwhile it says %q", got)
 	}
 	if got, err := os.ReadFile(userCommandLink()); string(got) != script {
 		t.Errorf("the command of the user is %q, %v", got, err)

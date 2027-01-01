@@ -46,7 +46,8 @@ Never send a key to anybody, by mail or in a chat, and paste it nowhere else. No
 
 1. Everything that is to go in is on `main` on GitHub, and its checks are green (**Actions**, **CI**).
 2. **Actions**, **Release**, **Run workflow**. Write what is new, in words that everybody understands, and put a `;`
-   between two points. People read this before they update. Press **Run workflow**.
+   between two points. People read this before they update, on the page of the release and in the question that the
+   dashboard asks, so it has to fit in both places (not "this page"). Press **Run workflow**.
 3. GitHub builds both programs and tries them out. Then it waits, and the page says **Review deployments**. Before you
    press it, look at the list on the same page: is it the version you want, and what is new in it? Look also at what was
    changed since the last release (**Code**, **Commits**), and whether all of it is yours.

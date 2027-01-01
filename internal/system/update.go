@@ -189,6 +189,9 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 	case err != nil:
 		return "", err
 	}
+	if out, ok := TaskOutput(ctx).(interface{ Progress(done, total int64) }); ok {
+		out.Progress(0, 0) // nobody knows how long the rest takes, and at 100% it looks stuck
+	}
 	if err := tryOut(ctx, program, version); err != nil {
 		return "", err
 	}
