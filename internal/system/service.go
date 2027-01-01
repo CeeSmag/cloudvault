@@ -155,6 +155,7 @@ type ServiceUnitParams struct {
 	WorkDir       string
 	Home          string
 	XDGConfigHome string // optional absolute XDG_CONFIG_HOME
+	XDGDataHome   string // optional absolute XDG_DATA_HOME, where the web app is
 	XDGStateHome  string // optional absolute XDG_STATE_HOME
 	XDGRuntimeDir string // optional absolute XDG_RUNTIME_DIR
 	Executable    string
@@ -186,6 +187,9 @@ func formatOptionalEnvLines(p ServiceUnitParams) string {
 	var b strings.Builder
 	if xdg := escapeUnitSpecifiers(p.XDGConfigHome); xdg != "" {
 		fmt.Fprintf(&b, "Environment=XDG_CONFIG_HOME=%s\n", xdg)
+	}
+	if xdg := escapeUnitSpecifiers(p.XDGDataHome); xdg != "" {
+		fmt.Fprintf(&b, "Environment=XDG_DATA_HOME=%s\n", xdg)
 	}
 	if xdg := escapeUnitSpecifiers(p.XDGStateHome); xdg != "" {
 		fmt.Fprintf(&b, "Environment=XDG_STATE_HOME=%s\n", xdg)

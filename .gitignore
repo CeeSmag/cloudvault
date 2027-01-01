@@ -1,7 +1,5 @@
 # Binaries and build artifacts
 /cloudvault
-cmd/cloudvault/ui/dist/
-web/dist/
 coverage/
 *.test
 *.out
@@ -40,22 +38,11 @@ cloudvault-config.json
 .env.*
 !.env.example
 
-# Web frontend dependencies and references
-node_modules/
-web/node_modules/
+# References
 filebrowser-*/
 btop-*/
 *.zip
 
-# Playwright browser tests
-web/test-results/
-web/playwright-report/
-web/blob-report/
-web/.playwright/
-web/.features-gen/
-
-# QA, coverage and mutation reports
-web/reports/
-web/.stryker-tmp/
+# QA reports
 qa-reports/
 

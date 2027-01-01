@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"cloudvault/internal/api"
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
+	"cloudvault/internal/release/fakegithub"
 	"cloudvault/internal/storage"
 )
 
@@ -80,17 +83,16 @@ func TestSPAHandlerEnabledAndDisabled(t *testing.T) {
 }
 
 func TestWebappDisableAndHotReloadWithClientCompatibility(t *testing.T) {
-	testUI := fstest.MapFS{
-		"ui/dist/index.html":     {Data: []byte("<html><body>CloudVault SPA</body></html>")},
-		"ui/dist/assets/app.js":  {Data: []byte("console.log('spa')")},
-		"ui/fallback/index.html": {Data: []byte("<html><body>Fallback</body></html>")},
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	fakegithub.New(t).OfferWeb(t, "1.0.0", map[string]string{"index.html": "<html>CloudVault SPA</html>", "assets/app.js": "console.log('spa')"})
+	if err := release.InstallWeb(t.Context(), io.Discard); err != nil {
+		t.Fatal(err)
 	}
 
 	var cfg *config.Config
 	_, _, handler, pass, _ := setupTestServerWith(t, storage.Options{}, func(o *api.ServerOptions) {
 		cfg = o.Config
 		cfg.WebappEnabled = true
-		o.UIFS = testUI
 		o.OnUpdateConfig = func(mut func(*config.Config)) error {
 			mut(cfg)
 			return nil

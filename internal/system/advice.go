@@ -54,6 +54,10 @@ func ReadAdvice(svc ServiceState, set SettingsState, setup Setup) []Advice {
 			"Away from home nobody reaches your cloud until you log in and approve this server. Tailscale also asks for a new login every few months. At home it works as before."}},
 		{running(now.noAddress), Advice{false, "No address from outside", "See Away From Home", "tailscale",
 			"Your Tailscale account gives out no certificate, so nobody gets in from outside. Switch on HTTPS in the account (login.tailscale.com, page DNS), or switch Safe Address off here. At home it works as before."}},
+		{running(setup.Web.IsTodo()), Advice{false, "Web app not installed", "Install it", "webapp",
+			"Browsers find only a page that says so. VaultDrive works. If nobody needs a browser, choose Off there."}},
+		{running(setup.Web.IsWrong()), Advice{false, "Web app of another version", "Get the new one", "webapp",
+			"It was made for another CloudVault than this one, and goes on until the new one is there."}},
 		{running(svc.Unit.Active && setup.Boot.IsTodo()), Advice{false, "Stays off after a power cut", "Start it with the PC", "boot",
 			"Your cloud runs now, but nothing starts it again when this computer has been off."}},
 	} {

@@ -29,6 +29,7 @@ import (
 	"github.com/CeeSmag/dashygotui/text"
 
 	"cloudvault/internal/diag"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
@@ -135,6 +136,8 @@ type Settings interface {
 	SetTranscode(context.Context, string) (string, error)
 	SetJunk(context.Context, string) (string, error)
 	SetWebapp(context.Context, string) (string, error)
+	InstallWebapp(context.Context) (string, error)
+	RemoveWebapp(context.Context) (string, error)
 	SetWorkers(context.Context, string) (string, error)
 	SetTrashDays(context.Context, string) (string, error)
 	EmptyTrash(context.Context) (string, error)
@@ -334,6 +337,9 @@ func (s State) OnOff(on, waits bool) dashygotui.Status {
 	}
 	return s.Applied(map[bool]string{true: "On", false: "Off"}[on], waits)
 }
+
+// WebSource says where the web app comes from, and how large it is.
+func (State) WebSource() string { return release.WebSource() }
 
 // Word is "on" or "off", which is how a switch is saved.
 func (State) Word(on bool) string { return map[bool]string{true: "on", false: "off"}[on] }

@@ -18,6 +18,8 @@ var openwebOpt = dashboard.Option{
 			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Browsers are off"}
 		case !s.Snap.Service.Online:
 			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Stopped"}
+		case s.Snap.Service.Web == "":
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Web app not installed"}
 		}
 		return dashygotui.Status{}
 	},

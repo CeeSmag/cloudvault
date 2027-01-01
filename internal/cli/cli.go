@@ -65,6 +65,8 @@ type Deps struct {
 	RunDoctorOffline func(cfg *config.Config) diag.DoctorReport
 	RunJournalctl    func(ctx context.Context, scope system.ServiceScope, limit int, follow bool, out, errOut io.Writer) error
 	InstallBinary    func(scope system.ServiceScope, out io.Writer) error
+	InstallWebapp    func(ctx context.Context) (string, error)
+	RemoveWebapp     func(ctx context.Context) (string, error)
 }
 
 // DefaultDeps returns production CLI dependencies wired to the local machine.
@@ -95,6 +97,8 @@ func DefaultDeps() Deps {
 		RunDoctorOffline: func(cfg *config.Config) diag.DoctorReport { return diag.RunCloudVaultDoctor(cfg, storageFolder{cfg}) },
 		RunJournalctl:    defaultRunJournalctl,
 		InstallBinary:    system.InstallCommand,
+		InstallWebapp:    system.Settings{}.InstallWebapp,
+		RemoveWebapp:     system.Settings{}.RemoveWebapp,
 	}
 }
 
@@ -151,6 +155,7 @@ func commandSpecs() []commandSpec {
 		{name: "doctor", summary: "Run storage, FFmpeg, hardware, and runtime diagnostics", usage: "cloudvault doctor [--json]", run: cmdDoctor},
 		{name: "logs", summary: "Inspect recent server logs or follow journald", usage: "cloudvault logs [-n N] [--level LVL] [--category CAT] [-f] [--json]", run: cmdLogs},
 		{name: "tailscale", summary: "Inspect or control embedded Tailscale remote access", usage: "cloudvault tailscale <status|url|enable|disable|https>", run: cmdTailscale},
+		{name: "webapp", summary: "Install the web app, which lets browsers in, or remove it", usage: "cloudvault webapp <install|remove>", run: cmdWebapp},
 		{name: "config", summary: "Inspect or update saved CloudVault configuration", usage: "cloudvault config <path|show|get|set> [...]", run: cmdConfig},
 		{name: "completion", summary: "Print shell completion script (bash|zsh|fish)", usage: "cloudvault completion <bash|zsh|fish>", run: cmdCompletion},
 		{name: "install", summary: "Install binary, man page, icon, and shell completions", usage: "cloudvault install [--user|--system] [--no-prompt]", run: cmdInstall},

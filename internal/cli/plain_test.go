@@ -20,7 +20,7 @@ func TestMessagesNameNoRowsAtTheCommandLine(t *testing.T) {
 	said, failed := "Done. Now: "+rows.Start, errors.New("no luck; try "+rows.Start)
 	for _, command := range []string{
 		"start", "stop", "restart", "reload", "service boot on", "service install", "service uninstall", "status",
-		"tailscale status", "tailscale url", "tailscale enable", "tailscale https on", "config set tailscale_https true", "config set debug true", "config set listen_addr 127.0.0.1:9000", "doctor",
+		"tailscale status", "tailscale url", "tailscale enable", "tailscale https on", "config set tailscale_https true", "config set debug true", "config set listen_addr 127.0.0.1:9000", "doctor", "webapp install", "webapp remove",
 	} {
 		for _, err := range []error{nil, failed} {
 			t.Run(command, func(t *testing.T) {
@@ -33,6 +33,7 @@ func TestMessagesNameNoRowsAtTheCommandLine(t *testing.T) {
 				d.UninstallService = func(system.ServiceScope, io.Writer) error { return err }
 				d.CheckStorage = func(config.Config) error { return err }
 				d.CheckListen = func(string) error { return err }
+				d.InstallWebapp, d.RemoveWebapp = d.ReloadService, d.ReloadService
 				cli.Run(t.Context(), strings.Fields(command), d)
 				all := out.String() + errOut.String()
 				if strings.Contains(all, "{row:") {

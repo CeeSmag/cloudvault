@@ -8,6 +8,9 @@ Each release is signed with a key that only you have. CloudVault knows the publi
 version only when the signature is right. The other half, the private one, is what this page is about: whoever has it
 can sign in your name.
 
+You need `openssl` and `gh`, the program of GitHub for the terminal (`sudo pacman -S --needed openssl github-cli`, or
+`sudo apt install openssl gh`), and are logged in with `gh auth login`.
+
 ## Once: the keys
 
 You make two. One is for GitHub, the other is a spare that lies in a drawer. CloudVault knows both from the first
@@ -75,7 +78,14 @@ make a new release soon.
 3. Take the old key out of `internal/release/keys.pem`: it is the first of the three blocks there. Commit and push.
 4. Make a release. Whoever installs it no longer trusts the old key.
 
+A CloudVault that has missed two such changes, because nobody has updated it for long, knows neither of the two keys of
+now. It says that the new version cannot be trusted, and goes on working as it is. Its owner has to fetch CloudVault once
+by hand, as in the README. So change a key only when you have to.
+
 ## What the signature does not protect against
+
+It does not protect the very first download: whoever fetches CloudVault by hand has only the https of GitHub, and can
+compare the fingerprint as in the README. CloudVault checks the signature from the first update on.
 
 It says that GitHub built this program from `main` and that you clicked. It does not say that the program is good:
 whoever gets a change into `main`, or into one of the libraries that CloudVault is built with, has it in the next release

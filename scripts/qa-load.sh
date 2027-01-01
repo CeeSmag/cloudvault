@@ -35,7 +35,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-HOME="$TMP_HOME" "$BIN" --no-install --password "$PASSWORD" --addr "127.0.0.1:$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB >/dev/null 2>&1 &
+# Nothing of a CloudVault that runs here may be reached: neither its settings nor its control socket.
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
+    HOME="$TMP_HOME" XDG_RUNTIME_DIR="$TMP_HOME" "$BIN" --no-install --password "$PASSWORD" --addr "127.0.0.1:$PORT" --dir "$TEST_DIR" --trash-dir "$TEST_DIR/.trash" --disk-reserve 500MB >/dev/null 2>&1 &
 SERVER_PID=$!
 
 BASE_URL="http://127.0.0.1:$PORT"

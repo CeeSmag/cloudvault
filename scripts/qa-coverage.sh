@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Run Go and/or Web test coverage with HTML reports and threshold gates.
-# Usage:
-#   scripts/qa-coverage.sh          # Go coverage + thresholds
-#   scripts/qa-coverage.sh --web    # Web Vitest coverage + thresholds
-#   scripts/qa-coverage.sh --all    # Both Go and Web
+# Run the Go tests with coverage, an HTML report and threshold gates.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -60,25 +56,4 @@ run_go() {
     return "$fail"
 }
 
-run_web() {
-    echo "==> Running Web Vitest coverage with threshold gates"
-    (cd "$ROOT/web" && npm run test:coverage)
-    echo "Report written to: $COV_DIR/web/index.html"
-}
-
-case "${1:---go}" in
---go)
-    run_go
-    ;;
---web)
-    run_web
-    ;;
---all)
-    run_go
-    run_web
-    ;;
-*)
-    echo "Usage: $0 [--go|--web|--all]" >&2
-    exit 2
-    ;;
-esac
+run_go

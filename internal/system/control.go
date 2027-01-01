@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
 )
 
@@ -171,6 +172,9 @@ func (Service) OpenWeb(context.Context) (string, error) {
 	}
 	if !serviceOnline(cfg.ListenAddr) {
 		return "", errors.New("your cloud is off. Start it first: " + rows.Start)
+	}
+	if release.InstalledWeb() == "" {
+		return "", errors.New("the web app is not installed. Install it first: " + rows.Webapp)
 	}
 	u := config.LocalWebURL(cfg.ListenAddr)
 	if err := openURL(u); err != nil {

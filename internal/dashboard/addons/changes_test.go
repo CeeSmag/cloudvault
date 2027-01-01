@@ -3,7 +3,9 @@ package addons
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,8 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
+	"cloudvault/internal/release"
+	"cloudvault/internal/release/fakegithub"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
 )
@@ -40,12 +44,16 @@ func (savedService) SetListen(ctx context.Context, address string) (string, erro
 func savedDashboard(t *testing.T, change func(*config.Config)) (*dashtest.Driver, *fakebackend.Backend) {
 	t.Helper()
 	home := t.TempDir()
-	for k, dir := range map[string]string{"HOME": "", "PATH": "", "XDG_RUNTIME_DIR": "", "XDG_CONFIG_HOME": ".config", "XDG_STATE_HOME": ".local/state"} {
+	for k, dir := range map[string]string{"HOME": "", "PATH": "", "XDG_RUNTIME_DIR": "", "XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"} {
 		t.Setenv(k, filepath.Join(home, dir))
 	}
 	b, places := fakebackend.New(), []system.Place{}
 	for _, disk := range []string{"one", "two", "three"} {
 		places = append(places, system.Place{Name: "Disk " + disk, Path: filepath.Join(home, disk, "CloudVault"), AsksRoot: disk == "three"})
+	}
+	fakegithub.New(t).OfferWeb(t, "1.0.0", map[string]string{"index.html": "x"})
+	if err := release.InstallWeb(t.Context(), io.Discard); err != nil {
+		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
 	cfg.MasterPassword, cfg.ListenAddr, cfg.StorageDir, cfg.TrashDir = "test-password", "0.0.0.0:1", places[0].Path, filepath.Join(places[0].Path, ".trash")
@@ -69,7 +77,7 @@ func savedDashboard(t *testing.T, change func(*config.Config)) (*dashtest.Driver
 			return snap, err
 		}
 		snap.Settings, snap.Tailscale = system.Settings{}.ReadSettings(*now), tailscale.Read(ctx, *now)
-		snap.Service.Listen, snap.Service.OnNetwork, snap.Service.StorageDir = now.ListenAddr, system.ListensOnNetwork(now.ListenAddr), now.StorageDir
+		snap.Service.Listen, snap.Service.OnNetwork, snap.Service.StorageDir, snap.Service.Web = now.ListenAddr, system.ListensOnNetwork(now.ListenAddr), now.StorageDir, release.InstalledWeb()
 		snap.Setup = system.ReadSetup(*now, snap.Service, system.RemoteStatus{Connected: true, ServeActive: true}, false)
 		return snap, nil
 	}
@@ -114,6 +122,8 @@ func TestEveryChangeShowsInItsRow(t *testing.T) {
 		"SetTranscode":        {page: settings, row: 13, keys: "1 3 enter end enter"},
 		"SetJunk":             {page: settings, row: 14, keys: "1 4 enter 2 enter"},
 		"SetWebapp":           {page: settings, row: 15, keys: "1 5 enter 2 enter"},
+		"InstallWebapp":       {page: settings, row: 15, keys: "1 5 enter enter", before: func(*config.Config) { _ = os.RemoveAll(release.WebDir("")) }},
+		"RemoveWebapp":        {page: settings, row: 15, keys: "1 5 enter 3 enter"},
 		"SetWorkers":          {page: settings, row: 18, keys: "1 8 enter 2 enter"},
 		"InstallTools":        {page: settings, row: 25, keys: "2 5 enter enter", does: func(s *dashboard.Snapshot) { s.Service.Tools.Missing = nil }},
 		"KeepAwake":           {page: settings, row: 26, keys: "2 6 enter enter", does: func(s *dashboard.Snapshot) { s.Service.Awake = true }},

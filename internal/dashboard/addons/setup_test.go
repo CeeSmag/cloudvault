@@ -11,6 +11,7 @@ import (
 
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
+	"cloudvault/internal/release"
 	"cloudvault/internal/system"
 )
 
@@ -29,6 +30,7 @@ func newComputer() *fakebackend.Backend {
 		s.Service.Tools = system.Tools{Missing: []string{"ffmpeg", "ffprobe", "pdftoppm"}, Packages: []string{"ffmpeg", "poppler-utils"}, Manager: "apt-get"}
 		s.Setup.Password, s.Setup.Storage, s.Setup.Server = todo("Not set"), todo("Not chosen"), todo("Not installed")
 		s.Setup.Boot, s.Setup.Network, s.Setup.Tools = todo("Off"), todo("Not opened yet"), todo("Missing")
+		s.Service.Web, s.Setup.Web = "", todo("Not installed")
 	})
 	b.During = func(call string) {
 		b.Update(func(s *dashboard.Snapshot) {
@@ -43,6 +45,8 @@ func newComputer() *fakebackend.Backend {
 				s.Service.Unit.Enabled, s.Setup.Boot = true, done("On")
 			case "allow_port":
 				s.Setup.Network = done("Open")
+			case "install_webapp":
+				s.Service.Web, s.Setup.Web = release.Web.Version, done("Installed")
 			case "install_tools":
 				s.Service.Tools, s.Setup.Tools = system.Tools{Manager: "apt-get"}, done("Installed")
 			case "keep_awake":
@@ -111,11 +115,11 @@ func TestANewComputerIsSetUp(t *testing.T) {
 	for range 12 {
 		d.Tick()
 	}
-	requireCalls(t, b, "set_password three blue boats", "set_storage_folder /mnt/photos/CloudVault", "start", "boot_on", "allow_port", "install_tools ffmpeg poppler-utils")
+	requireCalls(t, b, "set_password three blue boats", "set_storage_folder /mnt/photos/CloudVault", "start", "boot_on", "allow_port", "install_webapp", "install_tools ffmpeg poppler-utils")
 	if got := d.Execs(); len(got) != 0 {
 		t.Fatalf("the password of the computer was asked for again: %q", got)
 	}
-	d.RequireContains("6/6 ready", "What Is Next", "With a phone in your WiFi, open http://192.0.2.10:8080", "\u2588")
+	d.RequireContains("7/7 ready", "What Is Next", "With a phone in your WiFi, open http://192.0.2.10:8080", "\u2588")
 }
 
 // A firewall that CloudVault cannot change is left out, and not ticked as if it were open.
@@ -155,7 +159,7 @@ func TestARunningServerIsRestartedForTheAnswers(t *testing.T) {
 	b.SudoOK = true
 	b.Update(func(s *dashboard.Snapshot) {
 		s.Service.Online, s.Service.Installed, s.Service.Unit = true, true, system.ServiceStatus{Active: true, Enabled: true, PID: 7}
-		s.Setup.Server, s.Setup.Boot, s.Setup.Tools, s.Setup.Network = done("On"), done("On"), done("Installed"), done("Open")
+		s.Setup.Server, s.Setup.Boot, s.Setup.Tools, s.Setup.Network, s.Setup.Web = done("On"), done("On"), done("Installed"), done("Open"), done("Installed")
 	})
 	after := b.During
 	b.During = func(call string) {
@@ -289,6 +293,10 @@ func TestWhatIsNext(t *testing.T) {
 		"rented, with Tailscale": {func(s *dashboard.Snapshot) {
 			s.Service.LAN, s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = nil, true, "https://cloudvault.example.ts.net"
 		}, []string{"open https://cloudvault.example.ts.net", "Who Can Connect"}, []string{"include Away From Home"}},
+		"without the web app": {func(s *dashboard.Snapshot) {
+			s.Service.Web, s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = "", true, "https://cloudvault.example.ts.net"
+		}, []string{"for VaultDrive only", "Browser Access"}, []string{"http", "WiFi"}},
+		"browsers are off": {func(s *dashboard.Snapshot) { s.Settings.Webapp = false }, []string{"for VaultDrive only", "Browser Access"}, []string{"http"}},
 		"with Tailscale": {func(s *dashboard.Snapshot) {
 			s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = true, "https://cloudvault.example.ts.net"
 		}, []string{"in your WiFi", "Away from home, with Tailscale on, open https://cloudvault.example.ts.net"}, nil},

@@ -17,7 +17,7 @@ jobs:
           # gitleaks-action scans the full commit range of a multi-commit push.
           fetch-depth: 0
       - name: Lint shell scripts (shellcheck)
-        run: shellcheck scripts/*.sh web/e2e/serve.sh
+        run: shellcheck scripts/*.sh
       - name: Check workflow syntax (actionlint)
         uses: raven-actions/actionlint@v2
       - name: Secret & privacy scan (gitleaks)
@@ -26,84 +26,48 @@ jobs:
           GITLEAKS_CONFIG: .gitleaks.toml
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run type-check
-      - run: npm run test:coverage
-      - run: npm run build
-      - run: npm run check:bundle
-      - run: npm audit --omit=dev --audit-level=high
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ui-dist
-          path: cmd/cloudvault/ui/dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web-coverage
-          path: coverage/web
-
-  # Browser tests: E2E, Gherkin BDD, and WCAG 2.1 AA accessibility checks
-  # driven against the real ./cloudvault binary.
+  # The browser tests of cloudvault-web, with the web app that internal/release/web.go names: this
+  # CloudVault fetches it as everybody's does, so each push also tries the download.
   webapp-e2e:
     runs-on: ubuntu-latest
-    needs: web
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - run: npm ci
-        working-directory: web
-      - uses: actions/download-artifact@v4
-        with:
-          name: ui-dist
-          path: cmd/cloudvault/ui/dist
       - run: go build -o cloudvault ./cmd/cloudvault
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - run: npm run test:e2e
-        working-directory: web
-      - run: npm run test:bdd
-        working-directory: web
-      - run: npm run test:a11y
-        working-directory: web
+      - name: Install the web app, and get its tests
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/data"
+          ./cloudvault webapp install
+          version="$(ls "$XDG_DATA_HOME/cloudvault/web")"
+          git clone --depth 1 --branch "v$version" https://github.com/CeeSmag/cloudvault-web
+          mv "$XDG_DATA_HOME/cloudvault/web/$version" cloudvault-web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudvault-web/package-lock.json
+      - name: Browser tests
+        run: npm ci && npx playwright install --with-deps chromium && npm run test:e2e && npm run test:bdd
+        working-directory: cloudvault-web
+        env:
+          CLOUDVAULT_BIN: ${{ github.workspace }}/cloudvault
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
-          path: web/playwright-report
+          name: webapp-e2e
+          path: cloudvault-web/test-results
 
   backend:
     runs-on: ubuntu-latest
-    needs: web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/download-artifact@v4
-        with:
-          name: ui-dist
-          path: cmd/cloudvault/ui/dist
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./cmd/... ./internal/...
       - run: go run honnef.co/go/tools/cmd/staticcheck@latest ./cmd/... ./internal/...
@@ -113,7 +77,7 @@ jobs:
           version: latest
       - run: go tool dashygotui check internal/dashboard
       - name: Go tests, Gherkin BDD & coverage gates
-        run: scripts/qa-coverage.sh --go
+        run: scripts/qa-coverage.sh
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
       - run: go build -trimpath -o cloudvault ./cmd/cloudvault
       - uses: actions/upload-artifact@v4
@@ -125,7 +89,7 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
-    needs: [web, backend]
+    needs: backend
     steps:
       - uses: actions/checkout@v4
         with:
@@ -135,9 +99,5 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/download-artifact@v4
-        with:
-          name: ui-dist
-          path: cmd/cloudvault/ui/dist
-      - run: scripts/build.sh --backend
+      - run: scripts/build.sh
       - run: HOME="$(mktemp -d)" scripts/smoke-test.sh

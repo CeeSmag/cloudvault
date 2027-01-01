@@ -196,7 +196,6 @@ func buildServerRuntime(cfg *config.Config, store *storage.Storage) (*api.Server
 		HLS:         hlsMgr,
 		Thumbs:      media.NewThumbnailer(0),
 		Config:      cfg,
-		UIFS:        uiFS,
 		OnReset: func() error {
 			return system.RemoveSettingsFiles(auth.SessionKeyPath(), tailscale.DefaultStateDir())
 		},

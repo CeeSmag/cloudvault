@@ -5,14 +5,17 @@ package system
 // "uninstall", then chose to keep or delete the stored files).
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 	"cloudvault/internal/termstyle"
 )
 
@@ -83,6 +86,8 @@ func uninstall(cfg config.Config, deleteStorage bool, extraPaths []string, run f
 		_ = os.Remove(openedPath())
 	}
 	RemoveUserAssets()
+	_ = release.RemoveWeb(context.Background())
+	_, _ = syscall.Rmdir(release.WebDir("")), syscall.Rmdir(config.DataDir()) // unless something of the user is in them
 	if home != "" {
 		// Already gone is fine; anything else is reported by the next launch.
 		_ = os.Remove(filepath.Join(home, ".local", "bin", "cloudvault"))
@@ -217,6 +222,9 @@ func resolveCanonicalPath(p string) string {
 	clean := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		return filepath.Clean(resolved)
+	}
+	if parent := filepath.Dir(clean); parent != clean { // it is not there yet
+		return filepath.Join(resolveCanonicalPath(parent), filepath.Base(clean))
 	}
 	return clean
 }

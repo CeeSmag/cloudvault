@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -102,7 +103,8 @@ func TestASignedListHasToBeComplete(t *testing.T) {
 		"no files":                     func(l *List) { l.Files = nil },
 		"none for this computer":       func(l *List) { delete(l.Files, Computer) },
 		"a file of another computer":   func(l *List) { l.Files[Computer] = l.Files[other] },
-		"a file without a size":        func(l *List) { l.Files[other] = File{"cloudvault-" + other, 0, strings.Repeat("ab", 32)} },
+		"a file without a size":        func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 0, strings.Repeat("ab", 32)} },
+		"a file that nobody can hold":  func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 1 << 62, strings.Repeat("ab", 32)} },
 		"a file without a fingerprint": func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, ""} },
 		"half a fingerprint":           func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("ab", 16)} },
 		"a fingerprint that is none":   func(l *List) { l.Files[Computer] = File{"cloudvault-" + Computer, 47, strings.Repeat("zz", 32)} },
@@ -117,11 +119,18 @@ func TestASignedListHasToBeComplete(t *testing.T) {
 	if _, err := open(public, []byte("{"), ed25519.Sign(private, []byte("{"))); err == nil {
 		t.Error("what is no list is opened")
 	}
-	l := goodList() // one day there may be one kind of computer less
-	delete(l.Files, other)
-	list := marshal(t, l)
-	if _, err := open(public, list, ed25519.Sign(private, list)); err != nil {
-		t.Errorf("everything for this computer is there: %v", err)
+}
+
+// This CloudVault opens the lists of versions that nobody has thought of yet: what is there for
+// others is nothing to it, or it could never be updated.
+func TestAListOfALaterVersionIsOpened(t *testing.T) {
+	private, public := throwAwayKey(t)
+	l := goodList()
+	hash := strings.Repeat("ab", 32)
+	l.Files = map[string]File{Computer: l.Files[Computer], "web": {"cloudvault-web.zip", 3, hash}, "linux-riscv64": {"cloudvault-linux-riscv64", 0, "sha3-" + hash}}
+	list := bytes.Replace(marshal(t, l), []byte(`{"version"`), []byte(`{"since":"2027.1.1.1","version"`), 1)
+	if got, err := open(public, list, ed25519.Sign(private, list)); err != nil || got.Files[Computer] != l.Files[Computer] {
+		t.Errorf("everything for this computer is there: %+v, %v", got, err)
 	}
 }
 
@@ -219,11 +228,17 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 	must("", "git", "init", "-q", "-b", "main")
 	commit()
 
+	webFile := filepath.Join(repo, "internal/release/web.go")
+	write(webFile, `SHA256: "`+strings.Repeat("0", 64)+`"`)
 	news := ` Says "hello" & $HOME; ;Knows ümlauts `
-	if said, err := run("", "bash", "scripts/release.sh", "list", out, news); err == nil {
+	if said, err := run("", "bash", "scripts/release.sh", "list", out, news); err == nil || !strings.Contains(said, "no key") {
 		t.Errorf("a list without a key that could sign it: %s", said)
 	}
 	said := must("", "bash", "scripts/release.sh", "key", keyFile)
+	if said, err := run("", "bash", "scripts/release.sh", "list", out, news); err == nil || !strings.Contains(said, "web app") {
+		t.Errorf("a list, and the web app is still the stand-in: %s", said)
+	}
+	write(webFile, `SHA256: "`+strings.Repeat("ab", 32)+`"`)
 	commit()
 	private := string(read(keyFile))
 	if fi, err := os.Stat(keyFile); err != nil || fi.Mode().Perm() != 0o600 || !strings.Contains(private, "PRIVATE KEY") {
@@ -255,6 +270,28 @@ func TestTheScriptMakesASignedList(t *testing.T) {
 		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "---") && strings.Contains(said+string(list)+string(read(keysFile)), line) {
 			t.Error("the private half of the key was told")
 		}
+	}
+
+	// What may be published is what the signed list names, and nothing that lies beside it.
+	publish := func() (string, error) { return run("", "bash", "scripts/release.sh", "check", out) }
+	write(filepath.Join(out, "something-else"), "x")
+	const names = "cloudvault-linux-amd64\ncloudvault-linux-arm64\nrelease.json\nrelease.json.sig\n"
+	if said, err := publish(); err != nil || said != names {
+		t.Errorf("to be published: %q, %v", said, err)
+	}
+	for _, name := range []string{"cloudvault-linux-arm64", "release.json", "release.json.sig"} {
+		right := string(read(filepath.Join(out, name)))
+		write(filepath.Join(out, name), right+" ")
+		if said, err := publish(); err == nil || strings.Contains(said, "amd64\n") {
+			t.Errorf("%s was changed, and is published: %s", name, said)
+		}
+		write(filepath.Join(out, name), right)
+	}
+	spare := filepath.Join(home, "spare.key")
+	must("", "bash", "scripts/release.sh", "key", spare)
+	must("RELEASE_KEY="+string(read(spare)), "bash", "scripts/release.sh", "sign", out)
+	if said, err := publish(); err != nil || said != names {
+		t.Errorf("signed with the spare: %q, %v", said, err)
 	}
 
 	// A key that no CloudVault knows signs nothing, and neither is a list made of what is not committed.
@@ -313,5 +350,27 @@ func TestTheReleaseThatIsBeingMade(t *testing.T) {
 		if hash := sha256.Sum256(data); err != nil || int64(len(data)) != f.Size || hex.EncodeToString(hash[:]) != f.SHA256 {
 			t.Errorf("%s is not the file in the list: %v", f.Name, err)
 		}
+	}
+}
+
+// In the workflow, who may write to the repository or sees the key runs no code of others: no
+// tests, whose libraries could change what is signed or published.
+func TestWhoMayPublishRunsNoCodeOfOthers(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := 0
+	for _, job := range regexp.MustCompile(`(?m)^  [a-z]+:$`).Split(string(data), -1) {
+		if !strings.Contains(job, ": write") && !strings.Contains(job, "secrets.") {
+			continue
+		}
+		trusted++
+		if m := regexp.MustCompile(`go test|setup-go|npm|build\.sh|go run`).FindString(job); m != "" {
+			t.Errorf("%s in\n%s", m, job)
+		}
+	}
+	if trusted != 2 {
+		t.Errorf("%d jobs may write or see the key, and those that sign and publish are two", trusted)
 	}
 }

@@ -1,11 +1,37 @@
 package api
 
 import (
+	"embed"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+
+	"cloudvault/internal/release"
 )
+
+// noWebApp is one page, which says that no web app is installed.
+//
+//go:embed index.html
+var noWebApp embed.FS
+
+// webFiles is the web app as it is at the moment: the installed one, or noWebApp. It looks
+// each time, so that a server notices a change without a restart.
+type webFiles struct{}
+
+// Open implements fs.FS.
+func (webFiles) Open(name string) (fs.File, error) {
+	for range 2 { // the web app of a moment ago may have gone since, for a new one
+		version := release.InstalledWeb()
+		if version == "" {
+			return noWebApp.Open(name)
+		}
+		if f, err := release.OpenWeb(version, name); err == nil {
+			return f, nil
+		}
+	}
+	return nil, fs.ErrNotExist
+}
 
 const notFoundHTML = `<!DOCTYPE html>
 <html>
@@ -19,7 +45,7 @@ const notFoundHTML = `<!DOCTYPE html>
 </html>
 `
 
-// SPAHandler serves the embedded single-page app: real files are served as is,
+// SPAHandler serves the web app: real files are served as is,
 // everything else (including subdirectories) receives index.html.
 // An optional enabled predicate allows dynamically enabling/disabling the web app.
 // When disabled, browser requests return a standard 404 Not Found HTML page.

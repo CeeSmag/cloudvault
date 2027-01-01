@@ -12,6 +12,7 @@ import (
 
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 )
 
 // Action names, used to ask NeedsSudo and to tag the dashboard's tasks.
@@ -57,7 +58,8 @@ type ServiceState struct {
 	Installed bool // there is a service that runs CloudVault
 	AsRoot    bool // the server runs as root, or will: it is that of who installs it
 	Tools     Tools
-	Awake     bool // CloudVault keeps this computer from going to sleep
+	Web       string // the version of the web app that is there, "" for none
+	Awake     bool   // CloudVault keeps this computer from going to sleep
 }
 
 // Pending marks the restart-applied settings whose saved value differs from
@@ -111,6 +113,7 @@ func ReadServiceStateWith(ctx context.Context, cfg config.Config, client *locala
 		Installed:      systemService() || !sudo,
 		AsRoot:         geteuid() == 0 && os.Getenv("SUDO_USER") == "",
 		Tools:          readTools(),
+		Web:            release.InstalledWeb(),
 		Awake:          fileExists(awakePath),
 		NeedsSudo: map[string]bool{
 			ActStart: sudo, ActStop: sudo, ActBoot: sudo, ActFirewall: true, ActStopForExit: sudo,

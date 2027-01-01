@@ -19,6 +19,7 @@ import (
 	"cloudvault/internal/config"
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/addons"
+	"cloudvault/internal/release/fakegithub"
 	"cloudvault/internal/system"
 )
 
@@ -128,6 +129,7 @@ func (homeOnly) StoragePlaces() []system.Place {
 // The whole way of a newcomer, over the real look at the computer and the real services.
 func TestTheWholeWayOfANewcomer(t *testing.T) {
 	home, work := newcomer(t)
+	fakegithub.New(t).OfferWeb(t, "1.0.0", map[string]string{"index.html": "x"})
 	cfg, err := config.Load()
 	if err != nil || !system.NotSetUp(*cfg) {
 		t.Fatalf("it is a new computer: %v", err)
@@ -140,7 +142,7 @@ func TestTheWholeWayOfANewcomer(t *testing.T) {
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
 		d.Tick()
 	}
-	d.RequireContains("Before You Start", "1. Master Password", "2. Files Folder", "adds the", "manual", "service that runs", "It uses port", "ffmpeg and poppler-utils with apt-get")
+	d.RequireContains("Before You Start", "1. Master Password", "2. Files Folder", "adds the", "manual", "service that runs", "It uses port", "5. Web App", "Downloads it from github.com", "ffmpeg and poppler-utils with apt-get")
 	if files := made(t, home); len(files) > 0 {
 		t.Fatalf("nobody has pressed Enter, and there is %q", files)
 	}
@@ -172,7 +174,7 @@ func TestTheWholeWayOfANewcomer(t *testing.T) {
 	if cfg = config.LoadConfig(); !config.VerifyPassword("three blue boats", cfg.MasterPassword) || cfg.StorageDir != filepath.Join(home, "VaultStorage") {
 		t.Errorf("saved: %q, password %v", cfg.StorageDir, cfg.MasterPassword != "")
 	}
-	for _, path := range []string{"VaultStorage/.trash", ".local/bin/cloudvault", ".local/lib/cloudvault/cloudvault", ".local/share/applications/cloudvault.desktop", ".local/share/man/man1/cloudvault.1"} {
+	for _, path := range []string{"VaultStorage/.trash", ".local/bin/cloudvault", ".local/lib/cloudvault/cloudvault", ".local/share/applications/cloudvault.desktop", ".local/share/man/man1/cloudvault.1", ".local/share/cloudvault/web/1.0.0/index.html"} {
 		if _, err := os.Stat(filepath.Join(home, path)); err != nil {
 			t.Errorf("missing: %v", err)
 		}

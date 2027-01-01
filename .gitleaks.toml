@@ -35,14 +35,10 @@ path = '''(?i)(^|/)couldvault-config\.json$'''
 tags = ["secret", "config"]
 
 [[allowlists]]
-description = "Allow documentation examples, test fixtures, build outputs, and lockfiles"
+description = "Allow documentation examples, test fixtures, reports, and lockfiles"
 paths = [
-  '''web/package-lock\.json''',
-  '''web/node_modules/''',
-  '''cmd/cloudvault/ui/dist/''',
   '''go\.sum''',
   '''coverage/''',
-  '''web/reports/''',
 ]
 regexes = [
   '''192\.0\.2\.\d{1,3}''',

@@ -35,7 +35,7 @@ var plain = map[string]string{
 	"network.firewall": "At Home in the dashboard",
 	"tailscale.login":  "Away From Home in the dashboard",
 	"restart":          "cloudvault restart",
-	"webapp":           "cloudvault config set webapp_enabled true",
+	"webapp":           "cloudvault webapp install",
 	"diagnostics":      "cloudvault logs",
 }
 

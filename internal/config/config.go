@@ -140,7 +140,7 @@ type Config struct {
 	// (QR code or web link) or "web_link" (link opened from the dashboard).
 	TailscaleLoginMethod string `json:"tailscale_login_method,omitempty"`
 	IgnoreOSJunk         bool   `json:"ignore_os_junk"`
-	// WebappEnabled controls whether the web UI (single page app) is served.
+	// WebappEnabled controls whether the web app is served.
 	// When false, web requests return 404 while API and sync clients (VaultDrive) work normally.
 	WebappEnabled bool `json:"webapp_enabled"`
 	// Hardware acceleration mode for video transcoding: "auto" (default),

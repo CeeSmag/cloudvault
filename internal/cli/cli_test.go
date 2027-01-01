@@ -64,6 +64,7 @@ func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, 
 	t.Helper()
 	t.Setenv("NO_COLOR", "1")
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // the note of the chosen folders
+	t.Setenv("XDG_DATA_HOME", t.TempDir())  // the web app
 	var out, errOut bytes.Buffer
 	d := cli.Deps{
 		Stdin:  strings.NewReader(""),
@@ -136,7 +137,7 @@ func testDeps(t *testing.T, cfg *config.Config, fc *fakeLocalClient) (cli.Deps, 
 }
 
 func TestIsSubcommandAndHelp(t *testing.T) {
-	for _, cmd := range []string{"status", "start", "stop", "restart", "reload", "service", "doctor", "logs", "tailscale", "config", "completion", "install", "version", "help"} {
+	for _, cmd := range []string{"status", "start", "stop", "restart", "reload", "service", "doctor", "logs", "tailscale", "webapp", "config", "completion", "install", "version", "help"} {
 		if !cli.IsSubcommand(cmd) {
 			t.Errorf("IsSubcommand(%q) = false, want true", cmd)
 		}
@@ -240,6 +241,7 @@ func TestServiceLifecycleCommands(t *testing.T) {
 
 func TestDoctorCommandLiveAndOffline(t *testing.T) {
 	cfg := config.DefaultConfig()
+	cfg.WebappEnabled = false // there is no web app, and nobody misses it
 	fc := &fakeLocalClient{
 		doctor: diag.DoctorReport{
 			OverallStatus: "HEALTHY",

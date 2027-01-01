@@ -1,8 +1,9 @@
 # CloudVault
 
-A self-hosted personal cloud and web file manager for Linux, in one Go binary: the web app, the
-server, a terminal dashboard, an embedded Tailscale node for remote access, a tray icon and a
-self-installer. VaultDrive is its desktop client.
+A self-hosted personal cloud for Linux, in one Go binary: the server, a terminal dashboard, an embedded
+Tailscale node for remote access, a tray icon and a self-installer. The web app for browsers is installed
+from the dashboard and has a repository of its own, [cloudvault-web](https://github.com/CeeSmag/cloudvault-web).
+VaultDrive is its desktop client.
 
 ## Install and first run
 
@@ -15,6 +16,11 @@ chmod +x cloudvault
 ./cloudvault
 ```
 
+This very first download is protected by the https of GitHub alone, and not by our signature: that one
+CloudVault itself checks, from the first update on. To compare the fingerprint, `sha256sum cloudvault`
+has to show the `sha256` that [release.json](https://github.com/CeeSmag/cloudvault/releases/latest/download/release.json)
+names for your kind of computer.
+
 Afterwards the command is:
 FIRST RELEASE: end -->
 
@@ -24,8 +30,9 @@ cloudvault
 
 - On a new computer it opens in the window **Set Up**: read what will happen, press Enter, choose the
   master password (at least 8 characters) and the disk for the files. It then installs itself with its
-  service, starts, opens the firewall (ufw or firewalld) for the home network only, installs the video
-  tools with apt, dnf, zypper or pacman, and ends with the address and a code for the phone. Nothing is
+  service, starts, opens the firewall (ufw or firewalld) for the home network only, downloads the web
+  app from github.com, installs the video tools with apt, dnf, zypper or pacman, and ends with the
+  address and a code for the phone. Nothing is
   changed before that Enter. It opens there again after Reset All Settings. Start it as yourself and
   not with `sudo`: it asks for the password of the computer when it needs it.
 - For scripts, which are asked nothing: `cloudvault config set master_password -` reads the password from
@@ -54,7 +61,8 @@ Known limits:
      PC, `[5]` At Home (who can connect, and the firewall), `[6]` Away From Home (Tailscale, with
      a QR-code login; `t`).
    - `[10]` Storage Limits, `[11]` Keep Deleted Files, `[12]` Trash, `[13]` Video Playback, `[14]`
-     Hide Junk Files, `[15]` Browser Access, `[16]` Health and Logs (`d`), `[17]` Set Up or Check
+     Hide Junk Files, `[15]` Browser Access (installs the web app, switches browsers on and off, and
+     removes it), `[16]` Health and Logs (`d`), `[17]` Set Up or Check
      (the window Set Up, which also shows whether all of it still works; `u`), `[18]` Files at Once,
      `[25]` Video Tools, `[26]` Stay Awake.
    - `[97]` Stop CloudVault and Exit (`Ctrl+Q`), `[98]` Reset All Settings, `[99]` Uninstall
@@ -98,7 +106,7 @@ edits it; you rarely need to.
 | `disk_reserve_mb` | `1024` | disk space always left free (at least 500) |
 | `trash_ttl_days` | `30` | days before the trash is emptied |
 | `ignore_os_junk` | `true` | hide `Thumbs.db`, `.DS_Store` and `._*`, and drop them on upload |
-| `webapp_enabled` | `true` | serve the web app (the API and VaultDrive work either way) |
+| `webapp_enabled` | `true` | let browsers in (the API and VaultDrive work either way) |
 | `tailscale_enabled` | `false` | run the Tailscale node |
 
 Flags override the file:
@@ -122,6 +130,7 @@ cloudvault service install --user     # Opt-in rootless systemd --user unit (def
 cloudvault doctor [--json]            # Live or offline storage, FFmpeg, and hardware diagnostics
 cloudvault logs [-n 50] [-f] [--json] # Inspect server logs or follow systemd journal
 cloudvault tailscale status|url|...   # Control embedded Tailscale remote access
+cloudvault webapp install|remove      # Install the web app, which lets browsers in, or remove it
 cloudvault config show|get|set|path   # Inspect or update config (secrets are always redacted)
 cloudvault completion bash|zsh|fish   # Print shell completions
 man cloudvault                        # Full cloudvault(1) manual page
@@ -133,15 +142,44 @@ Installing CloudVault automatically installs the `cloudvault(1)` man page, deskt
 
 The web app has grid and list views, search, resumable uploads with checksums, a trash with restore,
 and built-in viewers: images, video (streamed, transcoded on the fly with GPU acceleration), PDF and
-a text editor. The full API, for VaultDrive and other clients, is in
+a text editor.
+
+It is not part of the program: Set Up, `[15]` Browser Access or `cloudvault webapp install` downloads
+it (about 3 MB, once) from github.com, which sees the internet address of the computer then, as with
+every download. Each CloudVault knows the one version that goes with it, and its SHA-256 fingerprint:
+any other file is thrown away. It lies in `~/.local/share/cloudvault/web/`, and a running server
+notices without a restart when it is installed, replaced or removed. Until it is there, browsers get a
+page that says so. After an update of CloudVault the web app of before goes on until you install the
+new one.
+
+The full API, for VaultDrive and other clients, is in
 [`docs/client-api.md`](docs/client-api.md); the security model is in [`SECURITY.md`](SECURITY.md).
 
 ## Development
 
-Go (version in `go.mod`) and Node.js 20+. `scripts/build.sh` builds the web app and the binary into
-`./cloudvault`. The commands, tests and project map are in [`CLAUDE.md`](CLAUDE.md), and the rules
-every change follows in [`RULES.md`](RULES.md). How a release is made is in
+Go (version in `go.mod`) is all you need: `scripts/build.sh` builds `./cloudvault`. The commands, tests
+and project map are in [`CLAUDE.md`](CLAUDE.md), and the rules every change follows in
+[`RULES.md`](RULES.md). How a release is made is in
 [`docs/releasing.md`](docs/releasing.md). What comes later is in [`ROADMAP.md`](ROADMAP.md).
+
+### CloudVault and its web app at once
+
+You need Node.js 24 too, and both repositories side by side, `cloudvault` and `cloudvault-web`. In
+`cloudvault-web`, after `npm ci`:
+
+```bash
+(cd ../cloudvault && scripts/build.sh)
+npm run build
+CLOUDVAULT_BIN=../cloudvault/cloudvault e2e/serve.sh    # http://127.0.0.1:8799, password: test-password
+```
+
+That is a CloudVault for tests, with an empty home and some sample files. It serves the web app that you have
+just built, and never sees your real one. To see each change of the web app at once, leave it running and start
+`CLOUDVAULT_URL=http://127.0.0.1:8799 npm run dev` in a second terminal. `just e2e` in `cloudvault` runs the
+browser tests with both.
+
+A change that needs both sides goes out in two steps: first a new version of `cloudvault-web`, then a CloudVault
+that names it in `internal/release/web.go`.
 
 ## License
 

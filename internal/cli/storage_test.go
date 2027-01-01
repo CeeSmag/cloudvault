@@ -121,6 +121,11 @@ func TestConfigSetTrashDirSaysWhatStaysInTheOldOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, out, _ := testDeps(t, cfg, &fakeLocalClient{})
+	for _, key := range []string{"storage_dir", "trash_dir"} { // where CloudVault has its settings
+		if code := cli.Run(t.Context(), []string{"config", "set", key, filepath.Join(config.StateDir(), "x")}, d); code == cli.ExitOK {
+			t.Errorf("%s is saved: %s", key, out)
+		}
+	}
 	if code := cli.Run(t.Context(), []string{"config", "set", "trash_dir", filepath.Join(t.TempDir(), "trash")}, d); code != cli.ExitOK {
 		t.Fatalf("config set = %d", code)
 	}

@@ -4,6 +4,8 @@ Short notes shared between the AI sessions working on CloudVault (this server) a
 
 For the complete API and protocol specification, see [`docs/client-api.md`](docs/client-api.md).
 
+The web app is a client of this contract too, in a repository of its own: <https://github.com/CeeSmag/cloudvault-web>. After an update of the server the web app of before goes on until the new one is installed, so a change of the API must not break it.
+
 ## Contract (server <-> client)
 
 - **Discovery & Ping**: Tailscale hostname is `cloudvault` or `cloudvault-<suffix>`; LAN default port is `8080`. `GET /api/ping` (unauthenticated) returns `version`, `commit`, `auth_required`, `vault_id` (when `item-ids` is active), and `features`: `token-expired-code`, `token-expiry`, `not-found-codes`, `resume-if-match`, `upload-session-idle-expiry`, `upload-session-persistent`, `cut-no-overwrite`, `dir-etag`, `list-paging`, `upload-length`, `upload-checksum`, `download-digest`, `checksum-endpoint`, `durable-writes`, `resume-multipart`, `damage-detection`, `upload-takeover`, `storage-limit`, `changes-feed`, `idempotency-key`, `idempotency-persistent`, `safe-replace`, `trash-restore-info`, `batch-ops`, `event-origin`, `dir-seq`, `tree-listing`, `batch-stat`, `os-junk-filter` (when enabled), `item-ids`, `item-ids-durable`, `ops-by-id`, and `feed-catchup`.

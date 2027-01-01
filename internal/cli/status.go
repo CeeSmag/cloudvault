@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
 	"cloudvault/internal/system"
 	"cloudvault/internal/termstyle"
@@ -25,6 +26,7 @@ type statusReport struct {
 	StorageProblem string `json:"storage_problem,omitempty"`
 	StorageLimitMB int64  `json:"storage_limit_mb"`
 	WebappEnabled  bool   `json:"webapp_enabled"`
+	WebappVersion  string `json:"webapp_version,omitempty"` // of the one that is installed
 	ControlSocket  string `json:"control_socket,omitempty"`
 	Tailscale      string `json:"tailscale"`
 	TailscaleURL   string `json:"tailscale_url,omitempty"`
@@ -56,6 +58,7 @@ func cmdStatus(ctx context.Context, args []string, d Deps) int {
 		StorageDir:     config.ResolveStorageDir(cfg.StorageDir),
 		StorageLimitMB: cfg.StorageLimitMB,
 		WebappEnabled:  cfg.WebappEnabled,
+		WebappVersion:  release.InstalledWeb(),
 		ControlSocket:  config.ControlSocketPath(),
 		Tailscale:      tailscaleSummary(ctx, cfg, online, d.LocalAPI),
 	}
@@ -114,6 +117,7 @@ func renderStatusText(d Deps, rep statusReport, scope system.ServiceScope) {
 	}
 	fmt.Fprintln(d.Stdout)
 	fmt.Fprintf(d.Stdout, "  Local URL:  %s (webapp=%v)\n", rep.LocalURL, rep.WebappEnabled)
+	fmt.Fprintf(d.Stdout, "  Web app:    %s\n", system.WebStep(rep.WebappEnabled, rep.WebappVersion).Detail)
 	fmt.Fprintf(d.Stdout, "  Storage:    %s\n", rep.StorageDir)
 	if rep.StorageProblem != "" {
 		fmt.Fprintf(d.Stdout, "  Problem:    %s\n", termstyle.Paint(d.Stdout, termstyle.Red, rep.StorageProblem))

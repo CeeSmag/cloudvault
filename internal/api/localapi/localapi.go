@@ -330,7 +330,7 @@ func (c *Client) GetSettings(ctx context.Context, cfg config.Config) (SettingsSn
 	return snap, nil
 }
 
-// SetWebapp sends POST /api/system/settings to toggle the web UI live.
+// SetWebapp sends POST /api/system/settings to let browsers in or not, at once.
 func (c *Client) SetWebapp(ctx context.Context, cfg config.Config, enabled bool) error {
 	_, _, err := c.CallFor(ctx, settingsTimeout, cfg, http.MethodPost, "/api/system/settings", SettingsUpdate{
 		WebappEnabled: &enabled,

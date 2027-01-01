@@ -115,7 +115,7 @@ func TestCloudAddresses(t *testing.T) {
 		"a new address waits": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Service.Pending.Listen = true },
 			[]string{"[✓ Running]", "after the restart", "Changes wait for a restart"}, []string{home, here}},
 		"no web app": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) { s.Settings.Webapp = false },
-			[]string{home, "browsers are switched off"}, []string{here}},
+			[]string{home + "  (VaultDrive only)", "browsers are switched off"}, []string{here}},
 		"the host's own Tailscale": {func(_ *config.Config, s *dashboard.Snapshot, _ *system.RemoteStatus) {
 			s.Tailscale.Mesh.Connected, s.Tailscale.Mesh.ServeURL = true, away
 		}, []string{"Away     off"}, []string{away}},

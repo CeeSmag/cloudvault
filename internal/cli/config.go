@@ -195,7 +195,7 @@ func buildStringMutator(key, val string) (func(*config.Config), bool, error) {
 	case "storage_dir":
 		return func(c *config.Config) { c.StorageDir = val }, true, nil
 	case "trash_dir":
-		return func(c *config.Config) { c.TrashDir = val }, true, nil
+		return func(c *config.Config) { c.TrashDir = val }, true, system.CheckFolder(val)
 	case "tailscale_hostname":
 		return func(c *config.Config) { c.TailscaleHostname = val }, true, nil
 	case "hardware_accel":

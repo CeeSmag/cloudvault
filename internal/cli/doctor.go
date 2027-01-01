@@ -8,7 +8,9 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
+	"cloudvault/internal/system"
 	"cloudvault/internal/termstyle"
 )
 
@@ -48,6 +50,15 @@ func cmdDoctor(ctx context.Context, args []string, d Deps) int {
 	if !fetched {
 		report = d.RunDoctorOffline(cfg)
 	}
+	web := system.WebStep(cfg.WebappEnabled, release.InstalledWeb())
+	check := diag.DoctorCheckItem{Name: "Web App", Status: "PASS", Details: web.Detail}
+	if web.IsTodo() || web.IsWrong() {
+		check.Status, check.Error = "WARN", "cloudvault webapp install helps"
+		if report.OverallStatus == "HEALTHY" {
+			report.OverallStatus = "DEGRADED"
+		}
+	}
+	report.Checks = append(report.Checks, check)
 	if err := d.CheckStorage(*cfg); err != nil {
 		report.OverallStatus = "CRITICAL"
 		report.Checks = slices.Insert(report.Checks, 0, diag.DoctorCheckItem{Name: "Storage Folder", Status: "FAIL", Details: rows.Plain(err.Error())})

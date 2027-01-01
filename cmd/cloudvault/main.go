@@ -1,8 +1,8 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"embed"
 	"flag"
 	"fmt"
 	"io"
@@ -24,12 +24,6 @@ import (
 	"cloudvault/internal/tailscale"
 	"cloudvault/internal/tray"
 )
-
-// uiFS holds the web UI. scripts/build.sh (or `npm run build` in web/)
-// writes the production bundle to cmd/cloudvault/ui/dist before `go build`.
-//
-//go:embed all:ui
-var uiFS embed.FS
 
 // cliOptions holds parsed command-line flags without package-level mutable state.
 type cliOptions struct {
@@ -255,6 +249,9 @@ func applyFlagOverrides(cfg *config.Config, opts cliOptions) (bool, error) {
 	}
 	if opts.listenAddr != "" {
 		cfg.ListenAddr = opts.listenAddr
+	}
+	if err := cmp.Or(system.CheckFolder(opts.rootDir), system.CheckFolder(opts.trashDirPath)); err != nil {
+		return false, err
 	}
 	applyFolderFlags(cfg, opts)
 	if opts.storageLimitArg != "" {

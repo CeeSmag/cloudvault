@@ -99,7 +99,7 @@ func TestNumbersAndTabs(t *testing.T) {
 	} {
 		requireRow(t, d, n, label)
 	}
-	d.RequireContains("6/6 ready")
+	d.RequireContains("7/7 ready")
 	small := start(t, fakebackend.New())
 	small.Press("tab")
 	small.Resize(80, 24)

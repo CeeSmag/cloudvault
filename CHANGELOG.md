@@ -21,9 +21,15 @@ All notable changes to this project are documented here. The format follows
   - Files Folder offers the disks of this computer with their free room, and makes a folder on one that only root may write on.
   - The firewall is opened and closed in firewalld too, not only in ufw. Uninstalling closes it again.
 - **Finished programs, built on GitHub** for ordinary computers and small ones (arm64), as one file that runs on every Linux and is signed ([`docs/releasing.md`](docs/releasing.md)).
+- **The web app is installed when you want it**: Set Up has a step for it, ticked from the start, and `[15]` Browser Access installs, switches off, updates and removes it. For scripts there is `cloudvault webapp install|remove`.
+  - It is downloaded from github.com, and only the version that goes with this CloudVault is used: any file with another fingerprint is thrown away. A download that breaks off changes nothing.
+  - The server notices without a restart. Until the web app is there, browsers get a page that says where to install it, and My Cloud says so, too; after an update the one of before goes on. VaultDrive works all the time.
+  - `cloudvault status` and `cloudvault doctor` say how it stands. Reset All Settings keeps it, and an uninstall removes it.
+  - A service that is installed anew knows a data folder that you have moved with `XDG_DATA_HOME`. If you have, run `cloudvault service install` once.
 - Scripts set the password with `cloudvault config set master_password -`, which reads it from standard input.
 
 ### Fixed
+- **Your files are not kept among CloudVault's own settings and data**: Files Folder, `cloudvault config set storage_dir` and `trash_dir`, `--dir` and `--trash-dir` refuse such a folder, and one around it, such as the whole home folder. Who logs in could have read the settings there, and an uninstall would have deleted files.
 - **Changes to remote access no longer hang**: a node that was still starting, or waited for its login, did not stop, and neither did two changes at once, such as a setting in the dashboard and a command. Then the server did not stop either. Now one change comes after the other, and a shutdown comes to its end, whatever hangs: within 13 seconds, or a minute when the server restarts itself.
 - **A login no longer switches remote access on again** after somebody has switched it off, and one that is given up the moment it is approved, or cannot be saved, leaves no node running that the settings do not know of.
 - **The address for outside is the one that is served**, with `https` or `http` as it is, and there is none while nothing is served. When the Tailscale account gives out no certificate, What To Do says what helps, and the address comes without a restart once HTTPS is switched on there.
@@ -75,6 +81,7 @@ All notable changes to this project are documented here. The format follows
   - Switched `rawItems`/`trashStore.items`/CSV rows to `shallowRef`, pre-compiled `Intl.Collator`, atomic `Set` selection updates, O(1) upload queue claiming & O(N) `UploadHUD` bucketing, `matchMedia` layout detection, zero-dep virtual scrolling (`useVirtualWindow`) for large folders/trash/CSV tables, RFC 4180 CSV parsing, and complete PDF.js/HLS.js lifecycle teardown.
 
 ### Changed
+- **The web app is no longer a part of the program** and has a repository of its own, [cloudvault-web](https://github.com/CeeSmag/cloudvault-web). The program is 40 MB instead of 47, and only Go is needed to build it. After an update from a CloudVault with the web app in it, browsers get a page that says that it is not installed, until you install it: My Cloud says so and leads there. VaultDrive goes on working.
 - `cloudvault install` and `--install` ask nothing any more: the install menu and the password question in the terminal are gone, and the window Set Up has their place.
 - `sudo cloudvault` does not open the dashboard any more, because its settings would be in the home of root. CloudVault asks for the administrator password itself.
 - **The dashboard speaks plainly**: names, help, questions and messages say what a thing is, what happens and what to do. The pages are My Cloud, Settings, Monitor and Appearance. Commands and settings keep their names. Rows keep their numbers, but for Reset All Settings, which is `[98]` and no longer `[17]`. New names:

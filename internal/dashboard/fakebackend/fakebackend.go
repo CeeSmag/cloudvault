@@ -15,6 +15,7 @@ import (
 
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/diag"
+	"cloudvault/internal/release"
 	"cloudvault/internal/system"
 	"cloudvault/internal/tailscale"
 )
@@ -231,6 +232,12 @@ func (b *Backend) SetJunk(_ context.Context, v string) (string, error) {
 func (b *Backend) SetWebapp(_ context.Context, v string) (string, error) {
 	return b.do("set_webapp", v, "Web app saved.")
 }
+func (b *Backend) InstallWebapp(context.Context) (string, error) {
+	return b.do("install_webapp", "", "The web app is installed.")
+}
+func (b *Backend) RemoveWebapp(context.Context) (string, error) {
+	return b.do("remove_webapp", "", "The web app is removed.")
+}
 func (b *Backend) SetWorkers(_ context.Context, v string) (string, error) {
 	return b.do("set_workers", v, "Upload workers set.")
 }
@@ -261,6 +268,7 @@ func Typical() dashboard.Snapshot {
 		Server:   system.Step{State: system.StepDone, Detail: "On"},
 		Boot:     system.Step{State: system.StepDone, Detail: "On"},
 		Network:  system.Step{State: system.StepDone, Detail: "Open"},
+		Web:      system.Step{State: system.StepDone, Detail: "Installed"},
 		Tools:    system.Step{State: system.StepDone, Detail: "Installed"},
 		Remote:   system.Step{State: system.StepOptional, Detail: "Off"},
 		Awake:    system.Step{State: system.StepOptional, Detail: "Sleeps"},
@@ -281,6 +289,7 @@ func Typical() dashboard.Snapshot {
 			Local:      "http://127.0.0.1:8080",
 			StorageDir: "/home/user/CloudVault",
 			Installed:  true,
+			Web:        release.Web.Version,
 			NeedsSudo: map[string]bool{system.ActStart: true, system.ActStop: true, system.ActBoot: true,
 				system.ActFirewall: true, system.ActStopForExit: true, system.ActFolder: true, system.ActTools: true, system.ActAwake: true},
 		},

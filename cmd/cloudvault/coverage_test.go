@@ -63,6 +63,11 @@ func TestCmd_ApplyFlagOverridesServerHelpersAndDashboardDeps(t *testing.T) {
 	}
 
 	// Invalid size flags return errors instead of calling os.Exit.
+	for _, opts := range []cliOptions{{rootDir: "~"}, {trashDirPath: config.DataDir()}} { // where CloudVault has its settings
+		if _, err := applyFlagOverrides(config.DefaultConfig(), opts); err == nil {
+			t.Errorf("%+v is accepted", opts)
+		}
+	}
 	if _, err := applyFlagOverrides(config.DefaultConfig(), cliOptions{storageLimitArg: "not-a-size"}); err == nil {
 		t.Fatal("expected error for invalid --storage-limit")
 	}

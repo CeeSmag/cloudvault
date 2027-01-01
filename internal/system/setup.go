@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 )
 
 // RemoteStatus is the narrow remote-access view ReadSetup evaluates,
@@ -55,7 +56,7 @@ func (s Step) IsUnknown() bool { return s.State == StepUnknown }
 
 // Setup is the checklist.
 type Setup struct {
-	Password, Storage, Server, Boot, Network, Tools, Remote, Awake Step
+	Password, Storage, Server, Boot, Network, Web, Tools, Remote, Awake Step
 }
 
 // ReadSetup works out the checklist from the config and what was probed. fresh says that
@@ -68,6 +69,7 @@ func ReadSetup(cfg config.Config, svc ServiceState, remote RemoteStatus, fresh b
 		Server:   serverStep(svc),
 		Boot:     bootStep(svc),
 		Network:  networkStep(svc, fresh),
+		Web:      WebStep(cfg.WebappEnabled, svc.Web),
 		Tools:    toolsStep(svc.Tools, fresh),
 		Remote:   remoteStep(cfg, svc, remote),
 		Awake:    awakeStep(svc),
@@ -143,6 +145,23 @@ func networkStep(svc ServiceState, fresh bool) Step {
 		return Step{StepUnknown, "Not checked"}
 	}
 	return Step{StepDone, "Open"}
+}
+
+// WebStep is how the web app stands: on says whether browsers are let in, and installed is the
+// version that is there.
+func WebStep(on bool, installed string) Step {
+	step := Step{StepTodo, "Not installed"}
+	switch installed {
+	case release.Web.Version:
+		return Step{StepDone, "Installed"}
+	case "":
+	default:
+		step = Step{StepWrong, "Update"} // the one of the CloudVault before
+	}
+	if !on {
+		step.State = StepOptional // nobody uses it
+	}
+	return step
 }
 
 func toolsStep(t Tools, fresh bool) Step {

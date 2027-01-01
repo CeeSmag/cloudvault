@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"cloudvault/internal/config"
+	"cloudvault/internal/release"
 )
 
 const gb = int64(1) << 30
@@ -20,8 +21,8 @@ type machine struct {
 
 func healthy() machine {
 	return machine{
-		cfg: config.Config{MasterPassword: "x", TailscaleEnabled: true, StorageDir: "/home/user/CloudVault"},
-		svc: ServiceState{Port: "8080", Online: true, OnNetwork: true, Installed: true, LAN: []string{"http://192.0.2.10:8080"}, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
+		cfg: config.Config{MasterPassword: "x", TailscaleEnabled: true, WebappEnabled: true, StorageDir: "/home/user/CloudVault"},
+		svc: ServiceState{Port: "8080", Web: release.Web.Version, Online: true, OnNetwork: true, Installed: true, LAN: []string{"http://192.0.2.10:8080"}, Unit: ServiceStatus{Active: true, Enabled: true, PID: 4242}, StorageDir: "/home/user/CloudVault",
 			Firewall: FirewallState{Installed: true, Enabled: true, Allowed: []FirewallRule{{Proto: "tcp", Source: "192.0.2.0/24"}}}},
 		set:    SettingsState{RoomBytes: 99 * gb, Vault: Vault{Ready: true, VaultBytes: 50 * gb, TrashBytes: gb}},
 		remote: RemoteStatus{Connected: true, ServeActive: true},
@@ -100,6 +101,11 @@ func TestAdvice(t *testing.T) {
 
 		"not started with the PC":            {func(m *machine) { m.svc.Unit.Enabled = false }, "Stays off after a power cut", "boot", false, ""},
 		"started by hand, without a service": {change: func(m *machine) { m.svc.Unit = ServiceStatus{} }},
+
+		"no web app":                      {func(m *machine) { m.svc.Web = "" }, "Web app not installed", "webapp", false, "VaultDrive"},
+		"the web app of before":           {func(m *machine) { m.svc.Web = "0.1" }, "Web app of another version", "webapp", false, "goes on"},
+		"no web app, and nobody wants it": {change: func(m *machine) { m.svc.Web, m.cfg.WebappEnabled = "", false }},
+		"no web app, and it is stopped":   {func(m *machine) { stoppedMachine(m); m.svc.Web = "" }, "Your cloud is stopped", "start", true, ""},
 
 		"urgent before not urgent": {func(m *machine) { m.set.RoomBytes, m.svc.Firewall.Allowed = 4*gb, nil },
 			"Closed to your home network; Nearly full: 4.0 GB left", "network.firewall", true, ""},

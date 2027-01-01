@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Run mutation testing for Go (gremlins) and/or Web (Stryker).
-# Usage:
-#   scripts/qa-mutation.sh --go [pkg...]   # Go domain packages via gremlins
-#   scripts/qa-mutation.sh --web           # Web stores/api/composables via Stryker
-#   scripts/qa-mutation.sh --all           # Both Go and Web
+# Run mutation testing (gremlins) on the packages named, or on all of GO_MUTATION_TARGETS.
+# Usage: scripts/qa-mutation.sh [pkg...]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -97,30 +94,4 @@ run_go_mutation() {
     return "$fail"
 }
 
-run_web_mutation() {
-    echo "==> Running Web mutation testing (Stryker + Vitest)"
-    (cd "$ROOT/web" && npm run test:mutate)
-    echo "Web mutation report written to $ROOT/web/reports/mutation/index.html"
-}
-
-mode="${1:---all}"
-if [ $# -gt 0 ]; then
-    shift
-fi
-
-case "$mode" in
---go)
-    run_go_mutation "$@"
-    ;;
---web)
-    run_web_mutation
-    ;;
---all)
-    run_go_mutation "$@"
-    run_web_mutation
-    ;;
-*)
-    echo "Usage: $0 [--go [pkg...]|--web|--all]" >&2
-    exit 2
-    ;;
-esac
+run_go_mutation "$@"

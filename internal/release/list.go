@@ -52,13 +52,12 @@ func open(keys, list, signature []byte) (List, error) {
 	if numbers(l.Version) == nil {
 		return List{}, fmt.Errorf("the new version has no right number: %q", l.Version)
 	}
-	for computer, f := range l.Files {
-		if hash, err := hex.DecodeString(f.SHA256); err != nil || len(hash) != 32 || f.Size <= 0 || f.Name != "cloudvault-"+computer {
-			return List{}, fmt.Errorf("version %s does not say all about its file for %s", l.Version, computer)
-		}
-	}
-	if _, ok := l.Files[Computer]; !ok {
+	f, ok := l.Files[Computer] // a later version may name others, which are nothing to this computer
+	if !ok {
 		return List{}, fmt.Errorf("there is no version %s for this kind of computer (%s)", l.Version, Computer)
+	}
+	if hash, err := hex.DecodeString(f.SHA256); err != nil || len(hash) != 32 || f.Size <= 0 || f.Size > 1<<30 || f.Name != "cloudvault-"+Computer {
+		return List{}, fmt.Errorf("version %s does not say all about its file for this computer", l.Version)
 	}
 	return l, nil
 }

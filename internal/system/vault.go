@@ -100,8 +100,26 @@ func CheckStorageFolder(cfg config.Config) error {
 	return ServedFolders(cfg).Check(config.ResolveStorageDir(cfg.StorageDir), config.ResolveStorageDir(cfg.TrashDir))
 }
 
+// CheckFolder refuses a folder for the files or the trash among CloudVault's own, or around
+// them: who logs in would get at the settings, and an uninstall works there.
+func CheckFolder(value string) error {
+	if value == "" { // none was chosen
+		return nil
+	}
+	dir := strings.TrimSuffix(resolveCanonicalPath(config.ResolveStorageDir(value)), "/") + "/"
+	for _, own := range []string{config.ConfigDir(), config.DataDir(), config.StateDir(), filepath.Dir(InstalledBinaryPath())} {
+		if real := resolveCanonicalPath(own) + "/"; strings.HasPrefix(dir, real) || strings.HasPrefix(real, dir) {
+			return fmt.Errorf("CloudVault keeps its own settings and data in %s, so no files can be kept there or around it. Choose another folder", own)
+		}
+	}
+	return nil
+}
+
 // UseStorageFolder makes a chosen folder and its trash, and saves both with update.
 func UseStorageFolder(value string, update func(func(*config.Config)) error) (dir string, err error) {
+	if err := CheckFolder(value); err != nil {
+		return "", err
+	}
 	dir = config.ResolveStorageDir(value)
 	trash := filepath.Join(dir, ".trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {

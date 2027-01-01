@@ -16,6 +16,7 @@ import (
 	"cloudvault/internal/api/localapi"
 	"cloudvault/internal/config"
 	"cloudvault/internal/media"
+	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
 )
 
@@ -321,6 +322,30 @@ func (s Settings) SetWebapp(ctx context.Context, value string) (string, error) {
 		return "On: any browser can open your cloud, with the password.", nil
 	}
 	return "Off: browsers find nothing. VaultDrive goes on working.", nil
+}
+
+// InstallWebapp fetches the web app that goes with this CloudVault, and lets browsers in.
+func (s Settings) InstallWebapp(ctx context.Context) (string, error) {
+	const installed = "The web app is installed."
+	if err := release.InstallWeb(ctx, TaskOutput(ctx)); err != nil {
+		return "", err
+	}
+	if loadConfig().WebappEnabled {
+		return installed, nil
+	}
+	on, err := s.SetWebapp(ctx, "on")
+	return installed + " " + on, err
+}
+
+// RemoveWebapp removes the web app, and switches browsers off: they would find nothing.
+func (s Settings) RemoveWebapp(ctx context.Context) (string, error) {
+	if err := release.RemoveWeb(ctx); err != nil {
+		return "", err
+	}
+	if _, err := s.SetWebapp(ctx, "off"); err != nil {
+		return "", err
+	}
+	return "The web app is removed, and browsers are switched off. VaultDrive goes on working.", nil
 }
 
 // SetTrashDays saves how many days a deleted file stays in the trash, and tells

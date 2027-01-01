@@ -12,6 +12,7 @@ func setupSteps() dashboard.Steps {
 		dashboard.Hotkey{Key: "s", Hint: "Start", Item: withRights(startserverOpt)},
 		withRights(bootOpt),
 		withRights(homeOpt), // has no row: the firewall is in the window At Home
+		webinstallOpt,       // nor has this one: it is part of Browser Access
 		withRights(toolsOpt),
 		dashboard.Hotkey{Key: "t", Hint: "Away", Item: tailscalePage()},
 		withRights(awakeOpt),
@@ -48,7 +49,7 @@ func setupPage() dashboard.Page {
 			step[2],       // [3] the server
 			step[3],       // [4] start with the PC
 			networkPage(), // [5]
-			step[6],       // [6] Tailscale
+			step[7],       // [6] Tailscale
 		}},
 		{Title: "Space", Number: 10, Items: []dashboard.Addon{
 			storagelimitsOpt, // [10]
@@ -67,8 +68,8 @@ func setupPage() dashboard.Page {
 			workersOpt, // [18]
 		}},
 		{Title: "This Computer", Number: 25, Items: []dashboard.Addon{
-			step[5], // [25] the video tools
-			step[7], // [26] sleep
+			step[6], // [25] the video tools
+			step[8], // [26] sleep
 		}},
 		{Title: "Stop or Reset", Number: 97, Items: []dashboard.Addon{
 			stopexitOpt,  // [97]

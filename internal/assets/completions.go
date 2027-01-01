@@ -11,7 +11,7 @@ _cloudvault_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local cmds="status start stop restart reload doctor logs tailscale config service completion install serve version help"
+    local cmds="status start stop restart reload doctor logs tailscale webapp config service completion install serve version help"
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "${cmds} --dashboard --server --tray --install --no-install --debug --logs --version --help" -- "${cur}") )
         return
@@ -35,6 +35,9 @@ _cloudvault_completions() {
             elif [[ "${COMP_WORDS[2]}" == "status" ]]; then
                 COMPREPLY=( $(compgen -W "--json" -- "${cur}") )
             fi
+            ;;
+        webapp)
+            COMPREPLY=( $(compgen -W "install remove" -- "${cur}") )
             ;;
         config)
             if [[ ${COMP_CWORD} -eq 2 ]]; then
@@ -84,6 +87,7 @@ _cloudvault() {
         'doctor:Run health and diagnostic checks'
         'logs:Show recent application logs'
         'tailscale:Inspect or manage embedded Tailscale'
+        'webapp:Install or remove the web app'
         'config:Inspect or update configuration'
         'service:Manage the systemd service unit'
         'completion:Print shell completion script'
@@ -115,6 +119,9 @@ _cloudvault() {
                 tailscale)
                     _values 'tailscale subcommand' status url enable disable https
                     ;;
+                webapp)
+                    _values 'webapp subcommand' install remove
+                    ;;
                 config)
                     _values 'config subcommand' path show get set
                     ;;
@@ -136,7 +143,7 @@ _cloudvault "$@"
 `
 
 const fishCompletion = `# fish completion for cloudvault
-set -l cmds status start stop restart reload doctor logs tailscale config service completion install serve version help
+set -l cmds status start stop restart reload doctor logs tailscale webapp config service completion install serve version help
 
 complete -c cloudvault -f
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a status -d "Show service, storage, and Tailscale status"
@@ -147,6 +154,7 @@ complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a reload -d "
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a doctor -d "Run health and diagnostic checks"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a logs -d "Show recent application logs"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a tailscale -d "Inspect or manage embedded Tailscale"
+complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a webapp -d "Install or remove the web app"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a config -d "Inspect or update configuration"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a service -d "Manage the systemd service unit"
 complete -c cloudvault -n "not __fish_seen_subcommand_from $cmds" -a completion -d "Print shell completion script"
@@ -160,6 +168,7 @@ complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l user -d
 complete -c cloudvault -n "__fish_seen_subcommand_from start install" -l system -d "System scope"
 complete -c cloudvault -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"
 complete -c cloudvault -n "__fish_seen_subcommand_from tailscale" -a "status url enable disable https"
+complete -c cloudvault -n "__fish_seen_subcommand_from webapp" -a "install remove"
 complete -c cloudvault -n "__fish_seen_subcommand_from config" -a "path show get set"
 complete -c cloudvault -n "__fish_seen_subcommand_from service" -a "install uninstall boot unit"
 `

@@ -5,17 +5,16 @@ Guidance for AI agents working in this repository.
 1. Read [RULES.md](RULES.md): the layout, the package rules, test safety, versions, `main` only.
 2. Read [HANDOFF.md](HANDOFF.md): the server/client contract shared with the VaultDrive repos.
 
-CloudVault is a self-hosted file manager in one Linux-only Go binary: the Vue web app (embedded with
-`go:embed`), the HTTP server, a terminal dashboard, an embedded Tailscale node (tsnet), a tray icon
-and a self-installer.
+CloudVault is a self-hosted file manager in one Linux-only Go binary: the HTTP server, a terminal
+dashboard, an embedded Tailscale node (tsnet), a tray icon and a self-installer. The web app has a
+repository of its own, [cloudvault-web](https://github.com/CeeSmag/cloudvault-web).
 
 ## Commands
 
-Go (version in `go.mod`) and Node.js 20+.
+Go (version in `go.mod`).
 
 ```bash
-scripts/build.sh                 # web bundle into cmd/cloudvault/ui/dist, then ./cloudvault
-scripts/build.sh --backend       # the Go binary only
+scripts/build.sh                 # ./cloudvault
 
 gofmt -l . && go vet ./... && go test -race ./...
 go test -race -run TestName ./internal/api/
@@ -23,17 +22,13 @@ go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 go tool dashygotui check internal/dashboard         # the dashboard library's rules
 
-cd web && npm run lint && npm run type-check && npm test && npm run build && npm run check:bundle
-cd web && npm run dev            # Vite on :5173, proxying /api and /files to a running server
-cd web && npm run test:e2e       # Playwright at PC, Android and iPhone sizes against ./cloudvault
 HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./cloudvault
+just e2e                         # browser tests of ../cloudvault-web against ./cloudvault (needs Node.js 24)
 ```
 
-- The browser tests drive the built binary: run `scripts/build.sh` after a web change first.
-  Playwright needs >= 1.60; the iPhone project runs on Chromium (WebKit needs libraries CachyOS
-  lacks; `CLOUDVAULT_E2E_WEBKIT=1` adds it where they exist).
+- How to work on CloudVault and the web app at once is in [README.md](README.md#cloudvault-and-its-web-app-at-once).
 - Manual runs use a throwaway home and never port 8080 (the live service):
-  `HOME=$(mktemp -d) ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792`.
+  `d=$(mktemp -d); env -i PATH="$PATH" TERM="$TERM" HOME="$d" XDG_RUNTIME_DIR="$d" ./cloudvault --no-install --password test-password --addr 127.0.0.1:8792`.
 - Optional script and test variables are listed in `.env.example`.
 
 ## Where things are
@@ -77,13 +72,11 @@ HOME="$(mktemp -d)" scripts/smoke-test.sh           # HTTP end to end against ./
   never ask for one, and make none but throw-away ones in tests.
 - **Tailscale** (`internal/tailscale`): the hostname is always `cloudvault[-suffix]`; VaultDrive
   finds servers by that prefix.
-- **Web app** (`web/src`): Vue 3, Pinia, vue-router, Tailwind 4. `api/client.ts` is the only API
-  client, and `.vue` components must route all API access through Pinia stores/composables
-  (enforced by ESLint). Domain modules live in `src/{format,dom,upload,stores,composables}` (no
-  generic `utils/` or `common/` directories). PDF.js assets are copied into the bundle, so nothing
-  loads from a CDN. Only `VITE_PUBLIC_*` variables reach the bundle; `check:bundle` fails on host
-  paths, addresses, secrets or source maps. Vitest tests use `src/test/harness.ts`; Playwright
-  tests use `e2e/serve.sh` and `e2e/fixtures.ts`.
+- **Web app** (`internal/release/web.go`, `internal/api/spa.go`): `release.Web` names the one version
+  of cloudvault-web that this CloudVault installs, with its size and fingerprint; both come from the
+  release page there. It lies in `$XDG_DATA_HOME/cloudvault/web/<version>/`. Until it is there, the
+  server gives out the version of before or `internal/api/index.html`, which says that there is none.
+  The CI job `webapp-e2e` installs it and runs its browser tests.
 
 ## After a change
 

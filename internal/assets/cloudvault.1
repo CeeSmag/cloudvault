@@ -9,10 +9,10 @@ cloudvault \- self-hosted personal cloud storage, web file manager, and terminal
 \fICOMMAND\fR [\fIARGS\fR...]
 .SH DESCRIPTION
 .B CloudVault
-is a single-binary, Linux-only self-hosted file manager combining an embedded Vue 3 web
-application, an HTTP/REST API, an interactive terminal dashboard (TUI), an embedded
-Tailscale mesh node (tsnet), a desktop system tray icon, and a self-repairing systemd
-service installer.
+is a single-binary, Linux-only self-hosted file manager combining an HTTP/REST API, an
+interactive terminal dashboard (TUI), an embedded Tailscale mesh node (tsnet), a desktop system
+tray icon, and a self-repairing systemd service installer. It installs its web app for browsers
+when you want it.
 .PP
 Running
 .B cloudvault
@@ -27,7 +27,7 @@ over SSH or in scripts.
 .TP
 .B status [\-\-json]
 Display service scope and state (user or system), listening address, storage usage,
-Tailscale mesh state, and running version.
+web app, Tailscale mesh state, and running version.
 .TP
 .B start [\-\-user | \-\-system]
 Start the CloudVault systemd service and verify the endpoint responds.
@@ -44,7 +44,7 @@ Live-reload runtime configuration (password hash, storage limits, debug mode, up
 workers, webapp toggle) via SIGHUP without dropping active uploads or streams.
 .TP
 .B doctor [\-\-json]
-Run health diagnostics (storage writability, trash, FFmpeg/GPU transcoding, runtime
+Run health diagnostics (storage writability, trash, web app, FFmpeg/GPU transcoding, runtime
 metrics). Exits 0 when HEALTHY, 1 when DEGRADED or UNHEALTHY.
 .TP
 .B logs [\-n LIMIT] [\-\-level LEVEL] [\-\-category CAT] [\-f] [\-\-json]
@@ -52,6 +52,11 @@ Print recent application logs from the running daemon or journald.
 .TP
 .B tailscale status [\-\-json] | url | enable | disable | https <on|off>
 Inspect or control the embedded Tailscale (tsnet) mesh node.
+.TP
+.B webapp install | remove
+Install the web app, which lets browsers in, or remove it and switch browsers off. It is downloaded over https from github.com, in the one version that goes with
+this CloudVault, and used only when its SHA-256 fingerprint is the right one. A running
+server needs no restart.
 .TP
 .B config path | show [\-\-json] | get <key> | set <key> <value>
 Inspect or modify CloudVault configuration. Sensitive fields (master password hash and
@@ -114,7 +119,7 @@ Cap storage folder usage (e.g., \fB20GB\fR, \fB500MB\fR, or \fB0\fR for no limit
 Free disk space reserved for the host OS (minimum \fB500MB\fR).
 .TP
 .B \-\-webapp[=true|false]
-Enable or disable the embedded web UI while keeping \fB/api/*\fR active.
+Let browsers in or keep them out while keeping \fB/api/*\fR active.
 .TP
 .B \-\-ignore-os-junk[=true|false]
 Hide and ignore OS metadata junk files (\fB.DS_Store\fR, \fBThumbs.db\fR, etc.).
@@ -142,7 +147,7 @@ Request a clean sudo-free systemd restart (exits with status 75 when managed by 
 Configuration directory (default: \fI~/.config\fR).
 .TP
 .B XDG_DATA_HOME
-User data directory for man pages, desktop entries, icons, and completions (default:
+User data directory for the web app, man pages, desktop entries, icons, and completions (default:
 \fI~/.local/share\fR).
 .TP
 .B XDG_STATE_HOME
@@ -170,6 +175,9 @@ Embedded Tailscale node state directory (mode 0700).
 .TP
 .I ~/.local/lib/cloudvault/cloudvault
 Installed service binary copy.
+.TP
+.I ~/.local/share/cloudvault/web/
+The web app, when it is installed.
 .TP
 .I ~/.config/systemd/user/cloudvault.service
 Rootless systemd user service unit (when installed with \fB\-\-user\fR).

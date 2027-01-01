@@ -44,8 +44,6 @@ linters:
         - G705 # API responses carry strict CSP and Content-Type headers
         - G710 # Controlled file/log outputs
   exclusions:
-    paths:
-      - web/node_modules
     rules:
       - path: _test\.go
         linters:

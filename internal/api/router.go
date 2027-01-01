@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"io/fs"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -24,7 +23,6 @@ type ServerOptions struct {
 	HLS         *media.HLSManager
 	Thumbs      *media.Thumbnailer
 	Config      *config.Config
-	UIFS        fs.FS
 	OnReset     func() error
 	// OnUpdateConfig applies a change to the saved settings (see
 	// config.Update): only the fields the change sets, never the whole
@@ -42,7 +40,6 @@ type Server struct {
 	cfg            atomic.Pointer[config.Config]
 	locked         atomic.Bool
 	startTime      time.Time
-	uiFS           fs.FS
 	routesHandler  http.Handler
 	onReset        func() error
 	onUpdateConfig func(func(*config.Config)) error
@@ -101,7 +98,6 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		thumbs:         thumbs,
 		idem:           idemStore,
 		startTime:      time.Now(),
-		uiFS:           opts.UIFS,
 		onReset:        opts.OnReset,
 		onUpdateConfig: opts.OnUpdateConfig,
 	}
@@ -142,20 +138,7 @@ func (s *Server) Routes() http.Handler {
 		WriteError(w, r, http.StatusNotFound, "Not found")
 	})
 
-	// Static UI assets from the embedded filesystem
-	var uiRoot fs.FS
-	if s.uiFS != nil {
-		var err error
-		uiRoot, err = fs.Sub(s.uiFS, "ui/dist")
-		if err == nil {
-			_, err = fs.Stat(uiRoot, "index.html")
-		}
-		if err != nil {
-			diag.LogWarn("SYSTEM", "Web UI is not built into this binary; run scripts/build.sh")
-			uiRoot, _ = fs.Sub(s.uiFS, "ui/fallback")
-		}
-	}
-	mux.Handle("/", SPAHandler(uiRoot, func() bool { return s.configSnapshot().WebappEnabled }))
+	mux.Handle("/", SPAHandler(webFiles{}, func() bool { return s.configSnapshot().WebappEnabled }))
 
 	handler := wrapMiddleware(mux)
 

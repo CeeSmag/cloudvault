@@ -4,12 +4,12 @@
 pkgname=cloudvault
 pkgver=0.0.0
 pkgrel=1
-pkgdesc='Self-hosted personal cloud storage and web file manager in a single Go binary'
+pkgdesc='Self-hosted personal cloud storage with a terminal dashboard and a web app to install from it'
 arch=('x86_64' 'aarch64')
 url='https://github.com/CeeSmag/cloudvault'
 license=('MIT')
 depends=('glibc')
-makedepends=('go' 'nodejs' 'npm' 'git')
+makedepends=('go' 'git')
 optdepends=(
     'ffmpeg: on-the-fly video transcoding and thumbnails'
     'ufw: optional firewall integration from the terminal dashboard'
@@ -21,17 +21,10 @@ prepare() {
     cd "${srcdir}/${pkgname}-${pkgver}" || return 1
     export GOPATH="${srcdir}/go"
     go mod download
-    cd web || return 1
-    npm ci --no-audit --no-fund
 }
 
 build() {
     cd "${srcdir}/${pkgname}-${pkgver}" || return 1
-
-    (
-        cd web || exit 1
-        npm run build
-    )
 
     export CGO_CPPFLAGS="${CPPFLAGS:-}"
     export CGO_CFLAGS="${CFLAGS:-}"

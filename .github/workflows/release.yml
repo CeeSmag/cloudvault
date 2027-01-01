@@ -46,11 +46,6 @@ jobs:
         with:
           fetch-depth: 0 # scripts/version.sh counts the commits of the day
           persist-credentials: false
-      # WEB APP: this step goes when the web app leaves CloudVault. scripts/build.sh builds it.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -119,11 +114,12 @@ jobs:
           path: ${{ runner.temp }}/release/release.json.sig
           if-no-files-found: error
 
-  publish:
+  # The tests run the code of other people's libraries, so this job may write nothing.
+  try:
     needs: sign
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,11 +134,29 @@ jobs:
           merge-multiple: true
       - name: Would CloudVault take it?
         run: CLOUDVAULT_RELEASE_DIR="$RUNNER_TEMP/release" go test -count=1 -run TestTheReleaseThatIsBeingMade ./internal/release
+
+  # The only job that may write to the repository. Like sign it runs nothing of others, and it
+  # publishes only what the signed list names.
+  publish:
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
       - name: Put it on the release page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          names="$(scripts/release.sh check "$RUNNER_TEMP/release")"
+          mapfile -t files <<<"$names"
           cd "$RUNNER_TEMP/release"
           version="$(jq -r .version release.json)"
           jq -r '.news[] | "- " + .' release.json >../news.md
-          gh release create "v$version" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "CloudVault $version" --notes-file ../news.md
+          gh release create "v$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "CloudVault $version" --notes-file ../news.md

@@ -3,14 +3,14 @@
 ## Reporting a vulnerability
 Please report vulnerabilities privately through GitHub's
 **Security → Report a vulnerability** (private vulnerability reporting) on this
-repository. Do not open a public issue. You can expect an acknowledgement
-within a week.
+repository, also for the web app (`cloudvault-web`). Do not open a public issue.
+You can expect an acknowledgement within a week.
 
 ## Supported versions
 Only the latest commit on the default branch is supported.
 
 ## Security model
-- One master password protects the web UI and API. Sessions are HMAC-SHA256
+- One master password protects the web app and the API. Sessions are HMAC-SHA256
   signed, `HttpOnly`, `SameSite=Lax` cookies (`Secure` over HTTPS); failed
   logins are rate limited per client.
 - Every `/api/fs/*` and `/files/*` endpoint requires authentication. All file
@@ -24,4 +24,6 @@ Only the latest commit on the default branch is supported.
 - Responses carry a strict Content-Security-Policy (own scripts only, no JavaScript eval;
   WebAssembly compilation is allowed for the PDF reader's bundled decoders) and related headers; no
   server-identifying headers, directory listings or source maps are served.
+- The web app is downloaded over https from the releases of `cloudvault-web`. Its version, size and SHA-256
+  fingerprint are written into CloudVault: no other file is installed, whoever offers it.
 - Cross-origin requests are not allowed (no CORS headers are emitted).
