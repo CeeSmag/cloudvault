@@ -35,7 +35,7 @@ func updateOpt() dashboard.Job {
 			}
 			return &modal.Confirm[dashboard.State]{Title: "Install " + u.New + "?", Lines: u.Question(), Accept: "Install it"}
 		},
-		Pending: "Working on the new version...",
+		Pending: "New version: one moment...",
 		Work: func(ctx context.Context, s dashboard.State) (string, error) {
 			if asked == "" {
 				return s.Service.LookForUpdate(ctx)

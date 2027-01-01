@@ -40,7 +40,7 @@ func Fetch(ctx context.Context, address string, want File, to string, progress i
 	if err != nil {
 		return fmt.Errorf("reading the address of the file: %w", err)
 	}
-	fmt.Fprintf(progress, "Downloading from %s (%s)\n", req.URL.Host, megabytes(want.Size))
+	fmt.Fprintf(progress, "From %s (%s)\n", req.URL.Host, megabytes(want.Size))
 	data, err := download(req, want, progress)
 	if err == nil {
 		err = fsatomic.WriteFileAtomic(to, data, 0o644)

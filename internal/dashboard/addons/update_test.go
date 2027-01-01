@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/store"
 
 	"cloudvault/internal/dashboard"
 	"cloudvault/internal/dashboard/fakebackend"
@@ -151,7 +152,7 @@ func TestAnUpdateThatWentBack(t *testing.T) {
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter", "enter")
-	d.RequireContains("It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Health and Logs says why")
+	requireSaid(t, d, "It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Health and Logs says why")
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Update.New = "2027.1.6.1" })
 	d.Tick()
 	d.Press("r")
@@ -187,4 +188,24 @@ func TestAnUpdateByHand(t *testing.T) {
 	d.RequireAbsent("Install 2027")
 	d.Press("enter")
 	requireCalls(t, b)
+}
+
+// The new version says that it is installed, in a pop-up that stays until it was read, and once.
+func TestTheNewVersionSaysThatItIsInstalled(t *testing.T) {
+	const news = "Version " + nextVersion + " is installed. Your cloud uses it."
+	b := fakebackend.New()
+	b.Fail["read"] = errors.New("line 3 has a comma too many") // also when nothing else is known
+	deps := b.Deps()
+	deps.Installed = news
+	d := dashtest.New(t, dashboard.Config(store.NewMemory(), deps, Map()), 80, 24)
+	d.RequireContains(news)
+	d.Tick()
+	d.Advance(time.Minute)
+	d.RequireContains(news)
+	d.Press("enter")
+	d.RequireAbsent(news)
+	d.Press("tab", "shift+tab")
+	d.RequireContains("[● My Cloud]")
+	d.RequireAbsent(news)
+	start(t, fakebackend.New()).RequireAbsent("is installed.")
 }

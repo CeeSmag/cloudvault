@@ -179,28 +179,49 @@ func (m *updated) tidy() {
 	}
 }
 
+// followed is what somebody hears who follows some work.
+type followed struct {
+	logs.Output
+	t     *testing.T
+	steps []string // each with those that are to come, as it was said
+}
+
+func (f *followed) Step(name string, next ...string) {
+	fmt.Fprintln(&f.Output, name)
+	f.steps = append(f.steps, strings.Join(append([]string{name}, next...), " > "))
+}
+
+func (f *followed) requireSteps(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.steps, want) {
+		f.t.Errorf("the steps are %q, want %q", f.steps, want)
+	}
+}
+
+// follow follows whatever is done until the end of the test.
+func follow(t *testing.T) *followed {
+	t.Helper()
+	f, prev := &followed{t: t}, TaskOutput
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return f }
+	return f
+}
+
 func TestAnUpdate(t *testing.T) {
 	m := updating(t)
 	const script = "#!/bin/sh\nXDG_CONFIG_HOME=/srv/settings exec cloudvault\n"
 	writeExe(t, userCommandLink(), script, time.Now()) // the command is one of the user's own
-	var out logs.Output
-	prev, signal := TaskOutput, signalProcess
-	t.Cleanup(func() { TaskOutput = prev })
-	TaskOutput = func(context.Context) io.Writer { return &out }
-	signalProcess = func(pid int, sig syscall.Signal) error {
-		if pct, known := out.Percent(); known {
-			t.Errorf("while the cloud restarts the row stays at %v%%", pct)
-		}
-		return signal(pid, sig)
-	}
+	out := follow(t)
 	msg, err := (Service{}).InstallUpdate(t.Context(), after)
 	if err != nil || msg != "CloudVault "+after+" is installed. Your cloud has restarted and uses it." || fmt.Sprint(m.signals) != "[user defined signal 1]" {
 		t.Errorf("%q, %v, signals %v", msg, err, m.signals)
 	}
 	m.is(after)
-	if got := strings.Join(out.Lines(), "\n"); got != "Downloading from github.com (0.0 MB)\nready\nRestarting your cloud, which takes up to a minute..." {
+	if got := strings.Join(out.Lines(), "\n"); got != "Download version "+after+"\nFrom github.com (0.0 MB)\nCheck that it runs on this computer\nready\nRestart your cloud\nThis takes up to a minute.\nSee whether it works" {
 		t.Errorf("meanwhile it says %q", got)
 	}
+	out.requireSteps("Download version "+after+" > Check that it runs on this computer > Restart your cloud > See whether it works",
+		"Check that it runs on this computer", "Restart your cloud", "See whether it works")
 	if got, err := os.ReadFile(userCommandLink()); string(got) != script {
 		t.Errorf("the command of the user is %q, %v", got, err)
 	}
@@ -379,14 +400,83 @@ func TestAnUpdateWithoutARestart(t *testing.T) {
 			m.offer(after, program(after, serves, ""))
 			writeExe(t, beside("tried"), "", time.Now()) // of an update that a power cut has ended
 			set(m)
+			out := follow(t)
 			msg, err := (Service{}).InstallUpdate(t.Context(), after)
 			if err != nil || msg != "CloudVault "+after+" is installed. It is in use when your cloud starts next." || len(m.signals) > 0 || release.ReadFound().Failed != "" {
 				t.Errorf("%s: %q, %v, signals %v", name, msg, err, m.signals)
+			}
+			if said := strings.Join(out.Lines(), " "); strings.Contains(said, "Restart") || strings.Contains(said, "See") || name == "off" && strings.Contains(out.steps[0], "Restart") {
+				t.Errorf("%s: nothing is restarted, and it says %q, %q", name, said, out.steps)
 			}
 			m.boot()
 			m.is(want)
 		}
 	}
+}
+
+// The share of the download ends with it: a row that stays at 100% while the cloud restarts looks stuck.
+func TestTheDownloadEndsWithItsStep(t *testing.T) {
+	updating(t)
+	var out logs.Output
+	prev, signal := TaskOutput, signalProcess
+	t.Cleanup(func() { TaskOutput = prev })
+	TaskOutput = func(context.Context) io.Writer { return &out }
+	signalProcess = func(pid int, sig syscall.Signal) error {
+		if pct, known := out.Percent(); known {
+			t.Errorf("while the cloud restarts it is at %v%%", pct)
+		}
+		return signal(pid, sig)
+	}
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	if names, at := out.Steps(); len(names) != 4 || at != 3 {
+		t.Errorf("the steps are %q, and it ends at %d", names, at)
+	}
+}
+
+// A cloud that does not stop has not restarted, and nobody is told that it has.
+func TestAnUpdateOfACloudThatDoesNotStop(t *testing.T) {
+	m, out := updating(t), follow(t)
+	signalProcess = func(int, syscall.Signal) error { return nil }
+	msg, err := (Service{}).InstallUpdate(t.Context(), after)
+	if msg != "" || err == nil || err.Error() != "CloudVault "+after+" is installed. But your cloud did not stop for the restart. If it does not use the new version yet: "+rows.Restart {
+		t.Errorf("%q, %v", msg, err)
+	}
+	if last := out.steps[len(out.steps)-1]; last != "Restart your cloud" {
+		t.Errorf("it ends at the step %q", last)
+	}
+	m.boot()
+	m.is(after)
+}
+
+// The first dashboard after an update says that the new version is installed, and no other one does.
+func TestANewVersionSaysThatItIsInstalled(t *testing.T) {
+	uses, off := "Version "+after+" is installed. Your cloud uses it.", "Version "+after+" is installed. Your cloud uses it when it starts next."
+	m := updating(t)
+	says := func(when, want string) {
+		t.Helper()
+		if got := JustInstalled(loadConfig()); got != want {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	says("on a new computer", "")
+	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, after), 0o600); err != nil { // by 2027.1.1.12
+		t.Fatal(err)
+	}
+	says("before the update", "")
+	if _, err := (Service{}).InstallUpdate(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	config.Version = after
+	says("after it", uses)
+	says("the next time", "")
+
+	release.NoteFailed(after) // it did not come to run after all
+	config.Version = before
+	says("the version of before again", "")
+	config.Version, m.pid = after, 0
+	says("installed once more, and the cloud is off", off)
 }
 
 // "cloudvault start" after an update of a cloud that was off. The first start of a bad version

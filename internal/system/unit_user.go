@@ -274,7 +274,7 @@ func (s Service) StopWithScope(ctx context.Context, scope ServiceScope) (string,
 
 // RestartWithScope restarts the CloudVault service in the specified scope.
 func (s Service) RestartWithScope(ctx context.Context, scope ServiceScope) (string, error) {
-	return s.act(ctx, func(run func(...string) error) (string, error) { return restartService(scope, run) })
+	return s.act(ctx, func(run func(...string) error) (string, error) { return restartService(ctx, scope, run) })
 }
 
 // SetBootEnabled enables or disables CloudVault startup at boot for scope, for

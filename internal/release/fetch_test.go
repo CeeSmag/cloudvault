@@ -47,7 +47,7 @@ func TestFetch(t *testing.T) {
 	if got, err := os.ReadFile(to); err != nil || !bytes.Equal(got, data) || names(t, dir) != "file" {
 		t.Errorf("%d bytes, %v, and in the folder there is %s", len(got), err, names(t, dir))
 	}
-	if pct, _ := out.Percent(); strings.Join(out.Lines(), "\n") != "Downloading from github.com (1.0 MB)" || pct != 100 {
+	if pct, _ := out.Percent(); strings.Join(out.Lines(), "\n") != "From github.com (1.0 MB)" || pct != 100 {
 		t.Errorf("a job shows %q and %.0f%%", out.Lines(), pct)
 	}
 }

@@ -10,11 +10,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"cloudvault/internal/config"
 	"cloudvault/internal/release"
 	"cloudvault/internal/release/fakegithub"
 )
@@ -83,6 +85,43 @@ func TestLook(t *testing.T) {
 	offer("2027.1.4.1")
 	if _, err := release.Look(t.Context()); err != nil || release.ReadFound().Version != "2027.1.4.1" {
 		t.Errorf("%+v, %v", release.ReadFound(), err)
+	}
+}
+
+// A version says once that it is installed, when it has come after another one.
+func TestSayInstalled(t *testing.T) {
+	_, offer := signer(t)
+	prev := config.Version
+	t.Cleanup(func() { config.Version = prev })
+	for _, step := range []struct {
+		when, runs, newest string
+		want               bool
+	}{
+		{"on a new computer", "2027.1.4.1", "", false},
+		{"and when somebody has looked there", "2027.1.4.1", "2027.1.4.1", false},
+		{"before an update", "2027.1.4.1", "2027.1.5.2", false},
+		{"after it", "2027.1.5.2", "", true},
+		{"the next time", "2027.1.5.2", "", false},
+		{"and when somebody has looked again", "2027.1.5.2", "2027.1.5.2", false},
+	} {
+		if config.Version = step.runs; step.newest != "" {
+			offer(step.newest)
+			if _, err := release.Look(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := release.SayInstalled(); got != step.want {
+			t.Errorf("%s: %v", step.when, got)
+		}
+	}
+	if os.Geteuid() == 0 {
+		return // root writes everywhere
+	}
+	release.NoteFailed("2027.1.5.2") // so that it would have to
+	dir := filepath.Dir(release.FoundPath())
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Chmod(dir, 0o500); err != nil || release.SayInstalled() {
+		t.Errorf("it cannot be noted, so it would be said each time (%v)", err)
 	}
 }
 
