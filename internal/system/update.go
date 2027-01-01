@@ -318,7 +318,7 @@ func replace(program, version string, out io.Writer) (string, error) {
 		}
 	}
 
-	fmt.Fprintln(out, "It does not go on answering. The version of before comes back...")
+	fmt.Fprintln(out, "It does not answer, so the version before comes back...")
 	release.NoteFailed(version)
 	err = goBack()
 	if pid > 0 && (runs == "" || runs == version) {
