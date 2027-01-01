@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Tailscale 1.106.7** instead of 1.104.0, built in as before. Connections to devices with Tailscale 1.106 or later use a post-quantum key exchange (ML-KEM-768), and it contains the fixes of Tailscale's releases since September 2026. The login, the hostname and the URL stay the same, also after a rollback.
+
 ## [2027.1.1.14] - 2027-01-01
 
 ### Added
