@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The README says how to fetch and start CloudVault, and the page of each release which file is for which computer.
+
+## [2027.1.1.6] - 2027-01-01
+
+The first version to download.
+
 ### Added
 - **Operational Subcommand CLI (`internal/cli`, `cmd/cloudvault`)**:
   - Added script-friendly subcommands (`serve`, `status`, `start`, `stop`, `restart`, `reload`, `service`, `doctor`, `logs`, `tailscale`, `config`, `completion`, `install`, `version`, `help`) with `--json` output, POSIX exit codes (`0`/`1`/`2`), and automatic secret redaction in `config show`/`get` while keeping bare `cloudvault` as the interactive dashboard launcher and preserving all existing flags.

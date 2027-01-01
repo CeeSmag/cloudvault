@@ -7,8 +7,8 @@ VaultDrive is its desktop client.
 
 ## Install and first run
 
-<!-- FIRST RELEASE: this is true only once there is one. Then take away this line and the one that ends the comment.
-Fetch the finished program, for ordinary computers and for a Raspberry Pi with a 64-bit system, and start it:
+Fetch the finished program and start it. The first command picks the right one of two: `amd64` is for
+ordinary computers, with an Intel or AMD processor, and `arm64` for a Raspberry Pi with a 64-bit system.
 
 ```bash
 curl -fLo cloudvault "https://github.com/CeeSmag/cloudvault/releases/latest/download/cloudvault-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
@@ -16,13 +16,14 @@ chmod +x cloudvault
 ./cloudvault
 ```
 
+If `curl` is missing, install it first: `sudo apt install curl`, or with dnf, zypper or pacman.
+
 This very first download is protected by the https of GitHub alone, and not by our signature: that one
 CloudVault itself checks, from the first update on. To compare the fingerprint, `sha256sum cloudvault`
 has to show the `sha256` that [release.txt](https://github.com/CeeSmag/cloudvault/releases/latest/download/release.txt)
 names for your kind of computer.
 
-Afterwards the command is:
-FIRST RELEASE: end -->
+Once it is set up and you have logged in again, the command is:
 
 ```bash
 cloudvault

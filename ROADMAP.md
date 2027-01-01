@@ -5,14 +5,12 @@ What is done is in [`CHANGELOG.md`](CHANGELOG.md); what the dashboard library la
 [`GAPS.md`](GAPS.md). This is what is still missing, the most useful first. Nothing here is promised or
 begun.
 
-1. **A download that is ready to run.** Today the program has to be built first. Wanted: signed releases
-   for each version, and one command that fetches and starts it.
-2. **Backup.** There is one copy of the files. Wanted: a second copy that CloudVault makes by itself, on
+1. **Backup.** There is one copy of the files. Wanted: a second copy that CloudVault makes by itself, on
    another disk, another computer or a storage service, encrypted and with older versions, that is checked
    and can be brought back. RAID does not replace it: what is deleted on one disk is gone from both.
-3. **Preparing disks.** Only disks that are mounted already are offered. Wanted: format and mount an empty
+2. **Preparing disks.** Only disks that are mounted already are offered. Wanted: format and mount an empty
    disk, for good, after a question that names what would be lost.
-4. **Accounts.** There is one password for everything. Wanted: several people, each with their own files,
+3. **Accounts.** There is one password for everything. Wanted: several people, each with their own files,
    and folders that they share.
 
 ## Smaller things
