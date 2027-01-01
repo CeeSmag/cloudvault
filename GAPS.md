@@ -52,7 +52,7 @@ Template for an entry:
 ## A table does not know that the last look failed
 
 - **Needed:** say "not known" in an empty table, before the first probe and when it failed.
-- **Did instead:** an `Empty` that is true in both cases: "No errors or warnings are known." (`diagnostics_errors_subview.go`).
+- **Did instead:** an `Empty` that is meant for both cases: "No errors or warnings reported." (`diagnostics_errors_subview.go`).
 - **Shortest API that would have avoided it:** `Table.Empty func(ctx *Context[S]) string`.
 - **Would a second application use it?** Yes: "nothing" and "nobody knows" are not the same.
 
@@ -72,21 +72,21 @@ Template for an entry:
 
 ## A line that has been dealt with
 
-- **Needed:** What To Do on My Cloud says "Your cloud is stopped"; Enter and `f` start it, and then the line is gone.
-- **Did instead:** nothing. The table keeps the marked line, crossed out ("✗✗ Your cloud is stopped"), as if starting had failed. When it was the only one, not even the arrow keys take it away, only another panel or page. Another `Key` does not help: the list is empty then, and no key is in it.
+- **Needed:** Action Required on the Overview page says "Service stopped"; Enter and `f` start it, and then the line is gone.
+- **Did instead:** nothing. The table keeps the marked line, crossed out ("✗✗ Service stopped"), as if starting had failed. When it was the only one, not even the arrow keys take it away, only another panel or page. Another `Key` does not help: the list is empty then, and no key is in it.
 - **Shortest API that would have avoided it:** none: a line that has gone after one of its own `Keys` was used goes from the table too, as its pop-up closes by then. A mark of its own in place of the second "✗" would help where a line goes by itself.
 - **Would a second application use it?** Yes: every list of things to be done.
 
 ## Which window is open
 
-- **Needed:** no question about a restart in the window Set Up, where the next step does it.
+- **Needed:** no question about a restart in the window Setup Wizard, where the next step does it.
 - **Did instead:** `State.RestartNow` looks whether the row has a number for the user (`Context.RowRef`), which it has not from a window (`dashboard.go`).
 - **Shortest API that would have avoided it:** `Context.View() string`, as there is `Context.Page()`.
 - **Would a second application use it?** Yes: every row that is a step of a list and does something afterwards.
 
 ## A change that nobody sees
 
-- **Needed:** a test that whoever changes a setting sees it afterwards in its row. "Keep free for the computer" was saved, and the row went on saying "No limit"; so did two others.
+- **Needed:** a test that whoever changes a setting sees it afterwards in its row. "Reserved disk space" was saved, and the row went on saying "No limit"; so did two others.
 - **Did instead:** `requireShown` changes something with keys and complains when the row looks the same, and `requireListed` goes over the methods of the services, so that a new one is not forgotten (both in `internal/dashboard/addons/shown_test.go`, which knows nothing of CloudVault). Beside them stands only the list of what is changed to what (`changes_test.go`).
 - **Shortest API that would have avoided it:** in `dashtest`, `(d *Driver) RequireShown(row string, change func())`, by the ID of the row and not by what is drawn; it could also say that a pop-up is still open. `Audit` could name the settings that no `RequireShown` has seen.
 - **Would a second application use it?** Yes: every one with settings.
