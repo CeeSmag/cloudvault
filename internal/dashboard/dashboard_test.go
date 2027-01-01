@@ -88,5 +88,5 @@ func TestDashboard_ConfigPollHeaderAndRights(t *testing.T) {
 	if ran != 2 {
 		t.Fatalf("denied sudo should not run action, ran=%d", ran)
 	}
-	d3.RequireContains("Nothing was changed", "password of this computer was not given")
+	d3.RequireContains("No changes made", "password of this computer was not given")
 }

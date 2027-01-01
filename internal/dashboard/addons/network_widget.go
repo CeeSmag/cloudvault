@@ -12,9 +12,9 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Remote Traffic: to and from the devices away from home.
+// Tailscale I/O: to and from the peers in the tailnet.
 var networkWidget = dashboard.Widget{
-	Title: "Remote Traffic", Subtitle: "to and from devices away", MinHeight: 6,
+	Title: "Tailscale I/O", Subtitle: "tailnet", MinHeight: 6,
 	Badge: func(c *dashboard.Ctx) string {
 		return c.State().Busy(c, c.State().Snap.Tailscale.Service.RxRate+c.State().Snap.Tailscale.Service.TxRate)
 	},

@@ -11,18 +11,18 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// updateOpt is [27] New Version: installs the one that there is, or else looks for one.
+// updateOpt is [27] Update: installs the new release that there is, or else checks for one.
 func updateOpt() dashboard.Job {
 	asked := "" // the version that the user was asked about
 	return dashboard.Job{
-		ID: "update", Label: "New Version",
-		Help: "Says whether there is a newer CloudVault, what is new in it, and installs it. When there is none, Enter looks again.",
+		ID: "update", Label: "Update",
+		Help: "Shows the latest release and its release notes, and installs it. When CloudVault is up to date, Enter checks again.",
 		Status: func(s dashboard.State) dashygotui.Status {
 			u := s.Snap.Service.Update
 			if u.New != "" {
 				return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: u.New}
 			}
-			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: map[bool]string{true: "Not known", false: "None"}[u.Looked.IsZero()]}
+			return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: map[bool]string{true: "Unknown", false: "Up to date"}[u.Looked.IsZero()]}
 		},
 		Ask: func(c *dashboard.Ctx) dashboard.Modal {
 			u := c.State().Snap.Service.Update
@@ -31,11 +31,11 @@ func updateOpt() dashboard.Job {
 			case u.New == "":
 				return nil
 			case u.ByHand != "":
-				return &modal.Confirm[dashboard.State]{Title: "New Version " + u.New, Lines: u.Question(), Accept: "Back"}
+				return &modal.Confirm[dashboard.State]{Title: "Update Available: " + u.New, Lines: u.Question(), Accept: "Back"}
 			}
-			return &modal.Confirm[dashboard.State]{Title: "Install " + u.New + "?", Lines: u.Question(), Accept: "Install it"}
+			return &modal.Confirm[dashboard.State]{Title: "Install " + u.New + "?", Lines: u.Question(), Accept: "Install"}
 		},
-		Pending: "New version: one moment...",
+		Pending: "Update: please wait...",
 		Work: func(ctx context.Context, s dashboard.State) (string, error) {
 			if asked == "" {
 				return s.Service.LookForUpdate(ctx)

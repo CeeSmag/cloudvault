@@ -11,26 +11,26 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [18] Files at Once: automatic, what an evaluation of this machine recommends,
+// [18] Upload Workers: automatic, what an evaluation of this machine recommends,
 // or a number of the user's own.
 var workersOpt = stdaddons.Pick[dashboard.State]{
-	ID: "workers", Label: "Files at Once",
-	Help: "Upload speed: how many files are uploaded at the same time. Automatic is right for nearly everybody; " +
-		"fewer helps when the WiFi or the disk is slow. Saving restarts your cloud.",
+	ID: "workers", Label: "Upload Workers",
+	Help: "Number of parallel upload workers. Default: automatic. Use fewer on slow Wi-Fi or hard disks. " +
+		"Saving restarts the service.",
 	Rows: func(c *dashboard.Ctx) []modal.Item {
 		p := c.State().Snap.Settings.Machine
 		return []modal.Item{
-			{Label: "Automatic (recommended)", Value: "auto", Detail: "Finds the best number each time your cloud starts"},
-			{Label: fmt.Sprintf("Best for this computer: %d (at most %d)", p.OptimalWorkers, p.CeilingWorkers), Value: strconv.Itoa(p.OptimalWorkers),
+			{Label: "Automatic (recommended)", Value: "auto", Detail: "Calculated from disk, network and CPU at every service start"},
+			{Label: fmt.Sprintf("Recommended for this host: %d (maximum %d)", p.OptimalWorkers, p.CeilingWorkers), Value: strconv.Itoa(p.OptimalWorkers),
 				Detail: fmt.Sprintf("%s, %s, %d threads", p.DriveDescription, p.NetworkDesc, p.CPUThreads)},
 		}
 	},
-	Own: modal.Item{Label: "Another number...", Detail: "Up to what this computer can take"},
+	Own: modal.Item{Label: "Custom number...", Detail: "Up to the maximum for this host"},
 	Status: func(s dashboard.State) dashygotui.Status {
 		set := s.Snap.Settings
 		value := strconv.Itoa(set.Workers)
 		if set.WorkersAuto {
-			value = "Automatic, " + strconv.Itoa(set.Machine.OptimalWorkers)
+			value = "Auto, " + strconv.Itoa(set.Machine.OptimalWorkers)
 		}
 		return s.Applied(value, s.Snap.Service.Pending.Workers)
 	},

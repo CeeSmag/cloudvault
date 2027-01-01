@@ -37,7 +37,7 @@ func TestANewVersionIsTold(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Setup.Boot = system.Step{State: system.StepTodo, Detail: "Off"} })
 	d := start(t, b)
 	d.Resize(80, 24)
-	d.RequireContains("v2027.1.1.1, new: "+nextVersion, "Stays off after a power cut", "! New version "+nextVersion, "Install it", "2 to do")
+	d.RequireContains("v2027.1.1.1, new: "+nextVersion, "Stays off after a power cut", "! New version "+nextVersion, "Install it", "2 issues")
 	if screen := d.Screen(); strings.Index(screen, "! New version") < strings.Index(screen, "! Stays off") {
 		t.Errorf("it comes before what is wrong:\n%s", screen)
 	}
@@ -62,13 +62,14 @@ func colourOf(t *testing.T, d *dashtest.Driver, text string) string {
 }
 
 // Who does not want to hear of it does not, and can still look and install.
-func TestLookForUpdatesOff(t *testing.T) {
+func TestUpdateCheckOff(t *testing.T) {
 	b := withNew(func(u *system.Update) { u.On = false })
 	d := start(t, b)
 	d.Resize(80, 24)
-	d.RequireAbsent("new: ", "New version", "to do")
+	d.RequireContains("No issues detected.")
+	d.RequireAbsent("new: ", "New version", "1 issue")
 	d.Press("tab")
-	requireSaid(t, d, "[27] New Version [! "+nextVersion+"]", "[28] Look for Updates [Off]")
+	requireSaid(t, d, "[27] Update [! "+nextVersion+"]", "[28] Update Check [Off]")
 	d.Type("28")
 	d.Press("enter", "home", "enter")
 	requireCalls(t, b, "set_update_check on")
@@ -80,14 +81,14 @@ func TestTheRowsOfUpdates(t *testing.T) {
 		row27, row28 string
 	}{
 		"there is one":  {nil, "[! " + nextVersion + "]", "[✓ On]"},
-		"none":          {none, "[- None]", "[✓ On]"},
-		"nobody looked": {func(u *system.Update) { none(u); u.Looked, u.On = time.Time{}, false }, "[- Not known]", "[Off]"},
+		"none":          {none, "[- Up to date]", "[✓ On]"},
+		"nobody looked": {func(u *system.Update) { none(u); u.Looked, u.On = time.Time{}, false }, "[- Unknown]", "[Off]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := start(t, withNew(tt.change))
 			d.Resize(80, 24)
 			d.Press("tab")
-			requireSaid(t, d, "[27] New Version "+tt.row27, "[28] Look for Updates "+tt.row28)
+			requireSaid(t, d, "[27] Update "+tt.row27, "[28] Update Check "+tt.row28)
 		})
 	}
 }
@@ -112,7 +113,7 @@ func TestLookNow(t *testing.T) {
 			d.Type("27")
 			d.Press("enter")
 			requireCalls(t, b, "look_for_update")
-			d.RequireContains("There is no newer version than yours.")
+			d.RequireContains("CloudVault is up to date.")
 			if d.Quit() {
 				t.Error("the dashboard ends")
 			}
@@ -152,7 +153,7 @@ func TestAnUpdateThatWentBack(t *testing.T) {
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter", "enter")
-	requireSaid(t, d, "It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Health and Logs says why")
+	requireSaid(t, d, "It failed: version 2027.1.5.2 did not start", "2027.1.1.1 is back", "[16] Diagnostics says why")
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Update.New = "2027.1.6.1" })
 	d.Tick()
 	d.Press("r")
@@ -164,16 +165,16 @@ func TestAnUpdateThatWentBack(t *testing.T) {
 	}
 }
 
-// From My Cloud it ends in the same window, and nothing else stands in front of it or behind it.
-func TestAnUpdateFromMyCloudThatFails(t *testing.T) {
+// From Overview it ends in the same window, and nothing else stands in front of it or behind it.
+func TestAnUpdateFromTheOverviewThatFails(t *testing.T) {
 	b := withNew(nil)
 	b.Fail["install_update"] = errors.New("what came is not the right file and was thrown away; try again later")
 	d := start(t, b)
 	d.Resize(80, 24)
 	d.Press("enter", "f", "enter")
-	d.RequireContains("New Version", "✗ It failed: what came is not the right file", "Try again")
+	d.RequireContains("Update", "✗ It failed: what came is not the right file", "Try again")
 	d.Press("esc")
-	d.RequireAbsent("It failed", "Why", "[f]")
+	d.RequireAbsent("It failed", "Details", "[f]")
 }
 
 // Where CloudVault does not install it by itself it says what to do, and Enter does nothing.
@@ -184,7 +185,7 @@ func TestAnUpdateByHand(t *testing.T) {
 	d.Press("tab")
 	d.Type("27")
 	d.Press("enter")
-	requireSaid(t, d, "New Version "+nextVersion, "- Videos from an iPhone start sooner.", "came with a package")
+	requireSaid(t, d, "Update Available: "+nextVersion, "- Videos from an iPhone start sooner.", "came with a package")
 	d.RequireAbsent("Install 2027")
 	d.Press("enter")
 	requireCalls(t, b)
@@ -192,7 +193,7 @@ func TestAnUpdateByHand(t *testing.T) {
 
 // The new version says that it is installed, in a pop-up that stays until it was read, and once.
 func TestTheNewVersionSaysThatItIsInstalled(t *testing.T) {
-	const news = "Version " + nextVersion + " is installed. Your cloud uses it."
+	const news = "Version " + nextVersion + " is installed and the service is running it."
 	b := fakebackend.New()
 	b.Fail["read"] = errors.New("line 3 has a comma too many") // also when nothing else is known
 	deps := b.Deps()
@@ -205,7 +206,7 @@ func TestTheNewVersionSaysThatItIsInstalled(t *testing.T) {
 	d.Press("enter")
 	d.RequireAbsent(news)
 	d.Press("tab", "shift+tab")
-	d.RequireContains("[● My Cloud]")
+	d.RequireContains("[● Overview]")
 	d.RequireAbsent(news)
 	start(t, fakebackend.New()).RequireAbsent("is installed.")
 }

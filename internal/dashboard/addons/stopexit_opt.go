@@ -10,25 +10,25 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [97] Stop CloudVault and Exit, also on Ctrl+Q. When it fails the dashboard stays open and says why.
+// [97] Stop Service and Exit, also on Ctrl+Q. When it fails the dashboard stays open and says why.
 var stopexitOpt = dashboard.Job{
-	ID: "stopexit", Label: "Stop CloudVault and Exit",
-	Help: "Switches your cloud off for everybody and closes this window. To leave and keep it running, press q instead.",
+	ID: "stopexit", Label: "Stop Service and Exit",
+	Help: "Stops the service and closes the dashboard. To close only the dashboard, press q.",
 	Ask: func(*dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
-			Title: "Stop CloudVault and Exit?",
+			Title: "Stop Service and Exit?",
 			Lines: []string{
-				"Your cloud stops for everybody, not just this window. Your files stay as they are.",
+				"All clients are disconnected and active uploads are aborted. Stored files are not affected.",
 				"",
-				"Nobody can open them, at home or away, until you open CloudVault here again. If it starts with the PC, that starts it too. What is being uploaded now is cut off.",
+				"The server is unreachable through LAN and Tailscale until you open CloudVault here again. If start on boot is enabled, a reboot starts it too.",
 				"",
-				"To leave and keep your cloud running, press q instead.",
+				"To close only the dashboard, press q.",
 			},
 			Accept: "Stop & exit",
 		}
 	},
 	Rights:     func(_ context.Context, s dashboard.State) error { return s.Rights("stop_for_exit") },
-	Pending:    "Stopping CloudVault...",
+	Pending:    "Stopping the service...",
 	Work:       func(ctx context.Context, s dashboard.State) (string, error) { return s.Service.StopForExit(ctx) },
 	MustFinish: true,
 	OnSuccess:  func(c *dashboard.Ctx, message string) tea.Cmd { return c.Quit("stop", message) },

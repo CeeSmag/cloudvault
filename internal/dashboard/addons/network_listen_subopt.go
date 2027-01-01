@@ -13,27 +13,20 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Who Can Connect: the listen address.
+// Listen Address.
 var networkListenSubopt = stdaddons.Pick[dashboard.State]{
-	ID: "network.listen", Label: "Who Can Connect",
-	Help: "Everybody in your home network who has the password, or nobody but this computer. Away from home it makes no difference.",
+	ID: "network.listen", Label: "Listen Address",
+	Help: "IP address and port the HTTP server binds to. Does not affect Tailscale.",
 	Rows: func(c *dashboard.Ctx) []modal.Item {
 		port := ":" + cmp.Or(c.State().Snap.Service.Port, "8080") // one that cannot be read has none
 		return []modal.Item{
-			{Label: "Home network (recommended)", Value: "0.0.0.0" + port, Detail: "Phones and computers at home, with the password"},
-			{Label: "This PC only", Value: "127.0.0.1" + port, Detail: "Nobody else in your home network"},
+			{Label: "All interfaces, 0.0.0.0 (recommended)", Value: "0.0.0.0" + port, Detail: "Reachable from the LAN"},
+			{Label: "Localhost, 127.0.0.1", Value: "127.0.0.1" + port, Detail: "Not reachable from the LAN"},
 		}
 	},
-	Own: modal.Item{Label: "Another address or port...", Detail: "For experts: 0.0.0.0:8090, if another program has port 8080"},
+	Own: modal.Item{Label: "Custom address:port...", Detail: "Example: 0.0.0.0:8090 if port 8080 is in use"},
 	Status: func(s dashboard.State) dashygotui.Status {
-		who := "This PC only"
-		if s.Snap.Service.OnNetwork {
-			who = "Home network"
-		}
-		if own := s.Snap.Service.Listen; own != "0.0.0.0:8080" && own != "127.0.0.1:8080" {
-			who += ", " + own
-		}
-		return s.Applied(who, s.Snap.Service.Pending.Listen)
+		return s.Applied(s.Snap.Service.Listen, s.Snap.Service.Pending.Listen)
 	},
 	Get: func(s dashboard.State) string { return s.Snap.Service.Listen },
 	Save: func(ctx context.Context, s dashboard.State, address string) (string, error) {

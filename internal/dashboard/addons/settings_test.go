@@ -79,10 +79,10 @@ func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
 		waits  bool
 		asks   bool
 	}{
-		"this PC only":       {nil, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, true},
+		"localhost only":     {nil, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, true},
 		"the address of now": {nil, append(who, "1", "enter"), "set_listen 0.0.0.0:8080", false, false},
 		"a stopped server":   {stopped, append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, false},
-		"its disk is not here": {func(s *dashboard.Snapshot) { s.Service.StorageGone, s.Service.StorageProblem = "gone", "no folder" },
+		"its disk is not here": {func(s *dashboard.Snapshot) { s.Service.StorageGone, s.Service.StorageProblem = "gone", "not found" },
 			append(who, "2", "enter"), "set_listen 127.0.0.1:8080", true, false},
 		"back to what is used": {func(s *dashboard.Snapshot) {
 			s.Service.Listen, s.Service.OnNetwork, s.Service.Pending.Listen = "127.0.0.1:8080", false, true
@@ -106,7 +106,7 @@ func TestTheRestartIsOfferedAfterAChange(t *testing.T) {
 				d.RequireAbsent("Restart Now?")
 				return
 			}
-			d.RequireContains("Restart Now?", "It is saved")
+			d.RequireContains("Restart Now?", "Saved. The service must restart")
 			d.Press("enter")
 			requireCalls(t, b, tt.call, "restart")
 		})
@@ -167,7 +167,7 @@ func TestUploadWorkersIsOneList(t *testing.T) {
 			b := fakebackend.New()
 			d := start(t, b)
 			d.Press("1", "8", "enter")
-			d.RequireContains("Automatic (recommended) [current]", "Best for this computer: 4 (at most 16)", "NVMe SSD, Gigabit Ethernet, 8 threads", "Another number...")
+			d.RequireContains("Automatic (recommended) [current]", "Recommended for this host: 4 (maximum 16)", "NVMe SSD, Gigabit Ethernet, 8 threads", "Custom number...")
 			d.Press(tt.keys...)
 			requireCalls(t, b, tt.call)
 		})
@@ -180,10 +180,10 @@ func TestUploadWorkersSaysWhatIsInUse(t *testing.T) {
 	b.Update(func(s *dashboard.Snapshot) { s.Settings.Machine.OptimalWorkers = 2 })
 	d := start(t, b)
 	d.Press("tab")
-	requireSaid(t, d, "[18] Files at Once [Automatic, 2]")
+	requireSaid(t, d, "[18] Upload Workers [Auto, 2]")
 	b.Update(func(s *dashboard.Snapshot) { s.Settings.WorkersAuto = false })
 	d.Tick()
-	requireSaid(t, d, "[18] Files at Once [4]")
+	requireSaid(t, d, "[18] Upload Workers [4]")
 }
 
 // A number that this machine cannot take is refused where it was typed.
@@ -206,7 +206,7 @@ func TestListenAddressIsThereToChange(t *testing.T) {
 }
 
 // An address that cannot be read has no port, and the two choices lead out of it.
-func TestWhoCanConnectWithoutAPort(t *testing.T) {
+func TestListenAddressWithoutAPort(t *testing.T) {
 	b := fakebackend.New()
 	b.Update(func(s *dashboard.Snapshot) { s.Service.Listen, s.Service.Port = "8080", "" })
 	d := start(t, b)
@@ -237,7 +237,7 @@ func TestAuthKey(t *testing.T) {
 			d.Press("enter")
 			if tt.word {
 				requireCalls(t, b)
-				d.RequireContains("Already Logged In", "remote access is lost")
+				d.RequireContains("Already Logged In", "Remote access is", "down until the new login is done")
 				d.Type("yes")
 				d.Press("enter")
 			}
@@ -263,5 +263,5 @@ func TestEverySettingThatWaitsSaysSoAt80Columns(t *testing.T) {
 		}
 	}
 	d.Press("shift+tab")
-	d.RequireContains("[! Needed for your changes]")
+	d.RequireContains("[! Pending changes]")
 }

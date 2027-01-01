@@ -73,7 +73,7 @@ type Snapshot struct {
 	Settings  system.SettingsState // what the settings rows show
 	Setup     system.Setup         // the first-time setup checklist
 	Tailscale tailscale.Status     // remote access
-	Diag      diag.Snapshot        // filled only while Health and Logs is open
+	Diag      diag.Snapshot        // filled only while Diagnostics is open
 }
 
 // State is what every feature sees: the latest snapshot, and the services
@@ -122,7 +122,7 @@ type Tailscale interface {
 	SetName(context.Context, string) (string, error)
 }
 
-// Diag runs the window Health and Logs.
+// Diag runs the window Diagnostics.
 type Diag interface {
 	Want(on bool)
 	ToggleDebug(context.Context) (string, error)
@@ -178,7 +178,7 @@ func Config(st dashygotui.Store, deps Deps, mp Map, startView ...string) dashygo
 		Title:     "CloudVault",
 		Map:       mp,
 		Store:     st,
-		Initial:   State{Advice: []Advice{{What: "Looking..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings, Read: deps.Read, Installed: deps.Installed},
+		Initial:   State{Advice: []Advice{{What: "Loading..."}}, Service: deps.Service, Tailscale: deps.Tailscale, Diag: deps.Diag, Settings: deps.Settings, Read: deps.Read, Installed: deps.Installed},
 		Poll:      poll(deps),
 		Interval:  time.Second,
 		Header:    header(deps.Version),
@@ -222,7 +222,7 @@ func poll(deps Deps) func(context.Context) (State, error) {
 	}
 }
 
-// header is the top line: whether the cloud runs, host, version and clock. A new version stands
+// header is the top line: whether the service runs, host, version and clock. A new version stands
 // beside the one of now, and at 80 columns the host makes room for it.
 func header(version string) func(*Ctx) []panel.Segment {
 	if version == "" {
@@ -255,10 +255,10 @@ func (s State) Rights(action string) error {
 	if !s.Snap.Service.NeedsSudo[action] || s.Service.SudoReady() {
 		return nil
 	}
-	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "Nothing was changed: " + system.ErrNoRights.Error() + "."}
+	return &dashygotui.RunFirst{Cmd: s.Service.SudoCommand(), Refused: "No changes made: " + system.ErrNoRights.Error() + "."}
 }
 
-// Running says whether the cloud runs. Before the first look, and when the last
+// Running says whether the service runs. Before the first look, and when the last
 // one failed, nobody knows.
 func (s State) Running(c *Ctx) dashygotui.Status {
 	if !c.Ready() || c.Err() != nil {
@@ -275,7 +275,7 @@ func (s State) Running(c *Ctx) dashygotui.Status {
 
 // RestartNow asks for the restart that a setting waits for, now that it is saved in row. A server
 // that uses it already needs none, nor does a stopped one, and without its folder it would not
-// start again. In the window Set Up, where no row has a number, a step of its own restarts it.
+// start again. In the window Setup Wizard, where no row has a number, a step of its own restarts it.
 //
 //dashygotui:gap GAPS.md#which-window-is-open
 func (s State) RestartNow(c *Ctx, row string) tea.Cmd {
@@ -292,7 +292,7 @@ func (s State) RestartNow(c *Ctx, row string) tea.Cmd {
 			return nil
 		}
 		return c.Ask(&modal.Confirm[State]{Title: "Restart Now?", Accept: "Restart now", Lines: []string{
-			"It is saved, and in use once your cloud has restarted. That takes some seconds, and cuts off what is being uploaded or watched now."}},
+			"Saved. The service must restart to apply it. Active uploads and streams are interrupted."}},
 			func(c *Ctx) tea.Cmd { return c.RunRow("restart") })
 	})
 }
@@ -336,7 +336,7 @@ func (State) Step(st system.Step) dashygotui.Status {
 // does not use it yet. That comes first: at 80 columns a row has room for a word.
 func (State) Applied(value string, waits bool) dashygotui.Status {
 	if waits {
-		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Restart, then " + value}
+		return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Restart required: " + value}
 	}
 	return dashygotui.Status{Text: value}
 }
@@ -358,9 +358,9 @@ func (State) Word(on bool) string { return map[bool]string{true: "on", false: "o
 // Verdict is how the health report, or one test of it, has ended.
 func (State) Verdict(word string) dashygotui.Status {
 	return map[string]dashygotui.Status{
-		"HEALTHY": {Tone: dashygotui.ToneGood, Text: "Healthy"}, "PASS": {Tone: dashygotui.ToneGood, Text: "Good"},
-		"DEGRADED": {Tone: dashygotui.ToneWarn, Text: "Small problem"}, "WARN": {Tone: dashygotui.ToneWarn, Text: "Small problem"},
-		"CRITICAL": {Tone: dashygotui.ToneDanger, Text: "Serious problem"}, "FAIL": {Tone: dashygotui.ToneDanger, Text: "Does not work"},
+		"HEALTHY": {Tone: dashygotui.ToneGood, Text: "Healthy"}, "PASS": {Tone: dashygotui.ToneGood, Text: "OK"},
+		"DEGRADED": {Tone: dashygotui.ToneWarn, Text: "Warning"}, "WARN": {Tone: dashygotui.ToneWarn, Text: "Warning"},
+		"CRITICAL": {Tone: dashygotui.ToneDanger, Text: "Critical"}, "FAIL": {Tone: dashygotui.ToneDanger, Text: "Failed"},
 	}[word]
 }
 
@@ -380,9 +380,9 @@ func (State) Busy(c *Ctx, rate float64) string {
 	case !c.Ready():
 		return ""
 	case rate > 1024:
-		return c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Busy"})
+		return c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Active"})
 	}
-	return c.StatusBadge(dashygotui.Status{Text: "Quiet"})
+	return c.StatusBadge(dashygotui.Status{Text: "Idle"})
 }
 
 // Graph is the history of two rates, with up above the axis and down below it.

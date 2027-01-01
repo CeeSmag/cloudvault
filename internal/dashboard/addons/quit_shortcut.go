@@ -8,8 +8,8 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Ctrl+Q: stop CloudVault and exit, which is the row [97]. q leaves the
-// dashboard and keeps CloudVault running.
+// Ctrl+Q: stop the service and exit, which is the row [97]. q leaves the
+// dashboard and keeps the service running.
 var quitShortcut = dashboard.Shortcut{
 	Key:     "ctrl+q",
 	Display: "Ctrl+Q",

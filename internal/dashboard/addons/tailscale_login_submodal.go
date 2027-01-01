@@ -13,16 +13,16 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Log In With a Phone or Browser: starts an interactive login and shows its
+// Log In With QR Code or URL: starts an interactive login and shows its
 // progress. Closing the pop-up lets the login go on: the row says that it waits,
-// and opening it shows the link again. A login that replaces another asks first.
+// and opening it shows the URL again. A login that replaces another asks first.
 var tailscaleLoginSubmodal = dashboard.Option{
-	ID: "tailscale.login", Label: "Log In With a Phone or Browser",
-	Help: "Shows a QR code and a link. Open one of them, log in to Tailscale (an account is free) and approve this server.",
+	ID: "tailscale.login", Label: "Log In With QR Code or URL",
+	Help: "Shows the Tailscale login URL, also as a QR code. Open it, log in and authorize this node. A Tailscale account is free.",
 	Status: func(s dashboard.State) dashygotui.Status {
 		switch {
 		case tailscaleLoginWaits(s):
-			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Waits for you"}
+			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Login pending"}
 		case s.Snap.Tailscale.LoggedIn:
 			return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Logged in"}
 		}
@@ -36,11 +36,11 @@ var tailscaleLoginSubmodal = dashboard.Option{
 		return &modal.Typed[dashboard.State]{
 			Title: "Already Logged In",
 			Lines: []string{
-				"This server is logged in as " + cmp.Or(ts.Service.LoginName, "an account") + ".",
+				"This node is logged in as " + cmp.Or(ts.Service.LoginName, "an unknown user") + ".",
 				"",
-				"Another login throws that one away: remote access is lost until you have approved the new one, and your cloud may then have another name and address, such as " + ts.Hostname + "-1.",
+				"A new login replaces the current node identity. Remote access is down until the new node is authorized, and the hostname and URL may change, for example to " + ts.Hostname + "-1.",
 				"",
-				"Nothing changes if you press Esc.",
+				"Press Esc to keep the current login.",
 			},
 			Word: "yes", Prompt: "Type yes and press Enter:",
 		}
@@ -62,7 +62,7 @@ var tailscaleLoginSubmodal = dashboard.Option{
 			return ts.LoggedIn && begun && !waits
 		}
 		start := func(c *dashboard.Ctx) tea.Cmd {
-			return c.RunTask("ts_login", "Asking Tailscale for a login link...", login)
+			return c.RunTask("ts_login", "Requesting a login URL from Tailscale...", login)
 		}
 		c.OpenModal(&modal.Notice[dashboard.State]{
 			Content: func(c *dashboard.Ctx, inner int) (title, badge string, lines []string) {
@@ -72,11 +72,11 @@ var tailscaleLoginSubmodal = dashboard.Option{
 			Keys: func(c *dashboard.Ctx) (keys []dashboard.Shortcut) {
 				if s := c.State(); s.Snap.Service.Desktop && s.Snap.Tailscale.Service.AuthURL != "" {
 					keys = append(keys, dashboard.Shortcut{Key: "o", Label: "Open in browser", Run: func(c *dashboard.Ctx) tea.Cmd {
-						return c.RunTask("ts_open_link", "Opening the login link...", c.State().Tailscale.OpenLoginLink)
+						return c.RunTask("ts_open_link", "Opening the login URL...", c.State().Tailscale.OpenLoginLink)
 					}})
 				}
-				if !done(c) { // another link would throw the new login away
-					keys = append(keys, dashboard.Shortcut{Key: "r", Label: "New link", Run: start})
+				if !done(c) { // another URL would throw the new login away
+					keys = append(keys, dashboard.Shortcut{Key: "r", Label: "New URL", Run: start})
 				}
 				return keys
 			},
@@ -102,15 +102,15 @@ func tailscaleLoginSays(c *dashboard.Ctx, done bool) string {
 	}
 	switch {
 	case done:
-		return th.Green.Render(th.G.Check + " Logged in as " + cmp.Or(svc.LoginName, "an account"))
+		return th.Green.Render(th.G.Check + " Logged in as " + cmp.Or(svc.LoginName, "an unknown user"))
 	case ts.Err != "":
-		return th.Amber.Render("Waiting for your cloud... (" + text.OneLine(c.State().Named(c, ts.Err)) + ")")
+		return th.Amber.Render("Waiting for the server... (" + text.OneLine(c.State().Named(c, ts.Err)) + ")")
 	case svc.BackendState == "NeedsMachineAuth":
-		return th.Orange.Render("Logged in. Now the administrator of the account has to approve this server...")
+		return th.Orange.Render("Logged in. Waiting for device approval by the tailnet administrator...")
 	case svc.AuthURL != "":
-		return "Open this on your phone or here, then approve this server:"
+		return "Open this URL on any device, log in and authorize this node:"
 	case failed != "" && !svc.LoginActive:
-		return th.Red.Render(th.G.Cross + " " + strings.TrimSuffix(text.OneLine(failed), ".") + ". Press r to try again.")
+		return th.Red.Render(th.G.Cross + " " + strings.TrimSuffix(text.OneLine(failed), ".") + ". Press r to retry.")
 	}
-	return "Getting a login link from Tailscale. This usually takes 5 to 10 seconds."
+	return "Requesting a login URL from Tailscale. This usually takes 5 to 10 seconds."
 }

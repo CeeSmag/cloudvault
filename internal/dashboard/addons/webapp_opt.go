@@ -10,10 +10,10 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// [15] Browser Access: fetches the web app, switches it on and off, and removes it.
+// [15] Web App: fetches the web app, switches it on and off, and removes it.
 var webappOpt = stdaddons.Pick[dashboard.State]{
-	ID: "webapp", Label: "Browser Access",
-	Help:   "Lets you open your files in any web browser (the web app). When it is off, only programs such as VaultDrive get in.",
+	ID: "webapp", Label: "Web App",
+	Help:   "Enables or disables the web app. When disabled, the server only answers API clients such as VaultDrive.",
 	Rows:   func(c *dashboard.Ctx) []modal.Item { return webappChoices(c.State()) },
 	Status: webappStatus,
 	Get: func(s dashboard.State) string {
@@ -44,19 +44,19 @@ func webappStatus(s dashboard.State) dashygotui.Status {
 	}
 }
 
-// webappChoices are what fits: without the web app browsers cannot be let in.
+// webappChoices are what fits: without its files the web app cannot be enabled.
 func webappChoices(s dashboard.State) []modal.Item {
-	install := modal.Item{Label: "Install the web app (recommended)", Value: "install", Detail: "Downloads it from " + s.WebSource() + ", and lets browsers in"}
-	on := modal.Item{Label: "On (recommended)", Value: "on", Detail: "Any browser can open your cloud, with the password"}
-	off := modal.Item{Label: "Off", Value: "off", Detail: "Browsers find nothing; VaultDrive goes on working"}
-	remove := modal.Item{Label: "Remove the web app", Value: "remove", Detail: "Deletes it; browsers find nothing until it is installed again"}
+	install := modal.Item{Label: "Install the web app (recommended)", Value: "install", Detail: "Downloads it from " + s.WebSource() + " and enables it"}
+	on := modal.Item{Label: "On (recommended)", Value: "on", Detail: "Serve the web app over HTTP(S), password required"}
+	off := modal.Item{Label: "Off", Value: "off", Detail: "Web app disabled; the API stays available (VaultDrive)"}
+	remove := modal.Item{Label: "Remove the web app", Value: "remove", Detail: "Deletes the web app files and disables the web app"}
 	switch web := s.Snap.Setup.Web; {
 	case s.Snap.Service.Web == "" && !s.Snap.Settings.Webapp:
 		return []modal.Item{install}
 	case s.Snap.Service.Web == "":
 		return []modal.Item{install, off}
 	case web.IsWrong():
-		install.Label, install.Detail = "Install the new web app (recommended)", "Downloads it from "+s.WebSource()+"; the old one goes on until then"
+		install.Label, install.Detail = "Update the web app (recommended)", "Downloads it from "+s.WebSource()+"; replaces the old files"
 		return []modal.Item{install, off, remove}
 	}
 	return []modal.Item{on, off, remove}

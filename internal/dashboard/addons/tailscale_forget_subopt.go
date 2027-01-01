@@ -11,12 +11,12 @@ import (
 // Log Out.
 var tailscaleForgetSubopt = dashboard.Job{
 	ID: "tailscale.forget", Label: "Log Out",
-	Help: "Forgets the login for remote access, and a saved key with it. Nobody gets in from outside until you log in again. Your files and settings stay.",
+	Help: "Deletes the Tailscale node identity and the saved auth key. Remote access stops until the next login. Files and other settings are kept.",
 	Ask: func(*dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
 			Title: "Log Out?",
 			Lines: []string{
-				"Nobody gets in from outside until you log in again, and your cloud may then have another name and address. A saved key is removed too. Your files and the other settings stay.",
+				"Deletes the Tailscale node identity and the saved auth key. Remote access stops until the next login, and the hostname and URL may then change. Files and other settings are kept.",
 			},
 			Accept: "Log out",
 		}

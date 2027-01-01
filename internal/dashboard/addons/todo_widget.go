@@ -8,17 +8,17 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// What To Do: what keeps the cloud from working as its owner expects, the most
+// Action Required: what keeps the server from working as its owner expects, the most
 // urgent first, and the key that opens the row that puts it right.
 var todoWidget = dashboard.Widget{
-	Title: "What To Do",
+	Title: "Action Required",
 	Badge: func(*dashboard.Ctx) string { return "" }, // the panel above has the number
 	Table: dashboard.Table[dashboard.Advice]{
 		Rows:  func(s dashboard.State) []dashboard.Advice { return s.Advice },
 		Key:   func(a dashboard.Advice) string { return a.Row },
-		Empty: "Nothing that CloudVault knows of.",
+		Empty: "No issues detected.",
 		Columns: []dashygotui.Column[dashboard.Advice]{
-			{Title: "What", Status: func(a dashboard.Advice) dashygotui.Status {
+			{Title: "Issue", Status: func(a dashboard.Advice) dashygotui.Status {
 				switch {
 				case a.Row == "": // before the first look
 					return dashygotui.Status{Text: a.What}
@@ -27,8 +27,8 @@ var todoWidget = dashboard.Widget{
 				}
 				return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: a.What}
 			}},
-			{Title: "What helps", Text: func(a dashboard.Advice) string { return a.Do }},
-			{Title: "Why", Text: func(a dashboard.Advice) string { return a.Why }, Opened: true},
+			{Title: "Fix", Text: func(a dashboard.Advice) string { return a.Do }},
+			{Title: "Details", Text: func(a dashboard.Advice) string { return a.Why }, Opened: true},
 		},
 		Keys: func(_ *dashboard.Ctx, a dashboard.Advice) []dashboard.Shortcut {
 			if a.Row == "" {

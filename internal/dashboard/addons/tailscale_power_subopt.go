@@ -8,12 +8,12 @@ import (
 	"cloudvault/internal/dashboard"
 )
 
-// Remote Access: CloudVault's own Tailscale node.
+// Tailscale Node: CloudVault's own Tailscale node.
 var tailscalePowerSubopt = dashboard.Option{
-	Label:  "Remote Access",
-	Help:   "Switches the way in from outside on or off. At home and on this computer your cloud works either way.",
+	Label:  "Tailscale Node",
+	Help:   "Turns the built-in Tailscale node on or off. LAN and localhost access are not affected.",
 	Status: func(s dashboard.State) dashygotui.Status { return s.OnOff(s.Snap.Tailscale.Enabled, false) },
 	Run: func(c *dashboard.Ctx) tea.Cmd {
-		return c.RunTask("ts_power", "Switching remote access...", c.State().Tailscale.Toggle)
+		return c.RunTask("ts_power", "Switching the Tailscale node...", c.State().Tailscale.Toggle)
 	},
 }
