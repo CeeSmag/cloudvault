@@ -73,15 +73,15 @@ func TestInstallAndRemoveTheWebApp(t *testing.T) {
 	out := follow(t)
 	msg, err := (Settings{}).InstallWebapp(t.Context())
 	out.requireSteps("Download the web app > Install the web app", "Install the web app")
-	if err != nil || msg != "The web app is installed. On: any browser can open your cloud, with the password." || !config.LoadConfig().WebappEnabled || release.InstalledWeb() != "2.0.0" {
+	if err != nil || msg != "Web app installed. Web app enabled. Login requires the master password." || !config.LoadConfig().WebappEnabled || release.InstalledWeb() != "2.0.0" {
 		t.Errorf("%q, %v", msg, err)
 	}
 	msg, err = (Settings{}).InstallWebapp(t.Context())
-	if err != nil || msg != "The web app is installed." || len(g.Asked()) != 2 || len(out.steps) != 2 {
+	if err != nil || msg != "Web app installed." || len(g.Asked()) != 2 || len(out.steps) != 2 {
 		t.Errorf("once more: %q, %v, asked for %q", msg, err, g.Asked())
 	}
 	msg, err = (Settings{}).RemoveWebapp(t.Context())
-	if err != nil || msg != "The web app is removed, and browsers are switched off. VaultDrive goes on working." || config.LoadConfig().WebappEnabled || release.InstalledWeb() != "" {
+	if err != nil || msg != "Web app removed and disabled. The API stays available (VaultDrive)." || config.LoadConfig().WebappEnabled || release.InstalledWeb() != "" {
 		t.Errorf("%q, %v", msg, err)
 	}
 }
@@ -108,7 +108,7 @@ func TestARemovalThatIsStoppedChangesNothing(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer stop()
 	_, err = (Settings{}).RemoveWebapp(ctx)
-	if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !config.LoadConfig().WebappEnabled || release.InstalledWeb() != "1.0.0" {
+	if err == nil || !strings.Contains(err.Error(), "no changes made") || !config.LoadConfig().WebappEnabled || release.InstalledWeb() != "1.0.0" {
 		t.Errorf("it says %v, browsers %v, and there is %q", err, config.LoadConfig().WebappEnabled, release.InstalledWeb())
 	}
 }

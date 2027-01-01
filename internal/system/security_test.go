@@ -66,7 +66,7 @@ func TestSecurity_FirewallValidatesPortAndCommentScope(t *testing.T) {
 	}
 	changes := ufwRules(t, "allow tcp 8080 0.0.0.0/0 any 0.0.0.0/0 in", "allow tcp 8080 0.0.0.0/0 any 192.0.2.0/24 in comment="+ownComment)
 	removed, err := FirewallBlockPort("8080", runQuiet)
-	if err == nil || !strings.Contains(err.Error(), "still open") {
+	if err == nil || !strings.Contains(err.Error(), "still allowed") {
 		t.Fatalf("the first rule still opens the port, but: %v", err)
 	}
 	if len(removed) != 1 || len(*changes) != 1 || !strings.Contains((*changes)[0], "delete allow from 192.0.2.0/24 ") {

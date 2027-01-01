@@ -155,7 +155,7 @@ func TestTheWholeWayOfANewcomer(t *testing.T) {
 	}
 	d.Tick()
 	d.Advance(3 * time.Second)
-	d.RequireContains("Where Shall the Files Go?", "\u276f [1] Your home folder")
+	d.RequireContains("Where Shall the Files Go?", "\u276f [1] Home directory")
 	d.Press("enter")
 	d.Tick()
 	if got := d.Execs(); len(got) != 1 {

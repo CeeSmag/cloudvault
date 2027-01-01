@@ -119,7 +119,7 @@ func (m *Manager) beginLogin(save func(method string) error) {
 				method := map[bool]string{false: "interactive", true: "web_link"}[m.login.openedLink]
 				m.login.mu.Unlock()
 				if err := save(method); err != nil {
-					return fmt.Errorf("logged in, but setting could not be saved: %w", err)
+					return fmt.Errorf("logged in, but the configuration could not be saved: %w", err)
 				}
 				if m.logInfo != nil {
 					m.logInfo("Tailscale login completed")
@@ -172,7 +172,7 @@ func (m *Manager) endLogin(err error) (stop bool) {
 	case err == nil:
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
-		m.login.err = "nobody approved the login within 15 minutes; start it again"
+		m.login.err = "login timed out: the node was not authorized within 15 minutes; start the login again"
 	default:
 		m.login.err = err.Error()
 	}

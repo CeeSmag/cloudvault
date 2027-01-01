@@ -26,22 +26,22 @@ func settingsFile(t *testing.T, text string) (path string) {
 func TestADamagedSettingsFileIsAnErrorAndStaysAsItIs(t *testing.T) {
 	const good = "{\n  \"listen_addr\": \"127.0.0.1:1\",\n  \"trash_ttl_days\": 365\n}\n"
 	for name, tt := range map[string]struct{ text, says string }{
-		"a comma missing":            {strings.Replace(good, ",", "", 1), "line 3, or the one before it,"},
-		"a comma too many":           {strings.Replace(good, "365", "365,", 1), "line 4, or the one before it,"},
-		"cut off":                    {good[:20], "line 2, or the one before it,"},
-		"empty":                      {"", "it is empty"},
-		"only spaces":                {" \n\n", "it is empty"},
-		"a number in quotes":         {strings.Replace(good, "365", `"365"`, 1), "line 3: trash_ttl_days has a text in quotes where a whole number belongs"},
-		"half a number":              {strings.Replace(good, "365", "1.5", 1), "line 3: trash_ttl_days has a number 1.5 where a whole number belongs"},
-		"a switch as a text":         {`{"webapp_enabled": "no"}`, "line 1: webapp_enabled has a text in quotes where true or false belongs"},
-		"a text as a number":         {`{"storage_dir": 5}`, "line 1: storage_dir has a number where a text in quotes belongs"},
-		"behind a size as a text":    {"{\"storage_limit_mb\": \"20GB\",\n\"trash_ttl_days\": \"365\"}", "line 2: trash_ttl_days has a text in quotes"},
-		"a size that is none":        {"{\n\"storage_limit_mb\": \"lots\"}", `line 2: storage_limit_mb has "lots", which is not a size`},
-		"a size that is a switch":    {`{"disk_reserve_mb": true}`, "line 1: disk_reserve_mb has true, which is not a size"},
-		"nothing that has settings":  {"null", "it does not begin with a {"},
-		"a list":                     {"[]", "it does not begin with a {"},
-		"something behind the end":   {good + "}", "line 5, or the one before it,"},
-		"the settings of a web page": {"<html>", "line 1, or the one before it,"},
+		"a comma missing":            {strings.Replace(good, ",", "", 1), "line 3 or the line before it:"},
+		"a comma too many":           {strings.Replace(good, "365", "365,", 1), "line 4 or the line before it:"},
+		"cut off":                    {good[:20], "line 2 or the line before it:"},
+		"empty":                      {"", "the file is empty"},
+		"only spaces":                {" \n\n", "the file is empty"},
+		"a number in quotes":         {strings.Replace(good, "365", `"365"`, 1), "line 3: trash_ttl_days is a quoted string, expected an integer"},
+		"half a number":              {strings.Replace(good, "365", "1.5", 1), "line 3: trash_ttl_days is a number 1.5, expected an integer"},
+		"a switch as a text":         {`{"webapp_enabled": "no"}`, "line 1: webapp_enabled is a quoted string, expected true or false"},
+		"a text as a number":         {`{"storage_dir": 5}`, "line 1: storage_dir is a number, expected a quoted string"},
+		"behind a size as a text":    {"{\"storage_limit_mb\": \"20GB\",\n\"trash_ttl_days\": \"365\"}", "line 2: trash_ttl_days is a quoted string"},
+		"a size that is none":        {"{\n\"storage_limit_mb\": \"lots\"}", `line 2: storage_limit_mb is "lots", expected a size`},
+		"a size that is a switch":    {`{"disk_reserve_mb": true}`, "line 1: disk_reserve_mb is true, expected a size"},
+		"nothing that has settings":  {"null", "the file does not start with {"},
+		"a list":                     {"[]", "the file does not start with {"},
+		"something behind the end":   {good + "}", "line 5 or the line before it:"},
+		"the settings of a web page": {"<html>", "line 1 or the line before it:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := settingsFile(t, tt.text)
@@ -152,7 +152,7 @@ func TestASettingsFileThatHasGone(t *testing.T) {
 	_, loadErr := Load()
 	_, runningErr := Reload()
 	for what, err := range map[string]error{"Load": loadErr, "Reload": runningErr, "Update": Update(func(*Config) {})} {
-		if err == nil || !strings.Contains(err.Error(), path+" has gone") || !strings.Contains(err.Error(), note) {
+		if err == nil || !strings.Contains(err.Error(), path+" is missing") || !strings.Contains(err.Error(), note) {
 			t.Errorf("%s = %v, want that the file has gone, and how to begin anew", what, err)
 		}
 	}

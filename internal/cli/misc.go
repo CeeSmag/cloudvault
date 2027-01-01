@@ -27,7 +27,7 @@ func cmdInstall(_ context.Context, args []string, d Deps) int {
 	fs := newFlagSet("install", d.Stderr)
 	useUser := fs.Bool("user", false, "install to ~/.local/bin and XDG user dirs")
 	useSystem := fs.Bool("system", false, "install to /usr/local/bin and system dirs")
-	fs.Bool("no-prompt", false, "kept for scripts: nothing is asked any more")
+	fs.Bool("no-prompt", false, "no effect, accepted for compatibility with scripts")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}

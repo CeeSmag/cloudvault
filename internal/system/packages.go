@@ -33,10 +33,10 @@ var installTroubles = []struct {
 	says string
 }{
 	{regexp.MustCompile(`(?i)(could not|couldn't|cannot) (resolve|connect)|temporary failure|(unable|failed) to (fetch|download)|network is unreachable`),
-		"nothing could be fetched; look at the internet connection of this computer, then try again"},
-	{regexp.MustCompile(`timeout: sending signal`), "it was not done after 30 minutes and was told to end; is the internet connection slow? Trying again goes on with what is there"},
-	{regexp.MustCompile(`(?i)not get lock|frontend lock|unable to lock|is locked by|already loaded`), "another program is installing something right now; wait until it is done, then try again"},
-	{regexp.MustCompile(`failed retrieving file|database file for`), "the list of packages is too old: update this computer first (sudo pacman -Syu), then try again"},
+		"package download failed; check the network connection and retry"},
+	{regexp.MustCompile(`timeout: sending signal`), "installation timed out after 30 minutes; retry with a faster connection: completed downloads are reused"},
+	{regexp.MustCompile(`(?i)not get lock|frontend lock|unable to lock|is locked by|already loaded`), "the package manager is locked by another process; retry when it has finished"},
+	{regexp.MustCompile(`failed retrieving file|database file for`), "the package database is outdated: update the system first (sudo pacman -Syu), then retry"},
 }
 
 // lookPath finds a program (a variable so that tests choose what is installed).
@@ -78,9 +78,9 @@ const installScript = "timeout --verbose 30m sh -c '%s %s' 2>&1 | (cat; cat >/de
 func (Service) InstallTools(ctx context.Context, t Tools) (string, error) {
 	switch {
 	case len(t.Missing) == 0:
-		return "No video tool is known to be missing.", nil
+		return "No missing FFmpeg or Poppler packages detected.", nil
 	case t.Manager == "":
-		return "", errors.New("CloudVault does not know the package manager of this computer; install ffmpeg and poppler with it yourself")
+		return "", errors.New("no supported package manager found on this host; install ffmpeg and poppler manually")
 	}
 	said, err := runPrivilegedTo(TaskOutput(ctx), "systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--unit", "cloudvault-tools",
 		"env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "ZYPP_LOCK_TIMEOUT=600",
@@ -88,7 +88,7 @@ func (Service) InstallTools(ctx context.Context, t Tools) (string, error) {
 	left := readTools().Missing
 	switch {
 	case len(left) == 0:
-		return "The video tools are installed.", nil
+		return "FFmpeg and Poppler are installed.", nil
 	case err != nil:
 		for _, line := range slices.Backward(strings.Split(said, "\n")) { // what comes last has ended it
 			for _, trouble := range installTroubles {
@@ -97,7 +97,7 @@ func (Service) InstallTools(ctx context.Context, t Tools) (string, error) {
 				}
 			}
 		}
-		return "", fmt.Errorf("installing the video tools: %w", err)
+		return "", fmt.Errorf("installing FFmpeg and Poppler: %w", err)
 	}
 	return "", fmt.Errorf("%s reported no error, but %s is still missing", t.Manager, strings.Join(left, " and "))
 }

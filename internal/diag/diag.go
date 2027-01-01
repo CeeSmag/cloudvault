@@ -192,7 +192,7 @@ func RunCloudVaultDoctor(cfg *config.Config, probe StorageProbe) DoctorReport {
 	} else {
 		// Unreadable trash count defaults to 0 while reporting directory existence.
 		count, _ := probe.TrashCount()
-		addCheck("Trash Directory", "PASS", fmt.Sprintf("Writable (%d items in bin)", count), "")
+		addCheck("Trash Directory", "PASS", fmt.Sprintf("Writable (%d items in trash)", count), "")
 	}
 
 	ffmpegPath, err := exec.LookPath("ffmpeg")
@@ -268,7 +268,7 @@ func BuildVideoTranscodingCheck(hwAccel string) DoctorCheckItem {
 			Name:    "Video Transcoding",
 			Status:  "WARN",
 			Details: "Unavailable (ffmpeg has no H.264 encoder)",
-			Error:   "Install OpenH264 or an ffmpeg with libx264 to convert the videos that browsers cannot play",
+			Error:   "Install OpenH264 or an ffmpeg build with libx264 to transcode formats that browsers cannot play",
 		}
 	}
 

@@ -50,35 +50,35 @@ func TestAdvice(t *testing.T) {
 	}{
 		"all is well": {change: func(*machine) {}},
 
-		"stopped": {stoppedMachine, "Your cloud is stopped", "start", true, "safe"},
-		"silent":  {func(m *machine) { m.svc.Online = false; m.remote = RemoteStatus{Err: "x"} }, "It runs, but does not answer", "restart", true, "logs"},
+		"stopped": {stoppedMachine, "Service stopped", "start", true, "not affected"},
+		"silent":  {func(m *machine) { m.svc.Online = false; m.remote = RemoteStatus{Err: "x"} }, "Service not responding", "restart", true, "logs"},
 		"no password: nothing to start yet": {func(m *machine) { stoppedMachine(m); m.cfg.MasterPassword = "" },
-			"No master password", "password", true, "nobody in"},
+			"Master password not set", "password", true, "rejected until"},
 
 		"disk gone: nothing to start yet": {func(m *machine) {
 			stoppedMachine(m)
-			m.svc.StorageGone, m.svc.StorageProblem = "gone", "no folder"
+			m.svc.StorageGone, m.svc.StorageProblem = "gone", "not found"
 			m.set.RoomBytes = 0 // of the disk that the empty mount point is on
-		}, "Files folder not found", "folder", true, "gone"},
-		"disk gone under a running server": {func(m *machine) { m.svc.StorageGone, m.svc.StorageProblem = "gone", "no folder" },
-			"Files folder not found", "folder", true, "gone"},
-		"folder read-only":         {func(m *machine) { m.svc.StorageProblem = "not writable" }, "Files folder cannot be used", "folder", true, "/home/user/CloudVault: not writable"},
-		"folder is a file":         {func(m *machine) { m.svc.StorageProblem = "not a folder" }, "Files folder cannot be used", "folder", true, "not a folder"},
-		"folder made at the start": {func(m *machine) { stoppedMachine(m); m.svc.StorageProblem = "folder missing" }, "Your cloud is stopped", "start", true, ""},
+		}, "Storage directory not found", "folder", true, "gone"},
+		"disk gone under a running server": {func(m *machine) { m.svc.StorageGone, m.svc.StorageProblem = "gone", "not found" },
+			"Storage directory not found", "folder", true, "gone"},
+		"folder read-only":         {func(m *machine) { m.svc.StorageProblem = "not writable" }, "Storage path not writable", "folder", true, "/home/user/CloudVault: not writable"},
+		"folder is a file":         {func(m *machine) { m.svc.StorageProblem = "not a directory" }, "Storage path not writable", "folder", true, "not a directory"},
+		"folder made at the start": {func(m *machine) { stoppedMachine(m); m.svc.StorageProblem = "missing" }, "Service stopped", "start", true, ""},
 
 		"full, with a full trash": {func(m *machine) { m.set.RoomBytes, m.set.Vault.TrashBytes = 0, 41*gb },
-			"No room for new files", "trash", true, "The trash holds 41.0 GB"},
-		"full, and the trash is no help": {func(m *machine) { m.set.RoomBytes = 0 }, "No room for new files", "trash", true, "a larger disk"},
-		"full, as the limit says":        {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 51<<10 }, "No room for new files", "storagelimits", true, "refused"},
-		"full before the limit":          {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 90<<10 }, "No room for new files", "trash", true, "a larger disk"},
-		"nearly full":                    {func(m *machine) { m.set.RoomBytes = 4 * gb }, "Nearly full: 4.0 GB left", "trash", false, "a larger disk"},
-		"nearly at the limit":            {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 4*gb, 55<<10 }, "Nearly full: 4.0 GB left", "storagelimits", false, ""},
+			"Storage full: no uploads", "trash", true, "Trash size: 41.0 GB"},
+		"full, and the trash is no help": {func(m *machine) { m.set.RoomBytes = 0 }, "Storage full: no uploads", "trash", true, "a larger disk"},
+		"full, as the limit says":        {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 51<<10 }, "Storage full: no uploads", "storagelimits", true, "rejected"},
+		"full before the limit":          {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 0, 90<<10 }, "Storage full: no uploads", "trash", true, "a larger disk"},
+		"nearly full":                    {func(m *machine) { m.set.RoomBytes = 4 * gb }, "Low storage: 4.0 GB free", "trash", false, "a larger disk"},
+		"nearly at the limit":            {func(m *machine) { m.set.RoomBytes, m.set.StorageLimitMB = 4*gb, 55<<10 }, "Low storage: 4.0 GB free", "storagelimits", false, ""},
 		"a small cloud has little room":  {change: func(m *machine) { m.set.RoomBytes, m.set.Vault.VaultBytes = 4*gb, 10*gb }},
 		"a tenth of a big disk is a lot": {change: func(m *machine) { m.set.RoomBytes, m.set.Vault.VaultBytes = 300*gb, 3700*gb }},
 		"room not measured yet":          {change: func(m *machine) { m.set.RoomBytes, m.set.Vault = -1, Vault{} }},
 
-		"firewall shut":                                 {func(m *machine) { m.svc.Firewall.Allowed = nil }, "Closed to your home network", "network.firewall", true, "nobody else"},
-		"firewall of the old home":                      {func(m *machine) { m.svc.Firewall.OtherNetwork = true }, "Closed to your home network", "network.firewall", true, "new router"},
+		"firewall shut":                                 {func(m *machine) { m.svc.Firewall.Allowed = nil }, "LAN blocked by firewall", "network.firewall", true, "only your LAN subnet"},
+		"firewall of the old home":                      {func(m *machine) { m.svc.Firewall.OtherNetwork = true }, "LAN blocked by firewall", "network.firewall", true, "new router"},
 		"firewall of the old home, or another firewall": {change: func(m *machine) { m.svc.Firewall.OtherNetwork, m.svc.Firewall.Other = true, "firewalld" }},
 		"firewall not known":                            {change: func(m *machine) { m.svc.Firewall = FirewallState{Other: "firewalld"} }},
 		"firewall shut, and nobody is at home":          {change: func(m *machine) { m.svc.Firewall.Allowed, m.svc.LAN = nil, nil }},
@@ -86,43 +86,43 @@ func TestAdvice(t *testing.T) {
 
 		"old password": {func(m *machine) {
 			m.svc.Pending, m.remote = Pending{Password: true, Junk: true}, RemoteStatus{Err: "refused"}
-		}, "Old password still in use", "restart", false, "the old one opens it"},
+		}, "Password change pending", "restart", false, "logins need the old password"},
 		"settings wait": {func(m *machine) { m.svc.Pending = Pending{Junk: true, StorageDir: true} },
-			"Changes wait for a restart", "restart", false, ": files folder, junk files."},
+			"Config changes pending", "restart", false, ": storage path, junk file filter."},
 
-		"reset, and no password yet": {func(m *machine) { m.cfg.MasterPassword, m.svc.Pending.Locked = "", true }, "No master password", "password", true, "nobody in"},
-		"reset":                      {func(m *machine) { m.svc.Pending.Locked = true }, "Changes wait for a restart", "restart", false, "as it was reset"},
+		"reset, and no password yet": {func(m *machine) { m.cfg.MasterPassword, m.svc.Pending.Locked = "", true }, "Master password not set", "password", true, "rejected until"},
+		"reset":                      {func(m *machine) { m.svc.Pending.Locked = true }, "Config changes pending", "restart", false, "configuration reset"},
 		"settings wait, and the disk is gone": {func(m *machine) {
-			m.svc.Pending.Listen, m.svc.StorageGone, m.svc.StorageProblem = true, "gone", "no folder"
-		}, "Files folder not found", "folder", true, "gone"},
+			m.svc.Pending.Listen, m.svc.StorageGone, m.svc.StorageProblem = true, "gone", "not found"
+		}, "Storage directory not found", "folder", true, "gone"},
 
-		"remote access without a login":    {func(m *machine) { m.remote = RemoteStatus{} }, "Remote access: not logged in", "tailscale.login", false, "every few months"},
-		"the login has ended":              {func(m *machine) { m.cfg.TailscaleLoginMethod, m.remote = "interactive", RemoteStatus{} }, "Remote access: not logged in", "tailscale.login", false, "every few months"},
-		"a login waits":                    {func(m *machine) { m.remote = RemoteStatus{LoginPending: true} }, "Remote access: not logged in", "tailscale.login", false, "approve"},
-		"the server does not tell in time": {change: func(m *machine) { m.remote = RemoteStatus{Err: "did not answer in time"} }},
-		"an account without certificates":  {func(m *machine) { m.cfg.TailscaleHTTPS, m.remote.ServeActive = true, false }, "No address from outside", "tailscale", false, "Switch on HTTPS in the account"},
+		"remote access without a login":    {func(m *machine) { m.remote = RemoteStatus{} }, "Tailscale: not authenticated", "tailscale.login", false, "after some months"},
+		"the login has ended":              {func(m *machine) { m.cfg.TailscaleLoginMethod, m.remote = "interactive", RemoteStatus{} }, "Tailscale: not authenticated", "tailscale.login", false, "after some months"},
+		"a login waits":                    {func(m *machine) { m.remote = RemoteStatus{LoginPending: true} }, "Tailscale: not authenticated", "tailscale.login", false, "authenticated"},
+		"the server does not tell in time": {change: func(m *machine) { m.remote = RemoteStatus{Err: "did not respond in time"} }},
+		"an account without certificates":  {func(m *machine) { m.cfg.TailscaleHTTPS, m.remote.ServeActive = true, false }, "No Tailscale TLS certificate", "tailscale", false, "Enable HTTPS certificates"},
 		"remote access is off":             {change: func(m *machine) { m.cfg.TailscaleEnabled, m.remote = false, RemoteStatus{} }},
 
-		"not started with the PC":            {func(m *machine) { m.svc.Unit.Enabled = false }, "Stays off after a power cut", "boot", false, ""},
+		"not started with the PC":            {func(m *machine) { m.svc.Unit.Enabled = false }, "Start on boot disabled", "boot", false, ""},
 		"started by hand, without a service": {change: func(m *machine) { m.svc.Unit = ServiceStatus{} }},
 
 		"no web app":                      {func(m *machine) { m.svc.Web = "" }, "Web app not installed", "webapp", false, "VaultDrive"},
-		"the web app of before":           {func(m *machine) { m.svc.Web = "0.1" }, "Web app of another version", "webapp", false, "goes on"},
+		"the web app of before":           {func(m *machine) { m.svc.Web = "0.1" }, "Web app version mismatch", "webapp", false, "stays in use"},
 		"no web app, and nobody wants it": {change: func(m *machine) { m.svc.Web, m.cfg.WebappEnabled = "", false }},
-		"no web app, and it is stopped":   {func(m *machine) { stoppedMachine(m); m.svc.Web = "" }, "Your cloud is stopped", "start", true, ""},
+		"no web app, and it is stopped":   {func(m *machine) { stoppedMachine(m); m.svc.Web = "" }, "Service stopped", "start", true, ""},
 
-		"a new version":                    {newVersion, "New version 2027.12.31.14", "update", false, "What is new: It is faster."},
-		"a new version, and a power cut":   {func(m *machine) { newVersion(m); m.svc.Unit.Enabled = false }, "Stays off after a power cut; New version 2027.12.31.14", "boot", false, ""},
-		"a new version, and it is stopped": {func(m *machine) { newVersion(m); stoppedMachine(m) }, "Your cloud is stopped; New version 2027.12.31.14", "start", true, ""},
+		"a new version":                    {newVersion, "New release: 2027.12.31.14", "update", false, "Release notes: It is faster."},
+		"a new version, and a power cut":   {func(m *machine) { newVersion(m); m.svc.Unit.Enabled = false }, "Start on boot disabled; New release: 2027.12.31.14", "boot", false, ""},
+		"a new version, and it is stopped": {func(m *machine) { newVersion(m); stoppedMachine(m) }, "Service stopped; New release: 2027.12.31.14", "start", true, ""},
 		"a new version for nobody":         {change: func(m *machine) { newVersion(m); m.svc.Update.On = false }},
-		"a new version from a package":     {func(m *machine) { newVersion(m); m.svc.Update.ByHand = "x" }, "New version 2027.12.31.14", "update", false, ""},
+		"a new version from a package":     {func(m *machine) { newVersion(m); m.svc.Update.ByHand = "x" }, "New release: 2027.12.31.14", "update", false, ""},
 
 		"urgent before not urgent": {func(m *machine) { m.set.RoomBytes, m.svc.Firewall.Allowed = 4*gb, nil },
-			"Closed to your home network; Nearly full: 4.0 GB left", "network.firewall", true, ""},
+			"LAN blocked by firewall; Low storage: 4.0 GB free", "network.firewall", true, ""},
 		"all at once": {func(m *machine) {
 			m.svc.Unit.Enabled, m.svc.Firewall.Allowed, m.svc.Pending.Workers, m.set.RoomBytes = false, nil, true, 0
 			m.remote = RemoteStatus{}
-		}, "No room for new files; Closed to your home network; Changes wait for a restart; Remote access: not logged in; Stays off after a power cut", "trash", true, ""},
+		}, "Storage full: no uploads; LAN blocked by firewall; Config changes pending; Tailscale: not authenticated; Start on boot disabled", "trash", true, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -166,8 +166,8 @@ func TestAdviceOnAMissingFolderCanBeRead(t *testing.T) {
 // A setting that waits is always named: a new field of Pending needs a name.
 func TestEverySettingThatWaitsHasAName(t *testing.T) {
 	fields := reflect.TypeFor[Pending]()
-	words := map[string]string{"StorageLimit": "limits", "DiskReserve": "limits", "Junk": "junk", "Webapp": "browser", "Transcode": "videos",
-		"Workers": "atonce", "Password": "password", "Locked": "reset", "TrashDays": "deleted", "StorageDir": "folder", "Listen": "connect"}
+	words := map[string]string{"StorageLimit": "limits", "DiskReserve": "limits", "Junk": "junk", "Webapp": "webapp", "Transcode": "transcoding",
+		"Workers": "workers", "Password": "password", "Locked": "reset", "TrashDays": "retention", "StorageDir": "storagepath", "Listen": "listen"}
 	for i := range fields.NumField() {
 		var p Pending
 		reflect.ValueOf(&p).Elem().Field(i).SetBool(true)

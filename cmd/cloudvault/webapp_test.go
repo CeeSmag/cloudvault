@@ -129,14 +129,14 @@ func TestTheWholeWayOfTheWebApp(t *testing.T) {
 
 	d.Tick()
 	page("before", http.StatusOK, "The web app is not installed")
-	d.RequireContains("Web app not installed", "Install it")
+	d.RequireContains("Web app not installed", "Install web app")
 	command("doctor", "[WARN] Web App                Not installed", cli.ExitError)
 
 	d.Press("enter", "f")
-	d.RequireContains("Browser Access", "Downloads it from github.com")
+	d.RequireContains("Web App", "Downloads it from github.com")
 	d.Press("enter")
 	d.Tick()
-	d.RequireContains("The web app is installed.", "This PC  http://127.0.0.1:")
+	d.RequireContains("Web app installed.", "Local URL  http://127.0.0.1:")
 	d.Press("esc")
 	page("then", http.StatusOK, "the first one")
 	if status, body := get("/assets/app.js"); status != http.StatusOK || body != "x" {
@@ -147,14 +147,14 @@ func TestTheWholeWayOfTheWebApp(t *testing.T) {
 	// A new CloudVault, and one more try than it needs.
 	g.OfferWeb(t, "2.0.0", map[string]string{"index.html": "<html>the second one</html>"})
 	d.Tick()
-	d.RequireContains("Web app of another version", "Get the new one")
+	d.RequireContains("Web app version mismatch", "Update web app")
 	page("until the new one is there", http.StatusOK, "the first one")
 	answer := g.Answer
 	g.Answer = func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusTeapot); return true }
-	command("webapp install", "Error: github.com does not give it out now (418 I'm a teapot); try again later", cli.ExitError)
+	command("webapp install", "Error: github.com returned an error (418 I'm a teapot); retry later", cli.ExitError)
 	page("after a download that failed", http.StatusOK, "the first one")
 	g.Answer = answer
-	command("webapp install", "Download the web app...\nFrom github.com (0.0 MB)\nInstall the web app...\nThe web app is installed.", cli.ExitOK)
+	command("webapp install", "Download the web app...\nFrom github.com (0.0 MB)\nInstall the web app...\nWeb app installed.", cli.ExitOK)
 	page("after the command", http.StatusOK, "the second one")
 
 	// Off and on reach the server at once, and so does the end.
@@ -164,7 +164,7 @@ func TestTheWholeWayOfTheWebApp(t *testing.T) {
 	d.Type("15")
 	d.Press("enter", "2", "enter")
 	page("switched off", http.StatusNotFound, "404 Not Found")
-	command("webapp install", "The web app is installed. On: any browser can open your cloud", cli.ExitOK)
+	command("webapp install", "Web app installed. Web app enabled.", cli.ExitOK)
 	page("installed again", http.StatusOK, "the second one")
 	d.Tick()
 	d.Type("15")

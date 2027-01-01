@@ -35,7 +35,7 @@ const TailscaleHostnamePrefix = "cloudvault"
 const MaxHostnameLen = 63
 
 // ErrHostnameEmpty is returned when an input hostname has no usable characters.
-var ErrHostnameEmpty = errors.New("the name has no usable characters (use letters, digits and \"-\")")
+var ErrHostnameEmpty = errors.New("the hostname has no valid characters (use letters, digits and \"-\")")
 
 // GetUserHome returns the reliable user home directory across interactive and non-interactive systemd environments.
 func GetUserHome() string {
@@ -128,7 +128,7 @@ type Config struct {
 	ListenAddr        string `json:"listen_addr"`
 	StorageDir        string `json:"storage_dir"`
 	TrashDir          string `json:"trash_dir"`
-	StorageLimitMB    int64  `json:"storage_limit_mb"` // 0 = Max Storage (see storage_limits.go)
+	StorageLimitMB    int64  `json:"storage_limit_mb"` // 0 = no limit (see storage_limits.go)
 	DiskReserveMB     int64  `json:"disk_reserve_mb"`
 	TrashTTLDays      int    `json:"trash_ttl_days"`
 	Debug             bool   `json:"debug"`
@@ -335,7 +335,7 @@ func NormalizeHardwareAccel(mode string) string {
 
 // DefaultListenAddr listens on every network interface, so other devices on
 // the local network can reach CloudVault (http://<this-pc-ip>:8080). Use
-// "127.0.0.1:8080" (dashboard [5] At Home) to allow only this computer.
+// "127.0.0.1:8080" (dashboard [5] LAN Access) to allow only this computer.
 const DefaultListenAddr = "0.0.0.0:8080"
 
 // DefaultUploadWorkers returns a sensible default for parallel upload workers (4, or the CPU threads if fewer).
@@ -374,7 +374,7 @@ func (c *Config) TrashDays() int {
 // CheckTrashDays reports whether days can be chosen for the trash.
 func CheckTrashDays(days int) error {
 	if days < 1 || days > MaxTrashDays {
-		return fmt.Errorf("deleted files can be kept for 1 to %d days", MaxTrashDays)
+		return fmt.Errorf("the trash retention must be 1 to %d days", MaxTrashDays)
 	}
 	return nil
 }
@@ -385,10 +385,10 @@ func ValidateUploadWorkers(workers, ceiling int) (int, error) {
 		ceiling = 1
 	}
 	if workers < 1 {
-		return 0, errors.New("it has to be 1 at least")
+		return 0, errors.New("the minimum is 1")
 	}
 	if workers > ceiling {
-		return 0, fmt.Errorf("this computer can take %d at most", ceiling)
+		return 0, fmt.Errorf("the maximum for this host is %d", ceiling)
 	}
 	return workers, nil
 }
@@ -511,7 +511,7 @@ func loadConfigLocked(first bool) (*Config, error) {
 	case first:
 		applyDefaultHomeStorage(cfg)
 	default:
-		return nil, fmt.Errorf("the settings file %s has gone, and CloudVault has been used on this computer: put a copy of the file back. To set CloudVault up anew instead, delete %s; your files stay where they are", target, ServedFoldersPath())
+		return nil, fmt.Errorf("the configuration file %s is missing, but CloudVault has been used on this host: restore the file from a backup. To start with a new configuration instead, delete %s; stored files are not affected", target, ServedFoldersPath())
 	}
 	normalizeLoadedConfig(cfg)
 	lastRead[target] = *cfg
@@ -600,7 +600,7 @@ func NormalizeHostname(input string) (string, error) {
 
 	full := TailscaleHostnamePrefix + "-" + s
 	if len(full) > MaxHostnameLen {
-		return "", fmt.Errorf("the name is too long: %q is %d characters, the limit is %d", full, len(full), MaxHostnameLen)
+		return "", fmt.Errorf("the hostname is too long: %q has %d characters, the limit is %d", full, len(full), MaxHostnameLen)
 	}
 	return full, nil
 }

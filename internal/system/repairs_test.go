@@ -55,7 +55,7 @@ func TestStartInstallsAMissingService(t *testing.T) {
 	runningWhenStarted(t, sys)
 
 	msg, err := (Service{}).Start(t.Context())
-	if err != nil || !strings.Contains(msg, "is on: http") || !strings.Contains(msg, rows.Boot) {
+	if err != nil || !strings.Contains(msg, "Service started: http") || !strings.Contains(msg, rows.Boot) {
 		t.Fatalf("Start on a new machine: %q %v", msg, err)
 	}
 	unit, err := os.ReadFile(serviceUnitPath)
@@ -141,7 +141,7 @@ func TestStartWithATakenPort(t *testing.T) {
 	t.Cleanup(func() { runningListenAddr = prevAddr })
 	runningListenAddr = func() string { return "" } // it would wait for the answer
 	port := ListenPort(other.Addr().String())
-	if _, err := (Service{}).Start(t.Context()); err == nil || !strings.Contains(err.Error(), "another program has port "+port) || !strings.Contains(err.Error(), rows.Listen) || len(sys.cmds) > 0 || fileExists(serviceUnitPath) {
+	if _, err := (Service{}).Start(t.Context()); err == nil || !strings.Contains(err.Error(), "port "+port+" is already in use by another process") || !strings.Contains(err.Error(), rows.Listen) || len(sys.cmds) > 0 || fileExists(serviceUnitPath) {
 		t.Fatalf("%v, commands %v", err, sys.cmds)
 	}
 	prevPIDs := serverPIDs
@@ -175,7 +175,7 @@ func TestNoWayInstallsForATakenPort(t *testing.T) {
 			prevAddr := runningListenAddr
 			t.Cleanup(func() { runningListenAddr = prevAddr })
 			runningListenAddr = func() string { return "" } // it would wait for the answer
-			if err := install(); err == nil || !strings.Contains(err.Error(), "another program has port") || len(sys.cmds) > 0 || fileExists(UserServiceUnitPath()) {
+			if err := install(); err == nil || !strings.Contains(err.Error(), "in use by another process") || len(sys.cmds) > 0 || fileExists(UserServiceUnitPath()) {
 				t.Errorf("%v, commands %v", err, sys.cmds)
 			}
 		})
@@ -295,18 +295,18 @@ func TestMissingDisk_DashboardAndStart(t *testing.T) {
 	sys := installFakeSystem(t)
 	st := ReadServiceState(t.Context(), cfg)
 	step := ReadSetup(cfg, st, RemoteStatus{}, false).Storage
-	if !step.IsWrong() || step.Detail != "No folder" {
+	if !step.IsWrong() || step.Detail != "Not found" {
 		t.Fatalf("row [2] = %+v", step)
 	}
 	st.Unit.Active = true // systemd is trying
-	if server := ReadSetup(cfg, st, RemoteStatus{}, false).Server; !server.IsWrong() || server.Detail != "No folder" {
+	if server := ReadSetup(cfg, st, RemoteStatus{}, false).Server; !server.IsWrong() || server.Detail != "Not found" {
 		t.Fatalf("row [3] = %+v", server)
 	}
 	if st.NeedsSudo[ActStart] {
 		t.Fatal("no password for a start that cannot work")
 	}
 	_, err := (Service{}).Start(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "Connect its disk") || !strings.Contains(err.Error(), "restart this computer if it is connected") || !strings.Contains(err.Error(), rows.Folder) || !strings.Contains(err.Error(), "not lost") {
+	if err == nil || !strings.Contains(err.Error(), "Mount its disk") || !strings.Contains(err.Error(), "reboot the host if the disk is connected") || !strings.Contains(err.Error(), rows.Folder) || !strings.Contains(err.Error(), "not lost") {
 		t.Fatalf("Start = %v", err)
 	}
 	if sys.ran("systemctl start") {
@@ -318,7 +318,7 @@ func TestMissingDisk_DashboardAndStart(t *testing.T) {
 	}
 	var out strings.Builder
 	LaunchChecks(cfg, &out)
-	if !strings.Contains(out.String(), rows.Plain("choose a folder ("+rows.Folder+")")) {
+	if !strings.Contains(out.String(), rows.Plain("select a directory ("+rows.Folder+")")) {
 		t.Errorf("a launch says %q", out.String())
 	}
 	if _, err := measureVault(cfg); err == nil {
@@ -370,14 +370,14 @@ func TestFirewallSaysOnlyWhatIsKnown(t *testing.T) {
 	}{
 		"no firewall":                {state: StepDone, detail: "Open"},
 		"another firewall":           {other: "firewalld", state: StepUnknown, detail: "Not checked"},
-		"ufw blocks":                 {conf: conf, state: StepWrong, detail: "Firewall closed"},
-		"ufw blocks beside another":  {conf: conf, other: "nftables", state: StepWrong, detail: "Firewall closed"},
+		"ufw blocks":                 {conf: conf, state: StepWrong, detail: "Port blocked"},
+		"ufw blocks beside another":  {conf: conf, other: "nftables", state: StepWrong, detail: "Port blocked"},
 		"open at home":               {conf: conf, rules: home, state: StepDone, detail: "Open"},
 		"open for a few at a time":   {conf: conf, rules: strings.Replace(home, "allow", "limit", 1), state: StepDone, detail: "Open"},
 		"open for one phone":         {conf: conf, rules: phone, state: StepDone, detail: "Open"},
 		"open for everybody":         {conf: conf, rules: any, state: StepDone, detail: "Open"},
 		"open, and another firewall": {conf: conf, rules: home, other: "firewalld", state: StepUnknown, detail: "Not checked"},
-		"a new router":               {conf: conf, rules: old, state: StepWrong, detail: "Other network"},
+		"a new router":               {conf: conf, rules: old, state: StepWrong, detail: "Other subnet"},
 		"a new router, both rules":   {conf: conf, rules: old + home, state: StepDone, detail: "Open"},
 		"no network today":           {conf: conf, rules: old, lan: []string{}, state: StepDone, detail: "Open"},
 		"off, rules nobody may read": {conf: "ENABLED=no\n", rules: home, unreadable: true, state: StepDone, detail: "Open"},
@@ -488,12 +488,12 @@ func TestBlockPortSaysWhatStillOpensIt(t *testing.T) {
 				t.Fatalf("changed %q, want only our own rule gone", *changes)
 			}
 			if tc.named == "" {
-				if err != nil || !strings.Contains(msg, "is closed") {
+				if err != nil || !strings.Contains(msg, "removed for port 8080") {
 					t.Fatalf("closed: %q %v", msg, err)
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "still open") || !strings.Contains(err.Error(), tc.named) {
+			if err == nil || !strings.Contains(err.Error(), "still allowed") || !strings.Contains(err.Error(), tc.named) {
 				t.Fatalf("still open: %q %v", msg, err)
 			}
 		})
@@ -604,10 +604,10 @@ func TestUninstallDeletesNothingOnAMissingDisk(t *testing.T) {
 	t.Cleanup(func() { runPrivileged = prev })
 	var out strings.Builder
 	Uninstall(cfg, cfg.StorageDir, nil, &out)
-	if strings.Contains(out.String(), "Storage folder deleted") {
-		t.Errorf("the files are still on the disk, and it says: %s", regexp.MustCompile(`.*Storage folder deleted.*`).FindString(out.String()))
+	if strings.Contains(out.String(), "Storage directory deleted") {
+		t.Errorf("the files are still on the disk, and it says: %s", regexp.MustCompile(`.*Storage directory deleted.*`).FindString(out.String()))
 	}
-	if !strings.Contains(out.String(), "your files stay on it") {
+	if !strings.Contains(out.String(), "its files are not affected") {
 		t.Errorf("nothing says that the files are still there: %s", out.String())
 	}
 }
@@ -744,7 +744,7 @@ func TestAllowPortDoesNotAddARuleBehindADeny(t *testing.T) {
 		if !slices.Equal(allowed, tt.allowed) || !slices.Equal(added, tt.allowed) {
 			t.Errorf("%s: said %v, added %v", name, allowed, added)
 		}
-		if refused := err != nil && strings.Contains(err.Error(), "shuts port 8080. Remove that first"); refused != (tt.allowed == nil) {
+		if refused := err != nil && strings.Contains(err.Error(), "blocks port 8080. Delete that rule first"); refused != (tt.allowed == nil) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -760,7 +760,7 @@ func TestSetStorageFolderSaysWhatStaysInTheOldTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, err := (Settings{}).SetStorageFolder(t.Context(), t.TempDir())
-	if err != nil || !strings.Contains(msg, "1 deleted file(s) stay in the old trash") || !strings.Contains(msg, old) {
+	if err != nil || !strings.Contains(msg, "1 deleted file(s) remain in the previous trash") || !strings.Contains(msg, old) {
 		t.Errorf("%q %v", msg, err)
 	}
 }

@@ -17,7 +17,7 @@ import (
 // sayWebMissing says that browsers find nothing yet, where they are let in.
 func sayWebMissing(d Deps) {
 	if d.LoadConfig().WebappEnabled && release.InstalledWeb() == "" {
-		fmt.Fprintln(d.Stdout, "Browsers need the web app, which is not installed: "+rows.Plain(rows.Webapp))
+		fmt.Fprintln(d.Stdout, "The web app is not installed. To install it: "+rows.Plain(rows.Webapp))
 	}
 }
 

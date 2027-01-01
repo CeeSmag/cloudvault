@@ -79,11 +79,11 @@ func TestFirewalldOpenAndClose(t *testing.T) {
 	step := func(fresh bool) Step {
 		return networkStep(ServiceState{OnNetwork: true, Port: "8080", LAN: []string{"http://192.0.2.10:8080"}, Firewall: ReadFirewall("8080")}, fresh)
 	}
-	if got, later := step(true), step(false); got != (Step{StepTodo, "Not opened yet"}) || later != (Step{StepUnknown, "Not checked"}) {
+	if got, later := step(true), step(false); got != (Step{StepTodo, "No rule"}) || later != (Step{StepUnknown, "Not checked"}) {
 		t.Fatalf("before: %+v, and on an old installation %+v", got, later)
 	}
 	for range 2 { // it can be done twice
-		if msg, err := (Service{}).AllowPort(t.Context()); err != nil || !strings.Contains(msg, "open for your home network: port 8080, 192.0.2.0/24") {
+		if msg, err := (Service{}).AllowPort(t.Context()); err != nil || !strings.Contains(msg, "Firewall rule added: port 8080, 192.0.2.0/24") {
 			t.Fatalf("open: %q %v", msg, err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestFirewalldOpenAndClose(t *testing.T) {
 	if !maps.EqualFunc(f.now, want, slices.Equal) || !maps.EqualFunc(f.saved, want, slices.Equal) {
 		t.Fatalf("now %v\nfor good %v", f.now, f.saved)
 	}
-	if got := step(false); got != (Step{StepUnknown, "Opened, not checked"}) {
+	if got := step(false); got != (Step{StepUnknown, "Rule not verified"}) {
 		t.Fatalf("it may still not be read, and is noted: %+v", got)
 	}
 	if st := ReadFirewall("9090"); len(st.Allowed) > 0 {
@@ -102,13 +102,13 @@ func TestFirewalldOpenAndClose(t *testing.T) {
 	f.active = "public\n  interfaces: wlan0\n"
 	lanSubnets = func() []string { return []string{"198.51.100.0/24"} }
 	invalidateFirewallCache()
-	if got := step(false); got != (Step{StepWrong, "Other network"}) {
+	if got := step(false); got != (Step{StepWrong, "Other subnet"}) {
 		t.Fatalf("a new router: %+v", got)
 	}
 	if _, err := (Service{}).AllowPort(t.Context()); err != nil || len(f.saved["public"]) != 1 {
 		t.Fatalf("open there too: %v %v", err, f.saved)
 	}
-	if msg, err := (Service{}).BlockPort(t.Context()); err != nil || !strings.Contains(msg, "no longer opened by CloudVault. Your zone") {
+	if msg, err := (Service{}).BlockPort(t.Context()); err != nil || !strings.Contains(msg, "removed. The firewalld zone itself may still allow the port") {
 		t.Fatalf("close: %q %v", msg, err)
 	}
 	for _, rules := range []map[string][]string{f.now, f.saved} {
@@ -215,19 +215,19 @@ func TestUfwWhoseRulesOnlyRootMayRead(t *testing.T) {
 		invalidateFirewallCache()
 		return networkStep(ServiceState{OnNetwork: true, Port: "8080", LAN: []string{"http://192.0.2.10:8080"}, Firewall: ReadFirewall("8080")}, fresh)
 	}
-	if got, later := step(true), step(false); got != (Step{StepTodo, "Not opened yet"}) || later != (Step{StepUnknown, "Not checked"}) {
+	if got, later := step(true), step(false); got != (Step{StepTodo, "No rule"}) || later != (Step{StepUnknown, "Not checked"}) {
 		t.Fatalf("before: %+v, and on an old installation %+v", got, later)
 	}
 	if _, err := FirewallAllowPort("8080"); err != nil {
 		t.Fatal(err)
 	}
-	if got, later := step(true), step(false); got != (Step{StepUnknown, "Opened, not checked"}) || later != got {
+	if got, later := step(true), step(false); got != (Step{StepUnknown, "Rule not verified"}) || later != got {
 		t.Fatalf("opened: %+v, and later %+v", got, later)
 	}
 	if err := errors.Join(os.Chmod(UFWRulesPaths[0], 0o600)); err != nil { // what can be read goes before the note
 		t.Fatal(err)
 	}
-	if got := step(false); got != (Step{StepWrong, "Firewall closed"}) {
+	if got := step(false); got != (Step{StepWrong, "Port blocked"}) {
 		t.Fatalf("removed by hand: %+v", got)
 	}
 }
@@ -236,12 +236,12 @@ func TestAllowPortWithAFirewallThatIsNotOurs(t *testing.T) {
 	f := withFirewalld(t)
 	otherFirewall = func() string { return "nftables" }
 	invalidateFirewallCache()
-	if _, err := (Service{}).AllowPort(t.Context()); err == nil || !strings.Contains(err.Error(), "nftables is on, and CloudVault cannot change it") || len(f.ran) > 0 {
+	if _, err := (Service{}).AllowPort(t.Context()); err == nil || !strings.Contains(err.Error(), "nftables is active, and CloudVault does not support it") || len(f.ran) > 0 {
 		t.Fatalf("%v, ran %q", err, f.ran)
 	}
 }
 
-// The rules stay after Reset All Settings, and those of an earlier port after a change of it.
+// The rules stay after Reset Configuration, and those of an earlier port after a change of it.
 // Block and uninstall take back all of them.
 func TestTheRulesAreNotForgotten(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T){

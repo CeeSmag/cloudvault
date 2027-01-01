@@ -78,10 +78,10 @@ func TestTailscale_StatusAndRemoteActions(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	if msg, err := rem.Toggle(ctx); err != nil || !strings.Contains(msg, "in use now") {
+	if msg, err := rem.Toggle(ctx); err != nil || !strings.Contains(msg, "Applied.") {
 		t.Fatalf("Toggle = (%q, %v)", msg, err)
 	}
-	if msg, err := rem.ToggleHTTPS(ctx); err != nil || !strings.Contains(msg, "in use now") {
+	if msg, err := rem.ToggleHTTPS(ctx); err != nil || !strings.Contains(msg, "Applied.") {
 		t.Fatalf("ToggleHTTPS = (%q, %v)", msg, err)
 	}
 	if msg, err := rem.Login(ctx); err != nil || !strings.Contains(msg, "Waiting") {
@@ -99,7 +99,7 @@ func TestTailscale_StatusAndRemoteActions(t *testing.T) {
 	if _, err := rem.SetAuthKey(ctx, "   "); err == nil {
 		t.Fatal("expected error for blank auth key")
 	}
-	if msg, err := rem.SetAuthKey(ctx, "clear"); err != nil || !strings.Contains(msg, "is removed") {
+	if msg, err := rem.SetAuthKey(ctx, "clear"); err != nil || !strings.Contains(msg, "Auth key deleted") {
 		t.Fatalf("SetAuthKey(clear) = (%q, %v)", msg, err)
 	}
 	if msg, err := rem.ReplaceAuthKey(ctx, "tskey-auth-new"); err != nil || !strings.Contains(msg, "saved") {

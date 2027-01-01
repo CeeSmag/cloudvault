@@ -41,7 +41,7 @@ func TestUpdateCommand(t *testing.T) {
 	isNew := system.Update{Now: "2027.1.1.1", New: "2027.1.5.2", News: []string{"It is faster."}, Size: "38.1 MB"}
 	byHand := isNew
 	byHand.ByHand = "It came with a package."
-	const question, no = "Install it now? [y/N]", "Nothing was changed."
+	const question, no = "Install it now? [y/N]", "No changes made."
 	for name, tt := range map[string]struct {
 		command, answer string
 		is              system.Update
@@ -57,7 +57,7 @@ func TestUpdateCommand(t *testing.T) {
 		"there is none":   {"update --yes", "", system.Update{Now: "2027.1.1.1"}, []string{"look"}, "It did look", question},
 		"only looking":    {"update --check", "y\n", isNew, []string{"look"}, "It did look: cloudvault update", question},
 		"a package":       {"update --yes", "", byHand, []string{"look"}, "It did look", question},
-		"getting ready":   {"update --prepare", "", isNew, []string{"prepare"}, "It is ready.", question},
+		"getting ready":   {"update --prepare", "", isNew, []string{"prepare"}, "Preparation complete.", question},
 		"what is no flag": {"update --now", "", isNew, nil, "flag provided but not defined", "It did"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestUpdateCommand(t *testing.T) {
 			if !slices.Equal(u.did, tt.does) || !strings.Contains(said, tt.says) || strings.Contains(said, tt.not) || (code == cli.ExitOK) != (tt.does != nil) {
 				t.Errorf("%d, did %q, says\n%s", code, u.did, said)
 			}
-			if strings.Contains(said, question) && !strings.Contains(said, "CloudVault 2027.1.5.2\n\nWhat is new:\n- It is faster.\n\nIt is 38.1 MB, ") {
+			if strings.Contains(said, question) && !strings.Contains(said, "CloudVault 2027.1.5.2\n\nRelease notes:\n- It is faster.\n\nDownload: 38.1 MB from github.com, ") {
 				t.Errorf("the question does not say what it is about:\n%s", said)
 			}
 		})
@@ -119,7 +119,7 @@ func (brokenConnection) LookForUpdate(context.Context) (string, error) { return 
 func (brokenConnection) Prepare(context.Context) error                 { return nil }
 func (done brokenConnection) InstallUpdate(ctx context.Context, _ string) (string, error) {
 	for err := error(nil); err == nil; {
-		_, err = fmt.Fprintln(system.TaskOutput(ctx), "Restart your cloud...")
+		_, err = fmt.Fprintln(system.TaskOutput(ctx), "Restart the service...")
 	}
 	<-ctx.Done()
 	return "", os.WriteFile(string(done), []byte("it was stopped, and came to its end"), 0o600)

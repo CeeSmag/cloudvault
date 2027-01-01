@@ -15,9 +15,9 @@ import (
 
 func cmdUpdate(ctx context.Context, args []string, d Deps) int {
 	fs := newFlagSet("update", d.Stderr)
-	check := fs.Bool("check", false, "only look whether there is a new version")
-	yes := fs.Bool("yes", false, "install it without a question, for scripts")
-	prepare := fs.Bool("prepare", false, "for CloudVault itself: a new version gets ready to take the place of the one that runs")
+	check := fs.Bool("check", false, "only check for an update")
+	yes := fs.Bool("yes", false, "install without confirmation, for scripts")
+	prepare := fs.Bool("prepare", false, "internal: prepares a new version before it replaces the installed one")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -25,7 +25,7 @@ func cmdUpdate(ctx context.Context, args []string, d Deps) int {
 	defer stop()
 	system.TaskOutput = func(context.Context) io.Writer { return d.Stdout }
 	if *prepare {
-		return report(d, "It is ready.", d.Updates.Prepare(ctx))
+		return report(d, "Preparation complete.", d.Updates.Prepare(ctx))
 	}
 	msg, err := d.Updates.LookForUpdate(ctx)
 	u := d.ReadUpdate()
@@ -37,7 +37,7 @@ func cmdUpdate(ctx context.Context, args []string, d Deps) int {
 		fmt.Fprint(d.Stdout, "Install it now? [y/N] ")
 		answer, _ := bufio.NewReader(io.LimitReader(d.Stdin, 100)).ReadString('\n') // no answer is a no
 		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
-			fmt.Fprintln(d.Stdout, "Nothing was changed.")
+			fmt.Fprintln(d.Stdout, "No changes made.")
 			return ExitOK
 		}
 	}

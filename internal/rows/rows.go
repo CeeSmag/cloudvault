@@ -1,6 +1,6 @@
 // Package rows names rows of the dashboard in the messages of the packages below
 // it. Those know neither the number that a row has nor who reads the message: the
-// dashboard writes {row:restart} as "[8] Restart CloudVault", and everybody else has
+// dashboard writes {row:restart} as "[8] Restart Service", and everybody else has
 // Plain say it in other words.
 package rows
 
@@ -29,12 +29,12 @@ const (
 // or the way to the row.
 var plain = map[string]string{
 	"password":         "Master Password in the dashboard",
-	"folder":           "Files Folder in the dashboard",
+	"folder":           "Storage Path in the dashboard",
 	"start":            "cloudvault start",
 	"boot":             "cloudvault service boot on",
-	"network.listen":   "At Home in the dashboard",
-	"network.firewall": "At Home in the dashboard",
-	"tailscale.login":  "Away From Home in the dashboard",
+	"network.listen":   "LAN Access in the dashboard",
+	"network.firewall": "LAN Access in the dashboard",
+	"tailscale.login":  "Tailscale in the dashboard",
 	"restart":          "cloudvault restart",
 	"webapp":           "cloudvault webapp install",
 	"update":           "cloudvault update",

@@ -269,7 +269,7 @@ func legacyResumeMarkerPath() string {
 // markResume has the next launch start the service.
 func markResume() error {
 	if err := config.WriteFileAtomic(resumeMarkerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		return fmt.Errorf("could not remember to start CloudVault on the next launch: %w", err)
+		return fmt.Errorf("could not save the marker that starts the service on the next launch: %w", err)
 	}
 	return nil
 }
@@ -306,7 +306,7 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		paintf(out, termstyle.Green, "✓ Installed this version of CloudVault to %s", installed)
 	}
 	if _, err := os.Stat(installed); err != nil {
-		return append(problems, fmt.Errorf("no installed copy at %s", installed))
+		return append(problems, fmt.Errorf("no installed binary at %s", installed))
 	}
 
 	problems = append(problems, repairServiceUnit(cfg, home, installed, run, out)...)
@@ -317,7 +317,7 @@ func repairInstallation(cfg config.Config, run func(...string) error, out io.Wri
 		fmt.Fprintln(out, "Restarting the service to run the new version...")
 		err := startProblem(cfg)
 		if err != nil {
-			err = fmt.Errorf("the old version goes on running, because the new one could not start: %w", err)
+			err = fmt.Errorf("the previous version keeps running, because the new one cannot start: %w", err)
 		} else if err = selfRestart(cfg, io.Discard, stepRestart); errors.Is(err, errNoSelfRestart) { // it needs no password
 			err = scope.systemctl(run, "try-restart")
 		}
@@ -382,16 +382,16 @@ func repairBrokenCommandLinks(installed string, run func(...string) error, out i
 			continue
 		}
 		if err := relink(run, link, installed); err != nil {
-			problems = append(problems, fmt.Errorf("could not fix %s: %w", link, err))
+			problems = append(problems, fmt.Errorf("could not repair the symlink %s: %w", link, err))
 		} else {
-			paintf(out, termstyle.Green, "✓ Fixed the broken command link %s", link)
+			paintf(out, termstyle.Green, "✓ Repaired the broken symlink %s", link)
 		}
 	}
 	if link := userCommandLink(); copiedCommand(link) {
 		if err := linkCommand(out); err != nil {
-			problems = append(problems, fmt.Errorf("could not renew %s: %w", link, err))
+			problems = append(problems, fmt.Errorf("could not replace %s with a symlink: %w", link, err))
 		} else {
-			paintf(out, termstyle.Green, "✓ The command %s leads to the installed version now; what was there is kept as cloudvault.old", link)
+			paintf(out, termstyle.Green, "✓ %s is now a symlink to the installed binary; the previous file is kept as cloudvault.old", link)
 		}
 	}
 	return problems
@@ -442,7 +442,7 @@ func CommandHint() string {
 	if _, err := lookPath("cloudvault"); err == nil || !fileExists(link) {
 		return ""
 	}
-	return "This terminal does not find the command cloudvault. Log in again, or type " + link + "."
+	return "cloudvault is not in the PATH of this shell. Log in again, or run " + link + "."
 }
 
 func inWorkspace(exe string) bool { return fileExists(filepath.Join(filepath.Dir(exe), ".git")) }
@@ -461,7 +461,7 @@ func InstallCommand(scope ServiceScope, out io.Writer) error {
 		if err := linkCommand(out); err != nil {
 			return fmt.Errorf("installing %s: %w", link, err)
 		}
-		fmt.Fprintln(out, "A server that runs already uses it after: cloudvault restart")
+		fmt.Fprintln(out, "To apply it to a running service: cloudvault restart")
 	} else {
 		install := []string{"install", "-D", "-m", "0755", exe, link}
 		if inWorkspace(exe) {
@@ -484,9 +484,9 @@ func repairTrayAutostart(home, installed string, out io.Writer) []error {
 		return nil
 	}
 	if err := installTrayAutostart(home, installed, -1, -1); err != nil {
-		return []error{fmt.Errorf("could not update the tray's login entry: %w", err)}
+		return []error{fmt.Errorf("could not update the tray autostart entry: %w", err)}
 	}
-	paintf(out, termstyle.Green, "✓ Updated the tray's login entry")
+	paintf(out, termstyle.Green, "✓ Updated the tray autostart entry")
 	return nil
 }
 
@@ -525,7 +525,7 @@ func repairAndResume(cfg config.Config, run func(...string) error, out io.Writer
 			if said, err := startVerified(cfg, scope, run); err != nil {
 				problems = append(problems, err)
 			} else {
-				paintf(out, termstyle.Green, "✓ CloudVault is running again.%s", said)
+				paintf(out, termstyle.Green, "✓ Service started.%s", said)
 				clearResumeMarker()
 			}
 		}
@@ -538,7 +538,7 @@ func repairAndResume(cfg config.Config, run func(...string) error, out io.Writer
 var launchPause = time.Sleep
 
 // errServiceNotStarted is what Start reports when the service never answered.
-var errServiceNotStarted = errors.New("your cloud did not start. " + rows.Diagnostics + " says why")
+var errServiceNotStarted = errors.New("service failed to start. See the logs: " + rows.Diagnostics)
 
 // startTiming is how long startVerified waits for the service to answer
 // (a variable so tests do not wait).
@@ -558,14 +558,14 @@ func startVerified(cfg config.Config, scope ServiceScope, run func(...string) er
 	before, tries := kept(), startTiming.tries
 	if err := scope.systemctl(run, "start"); err != nil {
 		if !fileExists(beside("tried")) {
-			return "", fmt.Errorf("your cloud did not start: %w", err)
+			return "", fmt.Errorf("service failed to start: %w", err)
 		}
 		tries *= 3
 	}
 	for i := range tries {
 		if serviceOnline(cfg.ListenAddr) {
 			if now, _ := os.Stat(InstalledBinaryPath()); os.SameFile(before, now) {
-				said = " Version " + release.ReadFound().Failed + " did not come to run, so the one before is back."
+				said = " Version " + release.ReadFound().Failed + " failed to start; rolled back to the previous version."
 			}
 			return said, nil
 		}

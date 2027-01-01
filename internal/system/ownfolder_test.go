@@ -30,7 +30,7 @@ func TestTheFilesAreNotKeptAmongCloudVaultsOwn(t *testing.T) {
 		"~/Cloud": false, "~/.local/share/cloudvault-files": false, "~/.local/share/photos": false, "~/.configs": false,
 	} {
 		err := CheckFolder(dir)
-		if refused != (err != nil) || err != nil && !strings.Contains(err.Error(), "CloudVault keeps its own settings and data in ") {
+		if refused != (err != nil) || err != nil && !strings.Contains(err.Error(), " is reserved for the configuration and data of CloudVault") {
 			t.Errorf("%s: %v", dir, err)
 		}
 		before := config.LoadConfig().StorageDir

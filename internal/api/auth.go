@@ -90,7 +90,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 	if tok := auth.ExtractRequestToken(r); tok != "" {
 		if err := s.authMgr.RevokeToken(tok, s.masterPassword()); err != nil {
-			diag.LogWarn("AUTH", "A login has ended, but that could not be noted, so after a restart it counts again until it expires: %v", err)
+			diag.LogWarn("AUTH", "A session was revoked, but the revocation could not be saved: after a restart the session is valid again until it expires: %v", err)
 		}
 	}
 	if diag.IsVerboseDebug() {
