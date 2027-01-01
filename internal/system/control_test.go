@@ -196,9 +196,11 @@ func TestApplyByRestart(t *testing.T) {
 	installFakeSystem(t)
 	fakeService(t, 4242, false, true, nil)
 	serviceOnline = func(string) bool { return true }
-	if msg, err := applyByRestart(cfg, "Saved."); err != nil || !strings.Contains(msg, "has restarted and uses it") {
+	out := follow(t)
+	if msg, err := applyByRestart(t.Context(), cfg, "Saved."); err != nil || !strings.Contains(msg, "has restarted and uses it") {
 		t.Fatalf("success: %q %v", msg, err)
 	}
+	out.requireSteps("Stop your cloud > Start it again", "Start it again")
 
 	// The server stops when asked but never answers again.
 	var signalled atomic.Bool
@@ -210,7 +212,7 @@ func TestApplyByRestart(t *testing.T) {
 	}
 	signalProcess = func(int, syscall.Signal) error { signalled.Store(true); return nil }
 	serviceOnline = func(string) bool { return !signalled.Load() }
-	_, err := applyByRestart(cfg, "Saved.")
+	_, err := applyByRestart(t.Context(), cfg, "Saved.")
 	for _, want := range []string{"It is saved", "has not come back", rows.Diagnostics, rows.Start} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("failed restart: %v does not say %q", err, want)
@@ -248,7 +250,7 @@ func TestASettingLeavesAServerThatCouldNotStartAgain(t *testing.T) {
 	prev := serviceOnline
 	serviceOnline = func(string) bool { return signals.Load() == 0 } // it runs until it is asked to restart
 	t.Cleanup(func() { serviceOnline = prev })
-	_, err := applyByRestart(cfg, "Upload workers set to 4.")
+	_, err := applyByRestart(t.Context(), cfg, "Upload workers set to 4.")
 	if err == nil {
 		t.Fatal("it cannot have worked")
 	}

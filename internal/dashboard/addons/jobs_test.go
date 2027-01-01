@@ -64,6 +64,7 @@ func TestNoJobIsStoppedHalfway(t *testing.T) {
 				}
 				b.During = nil
 				d.Advance(3 * time.Second)
+				d.Press("esc") // the pop-up, where it has opened
 				if job.window {
 					d.Press("q") // out of the window first
 				}

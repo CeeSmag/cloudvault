@@ -28,13 +28,6 @@ Template for an entry:
 - **Shortest API that would have avoided it:** the row shows its `Status` again once the reason was read, or as soon as the `Status` has changed.
 - **Would a second application use it?** Yes: every job whose `Status` has more to say than done or not done.
 
-## What a job is doing now
-
-- **Needed:** "Restarting your cloud..." in the row New Version, once the download is over and the cloud restarts and is watched.
-- **Did instead:** nothing. The row shows the time the work has taken, and its pop-up the words.
-- **Shortest API that would have avoided it:** while no share is known, the row of a job also shows the last line it has written.
-- **Would a second application use it?** Yes: every job that has several parts.
-
 ## A choice that must not be stopped halfway
 
 - **Needed:** to open or block a port, one rule for each network, so that leaving the dashboard waits for the last one.

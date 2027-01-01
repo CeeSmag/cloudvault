@@ -119,7 +119,7 @@ func (brokenConnection) LookForUpdate(context.Context) (string, error) { return 
 func (brokenConnection) Prepare(context.Context) error                 { return nil }
 func (done brokenConnection) InstallUpdate(ctx context.Context, _ string) (string, error) {
 	for err := error(nil); err == nil; {
-		_, err = fmt.Fprintln(system.TaskOutput(ctx), "Restarting your cloud...")
+		_, err = fmt.Fprintln(system.TaskOutput(ctx), "Restart your cloud...")
 	}
 	<-ctx.Done()
 	return "", os.WriteFile(string(done), []byte("it was stopped, and came to its end"), 0o600)

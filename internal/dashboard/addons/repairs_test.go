@@ -31,7 +31,7 @@ func TestMissingDiskIsExplained(t *testing.T) {
 	d.Resize(80, 24)
 
 	d.Press("s")
-	d.RequireContains(append(explained, "choose a folder ([2] Files Folder")...)
+	d.RequireContains(append(explained, "choose a folder ([2]", "Files Folder). The files")...) // in two lines
 	d.Press("esc")
 
 	d.Type("2")

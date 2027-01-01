@@ -33,6 +33,7 @@ func newDashboardDeps(fresh bool) dashboard.Deps {
 	}
 	return dashboard.Deps{
 		Version:   config.Version,
+		Installed: system.JustInstalled(*config.LoadConfig()),
 		Service:   system.Service{},
 		Tailscale: tailscale.Remote{API: apiClient, OpenURL: system.OpenBrowser},
 		Diag:      &center,

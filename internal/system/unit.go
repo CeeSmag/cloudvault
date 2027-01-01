@@ -6,6 +6,7 @@ package system
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -312,6 +313,10 @@ func setBoot(cfg config.Config, run func(...string) error, on bool) (string, err
 // sudo restart is the way left.
 var errNoSelfRestart = errors.New("the server cannot restart itself")
 
+// errNotStopped is the errNoSelfRestart of a server that was asked and goes on: it is too old to
+// know the request, or stuck. The sudo restart still works.
+var errNotStopped = fmt.Errorf("%w: it did not stop in time", errNoSelfRestart)
+
 // errNotBack means that a restart has ended without a server.
 var errNotBack = errors.New("CloudVault stopped for the restart and has not come back: nobody can reach it now. " +
 	rows.Diagnostics + " says why; " + rows.Start + " tries again")
@@ -319,13 +324,13 @@ var errNotBack = errors.New("CloudVault stopped for the restart and has not come
 // restartServer has the server start again with the saved settings: it asks it
 // to, or uses systemctl through run when it cannot. A server that could not start again is
 // left running.
-func restartServer(cfg config.Config, scope ServiceScope, run func(...string) error) error {
+func restartServer(ctx context.Context, cfg config.Config, scope ServiceScope, run func(...string) error) error {
 	if err := startProblem(cfg); err != nil {
 		return fmt.Errorf("CloudVault was not stopped, because it could not start again: %w", err)
 	}
 	ran, err := serviceOnline(cfg.ListenAddr), errNoSelfRestart
 	if scope == DetectServiceScope() { // the one that serviceStatus speaks of
-		err = selfRestart(cfg)
+		err = selfRestart(cfg, TaskOutput(ctx), "Stop your cloud", "Start it again")
 	}
 	if !errors.Is(err, errNoSelfRestart) {
 		return err
@@ -391,8 +396,9 @@ var restartTiming = struct {
 func canSelfRestart(st ServiceStatus) bool { return st.Active && st.PID > 0 }
 
 // selfRestart asks the running service to restart itself and waits until a new
-// process answers. errNoSelfRestart means nothing happened.
-func selfRestart(cfg config.Config) error {
+// process answers. errNoSelfRestart means nothing happened. out is told of it by the
+// names in steps: one for all of it, or one for the stop and one for the start.
+func selfRestart(cfg config.Config, out io.Writer, steps ...string) error {
 	st := serviceStatus()
 	if !canSelfRestart(st) {
 		return errNoSelfRestart
@@ -400,9 +406,13 @@ func selfRestart(cfg config.Config) error {
 	if err := signalProcess(st.PID, syscall.SIGUSR1); err != nil {
 		return fmt.Errorf("%w: %w", errNoSelfRestart, err)
 	}
+	termstyle.Step(out, steps[0], steps[1:]...)
+	fmt.Fprintln(out, "This takes up to a minute.")
 	if !waitFor(restartTiming.stopWithin, func() bool { return serviceStatus().PID != st.PID }) {
-		// Too old to know the request, or stuck: the sudo restart still works.
-		return fmt.Errorf("%w: it did not stop within %s", errNoSelfRestart, restartTiming.stopWithin)
+		return errNotStopped
+	}
+	for _, start := range steps[1:] {
+		termstyle.Step(out, start)
 	}
 	if !waitFor(restartTiming.upWithin, func() bool { return serviceOnline(cfg.ListenAddr) }) {
 		return errNotBack

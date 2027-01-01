@@ -70,19 +70,14 @@ func TestWebStep(t *testing.T) {
 func TestInstallAndRemoveTheWebApp(t *testing.T) {
 	g := webapp(t, "1.0.0")
 	browsers(t, false)
-	var shown strings.Builder
-	prev := TaskOutput
-	t.Cleanup(func() { TaskOutput = prev })
-	TaskOutput = func(context.Context) io.Writer { return &shown }
+	out := follow(t)
 	msg, err := (Settings{}).InstallWebapp(t.Context())
-	if !strings.HasPrefix(shown.String(), "Downloading from github.com") {
-		t.Errorf("who waits sees %q", &shown)
-	}
+	out.requireSteps("Download the web app > Install the web app", "Install the web app")
 	if err != nil || msg != "The web app is installed. On: any browser can open your cloud, with the password." || !config.LoadConfig().WebappEnabled || release.InstalledWeb() != "2.0.0" {
 		t.Errorf("%q, %v", msg, err)
 	}
 	msg, err = (Settings{}).InstallWebapp(t.Context())
-	if err != nil || msg != "The web app is installed." || len(g.Asked()) != 2 {
+	if err != nil || msg != "The web app is installed." || len(g.Asked()) != 2 || len(out.steps) != 2 {
 		t.Errorf("once more: %q, %v, asked for %q", msg, err, g.Asked())
 	}
 	msg, err = (Settings{}).RemoveWebapp(t.Context())

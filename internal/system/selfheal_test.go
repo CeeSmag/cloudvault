@@ -21,7 +21,8 @@ import (
 // default one with a password.
 func freshConfig(t *testing.T) config.Config {
 	t.Helper()
-	if err := os.RemoveAll(filepath.Join(testHome, ".config")); err != nil {
+	// The settings of the test before, and what it has noted, such as that the next start is to start the cloud.
+	if err := errors.Join(os.RemoveAll(filepath.Join(testHome, ".config")), os.RemoveAll(filepath.Join(testHome, ".local", "state"))); err != nil {
 		t.Fatal(err)
 	}
 	cfg := *config.DefaultConfig()

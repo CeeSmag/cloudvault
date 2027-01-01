@@ -48,3 +48,16 @@ func TestTheVersionOfBeforeStartsItself(t *testing.T) {
 		t.Errorf("it is noted that %q has failed", found.Failed)
 	}
 }
+
+// What 2027.1.1.12 leaves behind is enough for the next version to say that it is installed.
+func TestTheDashboardAfterAnUpdate(t *testing.T) {
+	diskCloud(t)
+	if err := config.WriteFileAtomic(release.FoundPath(), fmt.Appendf(nil, `{"looked":"2027-01-01T08:00:00Z","failed":"","version":%q}`, config.Version), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Version " + config.Version + " is installed. Your cloud uses it when it starts next.", ""} {
+		if got := newDashboardDeps(false).Installed; got != want {
+			t.Errorf("it says %q, want %q", got, want)
+		}
+	}
+}

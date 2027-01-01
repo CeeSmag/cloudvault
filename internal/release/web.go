@@ -16,6 +16,7 @@ import (
 
 	"cloudvault/internal/config"
 	"cloudvault/internal/fsatomic"
+	"cloudvault/internal/termstyle"
 )
 
 // Web is the web app that this CloudVault was tested with. It fetches this one and no other.
@@ -118,9 +119,11 @@ func putWeb(ctx context.Context, progress io.Writer) error {
 	}
 	archive, unpacked := filepath.Join(work, Web.Name), filepath.Join(work, "web")
 	address := fmt.Sprintf("https://github.com/CeeSmag/cloudvault-web/releases/download/v%s/%s", Web.Version, Web.Name)
+	termstyle.Step(progress, "Download the web app", "Install the web app")
 	if err := Fetch(ctx, address, Web.File, archive, progress); err != nil {
 		return err
 	}
+	termstyle.Step(progress, "Install the web app")
 	if err := unpack(archive, unpacked); err != nil {
 		return err
 	}

@@ -27,6 +27,7 @@ import (
 	"cloudvault/internal/fsatomic"
 	"cloudvault/internal/release"
 	"cloudvault/internal/rows"
+	"cloudvault/internal/termstyle"
 )
 
 // look asks for the newest version (a variable so that no test asks GitHub).
@@ -34,6 +35,13 @@ var look = release.Look
 
 // fetchLimit is how long the download may take as a whole: in the dashboard nobody can stop it.
 var fetchLimit = time.Hour
+
+// The steps of an update after the download.
+const (
+	stepTry     = "Check that it runs on this computer"
+	stepRestart = "Restart your cloud"
+	stepWatch   = "See whether it works"
+)
 
 // Update is what is known of a new version.
 type Update struct {
@@ -118,6 +126,18 @@ func byHand() string {
 	return "CloudVault is not installed for this account yet. Fetch the new version from github.com/CeeSmag/cloudvault, and start it."
 }
 
+// JustInstalled is what a new version says once, in the first dashboard after the update, and "" at
+// any other time.
+func JustInstalled(cfg config.Config) string {
+	switch {
+	case !release.SayInstalled():
+		return ""
+	case serviceVersion(cfg.ListenAddr) == config.Version:
+		return "Version " + config.Version + " is installed. Your cloud uses it."
+	}
+	return "Version " + config.Version + " is installed. Your cloud uses it when it starts next."
+}
+
 // LookForUpdate asks for the newest version at once.
 func (Service) LookForUpdate(ctx context.Context) (string, error) {
 	if _, err := look(ctx); err != nil {
@@ -164,6 +184,11 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 		return "", errors.New("another update is under way already. Wait for its end, and look again")
 	}
 	defer unlock()
+	out, next := TaskOutput(ctx), []string{stepTry}
+	if canSelfRestart(serviceStatus()) {
+		next = append(next, stepRestart, stepWatch)
+	}
+	termstyle.Step(out, "Download version "+version, next...)
 	list, err := look(ctx) // what was found before may have been taken back
 	switch {
 	case err != nil:
@@ -183,19 +208,17 @@ func (Service) InstallUpdate(ctx context.Context, version string) (string, error
 	program := filepath.Join(dir, "cloudvault")
 	short, enough := context.WithTimeout(ctx, fetchLimit)
 	defer enough()
-	switch err := list.FetchProgram(short, program, TaskOutput(ctx)); {
+	switch err := list.FetchProgram(short, program, out); {
 	case err != nil && short.Err() != nil && ctx.Err() == nil:
 		return "", errors.New("the download took too long, so nothing was changed; try again with a faster connection")
 	case err != nil:
 		return "", err
 	}
-	if out, ok := TaskOutput(ctx).(interface{ Progress(done, total int64) }); ok {
-		out.Progress(0, 0) // nobody knows how long the rest takes, and at 100% it looks stuck
-	}
+	termstyle.Step(out, stepTry)
 	if err := tryOut(ctx, program, version); err != nil {
 		return "", err
 	}
-	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(ctx context.Context) (string, error) { return replace(program, version, TaskOutput(ctx)) })
+	return Service{Wait: true}.alone(context.WithoutCancel(ctx), func(context.Context) (string, error) { return replace(program, version, out) })
 }
 
 // beside is the path of what an update needs next to the installed program.
@@ -275,12 +298,13 @@ func replace(program, version string, out io.Writer) (string, error) {
 	}
 	_ = config.SyncDir(filepath.Dir(installed)) // else a power cut finds both as they were
 	cfg, isIn := loadConfig(), "CloudVault "+version+" is installed. "
-	if canSelfRestart(serviceStatus()) {
-		fmt.Fprintln(out, "Restarting your cloud, which takes up to a minute...")
-	}
-	if errors.Is(selfRestart(cfg), errNoSelfRestart) { // also when it is off, and stays so
+	switch err := selfRestart(cfg, out, stepRestart); {
+	case errors.Is(err, errNotStopped):
+		return "", errors.New(isIn + "But your cloud did not stop for the restart. If it does not use the new version yet: " + rows.Restart)
+	case errors.Is(err, errNoSelfRestart): // also when it is off, and stays so
 		return isIn + "It is in use when your cloud starts next.", nil
 	}
+	termstyle.Step(out, stepWatch)
 	pid, runs := 0, ""
 	answers := func() bool {
 		pid, runs = serviceStatus().PID, serviceVersion(cfg.ListenAddr)
@@ -294,7 +318,7 @@ func replace(program, version string, out io.Writer) (string, error) {
 		}
 	}
 
-	fmt.Fprintln(out, "It does not go on answering. The version of before comes back...")
+	fmt.Fprintln(out, "It does not answer, so the version before comes back...")
 	release.NoteFailed(version)
 	err = goBack()
 	if pid > 0 && (runs == "" || runs == version) {
